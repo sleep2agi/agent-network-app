@@ -147,8 +147,8 @@ export function SpeechSettings({ hub, personal }: { hub: HubVoiceConfigState; pe
   const [busy, setBusy] = useState(false);
   const cfg = getActiveHubVoiceConfig();
   if (!cfg || !hub.speech) return null;
-  const { asr, tts, grok } = hub.speech;
-  if (!asr && !tts && !grok?.available && !hub.canManage) return null;
+  const { asr, tts } = hub.speech;
+  if (!asr && !tts && !hub.canManage) return null;
   const description = asr?.available ? t('speech.via', { name: asr.label, model: asr.model }) : t('speech.noGrant');
   const note = asr?.available
     ? personal ? t('speech.fallback', { name: description }) : t('speech.relay', { host: asr.host })
@@ -163,9 +163,6 @@ export function SpeechSettings({ hub, personal }: { hub: HubVoiceConfigState; pe
       {hub.canManage && <SettingsCardContent><HubVoiceModels cfg={cfg} inSettings /></SettingsCardContent>}
     </SettingsGroup>}
     <PrimarySpeakerSettings />
-    {grok?.available && <SettingsGroup testID="speech-grok-grant" title={t('speech.grok')} footer={t('speech.grokMember')}>
-      <SettingsControlRow label="Grok Voice" subtitle={grok.model} />
-    </SettingsGroup>}
     {tts?.available && <SettingsGroup testID="speech-preview" title={t('speech.tts')}>
       <SettingsControlRow label={t('speech.listen')} subtitle={t('speech.via', { name: tts.label, model: tts.model })} />
       <SettingsTextField value={sample} onChangeText={edit} maxLength={1200} accessibilityLabel={t('speech.test')}

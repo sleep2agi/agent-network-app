@@ -140,7 +140,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const c = useAgentCall(props);
   const { stage, live, session } = c;
   const [beforeStart, setBeforeStart] = useState(false);
-  const manual = c.grok || (session ? live.manual : beforeStart);
+  const manual = session ? live.manual : beforeStart;
   const { collapsed, onCollapse: collapse } = props;
   useImperativeHandle(props.endRef, () => c.end);
   const [{ width, height: panelHeight }, setPanelSize] = useState({ width: 0, height: 0 });
@@ -148,13 +148,13 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const wide = props.desktop && width >= 610;
   const narrow = width <= 375;
   const short = height < 480;
-  const phone = !props.desktop && !short && width > 0 && width < 610 && !c.grok;
+  const phone = !props.desktop && !short && width > 0 && width < 610;
   const [optionsOpen, setOptionsOpen] = useState(false);
   const ready = stage === 'ready';
   const wait = stage === 'checking' || stage === 'connecting';
   const setup = stage === 'needAsr';
-  const primary = ready ? (c.grok ? 'call.grokStart' : 'call.start') : setup && props.onSettings ? 'call.setup' : stage === 'closed' ? 'call.resume' : 'call.retry';
-  const help = stage.startsWith('grok') ? 'call.' + stage + 'Help' : ready ? 'call.about' : setup ? 'call.setupHelp' : stage === 'targetError' ? 'call.targetHelp' :
+  const primary = ready ? 'call.start' : setup && props.onSettings ? 'call.setup' : stage === 'closed' ? 'call.resume' : 'call.retry';
+  const help = ready ? 'call.about' : setup ? 'call.setupHelp' : stage === 'targetError' ? 'call.targetHelp' :
     stage === 'inUse' ? 'call.inUseHelp' : stage === 'closed' ? 'call.closedHelp' : 'call.micHelp';
   const title = stage === 'connecting' ? 'chat.call.connecting' : 'call.' + stage;
   const playing = live.output !== 'idle';
@@ -213,10 +213,9 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const chip = { backgroundColor: colors.tonalBg };
   const systemSettings = stage === 'unsupported' && (Platform.OS === 'ios' || Platform.OS === 'android');
   const compactSetup = ready && short;
-  const about = t(ready && c.grok ? 'call.grokAbout' :
-    ready && !c.speech?.canSend ? 'call.legacy' : ready && manual ? 'call.aboutManual' :
+  const about = t(ready && !c.speech?.canSend ? 'call.legacy' : ready && manual ? 'call.aboutManual' :
     compactSetup ? 'call.aboutShort' : help, { name: props.alias });
-  const confirmation = !c.grok && c.speech?.canSend && (
+  const confirmation = c.speech?.canSend && (
     <Pressable testID="call-manual" accessibilityRole="switch" accessibilityLabel={t('call.manual')}
       accessibilityState={{ checked: manual }} aria-checked={manual} style={[s.tight, { minHeight: 44 }]}
       onPress={() => { setBeforeStart(!manual); session?.setManual(!manual); }}>
@@ -228,8 +227,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
     </Pressable>
   );
   const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={c.end} />;
-  const caption = c.grok && !hint && live.task?.status === live.caption ? null :
-    <Text testID="call-caption" accessibilityLiveRegion="polite"
+  const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
     style={[s.body, foreground, inlineHint && s.fill]}>{captionText}</Text>;
   return (
     <View testID="agent-call" onLayout={e => setPanelSize(e.nativeEvent.layout)}
@@ -256,34 +254,14 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
           {close}
         </View>
         {!wait && <View style={[s.intro, wide && !short && s.indent]}>
-          {ready && c.alternate && <View style={[s.choice, chip]}>
-            {[false, true].map(isGrok => {
-              const selected = c.grok === isGrok;
-              const color = selected ? colors.text : colors.textSecondary;
-              return <Pressable testID={isGrok ? 'call-grok' : 'call-standard'} key={String(isGrok)}
-                accessibilityRole="radio" accessibilityState={{ checked: selected }} aria-checked={selected}
-                style={({ pressed }) => [s.choiceItem, selected && { backgroundColor: colors.card },
-                  pressed && { opacity: 0.72 }]} onPress={() => c.chooseLive(isGrok)}>
-                <Ionicons name={isGrok ? 'pulse-outline' : 'call-outline'} size={16} color={selected ? colors.accent : color} />
-                <Text style={[s.label, { color }]}>{isGrok ? 'Grok Voice' : t('call.standard')}</Text>
-              </Pressable>;
-            })}
-          </View>}
           {!compactSetup && <Text style={[s.body, secondary]}>{about}</Text>}
-          {stage.startsWith('grok') && !!live.pending && <View style={[s.transcript, { backgroundColor: colors.card }]}>
-            <Text style={[s.meta, secondary]}>{t('call.grokUnsent')}</Text>
-            <Text style={[s.body, foreground]} numberOfLines={3} selectable>{live.pending}</Text>
-          </View>}
           {ready && !short && confirmation}
           <View style={[s.actions, !ready && s.wrap]}>
             {compactSetup && confirmation}
-            {ready && c.grok && <View style={s.fill}><Text style={[s.meta, secondary]}>{t('call.tapOnly')}</Text></View>}
-            {ready && !c.grok && <View style={[s.sources, s.fill]}>
+            {ready && <View style={[s.sources, s.fill]}>
               <Text numberOfLines={1} style={[s.meta, secondary, s.source]}>{t('call.input')} · {c.speech?.input}</Text>
               <Text numberOfLines={1} style={[s.meta, secondary, s.source]}>{t('call.output')} · {c.speech?.output}</Text>
             </View>}
-            {stage.startsWith('grok') && !!live.pending && <Action id="recover" label icon="create-outline"
-              tone="selected" title={t('call.blocked')} onPress={c.edit} />}
             {systemSettings && <Action id="permissions" label icon="settings-outline" title={t('call.permissions')}
               onPress={() => void Linking.openSettings().catch(() => {})} />}
             {ready && props.onSettings && <Action id="settings" icon="options-outline" title={t('call.setup')} onPress={c.settings} />}
@@ -317,10 +295,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                 </View>
                 <View style={s.tight}>
                   <Timer since={live.since} />
-                  {!wide && (c.grok && live.input !== 'capturing'
-                    ? <Text style={[s.meta, secondary, s.shrink]} numberOfLines={1}>{narrow ? 'Grok' : 'Grok Voice'}</Text>
-                    : <Level value={level} />)}
-                  {wide && <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{live.mic || t('call.device')} · {route}{c.grok && live.device ? ' · Grok Voice' : ''}</Text>}
+                  {!wide && <Level value={level} />}
+                  {wide && <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{live.mic || t('call.device')} · {route}</Text>}
                 </View>
               </View>
             </>}
@@ -423,9 +399,6 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
 }
 
 const createStyles = () => StyleSheet.create({
-  choice: { flexDirection: 'row', padding: 3, maxWidth: 354, borderRadius: radius.control },
-  choiceItem: { flex: 1, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center',
-    minHeight: 44, borderRadius: radius.item },
   switchTrack: { width: 34, height: 20, borderRadius: radius.pill, padding: 2 },
   switchThumb: { width: 16, height: 16, borderRadius: radius.pill, backgroundColor: '#fff' },
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
