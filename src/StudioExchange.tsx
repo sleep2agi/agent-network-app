@@ -64,9 +64,9 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           backgroundColor: hovered || focused || pressed ? P.floatingPillBg : 'transparent',
           borderWidth: 1, borderColor: focused ? color : 'transparent',
         } : {
-        backgroundColor: P.cardBg, flexDirection: 'row' as const,
-        paddingHorizontal: compact ? 11 : 16, alignItems: 'center' as const, gap: compact ? 8 : 12,
-        borderWidth: 1, borderColor: hovered || focused || pressed ? color : P.borderBright,
+          backgroundColor: P.cardBg, flexDirection: 'row' as const,
+          paddingHorizontal: compact ? 11 : 16, alignItems: 'center' as const, gap: compact ? 8 : 12,
+          borderWidth: 1, borderColor: hovered || focused || pressed ? color : P.borderBright,
         }),
       })}>
       {headline ? <>
@@ -81,7 +81,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
                 </Svg>
               )}
               <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={size} />
-              <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontSize: titleSize, fontWeight: '700' }}>
+              <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontSize: titleSize, fontWeight: '600' }}>
                 {n.displayName}
               </Text>
             </View>
@@ -95,29 +95,29 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           </View>
         )}
       </> : <>
-      <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '49%' }}>
-        {names.map((n, i) => (
-          <View key={n.nodeId} style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: compact ? 4 : 7 }}>
-            {i === 1 && <Ionicons name="arrow-forward" color={color} size={compact ? 14 : 19} />}
-            {!compact && <StudioPersonMark alias={n.alias} avatarUrl={n.avatarUrl} working={n.visualStatus === 'working'}
-              offline={n.visualStatus === 'offline' || n.visualStatus === 'fault'} size={32} />}
-            <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontSize, fontWeight: '600' }}>{n.displayName}</Text>
-          </View>
-        ))}
-      </View>
-      <View pointerEvents="none" style={{ width: 1, height: '56%', backgroundColor: P.borderBright }} />
-      <View pointerEvents="none" style={{ flex: 1, gap: compact ? 0 : 2 }}>
-        {!singleLine && (
-          <Text fixedSize numberOfLines={1} style={{ fontSize: compact ? 10.5 : 12, color, fontWeight: '600' }}>
-            {phase} · {item.timeLabel}
+        <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '49%' }}>
+          {names.map((n, i) => (
+            <View key={n.nodeId} style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: compact ? 4 : 7 }}>
+              {i === 1 && <Ionicons name="arrow-forward" color={color} size={compact ? 14 : 19} />}
+              {!compact && <StudioPersonMark alias={n.alias} avatarUrl={n.avatarUrl} working={n.visualStatus === 'working'}
+                offline={n.visualStatus === 'offline' || n.visualStatus === 'fault'} size={32} />}
+              <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontSize, fontWeight: '600' }}>{n.displayName}</Text>
+            </View>
+          ))}
+        </View>
+        <View pointerEvents="none" style={{ width: 1, height: '56%', backgroundColor: P.borderBright }} />
+        <View pointerEvents="none" style={{ flex: 1, gap: compact ? 0 : 2 }}>
+          {!singleLine && (
+            <Text fixedSize numberOfLines={1} style={{ fontSize: compact ? 10.5 : 12, color, fontWeight: '600' }}>
+              {phase} · {item.timeLabel}
+            </Text>
+          )}
+          <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize, fontWeight: '500' }}>
+            {singleLine && <Text fixedSize style={{ color, fontSize, fontWeight: '600' }}>{phase} · </Text>}
+            {item.summary}
           </Text>
-        )}
-        <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize, fontWeight: '500' }}>
-          {singleLine && <Text fixedSize style={{ color, fontSize, fontWeight: '600' }}>{phase} · </Text>}
-          {item.summary}
-        </Text>
-      </View>
-      <Ionicons name={selected ? 'close' : 'chevron-forward'} size={15} color={P.textSecondary} />
+        </View>
+        <Ionicons name={selected ? 'close' : 'chevron-forward'} size={15} color={P.textSecondary} />
       </>}
     </Pressable>
   </>;
