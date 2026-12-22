@@ -110,7 +110,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
   page.setDefaultTimeout(12000);
   const id = key => page.getByTestId(key);
   const tr = (zh, en) => english ? en : zh;
-  const phone = mobile && height >= 480 && width < 610 && !grok;
+  const phone = mobile && height >= 480 && width < 610;
   // Check before any click. Playwright otherwise scrolls a clipped button into view.
   const controls = async (...names) => {
     const failures = await id('agent-call').evaluate((root, keys) => {
