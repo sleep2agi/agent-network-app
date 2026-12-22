@@ -47,6 +47,14 @@ export interface Panorama3DCamera {
   focusTeamId?: string | null;
 }
 
+// Only a new camera sample can move the high-resolution deadline. A poll
+// or hover may repaint the foreground in the middle of the same gesture.
+export function panoramaMotion(
+  previous: { camera: Panorama3DCamera; settleAt: number }, camera: Panorama3DCamera, now: number,
+) {
+  return previous.camera === camera ? previous : { camera, settleAt: now + 140 };
+}
+
 export const PANORAMA_3D_HOME_CAMERA: Panorama3DCamera = Object.freeze({
   yaw: 0.0,
   pitch: 0.04,
