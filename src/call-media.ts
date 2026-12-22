@@ -160,6 +160,107 @@ function playClipOnce(audio: string, signal: AbortSignal, playing: () => void): 
   });
 }
 
+export type NativeSpeechModule = {
+  speak: (text: string, options?: {
+    language?: string;
+    voice?: string;
+    useApplicationAudioSession?: boolean;
+    onStart?: () => void;
+    onDone?: () => void;
+    onStopped?: () => void;
+    onError?: (error?: unknown) => void;
+  }) => void;
+  stop: () => Promise<void>;
+};
+
+// On Android OEM ROMs, passing a specific voice ID can error, complete silently
+// without onStart, or stall. Retry once without `voice` on the default TTS engine.
+export function speakNativeSystemVoice(
+  speech: NativeSpeechModule,
+  opts: {
+    text: string;
+    language: string;
+    voice?: string;
+    isAndroid: boolean;
+    isStopped: () => boolean;
+    onStart: () => void;
+    onFinish: (failed: boolean) => void;
+    onCancel: () => void;
+    startTimeoutMs?: number;
+  },
+): () => void {
+  let started = false;
+  let retried = false;
+  let generation = 0;
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearStartTimer = () => {
+    if (startTimer !== undefined) {
+      clearTimeout(startTimer);
+      startTimer = undefined;
+    }
+  };
+  const cleanup = () => {
+    generation++;
+    clearStartTimer();
+    void speech.stop().catch(() => {});
+  };
+  const run = (voiceId?: string) => {
+    if (opts.isStopped()) return;
+    const gen = ++generation;
+    const canFallback = opts.isAndroid && Boolean(voiceId) && !retried;
+    const retryWithoutVoice = () => {
+      if (gen !== generation || opts.isStopped() || started || !canFallback) return false;
+      retried = true;
+      generation++;
+      clearStartTimer();
+      void speech.stop().catch(() => {});
+      run(undefined);
+      return true;
+    };
+    clearStartTimer();
+    if (canFallback) {
+      startTimer = setTimeout(() => {
+        retryWithoutVoice();
+      }, opts.startTimeoutMs ?? 2500);
+    }
+    try {
+      speech.speak(opts.text, {
+        language: opts.language,
+        ...(voiceId ? { voice: voiceId } : {}),
+        useApplicationAudioSession: true,
+        onStart: () => {
+          if (gen !== generation || opts.isStopped()) return;
+          started = true;
+          clearStartTimer();
+          opts.onStart();
+        },
+        onError: () => {
+          if (gen !== generation || opts.isStopped()) return;
+          clearStartTimer();
+          if (retryWithoutVoice()) return;
+          opts.onFinish(true);
+        },
+        onDone: () => {
+          if (gen !== generation || opts.isStopped()) return;
+          clearStartTimer();
+          if (!started && retryWithoutVoice()) return;
+          opts.onFinish(!started);
+        },
+        onStopped: () => {
+          if (gen !== generation || opts.isStopped()) return;
+          clearStartTimer();
+          opts.onCancel();
+        },
+      });
+    } catch {
+      clearStartTimer();
+      if (!retryWithoutVoice()) opts.onFinish(true);
+    }
+  };
+  run(opts.voice);
+  return cleanup;
+}
+
 // Local cancellation disconnects even an already-buffered reply. “Playing” is
 // set on the player's real start event. An unavailable system voice is visible.
 function speakOnce(
@@ -217,12 +318,16 @@ function speakOnce(
       } else {
         const [speech, resolved] = await Promise.all([import('expo-speech'), resolveSystemVoice(language)]);
         if (stopped) return;
-        endSystem = () => { void speech.stop().catch(() => {}); };
-        speech.speak(text, {
+        const preferred = resolved.voice?.id ? { voice: resolved.voice.id } : {};
+        endSystem = speakNativeSystemVoice(speech, {
+          text,
           language: resolved.voice?.lang || language,
-          ...(resolved.voice?.id ? { voice: resolved.voice.id } : {}),
-          useApplicationAudioSession: true, onStart: start, onError: () => finish(true),
-          onDone: () => { endSystem = undefined; finish(!started); }, onStopped: cancel,
+          ...preferred,
+          isAndroid: Platform.OS === 'android',
+          isStopped: () => stopped,
+          onStart: start,
+          onFinish: failed => { endSystem = undefined; finish(failed); },
+          onCancel: cancel,
         });
       }
     }

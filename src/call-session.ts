@@ -40,6 +40,8 @@ export type LiveView = {
   uncertain: boolean;
 };
 
+const HALF_DUPLEX_BUFFERING_GUARD_MS = 4000;
+
 export const initialLive: LiveView = {
   since: 0, muted: false, quiet: false, input: 'listening', output: 'idle',
   caption: '', heard: '', pending: '', manual: false, playbackFailed: false, uncertain: false,
@@ -64,6 +66,7 @@ export class CallSession {
   private ttsQueue?: SentenceTtsQueue;
   private turns: VoiceRealtimeTurn[] = [];
   private quietUntil = 0;
+  private bufferingSince = 0;
   private lastReply = '';
   private replies: string[] = [];
   private resumeReplies?: ReturnType<typeof setTimeout>;
@@ -171,6 +174,13 @@ export class CallSession {
 
   private patch(next: Partial<LiveView>) {
     if (this.closed) return;
+    const prevOutput = this.view.output;
+    if (next.output === 'buffering' && prevOutput !== 'buffering') {
+      this.bufferingSince = Date.now();
+      if (!this.echoCancellation && this.view.input === 'listening') this.gate.reset();
+    } else if (next.output && next.output !== 'buffering') {
+      this.bufferingSince = 0;
+    }
     this.view = { ...this.view, ...next };
     this.events.show(this.view);
     if (this.replies.length) queueMicrotask(() => this.playNext());
@@ -180,7 +190,7 @@ export class CallSession {
     if (this.closed || !pcm.length) return;
     this.lastFrame = Date.now();
     if (this.view.handsFree !== aec) {
-      if (this.view.output === 'speaking') this.gate.reset();
+      if (this.view.output === 'speaking' || this.view.output === 'buffering') this.gate.reset();
       this.echoCancellation = aec;
       this.patch({ handsFree: aec });
     }
@@ -191,7 +201,9 @@ export class CallSession {
       else this.tell(t('call.welcome'));
     }
     if (this.view.muted || this.view.input === 'recognizing' || this.view.input === 'sending') return;
-    if (this.lastFrame < this.quietUntil || (!this.echoCancellation && this.view.output === 'speaking')) return;
+    const halfDuplexBuffering = !this.echoCancellation && this.view.output === 'buffering' &&
+      this.bufferingSince > 0 && this.lastFrame - this.bufferingSince < HALF_DUPLEX_BUFFERING_GUARD_MS;
+    if (this.lastFrame < this.quietUntil || (!this.echoCancellation && this.view.output === 'speaking') || halfDuplexBuffering) return;
     this.gate.feed(pcm, rate, channels, this.view.output === 'speaking');
   };
 

@@ -795,3 +795,99 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   hf.close();
   console.log('PASS call: #6580 hands-free realtime immediate send, thinking and lastHeard lifecycle');
 }
+
+// #6627: half-duplex (!echoCancellation) must not self-barge-in during buffering (<4s) or speaking,
+// must recover after 4s buffering guard to avoid deadlock, and manual talkNow/cut still interrupt immediately.
+{
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    let hdLive!: LiveView;
+    let hdListenCalls = 0;
+    let hdAborts = 0;
+    let triggerPlaying: (() => void) | undefined;
+    let resolveSpeak: (() => void) | undefined;
+    let hdPhrase = '测一下声音';
+    const hdSession = new CallSession(
+      target,
+      {
+        ...speech,
+        listen: () => {
+          hdListenCalls++;
+          return { push() {}, cancel() {}, finish: async () => hdPhrase };
+        },
+        speak: (_text, abort, playing) => new Promise<void>(resolve => {
+          triggerPlaying = playing;
+          resolveSpeak = resolve;
+          abort.addEventListener('abort', () => { hdAborts++; resolve(); }, { once: true });
+        }),
+      },
+      {
+        ...transport,
+        canRealtime: () => true,
+        realtime: async (_req, handlers) => {
+          handlers.onSentence?.({ index: 0, text: '你好，现在可以听到声音。' });
+          return { model: 'fast', provider: 'hub', sentences: 1, dispatched: false };
+        },
+      },
+      { end: () => hdSession.close(), lost: () => assert.fail(), show: v => { hdLive = v; }, refresh: () => {} },
+      false,
+    );
+
+    hdSession.feed(signal(1, 0), 16000, 1, false);
+    // Speak once -> immediately enters realtime -> onSentence -> output='buffering'.
+    hdSession.feed(signal(12), 16000, 1, false);
+    hdSession.feed(signal(40, 0), 16000, 1, false);
+    await wait();
+    assert.equal(hdListenCalls, 1);
+    assert.equal(hdLive.output, 'buffering');
+
+    // Within 4s buffering guard, ambient/speaker noise must NOT trigger gate.begin() or cut().
+    now += 1500;
+    hdSession.feed(signal(12), 16000, 1, false);
+    assert.equal(hdListenCalls, 1, 'half-duplex buffering (<4s) ignores mic noise');
+    assert.equal(hdAborts, 0, 'half-duplex buffering (<4s) does not abort TTS');
+    assert.equal(hdLive.output, 'buffering');
+
+    // Transition to speaking: speaker leak must NOT self-barge-in.
+    triggerPlaying?.();
+    assert.equal(hdLive.output, 'speaking');
+    now += 500;
+    hdSession.feed(signal(12), 16000, 1, false);
+    assert.equal(hdListenCalls, 1, 'half-duplex speaking blocks self-barge-in');
+    assert.equal(hdAborts, 0);
+
+    // Manual talkNow() during speaking still cuts immediately and unlocks mic capture.
+    hdSession.talkNow();
+    assert.equal(hdAborts, 1, 'manual talkNow aborts active playback immediately');
+    assert.equal(hdLive.output, 'idle');
+    hdPhrase = '第二句测试';
+    hdSession.feed(signal(12), 16000, 1, false);
+    assert.equal(hdListenCalls, 2, 'mic captures immediately after manual talkNow');
+    hdSession.feed(signal(40, 0), 16000, 1, false);
+    await wait();
+    assert.equal(hdLive.output, 'buffering');
+
+    // Manual cut() during buffering also interrupts immediately.
+    hdSession.cut();
+    assert.equal(hdAborts, 2, 'manual cut aborts buffering TTS immediately');
+    assert.equal(hdLive.output, 'idle');
+
+    // After 4s buffering timeout, mic capture unlocks automatically to prevent deadlock.
+    hdSession.replay();
+    assert.equal(hdLive.output, 'buffering');
+    now += 3500;
+    hdSession.feed(signal(12), 16000, 1, false);
+    assert.equal(hdListenCalls, 2, 'still guarded before 4000ms');
+    now += 600; // total 4100ms >= 4000ms
+    hdSession.feed(signal(12), 16000, 1, false);
+    assert.equal(hdListenCalls, 3, 'buffering guard expires at 4000ms so mic never deadlocks');
+    assert.equal(hdAborts, 3);
+    resolveSpeak?.();
+    hdSession.close();
+  } finally {
+    Date.now = realNow;
+  }
+  console.log('PASS call: #6627 half-duplex buffering guard, no self-barge-in, 4s timeout unlock and manual cut');
+}
