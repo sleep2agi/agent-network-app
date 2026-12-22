@@ -1070,6 +1070,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   testID="studio-board-zone"
                   orgName={data.selectedOrg.name}
                   items={boardItems}
+                  members={data.members}
                   externalSnapshot={data.externalSnapshot}
                   filter={boardFilter}
                   onFilterChange={setBoardFilter}

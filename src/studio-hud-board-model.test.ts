@@ -339,10 +339,12 @@ test('#6343 SQLite timezone-less UTC aligns feed and 8h pulse while preserving e
 });
 
 test('Studio follows both appearances with readable text, distinct surfaces and semantic colours', () => {
-  const lum = (hex: string) => {
-    const v = hex.replace('#', '');
-    const [r, g, b] = [0, 2, 4].map(i => {
-      const s = Number.parseInt(v.slice(i, i + 2), 16) / 255;
+  const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16));
+  const lum = (color: string, surface = '#ffffff') => {
+    const rgba = color.startsWith('rgba(') ? color.slice(5, -1).split(',').map(Number) : null;
+    const channels = rgba ? rgb(surface).map((base, i) => base + (rgba[i] - base) * rgba[3]) : rgb(color);
+    const [r, g, b] = channels.map(value => {
+      const s = value / 255;
       return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -362,6 +364,16 @@ test('Studio follows both appearances with readable text, distinct surfaces and 
         }
       }
       assert.equal(pickStudioGroupAccent(0, P).stroke, P.cyan);
+      for (const [fg, bg] of [
+        [P.workspace.accent, P.workspace.activeBg], [P.workspace.attention, P.amberSoft],
+        [P.workspace.success, P.emeraldSoft], [P.workspace.accent, P.cyanSoft], [P.rose, P.roseSoft],
+        [P.workspace.secondary, P.boardBg],
+      ]) {
+        for (const surface of [P.cardBg, P.railBg, P.cardHoverBg]) {
+          const [lo, hi] = [lum(fg), lum(bg, surface)].sort((a, b) => a - b);
+          assert((hi + .05) / (lo + .05) >= 4.5, `${mode} badge ${fg} on ${bg} over ${surface}`);
+        }
+      }
     }
   } finally {
     setThemeMode(before);
@@ -386,7 +398,7 @@ test('Studio follows both appearances with readable text, distinct surfaces and 
   }
 });
 
-test('#6349 strict pure-live guard verifies ZERO replay UI, ZERO demo notices, and ZERO avatars on project board', () => {
+test('#6349 live-only UI and #6619 board owners use the existing Studio portrait', () => {
   assert(checkStudioCopyRedlines('数据是真的').includes('forbidden_real_data_claim'));
   assert(checkStudioCopyRedlines('12/24 发布会').includes('launch_date_reference'));
   assert(checkStudioCopyRedlines('基于真实开发过程的演示系统').includes('forbidden_demo_system_notice'));
@@ -413,10 +425,11 @@ test('#6349 strict pure-live guard verifies ZERO replay UI, ZERO demo notices, a
     assert.equal(src.includes('demoNotice'), false, `${name} must not reference demoNotice`);
   }
 
-  // Project board must NEVER stack avatars on cards
+  // Show the assignee, not a stack of unrelated collaborators or an unscoped image.
   const boardSrc = readFileSync(new URL('./StudioProjectBoard.tsx', import.meta.url), 'utf8');
+  assert(boardSrc.includes('<StudioMiniPortrait member={owner}'));
   assert.equal(boardSrc.includes('AliasAvatar'), false, 'StudioProjectBoard must not render AliasAvatar');
-  assert.equal(boardSrc.includes('<Image'), false, 'StudioProjectBoard must not render avatar Images');
+  assert.equal(boardSrc.includes('<Image'), false, 'Use the same image resolver as the map');
 
   // Preview modal uses DialogFrame + sandboxed iframe + live badge, ZERO historical commit picker
   const modalSrc = readFileSync(new URL('./StudioScreenPreviewModal.tsx', import.meta.url), 'utf8');

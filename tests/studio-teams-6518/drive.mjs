@@ -340,6 +340,8 @@ try {
     await id('studio-flow-' + phase).waitFor();
   }
   const record = id('studio-event-hub-live');
+  const handoffPhotos = () => record.getByTestId('studio-portrait').locator('img')
+    .evaluateAll(images => Promise.all(images.map(async img => { await img.decode(); return img.currentSrc; })));
   await publish({ status: 'created' }, 'task');
   const trend = id('studio-minute-trend');
   await trend.locator('svg').waitFor();
@@ -348,6 +350,10 @@ try {
   assert.equal(samples.reduce((sum, n) => sum + n, 0), 1);
   assert.equal(await trend.locator('path').count(), 2);
   assert.match(await record.innerText(), /MES-Display → MES-UI/);
+  const sent = await handoffPhotos();
+  assert.equal(sent.length, 2);
+  assert.match(sent[0], /avatar-12[.]/);
+  assert.notEqual(sent[0], sent[1]);
   const tip = id('studio-transfer-task').locator('circle').last();
   await tip.waitFor({ state: 'attached' });
   await page.waitForFunction(point => {
@@ -357,6 +363,7 @@ try {
   await tip.waitFor({ state: 'detached' });
   await publish({ status: 'replied', deliverables: [{ kind: 'file', label: 'review.pdf' }] }, 'delivery');
   assert.match(await record.innerText(), /MES-UI → MES-Display/);
+  assert.deepEqual(await handoffPhotos(), [sent[1], sent[0]], 'the reply reverses both names and portraits');
   await id('studio-transfer-delivery').waitFor({ state: 'attached' });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await id('studio-transfer-delivery').waitFor({ state: 'detached' });

@@ -1,8 +1,8 @@
 import type { ProjectedPanorama3DFrame } from './studio-panorama-3d';
 
 // Keep the map background neutral in both the canvas and native SVG renderers.
-export const PAPER_SKY = { center: '#BCDBDA', middle: '#E6F0F0', edge: '#FFFFFF' };
-export const NIGHT_SKY = { center: '#0F3445', middle: '#091B27', edge: '#050B13' };
+export const PAPER_SKY = { center: '#E3EEFF', middle: '#F3F7FF', edge: '#FFFFFF' };
+export const NIGHT_SKY = { center: '#132C59', middle: '#0B1732', edge: '#060B16' };
 
 // Cap only the background. The main canvas always paints the people,
 // handoffs, and labels from the current projection at its own resolution.
@@ -72,13 +72,13 @@ export function drawSeating(ctx: CanvasRenderingContext2D, frame: ProjectedPanor
     for (let i = 1; i < seats.length; i++) ctx.lineTo(seats[i].x, seats[i].y);
     ctx.closePath();
     const light = ctx.createLinearGradient(0, 0, frame.width * .46, frame.height);
-    light.addColorStop(0, day ? '#FFFFFF' : '#53697655');
-    light.addColorStop(.45, day ? '#82B7BC3B' : '#34637638');
-    light.addColorStop(1, day ? '#FFFFFFCC' : '#7695A344');
+    light.addColorStop(0, day ? '#FFFFFF' : '#324D8150');
+    light.addColorStop(.45, day ? '#599AF32B' : '#2558CA2C');
+    light.addColorStop(1, day ? '#FFFFFFCC' : '#3F66A640');
     ctx.strokeStyle = light;
     ctx.lineWidth = Math.max(6, Math.min(19, Math.hypot(seats[0].x - seats[1].x, seats[0].y - seats[1].y) * .97));
     ctx.stroke();
-    ctx.strokeStyle = day ? 'rgba(51,91,112,.14)' : 'rgba(149,195,211,.18)';
+    ctx.strokeStyle = day ? 'rgba(62,106,190,.18)' : 'rgba(115,160,250,.22)';
     ctx.lineWidth = .75;
     ctx.stroke();
   }
@@ -150,7 +150,7 @@ function contours(frame: ProjectedPanorama3DFrame) {
       }
     }
   }
-  const paths = [.06, .42, 1, 1.8, 3.1].map(level => {
+  const paths = [.09, .82, 2.4].map(level => {
     const path = new Path2D();
     for (const ring of coastlines(field, nx, level, step)) {
       path.moveTo(ring[0].x, ring[0].y);
@@ -167,29 +167,29 @@ export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanora
   if (frame.zoomStage !== 'out' || !frame.teams.length) return;
   ctx.save();
   for (const d of frame.domains.slice(0, 6)) {
-    const base = d.domain.tint === 'ice' ? '46,148,168' : d.domain.tint === 'champagne' ? '190,128,65' : '121,117,144';
+    const base = d.domain.tint === 'ice' ? '43,115,239' : d.domain.tint === 'champagne' ? '91,103,218' : '40,149,203';
     const r = Math.max(45, d.atmoR * .97);
     const fill = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
-    fill.addColorStop(0, `rgba(${base},${day ? .12 : .19})`);
-    fill.addColorStop(.5, `rgba(${base},${day ? .055 : .085})`);
+    fill.addColorStop(0, `rgba(${base},${day ? .095 : .16})`);
+    fill.addColorStop(.5, `rgba(${base},${day ? .038 : .068})`);
     fill.addColorStop(1, `rgba(${base},0)`);
     ctx.fillStyle = fill;
     ctx.fillRect(d.atmoX - r, d.atmoY - r, r * 2, r * 2);
   }
   if (!moving && typeof Path2D !== 'undefined') {
     const surface = ctx.createLinearGradient(0, 0, frame.width, frame.height * .2);
-    surface.addColorStop(0, day ? '#EFFBFF62' : '#32928D2F');
-    surface.addColorStop(.45, day ? '#F2FFFB64' : '#5297B022');
-    surface.addColorStop(.76, day ? '#FFFFF073' : '#C2A27716');
-    surface.addColorStop(1, day ? '#FBFFFF85' : '#DAB26718');
+    surface.addColorStop(0, day ? '#FFFFFFAA' : '#2055AC26');
+    surface.addColorStop(.45, day ? '#F1F7FF88' : '#3879DF1E');
+    surface.addColorStop(.76, day ? '#FBFDFF9C' : '#4E74CC17');
+    surface.addColorStop(1, day ? '#FFFFFFA8' : '#485FD921');
     const rim = ctx.createLinearGradient(0, 0, 0, frame.height);
-    rim.addColorStop(.15, day ? '#FFFFFFB3' : '#B0FDEC2F');
-    rim.addColorStop(.5, day ? '#FFFFFF95' : '#96D3E127');
-    rim.addColorStop(.9, day ? '#83B3AC44' : '#65888D33');
+    rim.addColorStop(.15, day ? '#FFFFFFB3' : '#A1C5FF30');
+    rim.addColorStop(.5, day ? '#FFFFFF95' : '#629EFF32');
+    rim.addColorStop(.9, day ? '#447DE332' : '#4379D337');
     for (const [i, path] of contours(frame).entries()) {
       ctx.save();
       ctx.translate(0, 3 - i * .5);
-      ctx.strokeStyle = day ? '#2E626319' : '#00141D55';
+      ctx.strokeStyle = day ? '#2155A616' : '#08113255';
       ctx.stroke(path);
       ctx.restore();
       ctx.fillStyle = surface;

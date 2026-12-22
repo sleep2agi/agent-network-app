@@ -2,7 +2,7 @@
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { memo, useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Ionicons } from './icons';
 import { studioBoardPage, studioTeamBoard } from './studio-layout';
@@ -15,7 +15,8 @@ import {
   isP0Priority,
   type StudioBoardFilter,
 } from './studio-hud-board-model';
-import type { StudioExternalSnapshot, StudioRequirementItem } from './studio-model';
+import type { StudioExternalSnapshot, StudioMember, StudioRequirementItem } from './studio-model';
+import { StudioMiniPortrait } from './StudioPersonMark';
 import { radius } from './theme';
 import { Text } from './ui-text';
 
@@ -26,6 +27,7 @@ export interface StudioProjectBoardProps {
   overview?: { pct: number; onLocate?: () => void };
   orgName: string;
   items: readonly StudioRequirementItem[];
+  members: readonly StudioMember[];
   externalSnapshot: StudioExternalSnapshot | null;
   filter: StudioBoardFilter;
   onFilterChange: (next: StudioBoardFilter) => void;
@@ -56,15 +58,17 @@ function boardMeta(item: StudioRequirementItem, W: StudioPalette['workspace']) {
 
 const BoardCard = memo(function BoardCard({
   item,
+  owner,
   selected,
-  divider,
+  shelf,
   width,
   height,
   onPress,
 }: {
   item: StudioRequirementItem;
+  owner?: StudioMember;
   selected: boolean;
-  divider?: boolean;
+  shelf: boolean;
   width: number;
   height: number;
   onPress: () => void;
@@ -75,14 +79,16 @@ const BoardCard = memo(function BoardCard({
   const spacious = height >= 140;
   const detail = height >= 158 ? item.groupName || (item.ownerLabel ? item.evidence : null) : null;
   const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item, W);
-  const shelf = divider !== undefined;
-  const cardBg = selected ? W.activeBg : shelf ? P.railBg : P.cardBg;
-  const borderColor = selected ? W.activeBorder : shelf ? 'transparent' : P.borderSubtle;
+  const cardBg = selected ? W.activeBg : P.cardBg;
+  const borderColor = selected ? W.activeBorder : P.borderSubtle;
+  const ownerText = owner?.displayName || item.ownerLabel;
 
   return (
     <Pressable
       testID={`studio-req-${item.id}`}
       accessibilityRole="button"
+      accessibilityLabel={[codeText, isP0 && t('studio.boardPriorityP0'), t(statusKey), item.title, ownerText,
+        item.evidence, !isDone && item.progressMeasured && `${item.progressPct}%`].filter(Boolean).join(' · ')}
       accessibilityState={{ selected, expanded: shelf ? selected : undefined }} aria-pressed={selected}
       onPress={onPress}
       style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
@@ -91,7 +97,7 @@ const BoardCard = memo(function BoardCard({
         flexDirection: 'row',
         borderRadius: radius.item,
         borderWidth: 1,
-        borderColor: focused ? W.activeBorder : borderColor,
+        borderColor: focused || hovered ? W.activeBorder : borderColor,
         backgroundColor: pressed || hovered ? P.cardHoverBg : cardBg,
         overflow: 'hidden',
       })}
@@ -100,18 +106,19 @@ const BoardCard = memo(function BoardCard({
         style={{
           flex: 1,
           minWidth: 0,
-          paddingHorizontal: spacious ? 12 : width < 180 ? 7 : 9,
-          paddingVertical: spacious ? 12 : shelf ? 3 : 7,
+          paddingHorizontal: spacious ? 12 : width < 180 ? 8 : 10,
+          paddingVertical: spacious ? 12 : shelf ? 6 : 7,
           justifyContent: 'space-between',
         }}
       >
-        {divider && !selected && <View style={{ position: 'absolute', right: 0, top: 9, bottom: 9, width: 1, backgroundColor: P.borderSubtle }} />}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <Text fixedSize style={{ color: W.secondary, fontSize: 11, flexShrink: 1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+          <Text fixedSize style={{ color: W.secondary, fontSize: 11, lineHeight: 14, flexShrink: 1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
             {codeText}
           </Text>
           {isP0 ? (
-            <Text fixedSize style={{ color: W.attention, fontSize: 10, fontWeight: '600' }}>{t('studio.boardPriorityP0')}</Text>
+            <View style={{ backgroundColor: P.amberSoft, borderRadius: radius.mark, paddingHorizontal: 4 }}>
+              <Text fixedSize style={{ color: W.attention, fontSize: 10, lineHeight: 14, fontWeight: '600' }}>{t('studio.boardPriorityP0')}</Text>
+            </View>
           ) : null}
           <View style={{ flex: 1, minWidth: 0 }}>
             {!detail && item.groupName && width >= 225 ? (
@@ -124,7 +131,7 @@ const BoardCard = memo(function BoardCard({
               size={12}
               color={statusColor}
             />
-            <Text fixedSize numberOfLines={1} style={{ color: W.label, fontSize: 11, flexShrink: 1 }}>
+            <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
               {t(statusKey)}
             </Text>
           </View>
@@ -133,9 +140,10 @@ const BoardCard = memo(function BoardCard({
         <Text
           fixedSize
           style={{
-            color: P.text,
-            fontSize: spacious ? 14 : shelf && width >= 160 ? 13 : 12,
-            ...(shelf && { lineHeight: 17 }),
+            color: P.textBright,
+            fontSize: spacious ? 14 : shelf ? 13 : 12,
+            ...(shelf && { lineHeight: 16, height: 32 }),
+            ...(shelf && Platform.OS === 'web' ? { textWrap: 'balance' } : {}),
             fontWeight: '600',
             ...(spacious ? { lineHeight: 20, flex: 1, marginTop: 6 } : {}),
           }}
@@ -152,9 +160,9 @@ const BoardCard = memo(function BoardCard({
         ) : null}
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          {spacious && item.ownerLabel ? <Ionicons name="person-outline" color={W.secondary} size={13} /> : null}
-          <Text fixedSize style={{ color: W.secondary, fontSize: spacious || shelf ? 12 : 11, flex: 1 }} numberOfLines={1}>
-            {item.ownerLabel || item.evidence || t('studio.boardEvidencePending')}
+          {!!ownerText && <StudioMiniPortrait member={owner} label={ownerText} size={spacious ? 22 : 18} />}
+          <Text fixedSize style={{ color: W.secondary, fontSize: spacious || shelf ? 12 : 11, flex: 1, minWidth: 0 }} numberOfLines={1}>
+            {ownerText || item.evidence || t('studio.boardEvidencePending')}
           </Text>
           {item.ownerLabel && item.evidence && item.evidence !== detail && (width >= 215 || (spacious && /^\d+\/\d+$/.test(item.evidence))) ? (
             <Text fixedSize style={{ color: W.secondary, fontSize: 11, flexShrink: 1, maxWidth: '40%' }} numberOfLines={1}>
@@ -176,6 +184,7 @@ export default function StudioProjectBoard({
   overview,
   orgName,
   items,
+  members,
   externalSnapshot,
   filter,
   onFilterChange,
@@ -192,6 +201,8 @@ export default function StudioProjectBoard({
   const P = useStudioPalette();
   const W = P.workspace;
   const { t } = useTranslation();
+  const byId = useMemo(() => new Map(members.map(member => [member.nodeId, member])), [members]);
+  const ownerFor = (item: StudioRequirementItem) => item.ownerNodeId ? byId.get(item.ownerNodeId) : undefined;
   const matches = useMemo(
     () => filterStudioBoardItems(items, 'all', items.length, searchQuery),
     [items, searchQuery],
@@ -210,8 +221,10 @@ export default function StudioProjectBoard({
   const count = expanded
     ? Math.min(5, Math.max(gridHeight >= 160 ? 2 : 1, Math.floor((gridHeight + 8) / 160)))
     : dock?.rows ?? rows;
-  const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8)) : 76;
-  const { current, pages, perPage, cardWidth, columns } = studioBoardPage(width, count, filtered.length, anchor);
+  // Reclaim the shelf's old bottom padding without changing the viewport above it.
+  const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8))
+    : overview ? (count === 1 ? 92 : 84) : 76;
+  const { current, pages, perPage, cardWidth } = studioBoardPage(width, count, filtered.length, anchor);
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
   const picked = overview && visibleItems.find(item => item.id === selectedCardId);
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
@@ -265,7 +278,10 @@ export default function StudioProjectBoard({
             </Text>
             {isP0 && <Text fixedSize style={{ color: W.attention, fontSize: 11 }}>{t('studio.boardPriorityP0')}</Text>}
             <Text fixedSize numberOfLines={1} style={{ flex: 1, color: P.text, fontSize: 13, fontWeight: '600' }}>{item.title}</Text>
-            {item.ownerLabel && <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: 12, maxWidth: '22%' }}>{item.ownerLabel}</Text>}
+            {!!item.ownerLabel && <View style={{ maxWidth: '25%', minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <StudioMiniPortrait member={ownerFor(item)} label={item.ownerLabel} size={20} />
+              <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: 12, flexShrink: 1 }}>{item.ownerLabel}</Text>
+            </View>}
             {item.evidence && width >= 760 && <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: 12, maxWidth: '16%' }}>{item.evidence}</Text>}
             {!isDone && item.progressMeasured && <Text fixedSize style={{ color: W.accent, fontSize: 12 }}>{item.progressPct}%</Text>}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -288,15 +304,16 @@ export default function StudioProjectBoard({
         ...(expanded ? { flex: 1 } : { height: 58 + count * 84 + (picked ? 66 : 0) }),
         borderTopWidth: 1,
         borderTopColor: P.border,
-        backgroundColor: overview ? P.railBg : W.surface,
+        backgroundColor: overview ? P.boardBg : W.surface,
         paddingHorizontal: 12,
-        paddingVertical: 9,
-        gap: 8,
+        paddingVertical: overview ? 6 : 9,
+        gap: overview ? 6 : 8,
       }}
     >
       {picked && (
         <View testID="studio-board-detail" style={{ flexDirection: 'row', height: 58, alignItems: 'center', gap: 10,
           borderBottomColor: P.borderSubtle, borderBottomWidth: 1, paddingHorizontal: 6, paddingBottom: 6 }}>
+          {!!picked.ownerLabel && <StudioMiniPortrait member={ownerFor(picked)} label={picked.ownerLabel} size={32} />}
           <ScrollView key={picked.id} style={{ flex: 1 }} contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}>
             <Text selectable style={{ fontSize: 14, lineHeight: 20, fontWeight: '600', color: P.textBright }}>{picked.title}</Text>
             <Text selectable style={{ fontSize: 12, lineHeight: 18, color: W.secondary }}>
@@ -352,7 +369,7 @@ export default function StudioProjectBoard({
                   backgroundColor: active ? W.activeBg : pressed ? P.cardHoverBg : 'transparent',
                 })}
               >
-                <Text style={{ color: active ? P.text : W.secondary, fontSize: expanded ? 13 : overview ? 12 : 11, fontWeight: active ? '600' : '500' }}>
+                <Text style={{ color: active ? W.accent : W.secondary, fontSize: expanded ? 13 : overview ? 12 : 11, fontWeight: active ? '600' : '500' }}>
                   {f.label}
                 </Text>
               </Pressable>
@@ -418,10 +435,11 @@ export default function StudioProjectBoard({
             <BoardCard
               key={item.id}
               item={item}
+              owner={ownerFor(item)}
               width={cardWidth}
               height={cardHeight}
               selected={selectedCardId === item.id}
-              divider={overview ? index % columns !== columns - 1 && index < visibleItems.length - 1 : undefined}
+              shelf={!!overview}
               onPress={() => {
                 onPageChange(current * perPage + index);
                 onSelectCard(selectedCardId === item.id ? null : item);

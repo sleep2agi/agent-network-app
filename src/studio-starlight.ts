@@ -41,7 +41,7 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 }
 
 function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, headings }: Trace, phase: number) {
-  const color = arc.kind === 'delivery' ? (day ? '#AC5B29' : '#F2BB86') : (day ? '#2C6889' : '#8EC3DB');
+  const color = arc.kind === 'delivery' ? (day ? '#E35C11' : '#FFAA52') : (day ? '#135EED' : '#5DA1FF');
   const { x, y } = tracePoint(arc.points, phase);
   const a = arc.points[0], b = arc.points[arc.points.length - 1];
   const span = Math.hypot(b.x - a.x, b.y - a.y);
@@ -102,7 +102,7 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, h
     ctx.closePath();
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
-    ctx.strokeStyle = day ? '#FCFDFA' : '#12202B';
+    ctx.strokeStyle = day ? '#FFFFFF' : '#0A1734';
     ctx.stroke();
     ctx.fill();
     ctx.beginPath();
