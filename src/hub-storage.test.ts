@@ -21,7 +21,9 @@ import {
 } from './hub-storage';
 import {
   appendHubProxyParam,
+  classifyDirectPutError,
   computeSha256Hex,
+  computeUploadDeadlineMs,
   directFileDescriptorUrl,
   extractFileIdFromUrl,
   HUB_LOCAL_FALLBACK_MAX_BYTES,
@@ -29,6 +31,8 @@ import {
   sha256HexSync,
   tryDirectUploadBytes,
   tryNativeDirectUpload,
+  UPLOAD_BASE_DEADLINE_MS,
+  UPLOAD_MAX_DEADLINE_MS,
 } from './direct-storage';
 import { downloadAuthedBytes } from './desktop-download';
 import { downloadAttachmentWith, type DownloadFs } from './attach-download';
@@ -465,6 +469,118 @@ const run = async () => {
       putFile: async () => ({ status: 200 }),
     });
     ck('Native P2: >12MiB presign 502 returns real error (no Hub 413 fallback)', nativePresign502.kind === 'error' && nativePresign502.error === 'storage_presign_failed');
+
+    // #6596: dynamic upload deadline scales for 137MB–500MB, PUT sends Uint8Array directly with timeoutMs,
+    // and catch distinguishes local IPC/OOM & timeout/abort from real network failures.
+    ck('#6596 computeUploadDeadlineMs keeps 120s floor for <=12MiB files',
+      computeUploadDeadlineMs(1024 * 1024) === UPLOAD_BASE_DEADLINE_MS
+      && computeUploadDeadlineMs(HUB_LOCAL_FALLBACK_MAX_BYTES) === UPLOAD_BASE_DEADLINE_MS);
+    const d137 = computeUploadDeadlineMs(143_810_047);
+    ck('#6596 computeUploadDeadlineMs scales 137.1MB PPTX into ~579s (between 500s and 900s)',
+      d137 > 500_000 && d137 < UPLOAD_MAX_DEADLINE_MS);
+    ck('#6596 computeUploadDeadlineMs caps 500MB at 900s aligned with Hub presign TTL',
+      computeUploadDeadlineMs(500 * 1024 * 1024) === UPLOAD_MAX_DEADLINE_MS);
+    ck('#6596 computeUploadDeadlineMs honors tighter test base overrides',
+      computeUploadDeadlineMs(143_810_047, 50) === 50);
+
+    let putBodySeen: unknown = null;
+    let putTimeoutSeen: number | undefined;
+    const directZeroCopy = await tryDirectUploadBytes({
+      serverUrl: 'https://hub.example.com',
+      token: 'utok_hub',
+      bytes,
+      name: 'deck.pptx',
+      mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      isPlainBrowser: false,
+      timeoutMs: 580_000,
+      fetchImpl: (async (input, init) => {
+        const u = String(input);
+        if (u.endsWith('/api/uploads/presign')) {
+          return Response.json({
+            ok: true,
+            mode: 'direct',
+            provider: 's3',
+            file_id: 'zerocopy1234567890abcdef12345678',
+            skip_upload: false,
+            upload: { method: 'PUT', url: 'https://b.s3-accelerate.amazonaws.com/k', headers: {} },
+          });
+        }
+        if (u.includes('s3-accelerate')) {
+          putBodySeen = init?.body;
+          putTimeoutSeen = init?.timeoutMs;
+          return new Response('', { status: 200 });
+        }
+        if (u.endsWith('/api/uploads/complete')) {
+          return Response.json({ ok: true, file_id: 'zerocopy1234567890abcdef12345678', url: '/api/files/zerocopy1234567890abcdef12345678', size: bytes.byteLength, mime: 'application/octet-stream' });
+        }
+        return new Response('', { status: 404 });
+      }),
+    });
+    ck('#6596 direct PUT passes Uint8Array directly (zero Blob copy) and forwards timeoutMs',
+      directZeroCopy.kind === 'uploaded' && putBodySeen === bytes && putTimeoutSeen === 580_000);
+
+    let oomAttempts = 0;
+    const oomRes = await tryDirectUploadBytes({
+      serverUrl: 'https://hub.example.com',
+      token: 'utok_hub',
+      bytes: oversizeBytes,
+      name: '137mb.pptx',
+      mime: 'application/octet-stream',
+      isPlainBrowser: false,
+      fetchImpl: (async (input) => {
+        const u = String(input);
+        if (u.endsWith('/api/uploads/presign')) {
+          return Response.json({
+            ok: true,
+            mode: 'direct',
+            provider: 's3',
+            file_id: 'oomtest1234567890abcdef123456789',
+            skip_upload: false,
+            upload: { method: 'PUT', url: 'https://b.s3-accelerate.amazonaws.com/k', headers: {} },
+            fallback_upload: { method: 'PUT', url: 'https://b.s3.us-west-2.amazonaws.com/k', headers: {} },
+          });
+        }
+        oomAttempts++;
+        throw new RangeError('Out of memory');
+      }),
+    });
+    ck('#6596 local OOM/IPC error reports storage_put_local_ipc (not storage_put_network) and aborts candidate loop',
+      oomRes.kind === 'error'
+      && oomRes.error === 'storage_put_local_ipc'
+      && !oomRes.message.includes('连接失败')
+      && oomAttempts === 1);
+
+    const abortCtrl = new AbortController();
+    abortCtrl.abort();
+    const abortRes = await tryDirectUploadBytes({
+      serverUrl: 'https://hub.example.com',
+      token: 'utok_hub',
+      bytes: oversizeBytes,
+      name: '137mb.pptx',
+      mime: 'application/octet-stream',
+      isPlainBrowser: false,
+      signal: abortCtrl.signal,
+      fetchImpl: (async (input) => {
+        const u = String(input);
+        if (u.endsWith('/api/uploads/presign')) {
+          return Response.json({
+            ok: true,
+            mode: 'direct',
+            provider: 's3',
+            file_id: 'abort1234567890abcdef12345678901',
+            skip_upload: false,
+            upload: { method: 'PUT', url: 'https://b.s3-accelerate.amazonaws.com/k', headers: {} },
+          });
+        }
+        throw new Error('Request cancelled');
+      }),
+    });
+    ck('#6596 cancelled/timeout PUT reports storage_put_timeout instead of network failure',
+      abortRes.kind === 'error' && abortRes.error === 'storage_put_timeout');
+    ck('#6596 classifyDirectPutError distinguishes ipc, timeout, and network cleanly',
+      classifyDirectPutError(new Error('pooled_fetch_ipc_unsupported')).error === 'storage_put_local_ipc'
+      && classifyDirectPutError(new Error('[timeout] operation timed out')).error === 'storage_put_timeout'
+      && classifyDirectPutError(new TypeError('Failed to fetch')).error === 'storage_put_network');
 
     // Download 3-tier cascade on desktop-download: primary -> fallback_url -> Hub ?proxy=1
     const dlCalls: string[] = [];

@@ -1352,6 +1352,7 @@ pub fn run() {
             tray::tray_panel_hide,
             chat_notify::show_chat_notification,
             hub_http::pooled_fetch,
+            hub_http::pooled_fetch_bin,
             local_logs::read_node_log,
             local_node_fs::read_local_node_resource,
             local_node_fs::stage_local_node_attachment,
