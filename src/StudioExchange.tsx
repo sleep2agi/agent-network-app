@@ -25,6 +25,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const singleLine = height < 40;
   const phase = t(FLOW_LABELS[item.phase]);
   const color = item.phase === 'delivery' ? P.amber : item.phase === 'failed' ? P.rose : item.phase === 'reply' ? P.emerald : P.cyan;
+  const ink = item.phase === 'failed' ? P.workspace.accent : color;
   const fontSize = compact ? 12 : 14;
   const names = [from, to];
   const open = () => onOpen(from.nodeId, to.nodeId);
@@ -42,11 +43,11 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           <Svg pointerEvents="none" width={Math.abs(x - end) + 4} height={Math.abs(y - top - 14) + 4}
             style={{ position: 'absolute', left: lineLeft - left, top: lineTop - top }}>
             {segments.length > 0 && <Path d={segments.map(s => `M ${point(s.start)} L ${point(s.stop)}`).join(' ')}
-              stroke={color} strokeWidth={1.2} strokeOpacity={.7} />}
+              stroke={ink} strokeWidth={1.2} strokeOpacity={.7} />}
           </Svg>
           <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" onPress={open}
             style={{ flex: 1, gap: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-              borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: color + 'A6', borderWidth: 1, paddingHorizontal: 5 }}>
+              borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: ink + '8C', borderWidth: 1, paddingHorizontal: 5 }}>
             <StudioPortrait alias={names[i].alias} avatarUrl={names[i].avatarUrl} size={21} />
             <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: P.textBright, flexShrink: 1, fontWeight: '600' }}>{name}</Text>
           </Pressable>
@@ -63,7 +64,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           justifyContent: 'center' as const, gap: height < 50 ? 1 : height < 62 ? 2 : 6,
           paddingHorizontal: 6, alignItems: 'center' as const,
           backgroundColor: hovered || focused || pressed ? P.floatingPillBg : 'transparent',
-          borderWidth: 1, borderColor: focused ? color : 'transparent',
+          borderWidth: 1, borderColor: focused ? P.workspace.activeBorder : 'transparent',
         } : {
           backgroundColor: P.cardBg, flexDirection: 'row' as const,
           paddingHorizontal: compact ? 11 : 16, alignItems: 'center' as const, gap: compact ? 8 : 12,
@@ -77,7 +78,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
             <View key={n.nodeId} style={{ flexDirection: 'row', flexShrink: 1, alignItems: 'center', gap: 7 }}>
               {i === 1 && (
                 <Svg width={arrowWidth} height={18} viewBox={`0 0 ${arrowWidth} 18`}>
-                  <Path d={`M1 9 H${arrowWidth - 3} m-7 -6 l7 6 -7 6`} stroke={color}
+                  <Path d={`M1 9 H${arrowWidth - 3} m-7 -6 l7 6 -7 6`} stroke={ink}
                     strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" fill="none" />
                 </Svg>
               )}

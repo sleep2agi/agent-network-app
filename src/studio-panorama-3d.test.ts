@@ -18,7 +18,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
-import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange } from './studio-exchange';
+import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, pairFrame, stoppedTransfers } from './studio-exchange';
 import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -355,6 +355,25 @@ await test('click Fly-In centers star-system beside drawer, transitions through 
       assert.equal(overlapX && overlapY, false, `Member labels overlapped: ${a.nameText} vs ${b.nameText}`);
     }
   }
+});
+
+await test('a pair keeps every seat, removes third parties and distinguishes stopped work', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const frame = projectPanorama3DFrame({ scene, width: 1410, height: 764, camera: PANORAMA_3D_HOME_CAMERA });
+  const a = events[0].from_node_id, b = events[0].to_node_id;
+  assert.equal(pairFrame(frame, { nodeAId: a, nodeBId: null }), frame);
+  for (const [nodeAId, nodeBId] of [[a, b], [b, a]]) {
+    const pair = pairFrame(frame, { nodeAId, nodeBId });
+    assert.equal(pair.stars, frame.stars);
+    assert.equal(pair.teams, frame.teams);
+    assert.equal(pair.sunPlanetLinks.length, 0);
+    assert.deepEqual(pair.arcs.map(arc => arc.id), ['ev-cross-1']);
+    assert.equal(featuredExchange(pair, events, Date.parse('2026-12-19T09:49:00Z'))?.edgeId, 'ev-cross-1');
+  }
+  assert.equal(pairFrame(frame, { nodeAId: a, nodeBId: events[1].to_node_id }).arcs.length, 0);
+  assert.equal(frame.arcs.length, 2);
+  assert.deepEqual([...stoppedTransfers([{ ...events[0], status: 'failed' }, events[1]], [])], ['ev-cross-1']);
 });
 
 await test('featured work uses actual sender direction, readable room and current employee identities', () => {

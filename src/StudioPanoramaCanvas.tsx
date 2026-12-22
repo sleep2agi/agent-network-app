@@ -18,7 +18,7 @@ import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
-import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels } from './studio-exchange';
+import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels, pairFrame, stoppedTransfers } from './studio-exchange';
 import { StudioExchange } from './StudioExchange';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
@@ -239,6 +239,7 @@ function renderObservatoryCanvas2D(
     selRelatedNodeIds: ReadonlySet<string>;
     moving: boolean;
     featuredEdgeId?: string;
+    stopped: ReadonlySet<string>;
     selActive: boolean;
   },
 ) {
@@ -282,7 +283,8 @@ function renderObservatoryCanvas2D(
   // without lighting up other star-systems/parent nodes/extra lines or applying heavy dimming contrast.
   const isHoverHighlight = !selActive && baseFocus.isHoverOnly;
   const isFilterHighlight = !selActive && baseFocus.active && !baseFocus.isHoverOnly;
-  const nonMatchDim = selActive ? 0.20 : isFilterHighlight ? 0.20 : isHoverHighlight ? 0.92 : 1.0;
+  const pairActive = selActive && !!selection.nodeBId;
+  const nonMatchDim = pairActive ? (day ? .68 : .60) : selActive || isFilterHighlight ? .20 : isHoverHighlight ? .92 : 1;
 
   // Soft celestial spotlight halo localized strictly behind the single hovered or flown-in star-system
   const spotlightTeamId = hoveredTeamId ?? activeDrawerTeamId;
@@ -310,7 +312,7 @@ function renderObservatoryCanvas2D(
       frame.focusedSubtreeTeamIds.size > 0
       && (frame.focusedSubtreeTeamIds.has(he.toTeamId) || frame.focusedSubtreeTeamIds.has(he.fromTeamId));
     let alpha = he.alpha;
-    if (selActive || isFilterHighlight) alpha *= 0.25;
+    if (selActive || isFilterHighlight) alpha *= pairActive ? .74 : .25;
     else if (inFocusSubtree && frame.lodT > 0.2) alpha = Math.max(alpha, 0.32);
 
     ctx.strokeStyle = `rgba(${day ? '59, 83, 92' : '187, 205, 217'}, ${alpha.toFixed(3)})`;
@@ -380,12 +382,19 @@ function renderObservatoryCanvas2D(
     if (mult <= 0.04 || arc.points.length < 2) continue;
 
     const featured = arc.id === opts.featuredEdgeId;
+    const stopped = opts.stopped.has(arc.id);
+    const secondary = pairActive && opts.featuredEdgeId && !featured;
+    if (secondary) mult *= .46;
     const hot = featured || involvesFocus || involvesSel;
     const rgb = arc.kind === 'delivery' ? (day ? '166, 83, 33' : '242, 187, 134') : (day ? '44, 104, 137' : '142, 195, 219');
 
     // Full guide filament
-    ctx.strokeStyle = `rgba(${rgb}, ${((featured ? .85 : hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
+    ctx.strokeStyle = stopped ? P.rose : `rgba(${rgb}, ${((featured ? .85 : hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
     ctx.lineWidth = featured ? 1.7 : hot ? 1.15 : 0.85;
+    if (stopped) {
+      ctx.globalAlpha = mult * (featured ? .8 : .45);
+      ctx.setLineDash([5, 5]);
+    }
     ctx.beginPath();
     ctx.moveTo(arc.points[0].x, arc.points[0].y);
     for (let i = 1; i < arc.points.length; i++) {
@@ -394,6 +403,12 @@ function renderObservatoryCanvas2D(
     ctx.stroke();
 
     // The light canvas animates the same projected arc in sender order.
+    if (stopped) {
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([]);
+      continue;
+    }
+    if (secondary) continue;
     traces.push({ arc, alpha: mult, day, featured, headings: featured ? [
       ...frame.domains.filter(d => d.showLabel).map(d => ({ x: d.labelX, y: d.labelY, half: d.domain.name.length * 8 + 20 })),
       ...frame.teams.filter(t => t.showLabel).map(t => ({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 5 })),
@@ -500,7 +515,7 @@ function renderObservatoryCanvas2D(
       (isHoverHighlight && (hoveredTeamId === d.domain.coreTeamId || hoveredTeamId === d.domain.id))
       || (frame.focusedSubtreeTeamIds.size > 0 && d.domain.teamIds.some(tid => frame.focusedSubtreeTeamIds.has(tid)));
     let alpha = 0.94;
-    if ((selActive || isFilterHighlight) && !domHot) alpha = 0.34;
+    if ((selActive || isFilterHighlight) && !domHot) alpha = pairActive ? .9 : .34;
     else if (frame.focusedSubtreeTeamIds.size > 0 && !domHot) alpha = 1 - 0.66 * frame.lodT;
 
     const nameFont = frame.domains.length > 6 && !domHot
@@ -538,7 +553,7 @@ function renderObservatoryCanvas2D(
     let alpha = tm.orgLevel === 3 ? 0.84 : 0.90;
     if (hot) alpha = 1.0;
     else if (isHoverHighlight) alpha *= 0.92;
-    else if (selActive || isFilterHighlight) alpha *= 0.28;
+    else if (selActive || isFilterHighlight) alpha *= pairActive ? .91 : .28;
     else if (frame.focusedSubtreeTeamIds.size > 0) alpha *= 1 - 0.72 * frame.lodT;
     if (alpha <= 0.08) continue;
 
@@ -565,7 +580,7 @@ function renderObservatoryCanvas2D(
   // Whisper-quiet `未分组 285` galactic stream caption at Zoom Out
   if (frame.ungroupedCaption) {
     const uc = frame.ungroupedCaption;
-    const ucAlpha = (selActive || isFilterHighlight ? 0.22 : 0.66) * (1 - frame.lodT);
+    const ucAlpha = ((selActive && !pairActive) || isFilterHighlight ? .22 : .66) * (1 - frame.lodT);
     if (ucAlpha > 0.06) {
       ctx.globalAlpha = ucAlpha;
       ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -822,7 +837,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [members, orgData, liveFlowEvents, liveFlowEdges, ungroupedLabel],
   );
 
-  const frame = useMemo(
+  const projected = useMemo(
     () =>
       projectPanorama3DFrame({
         scene,
@@ -836,6 +851,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [scene, camera, width, height, pulsePhase, docked, requirements],
   );
 
+  const frame = useMemo(() => pairFrame(projected, selection), [projected, selection]);
+  const stopped = useMemo(() => stoppedTransfers(liveFlowEvents, liveFlowEdges), [liveFlowEvents, liveFlowEdges]);
   const hasSearchOrFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
   const pairSelected = !!(selection.nodeAId && selection.nodeBId);
   const showExchange = !activeDrawerTeamId && (!selection.nodeAId || (docked && pairSelected)) && !focusedMemberId
@@ -1110,7 +1127,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (cv.height !== targetH) cv.height = targetH;
       const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
         palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
-        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, moving: travel,
+        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, moving: travel,
       });
       // While dragging, paint the trails with the scene. Don't restart an
       // observer and a second full-canvas animation on every input event.
@@ -1122,7 +1139,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     let dispose: (() => void) | undefined;
     const restore = window.setTimeout(() => { dispose = paint(false); }, 140);
     return () => { window.clearTimeout(restore); dispose?.(); };
-  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId]);
+  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
@@ -1561,7 +1578,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? P.amber : P.cyan} />
               </G>
             ))}
-            {frame.arcs.map(arc => (
+            {frame.arcs.map(arc => stopped.has(arc.id) ? (
+              <Path key={arc.id} d={arc.pathD} stroke={P.rose} strokeDasharray="5 5" strokeWidth={1.5} opacity={.72} fill="none" />
+            ) : (
               <G key={arc.id}>
                 <Path
                   d={arc.pathD}
