@@ -186,6 +186,9 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   // move behind the options button while the user is free to keep talking.
   const canCondense = phone && canSummarizeCall(live);
   const concise = canCondense && !optionsOpen;
+  // An explicit tap opens the scrollable detail. Keep room for the transcript
+  // and action row when confirmation or a retake takes over instead.
+  const taskLines = canCondense && optionsOpen ? undefined : stopping || !wide ? 2 : 1;
   const showLastHeard = !concise && !stopping && !showTranscript && !live.task && !!live.lastHeard;
   const showOptions = canCondense && !playing &&
     (!!c.speech?.canSend || !!session?.canReplay || !!live.task || !!live.lastHeard || !!live.device);
@@ -355,7 +358,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                   { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
                 <View style={s.fill}>
                   {!!live.taskTitle && <Text testID="call-task-subject" style={[s.label, compactText && s.compactText, foreground]}
-                    numberOfLines={stopping || !wide ? 2 : 1}>{live.taskTitle}</Text>}
+                    numberOfLines={taskLines}>{live.taskTitle}</Text>}
                   <View style={s.tight}>
                     <Ionicons name={live.task.terminal ? 'chatbubble-ellipses-outline' : 'time-outline'} size={14} color={colors.accent} />
                     <Text numberOfLines={2} style={[s.meta, secondary, s.shrink]}>{live.task.status}</Text>

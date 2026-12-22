@@ -279,7 +279,9 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-close').click();
       } else if (auto) {
         const say = text => page.evaluate(text => { window.callTest.nextText = text; window.talk(); }, text);
-        const text = '呃，你看看现在整个项目的情况是什么样子啊？';
+        const text = auto === 'queue'
+          ? '请核对今天的排产表，按工序汇总夜班的实际用时，列出异常项目、负责人和处理进度，再整理成明天晨会可以直接使用的日报。'
+          : '呃，你看看现在整个项目的情况是什么样子啊？';
         const next = '再说说今天还有哪些问题。';
         const send = id('call-send');
         const transcript = id('call-transcript');
@@ -320,6 +322,10 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
             await capture('summary');
             await id('call-task').click();
             await controls('manual', 'status');
+            const subject = id('call-task-subject');
+            assert.equal(await subject.innerText(), text);
+            assert.ok(await subject.evaluate(el => el.scrollHeight <= el.clientHeight + 1),
+              'Opening details must reveal the entire task title');
             assert.equal(await id('call-options').getAttribute('aria-expanded'), 'true');
             await id('call-options').click();
             assert.equal(await id('call-options').getAttribute('aria-expanded'), 'false');
