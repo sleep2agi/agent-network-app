@@ -59,7 +59,7 @@ import {
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
-import { drawRelief, drawSeating } from './studio-panorama-atlas';
+import { NIGHT_SKY, PAPER_SKY, paintBackdrop } from './studio-panorama-atlas';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -186,45 +186,6 @@ function drawRoundedRect(
   ctx.arcTo(x, y + h, x, y, rr);
   ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
-}
-
-// Keep the map background neutral in both the canvas and native SVG renderers.
-const PAPER_SKY = { center: '#BCDBDA', middle: '#E6F0F0', edge: '#FFFFFF' };
-const NIGHT_SKY = { center: '#0F3445', middle: '#091B27', edge: '#050B13' };
-
-// Cap only the background. The main canvas always paints the people,
-// handoffs, and labels from the current projection at its own resolution.
-const skies = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
-function paintBackdrop(target: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean) {
-  const { width, height } = frame;
-  if (width <= 0 || height <= 0) return;
-  let ctx = skies.get(target.canvas);
-  if (!ctx) {
-    ctx = document.createElement('canvas').getContext('2d', { alpha: false }) ?? undefined;
-    if (!ctx) {
-      target.fillStyle = day ? PAPER_SKY.middle : NIGHT_SKY.middle;
-      target.fillRect(0, 0, width, height);
-      return;
-    }
-    skies.set(target.canvas, ctx);
-  }
-  // While the camera moves, only broad washes remain. Draw the fine
-  // contours again at CSS resolution when the camera settles, even on 2x.
-  const scale = Math.min(1, (moving ? 160 : 1440) / Math.max(width, height));
-  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-  if (ctx.canvas.width !== w) ctx.canvas.width = w;
-  if (ctx.canvas.height !== h) ctx.canvas.height = h;
-  ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
-  const sky = day ? PAPER_SKY : NIGHT_SKY;
-  const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
-  shade.addColorStop(0, sky.center);
-  shade.addColorStop(.56, sky.middle);
-  shade.addColorStop(1, sky.edge);
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, width, height);
-  drawRelief(ctx, frame, day, moving);
-  if (!moving) drawSeating(ctx, frame, day);
-  target.drawImage(ctx.canvas, 0, 0, width, height);
 }
 
 // Ground the handoff at both employees. The flares remain behind the
