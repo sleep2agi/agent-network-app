@@ -156,6 +156,7 @@ try {
   assert(summaryBox.y >= 0 && summaryBox.y + summaryBox.height <= work.y);
   assert(work.y + work.height <= page.viewportSize().height);
   assert.match(await id('studio-hud-pulse').innerText(), /15 (分钟|min)/);
+  assert.equal(await id('studio-minute-trend').count(), 0, 'do not draw a trend on an empty feed');
   assert.match(await id('studio-working-now').innerText(), /Verify status display/);
   assert.doesNotMatch(await id('studio-working-now').innerText(), /Previous task/);
   await page.evaluate(() => { window.showUnassigned = true; });
@@ -241,6 +242,12 @@ try {
   }
   const record = id('studio-event-hub-live');
   await publish({ status: 'created' }, 'task');
+  const trend = id('studio-minute-trend');
+  await trend.locator('svg').waitFor();
+  const samples = (await trend.getAttribute('aria-label')).match(/\d+/g).map(Number);
+  assert.equal(samples.length, 15);
+  assert.equal(samples.reduce((sum, n) => sum + n, 0), 1);
+  assert.equal(await trend.locator('path').count(), 2);
   assert.match(await record.innerText(), /MES-Display → MES-UI/);
   const tip = id('studio-transfer-task').locator('circle').last();
   await tip.waitFor({ state: 'attached' });
