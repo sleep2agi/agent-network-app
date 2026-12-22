@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { callDelivery, callEntryLayout, callCommand, callHint, canSummarizeCall, spokenSummary, voiceConfirmationAllowed } from './agent-call';
 import { initialLive } from './call-session';
 import { CallTasks, ownTask, readReceipt, type CallTarget, type CallTransport } from './call-tasks';
@@ -225,3 +226,25 @@ assert.equal(tracked.current?.result, '2026-12-21 构建 0.2.761 正常。');
 assert.equal(tracked.busy, false);
 tracked.close();
 console.log('PASS calls: dispatch once, reconcile a lost response, require a matching employee, check delayed replies');
+
+// #6628: Grok Voice settings & call switching UI entry points are cleanly removed.
+{
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const models = read('./HubVoiceModels.tsx');
+  assert.ok(!models.includes('Grok Voice') && !models.includes('speech-grok-') && !models.includes('setupGrok') &&
+    models.includes("const tabs: StandardSpeechChannel[] = ['asr', 'tts'];"),
+    'HubVoiceModels.tsx only exposes ASR and TTS tabs with no Grok Voice entry');
+  const settings = read('./SpeechSettings.tsx');
+  assert.ok(!settings.includes('speech-grok-grant') && !settings.includes('Grok Voice'),
+    'SpeechSettings.tsx does not render Grok Voice grant card');
+  const providers = read('./HubProviderManagementScreen.tsx');
+  assert.ok(!providers.includes('setupGrok') && !providers.includes("id: 'grok-voice'"),
+    'HubProviderManagementScreen.tsx does not wire Grok Voice provider shortcut');
+  const hook = read('./useAgentCall.ts');
+  assert.ok(!hook.includes('liveRoute') && !hook.includes('connectGrokVoice') && !hook.includes('issueGrokVoice') && !hook.includes('chooseLive'),
+    'useAgentCall.ts removes Grok Voice liveRoute and connection flow');
+  const ui = read('./AgentCall.tsx');
+  assert.ok(!ui.includes('call-grok') && !ui.includes('Grok Voice') && !ui.includes('chooseLive'),
+    'AgentCall.tsx removes Grok Voice switcher and labels');
+  console.log('PASS #6628: Grok Voice settings & call UI entry points cleanly removed');
+}

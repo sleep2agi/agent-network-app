@@ -4,7 +4,7 @@ import type { HubConfig } from './api';
 import { Hint, PluginButton, PluginInput, PluginSheet } from './DecisionPluginPanel';
 import { providerHttpWarning } from './daemon-provider-management-api';
 import { voicePanel, type SpeechBinding, type SpeechSource, type VoicePanel } from './hub-speech-api';
-import { getHubVoiceSnapshot, speechForAccount, subscribeHubVoice, type SpeechChannel } from './hub-voice';
+import { getHubVoiceSnapshot, speechForAccount, subscribeHubVoice } from './hub-voice';
 import {
   DEFAULT_DOUBAO_TTS_VOICE, DOUBAO_TTS_PRESETS, defaultVoiceForSource, doubaoModelLabelKey, speechSourceChoices,
 } from './doubao-tts';
@@ -12,30 +12,27 @@ import { SpeechPlayback } from './SpeechPlayback';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { t } from './i18n';
-import { GROK_HOST, GROK_MODEL, isGrokModel } from './grok-voice';
 import './i18n-hub-voice';
 import { colors, radius } from './theme';
 import { Text } from './ui-text';
 
-function choices(panel: VoicePanel, channel: SpeechChannel): SpeechSource[] {
-  if (channel === 'grok') return panel.grok_voice_v1 === true ? (panel.grok_sources ?? [])
-    .filter(s => s?.host === GROK_HOST && s.id?.startsWith('provider:') && s.revision && Array.isArray(s.models))
-    .map(s => ({ ...s, models: s.models.filter(isGrokModel) })).filter(s => s.models.length) : [];
+type StandardSpeechChannel = 'asr' | 'tts';
+
+function choices(panel: VoicePanel, channel: StandardSpeechChannel): SpeechSource[] {
   return speechSourceChoices(panel.sources, channel);
 }
 
-function suggestedModel(source: SpeechSource | undefined, channel: SpeechChannel) {
-  if (channel === 'grok' && source) return source.models.includes(GROK_MODEL) ? GROK_MODEL : source.models[0];
+function suggestedModel(source: SpeechSource | undefined) {
   return source?.id === 'doubao' ? 'bigmodel' : '';
 }
 
-function emptyForm(panel: VoicePanel, channel: SpeechChannel) {
+function emptyForm(panel: VoicePanel, channel: StandardSpeechChannel) {
   const old = panel[channel];
   const options = choices(panel, channel);
   const source = options.find(s => s.id === old?.source) ?? (old ? undefined : options[0]);
   return {
-    source, model: old && source?.models.includes(old.model) ? old.model : suggestedModel(source, channel),
-    voice: channel === 'grok' ? '' : defaultVoiceForSource(source?.id, channel, old?.voice), secret: '', rotate: false, audience: old?.audience ?? 'admins', ids: old?.user_ids ?? [],
+    source, model: old && source?.models.includes(old.model) ? old.model : suggestedModel(source),
+    voice: defaultVoiceForSource(source?.id, channel, old?.voice), secret: '', rotate: false, audience: old?.audience ?? 'admins', ids: old?.user_ids ?? [],
   };
 }
 
@@ -67,21 +64,21 @@ function Picker({ label, value, id, toggle, expanded }: {
   </Pressable>;
 }
 
-function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; setupGrok?: () => void }) {
+function Editor({ cfg, close }: { cfg: HubConfig; close: () => void }) {
   const { t } = useTranslation();
   const [panel, setPanel] = useState<VoicePanel | null>(null);
-  const [channel, select] = useState<SpeechChannel>('asr');
+  const [channel, select] = useState<StandardSpeechChannel>('asr');
   const [form, setForm] = useState<ReturnType<typeof emptyForm> | null>(null);
   const [picker, setPicker] = useState<'source' | 'model' | null>(null);
   const [query, search] = useState('');
   const [problem, report] = useState('');
   const [dirty, mark] = useState(false);
-  const [switching, askSwitch] = useState<SpeechChannel | null>(null);
+  const [switching, askSwitch] = useState<StandardSpeechChannel | null>(null);
   const [saved, confirm] = useState(false);
   const [busy, setBusy] = useState(true);
   const inFlight = useRef<AbortController | null>(null);
 
-  function reset(p: VoicePanel, ch: SpeechChannel) {
+  function reset(p: VoicePanel, ch: StandardSpeechChannel) {
     select(ch); setForm(emptyForm(p, ch)); setPicker(null); search('');
     mark(false); report(''); confirm(false); askSwitch(null);
   }
@@ -115,8 +112,7 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
   const row = panel?.[channel];
   const source = form?.source;
   const asr = channel === 'asr';
-  const grok = channel === 'grok';
-  const tabs: SpeechChannel[] = panel?.grok_voice_v1 === true ? ['asr', 'tts', 'grok'] : ['asr', 'tts'];
+  const tabs: StandardSpeechChannel[] = ['asr', 'tts'];
   const needsKey = source?.id === 'doubao' && (!source.revision || !!form?.rotate);
   const canSave = !!source && !!form?.model && (channel !== 'tts' || !!form.voice.trim()) && (!needsKey || !!form.secret.trim()) &&
     (form.audience !== 'selected' || !!form.ids.length) && (dirty || !row?.enabled || !row.ready);
@@ -128,7 +124,7 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
     if (!canSave || !form || !source) return;
     void run({ action: 'enable', channel, revision: row?.revision ?? null, source: source.id,
       source_revision: source.revision, audience: form.audience, user_ids: form.audience === 'selected' ? form.ids : [],
-      model: form.model, ...(grok ? {} : { voice: asr ? '' : form.voice.trim() }), ...(needsKey ? { api_key: form.secret.trim(), replace_doubao_revision: panel?.doubao_revision } : {}) });
+      model: form.model, voice: asr ? '' : form.voice.trim(), ...(needsKey ? { api_key: form.secret.trim(), replace_doubao_revision: panel?.doubao_revision } : {}) });
   }
   const footer = <>
     {!!problem && <Hint error>{problem}</Hint>}
@@ -159,17 +155,11 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
             reset(panel, ch);
           }} style={{ flex: 1, minHeight: 42, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center',
             backgroundColor: ch === channel ? colors.card : 'transparent', borderRadius: radius.control }}>
-          {tabs.length === 2 && <Ionicons name={ch === 'asr' ? 'mic-outline' : 'volume-high-outline'} color={ch === channel ? colors.accent : colors.textSecondary} size={17}/>}
+          <Ionicons name={ch === 'asr' ? 'mic-outline' : 'volume-high-outline'} color={ch === channel ? colors.accent : colors.textSecondary} size={17}/>
           <Text style={{ color: ch === channel ? colors.accent : colors.textSecondary, fontSize: 14, fontWeight: '600' }}>{t('speech.' + ch)}</Text>
         </Pressable>)}
       </View>
-      {grok ? <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 3 }}>
-        <Ionicons name="call-outline" size={19} color={colors.accent}/>
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text style={{ color: colors.text, fontWeight: '600', fontSize: 15 }}>Grok Voice</Text>
-          <Hint>{t('speech.grokIntro')}</Hint>
-        </View>
-      </View> : <Hint>{t(asr ? 'speech.asrIntro' : 'speech.ttsIntro')}</Hint>}
+      <Hint>{t(asr ? 'speech.asrIntro' : 'speech.ttsIntro')}</Hint>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <Text style={{ fontWeight: '600', color: colors.text, fontSize: 15 }}>{t('speech.source')}</Text>
         <Text testID="speech-status" style={{ color: row?.enabled && row.ready ? colors.accent : colors.textSecondary, fontSize: 13 }}>
@@ -179,11 +169,7 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
       {providerHttpWarning(cfg.serverUrl) && <Hint>{t('speech.http')}</Hint>}
       {!!row && !row.ready && <Hint error>{t('speech.stale')}</Hint>}
       {asr && panel.direct && <Hint error>{t('speech.legacy')}</Hint>}
-      {!options.length ? grok ? <View style={{ gap: 9 }} testID="speech-grok-empty">
-        <Hint>{t(setupGrok ? 'speech.grokNew' : 'speech.grokSetup')}</Hint>
-        {!!setupGrok && <PluginButton id="speech-grok-prepare" kind="secondary" label={t('speech.grokPrepare')}
-          action={() => { close(); setupGrok(); }} />}
-      </View> : <Hint>{t('speech.noSource')}</Hint> : <>
+      {!options.length ? <Hint>{t('speech.noSource')}</Hint> : <>
         <Picker id="speech-source" expanded={picker === 'source'} label="Provider"
           value={source ? source.id === 'doubao' ? t(asr ? 'speech.doubao' : 'speech.doubaoTts') : source.label : t('speech.source')}
           toggle={() => { search(''); setPicker(picker === 'source' ? null : 'source'); }} />
@@ -191,7 +177,7 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
           {options.map((s, index) => <Option key={s.id} title={s.id === 'doubao' ? t(asr ? 'speech.doubao' : 'speech.doubaoTts') : s.label}
             note={s.host} selected={source?.id === s.id} id={'speech-service-' + index} choose={() => {
               if (s.id !== source?.id) edit({
-                source: s, model: suggestedModel(s, channel), secret: '',
+                source: s, model: suggestedModel(s), secret: '',
                 voice: !asr && s.id === 'doubao' ? DEFAULT_DOUBAO_TTS_VOICE : '', rotate: false,
               });
               setPicker(null);
@@ -220,7 +206,7 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
                 selected={form.model === model} choose={() => { edit({ model }); setPicker(null); search(''); }} />;
             })}
           </View>}
-          {!grok && source.id !== 'doubao' && <Hint>{t('speech.compat', { api: asr ? '/audio/transcriptions' : '/audio/speech' })}</Hint>}
+          {source.id !== 'doubao' && <Hint>{t('speech.compat', { api: asr ? '/audio/transcriptions' : '/audio/speech' })}</Hint>}
         </>}
         {!asr && source?.id === 'doubao' && <View style={{ gap: 4 }} testID="speech-doubao-presets">
           <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{t('speech.doubaoPresets')}</Text>
@@ -254,8 +240,8 @@ function Editor({ cfg, close, setupGrok }: { cfg: HubConfig; close: () => void; 
   </PluginSheet>;
 }
 
-export function HubVoiceModels({ cfg, inSettings = false, setupGrok }: {
-  cfg: HubConfig; inSettings?: boolean; setupGrok?: () => void;
+export function HubVoiceModels({ cfg, inSettings = false }: {
+  cfg: HubConfig; inSettings?: boolean;
 }) {
   useTranslation();
   const [open, show] = useState<HubConfig | null>(null);
@@ -273,6 +259,6 @@ export function HubVoiceModels({ cfg, inSettings = false, setupGrok }: {
       {inSettings && <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, textAlign: 'right', color: colors.textSecondary }}>{t('speech.provider')}</Text>}
       <Ionicons name="chevron-forward" size={14} color={colors.accent} />
     </Pressable>
-    {open && <Editor cfg={open} setupGrok={setupGrok} close={() => show(null)} />}
+    {open && <Editor cfg={open} close={() => show(null)} />}
   </>;
 }
