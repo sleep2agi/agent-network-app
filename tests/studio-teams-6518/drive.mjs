@@ -194,19 +194,64 @@ try {
   await id('studio-refresh').click();
   await id('studio-working-solo').waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1600, height: 870 });
-  await publish({ to_node_id: 'n4', to_name: 'MES-Check', status: 'replied', reply_preview: 'Report ready', deliverables: [{ kind: 'file', label: 'review.pdf' }] }, 'delivery');
+  const reportName = 'W'.repeat(43) + '-review.pdf';
+  await publish({ to_node_id: 'n4', to_name: 'MES-Check', status: 'replied', reply_preview: 'Report ready', deliverables: [{ kind: 'file', label: reportName }] }, 'delivery');
+  await page.evaluate(() => {
+    const before = new Date(Date.now() - 90000).toISOString();
+    window.liveTransfers.push({
+      ...window.liveTransfers[0], task_id: 'earlier-report', status: 'failed',
+      message_preview: 'Check stock', reply_preview: 'Truck delayed', deliverables: [],
+      created_at: before, completed_at: before,
+    });
+  });
+  await id('studio-refresh').click();
+  await id('studio-event-hub-earlier-report').waitFor();
   const openPair = id('panorama-exchange');
   await openPair.click();
   const pair = id('panorama-pair-card');
   await pair.waitFor();
   assert.equal(await id('panorama-pair-title').getByTestId('studio-portrait').count(), 2);
+  assert.equal(await openPair.getByTestId('studio-portrait').count(), 0, 'do not repeat the portraits above the selected pair');
+  assert.match(await id('panorama-route-forward').getAttribute('aria-label'), /MES-Check → MES-Display/);
   assert.match(await pair.innerText(), /Report ready/);
   assert.doesNotMatch(await pair.innerText(), /Inspect/);
   await id('panorama-record-live').press('Enter');
   assert.match(await id('panorama-record-request').innerText(), /Inspect/);
+  const fits = el => el.scrollWidth <= el.clientWidth + 1;
+  assert.ok(await id('panorama-record-live').evaluate(fits), 'expanded filename fits inside the record');
+  await id('panorama-record-earlier-report').press('Enter');
+  assert.match(await id('panorama-record-request').innerText(), /Check stock/);
+  assert.match(await id('panorama-route-reverse').getAttribute('aria-label'), /MES-Display → MES-Check.*(中断|Stopped)/);
+  assert.doesNotMatch(await id('panorama-record-live').innerText(), /Inspect/);
+  assert.equal(await id('panorama-record-request').count(), 1);
+  assert.match(await openPair.innerText(), /MES-Display[\s\S]*MES-Check[\s\S]*(回看|History)[\s\S]*Truck delayed/);
+  await openPair.click();
+  assert.match(await openPair.innerText(), /MES-Check[\s\S]*MES-Display[\s\S]*Report ready/);
+  assert.equal(await id('panorama-record-request').count(), 0);
+  assert.equal(await id('panorama-pair-latest').count(), 0);
+  await id('panorama-record-earlier-report').click();
+  await page.evaluate(() => {
+    const now = new Date().toISOString();
+    window.liveTransfers.unshift({
+      ...window.liveTransfers[0], task_id: 'just-in', created_at: now, completed_at: now,
+      reply_preview: '420 units confirmed', deliverables: [],
+    });
+  });
+  await id('studio-refresh').click();
+  await id('panorama-record-just-in').waitFor();
+  assert.match(await id('panorama-exchange-outcome').innerText(), /Truck delayed/, 'a live reply cannot interrupt history');
+  await id('panorama-pair-latest').press('Enter');
+  assert.ok(await pair.isVisible(), 'returning to the latest result keeps both people in view');
+  assert.match(await id('panorama-exchange-outcome').innerText(), /420 units confirmed/);
+  assert.match(await id('panorama-route-forward').getAttribute('aria-label'), /MES-Check → MES-Display/);
+  assert.equal(await id('panorama-pair-latest').count(), 0);
+  await id('panorama-record-earlier-report').click();
   await id('panorama-pair-tab-files').click();
+  assert.doesNotMatch(await openPair.innerText(), /回看|History/);
+  assert.ok(await id('panorama-pair-files').evaluate(fits), 'the files tab wraps long filenames');
   assert.match(await id('panorama-pair-files').innerText(), /review.pdf[\s\S]*MES-Check → MES-Display/);
   await id('panorama-pair-tab-permissions').click();
+  assert.equal(await pair.locator('[data-testid^="panorama-route-"]').count(), 0, 'a historical handoff cannot indicate permission');
   assert.match(await id('panorama-perm-forward').innerText(), /MES-Check → MES-Display[\s\S]*(白名单|allowlist)/i);
   await id('panorama-pair-swap').click();
   assert.match(await id('panorama-perm-forward').innerText(), /MES-Display → MES-Check[\s\S]*(可派单|allowed)/i);
@@ -221,6 +266,14 @@ try {
   await page.keyboard.press('Escape');
   await pair.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1280, height: 720 });
+  // A cross-team reply has a visible route on the overview, even at 720p.
+  await publish({ to_node_id: 'n4', to_name: 'MES-Check', status: 'replied', reply_preview: 'Inventory checked' }, 'reply');
+  const result = id('panorama-exchange-outcome').filter({ hasText: 'Inventory checked' });
+  await result.waitFor();
+  const area = await openPair.boundingBox();
+  const line = await result.boundingBox();
+  assert.ok(line.height > 0 && line.y >= area.y && line.y + line.height <= area.y + area.height + 1,
+    'the handoff result stays visible on a short laptop screen');
   await publish({ status: 'replied', reply_preview: 'Ready for review' }, 'reply');
   await page.evaluate(() => {
     const head = window.liveTransfers[0];

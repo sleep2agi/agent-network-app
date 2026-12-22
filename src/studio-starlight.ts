@@ -143,6 +143,7 @@ export function paintMovingTraces(ctx: CanvasRenderingContext2D, traces: Trace[]
 export function illuminate(
   canvas: HTMLCanvasElement, width: number, height: number,
   lights: Glint[], traces: Trace[],
+  still = false,
 ): (() => void) | undefined {
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const w = Math.round(width * dpr), h = Math.round(height * dpr);
@@ -175,6 +176,10 @@ export function illuminate(
     ctx.globalAlpha = 1;
   };
 
+  if (still) {
+    paint(null);
+    return;
+  }
   let raf = 0;
   let last = -Infinity;
   let visible = true;
