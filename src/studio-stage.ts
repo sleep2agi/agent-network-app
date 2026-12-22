@@ -402,6 +402,18 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
 
   const hubWidth = !hub ? 0 : Math.min(204, Math.max(122, Math.floor(width * 0.156)));
   const hubSpace = hub ? hubWidth + hubGap : 0;
+  const usableWidth = width - 2 * margin - hubSpace - (cols - 1) * colGap - cols * 12;
+  const usableHeight = height - 2 * margin - (rows - 1) * rowGap - rows * (header + 6);
+  // A single department can use the full stage. Keep the multi-group grid
+  // (and its handoff corridors) intact, and never squeeze names to add a column.
+  const memberColumns = (count: number) => {
+    const base = columnsFor(count);
+    if (groups.length !== 1 || count <= 9) return base;
+    const capacity = Math.floor((usableWidth + gap) / (104 + gap));
+    const rowsThatFit = Math.max(1, Math.floor((usableHeight + gap) / (76 + gap)));
+    const preferred = Math.max(Math.ceil(Math.sqrt(count)), Math.ceil(count / rowsThatFit));
+    return Math.max(base, Math.min(capacity, preferred, 6));
+  };
 
   // Order groups into DAG left-to-right layers & optimize intra-group node left/right placement
   const dagSlots = orderGroupsByDagFlow(source, cols, rows);
@@ -415,14 +427,12 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
   const widths = new Array<number>(cols).fill(1);
   const heights = new Array<number>(rows).fill(1);
   for (const { group, col, row } of dagSlots) {
-    const count = columnsFor(group.nodes.length);
+    const count = memberColumns(group.nodes.length);
     widths[col] = Math.max(widths[col], count);
     heights[row] = Math.max(heights[row], Math.ceil(group.nodes.length / count));
   }
 
   const sum = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
-  const usableWidth = width - 2 * margin - hubSpace - (cols - 1) * colGap - cols * 12;
-  const usableHeight = height - 2 * margin - (rows - 1) * rowGap - rows * (header + 6);
   const nodeW = Math.max(56, Math.min(126, Math.floor((usableWidth + cols * gap) / sum(widths)) - gap));
   const nodeH = Math.max(76, Math.min(122, Math.floor((usableHeight + rows * gap) / sum(heights)) - gap));
   const colWidths = widths.map(n => 12 + n * nodeW + (n - 1) * gap);
@@ -442,7 +452,7 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
     const orderedNodes = flipRelayToTop
       ? [ordered.nodes[2], ordered.nodes[0], ordered.nodes[1]]
       : ordered.nodes;
-    const innerCols = columnsFor(orderedNodes.length);
+    const innerCols = memberColumns(orderedNodes.length);
     const innerRows = Math.ceil(orderedNodes.length / innerCols);
     const nodes = orderedNodes.map((n, i) => {
       const r = flipRelayToTop ? (i === 0 ? 0 : 1) : Math.floor(i / innerCols);
