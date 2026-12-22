@@ -944,6 +944,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       ) : showPanorama && (wide || pane === 'map') && !data.loading && topology.allNodes.length > 0 ? (
         <StudioPanoramaCanvas
           members={data.members}
+          paused={Boolean(data.error)}
           orgData={data.orgData}
           liveFlowEvents={data.liveFlowEvents}
           liveFlowEdges={data.liveFlowEdges}

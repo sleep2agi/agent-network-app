@@ -449,17 +449,20 @@ export async function fetchOrgLiveFlow(
   let statusByAlias: Map<string, string> | undefined;
   if (statusRes?.ok) {
     const body = await statusRes.json().catch(() => null) as { sessions?: Array<{ alias?: string; status?: string }> } | null;
-    if (body?.sessions) statusByAlias = buildStatusByAlias(body.sessions);
+    if (Array.isArray(body?.sessions)) statusByAlias = buildStatusByAlias(body.sessions);
   }
-  let tasks: HubTask[] = [];
+  let tasks: HubTask[] | undefined;
   if (tasksRes?.ok) {
     const body = await tasksRes.json().catch(() => null) as { tasks?: HubTask[] } | null;
     if (Array.isArray(body?.tasks)) tasks = body.tasks;
   }
 
+  // Preserve the last good frame when *both* compatibility reads failed.
+  // Valid empty arrays still represent an idle Hub.
+  if (!statusByAlias && !tasks) throw new Error('org_live_flow_unavailable');
   return {
     kind: 'ok',
-    snapshot: buildLegacyLiveFlowFromTasks(tasks, ORG_LIVE_FLOW_WINDOW_MINUTES, opts.nowMs ?? Date.now()),
+    snapshot: buildLegacyLiveFlowFromTasks(tasks ?? [], ORG_LIVE_FLOW_WINDOW_MINUTES, opts.nowMs ?? Date.now()),
     statusByAlias,
   };
 }
