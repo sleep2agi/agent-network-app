@@ -5,5 +5,8 @@
   <!-- Developer ID 签名开了 hardened runtime:不声明这一项,麦克风会被静默拒绝(不弹授权框)。 -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
+  <!-- #6638 通话视觉协同:开启 hardened runtime 后必须声明摄像头权限,否则 macOS 静默拒绝。 -->
+  <key>com.apple.security.device.camera</key>
+  <true/>
 </dict>
 </plist>

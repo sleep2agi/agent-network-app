@@ -58,6 +58,19 @@ export function stopStream(stream: MediaStream | null | undefined): void {
   for (const t of stream.getTracks()) { try { t.stop(); } catch { /* already stopped */ } }
 }
 
+/** 桌面实时通话视觉协同：仅在用户显式点击开启摄像头时调用（#6638），统一收口 getUserMedia 单入口。 */
+export async function openCameraStream(opts?: { idealWidth?: number; idealHeight?: number }): Promise<MediaStream> {
+  const md = mediaDevices();
+  if (!md?.getUserMedia) throw Object.assign(new Error('camera_unavailable'), { name: 'NotSupportedError' });
+  return md.getUserMedia({
+    video: {
+      width: { ideal: opts?.idealWidth ?? 1280 },
+      height: { ideal: opts?.idealHeight ?? 720 },
+    },
+    audio: false,
+  });
+}
+
 /** 弹系统授权(第一次)并立刻释放 —— 目的只是让 enumerateDevices() 之后带上设备名。 */
 export async function requestMicPermission(): Promise<void> {
   const { stream } = await openMicStream(SYSTEM_DEFAULT_MIC);
