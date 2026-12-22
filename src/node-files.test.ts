@@ -97,8 +97,23 @@ ck('normalizeRelPath 同 hub 规则', normalizeRelPath('./src//lib/') === 'src/l
 }
 
 // ── 查看器 ──
-ck('Markdown / 代码 / 纯文本', viewerModeFor('README.md') === 'markdown' && viewerModeFor('a.MDX') === 'markdown' && viewerModeFor('x.ts') === 'code' && viewerModeFor('Dockerfile') === 'code' && viewerModeFor('notes.txt') === 'plain' && viewerModeFor('LICENSE') === 'plain');
-ck('图标', entryIcon({ name: 'a', type: 'dir' }) === 'folder-outline' && entryIcon({ name: '.env', type: 'file', hidden_reason: 'secret' }) === 'lock-closed-outline' && entryIcon({ name: 'x.ts', type: 'file' }) === 'code-slash-outline' && entryIcon({ name: 'l', type: 'symlink', link_type: null }) === 'link-outline');
+ck('Markdown / HTML / 代码 / 纯文本',
+  viewerModeFor('README.md') === 'markdown'
+  && viewerModeFor('a.MDX') === 'markdown'
+  && viewerModeFor('report.html') === 'html'
+  && viewerModeFor('INDEX.HTM') === 'html'
+  && viewerModeFor('page.xhtml') === 'html'
+  && viewerModeFor('x.ts') === 'code'
+  && viewerModeFor('Dockerfile') === 'code'
+  && viewerModeFor('notes.txt') === 'plain'
+  && viewerModeFor('LICENSE') === 'plain');
+ck('图标',
+  entryIcon({ name: 'a', type: 'dir' }) === 'folder-outline'
+  && entryIcon({ name: '.env', type: 'file', hidden_reason: 'secret' }) === 'lock-closed-outline'
+  && entryIcon({ name: 'x.ts', type: 'file' }) === 'code-slash-outline'
+  && entryIcon({ name: 'report.html', type: 'file' }) === 'code-slash-outline'
+  && entryIcon({ name: 'index.htm', type: 'file' }) === 'code-slash-outline'
+  && entryIcon({ name: 'l', type: 'symlink', link_type: null }) === 'link-outline');
 ck('凭据文件的提示逐字', fileNotice({ path: '.env', name: '.env', kind: 'secret' }) === '凭据文件，不显示内容' && SECRET_FILE_MESSAGE === '凭据文件，不显示内容');
 ck('超大 / 二进制提示带大小', /300 KB/.test(fileNotice({ path: 'b', name: 'b', kind: 'too_large', size: 300 * 1024 })) && /2 KB/.test(fileNotice({ path: 'b', name: 'b', kind: 'binary', size: 2048 })));
 {
@@ -153,6 +168,15 @@ try {
   const comp = readFileSync(new URL('./NodeFilesSection.tsx', import.meta.url), 'utf8');
   ck('导出 NodeFilesSection(命名 + 默认)', /export function NodeFilesSection\(/.test(comp) && /export default NodeFilesSection;/.test(comp));
   ck('Markdown 复用 MarkdownMessage', /import MarkdownMessage from '\.\/MarkdownMessage'/.test(comp) && /<MarkdownMessage>\{file\.content\}<\/MarkdownMessage>/.test(comp));
+  ck('#6623 HTML 复用 HtmlPreviewView + prepareSandboxedHtml，固定高度防 ScrollView 坍缩并支持源码切换',
+    /import HtmlPreviewView from '\.\/HtmlPreviewView'/.test(comp)
+    && /import \{ prepareSandboxedHtml \} from '\.\/attachment-file-model'/.test(comp)
+    && /testID="node-files-toggle-raw"/.test(comp)
+    && /chat\.file\.previewSource/.test(comp)
+    && /chat\.file\.previewRendered/.test(comp)
+    && /testID="node-files-html-preview"[\s\S]{0,220}height:\s*\d+/.test(comp)
+    && /<HtmlPreviewView html=\{prepareSandboxedHtml\(file\.content\)\}/.test(comp)
+    && /mode === 'html'[\s\S]{0,220}raw \?[\s\S]{0,80}<CodeView text=\{file\.content\}/.test(comp));
   ck('能力不够时不发请求:先判 filesSupport 再建浏览器', /const support = filesSupport\(s\);[\s\S]{0,400}if \(support\.kind !== 'capable' \|\| !target\)[\s\S]{0,400}return <FilesBrowser/.test(comp));
   ck('凭据文件点开不发请求', /if \(secret\) \{ setFile\(\{ path, name, kind: 'secret' \}\);[^\n]*return; \}/.test(comp));
   const screen = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
