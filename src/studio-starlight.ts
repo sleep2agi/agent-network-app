@@ -3,7 +3,10 @@
 import type { ProjectedArc3D } from './studio-panorama-3d';
 
 export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number }
-export interface Trace { arc: ProjectedArc3D; alpha: number; day?: boolean; featured?: boolean }
+export interface Trace {
+  arc: ProjectedArc3D; alpha: number; day?: boolean; featured?: boolean;
+  headings?: { x: number; y: number; half: number }[];
+}
 
 export function lightPhase(id: string): number {
   let h = 0;
@@ -37,7 +40,7 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
   ctx.fill();
 }
 
-function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }: Trace, phase: number) {
+function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, headings }: Trace, phase: number) {
   const color = arc.kind === 'delivery' ? (day ? '#AC5B29' : '#F2BB86') : (day ? '#2C6889' : '#8EC3DB');
   const { x, y } = tracePoint(arc.points, phase);
   // Keep the two ends of the highlighted exchange legible when motion is off.
@@ -60,7 +63,12 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }:
     }
   }
   // Fade before wrapping so a signal never appears to travel backwards.
-  const strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);
+  let strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);
+  // Fade under a team name instead of crossing it with an opaque arrow.
+  if (headings) for (const label of headings) {
+    const gap = Math.max(Math.abs(label.x - x) - label.half, Math.abs(label.y - y) - 8);
+    if (gap < 10) strength *= Math.max(.08, gap / 10);
+  }
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
   ctx.lineCap = 'round';
@@ -77,6 +85,34 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }:
     next = prev;
   }
   ctx.globalAlpha = strength;
+  // A directional fold distinguishes the current handoff even when the
+  // user prefers a still scene. Short hops keep the unobtrusive dot.
+  const a = arc.points[0], b = arc.points[arc.points.length - 1];
+  if (featured && Math.hypot(b.x - a.x, b.y - a.y) >= 76) {
+    const behind = tracePoint(arc.points, phase - .015);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(y - behind.y, x - behind.x));
+    ctx.beginPath();
+    ctx.moveTo(11, 0);
+    ctx.lineTo(-8, 7);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-8, -7);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = day ? '#FCFDFA' : '#12202B';
+    ctx.stroke();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-4, 0);
+    ctx.lineTo(6, 0);
+    ctx.strokeStyle = day ? '#FFF9E9' : '#694528';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   if (day) {
     ctx.beginPath();
     ctx.arc(x, y, featured ? 3.8 : 2.8, 0, 2 * Math.PI);

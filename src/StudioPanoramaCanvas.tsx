@@ -58,6 +58,7 @@ import {
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
+import { drawRelief, drawSeating } from './studio-panorama-atlas';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -186,7 +187,7 @@ function drawRoundedRect(
 }
 
 // Keep the map background neutral in both the canvas and native SVG renderers.
-const PAPER_SKY = { center: '#F1F4F0', middle: '#F8F9F7', edge: '#FFFFFF' };
+const PAPER_SKY = { center: '#F5F7F3', middle: '#FAFAF7', edge: '#FFFFFF' };
 const NIGHT_SKY = { center: '#1A2530', middle: '#0F1720', edge: '#080B12' };
 
 // A single, bounded texture per mounted panorama. The large gradients have
@@ -255,12 +256,14 @@ function renderObservatoryCanvas2D(
   ctx.clearRect(0, 0, width, height);
 
   drawStudioSky(ctx, width, height, day);
+  drawRelief(ctx, frame, day, !!opts.moving);
+  drawSeating(ctx, frame, day);
 
   // Subpixel grains are deliberately fainter and smaller than the
   // dimmest node. They share the perspective of the distant dust.
-  for (const ad of frame.ambientDust) {
+  for (const ad of day ? [] : frame.ambientDust) {
     if (ad.alpha <= 0.008) continue;
-    ctx.fillStyle = `rgba(${day ? '71, 89, 98' : '190, 204, 219'}, ${(ad.alpha * (day ? .9 : 1.6)).toFixed(3)})`;
+    ctx.fillStyle = `rgba(190, 204, 219, ${ad.alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(ad.x, ad.y, ad.r, 0, Math.PI * 2);
     ctx.fill();
@@ -387,13 +390,18 @@ function renderObservatoryCanvas2D(
     ctx.stroke();
 
     // The light canvas animates the same projected arc in sender order.
-    traces.push({ arc, alpha: mult, day, featured });
+    traces.push({ arc, alpha: mult, day, featured, headings: featured ? [
+      ...frame.domains.filter(d => d.showLabel).map(d => ({ x: d.labelX, y: d.labelY, half: d.domain.name.length * 8 + 20 })),
+      ...frame.teams.filter(t => t.showLabel).map(t => ({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 5 })),
+    ] : undefined });
   }
 
   // The star core radius and hit area encode grade, not animation.
   const sprites = getGlowSprites();
   for (const ps of frame.stars) {
     const s = ps.star;
+    const tint = s.isUngrouped ? 'ice' : s.domainTint;
+    const ink = starCoreColor(s.visualStatus, tint, P);
     const isSelA = selection.nodeAId === s.nodeId;
     const isSelB = selection.nodeBId === s.nodeId;
     const isFocusedMember = focusedMemberId === s.nodeId;
@@ -420,7 +428,7 @@ function renderObservatoryCanvas2D(
             ? 'idle'
             : s.visualStatus === 'fault'
               ? 'fault'
-              : s.domainTint;
+              : tint;
       const glowMult = lead ? 4.2 : isHot || active ? 4.4 : s.isUngrouped ? 2.5 : 3.15;
       const gr = drawR * glowMult;
       if (!day) ctx.globalCompositeOperation = 'lighter';
@@ -428,19 +436,19 @@ function renderObservatoryCanvas2D(
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
       if (lead || isHot) {
         ctx.globalAlpha = effAlpha * (day ? .46 : .74);
-        ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint, P);
+        ctx.fillStyle = ink;
         glint(ctx, ps.x, ps.y, Math.min(17, drawR * (s.gradeRank === 4 ? 3.2 : 2.7)));
       }
       if (!day) ctx.globalCompositeOperation = 'source-over';
       const phase = lightPhase(s.nodeId);
       if (effAlpha > 0.30 && (phase < 0.08 || isHot || lead || active)) {
         lights.push({ x: ps.x, y: ps.y, r: Math.min(17, drawR * (lead ? 3.1 : 3.4)), phase,
-          color: starCoreColor(s.visualStatus, s.domainTint, P), alpha: effAlpha });
+          color: ink, alpha: effAlpha });
       }
     }
 
     ctx.globalAlpha = effAlpha;
-    ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint, P);
+    ctx.fillStyle = ink;
     ctx.beginPath();
     ctx.arc(ps.x, ps.y, drawR, 0, Math.PI * 2);
     ctx.fill();
@@ -477,8 +485,9 @@ function renderObservatoryCanvas2D(
   // 7. Frameless Zero-Overlap Typography: L1 Domain Headers, L2/L3 Department Titles, Ungrouped Caption
   ctx.save();
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = day ? '#FFFFFF' : 'rgba(3, 6, 15, 0.94)';
-  ctx.shadowBlur = opts.moving ? 0 : 6;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = day ? '#FBFCFA' : '#101B24';
+  ctx.lineWidth = 3.5;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
   for (const d of frame.domains) {
@@ -492,7 +501,7 @@ function renderObservatoryCanvas2D(
 
     const nameFont = frame.domains.length > 6 && !domHot
       ? '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-      : '600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      : '600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const nameStr = d.domain.name;
     const countStr = ` ${d.domain.count}`;
     ctx.font = nameFont;
@@ -505,10 +514,12 @@ function renderObservatoryCanvas2D(
     ctx.font = nameFont;
     ctx.fillStyle = day ? P.textBright : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
+    if (!opts.moving) ctx.strokeText(nameStr, startX, d.labelY);
     ctx.fillText(nameStr, startX, d.labelY);
 
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillStyle = day ? P.blue : domHot ? '#C4DCE6' : '#96AECB';
+    if (!opts.moving) ctx.strokeText(countStr, startX + wName, d.labelY + 0.5);
     ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
   }
 
@@ -527,7 +538,7 @@ function renderObservatoryCanvas2D(
     else if (frame.focusedSubtreeTeamIds.size > 0) alpha *= 1 - 0.72 * frame.lodT;
     if (alpha <= 0.08) continue;
 
-    const fs = tm.orgLevel === 3 ? 10.2 : 11.4;
+    const fs = tm.orgLevel === 3 ? 11.2 : 12.5;
     const weight = hot ? '600' : '500';
     const namePart = tm.cleanName;
     const countPart = ` ${tm.displayCount}`;
@@ -540,8 +551,10 @@ function renderObservatoryCanvas2D(
 
     ctx.textAlign = 'left';
     ctx.fillStyle = day ? (hot ? P.blue : P.text) : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+    if (!opts.moving) ctx.strokeText(namePart, sx, td.labelY);
     ctx.fillText(namePart, sx, td.labelY);
     ctx.fillStyle = day ? P.textSecondary : hot ? '#B0D3DE' : '#7D95B6';
+    if (!opts.moving) ctx.strokeText(countPart, sx + wN, td.labelY);
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
 
@@ -1347,6 +1360,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.005
     || Math.hypot(camera.panX, camera.panY) > 12;
 
+  const inlineKey = docked && width >= (isModifiedView ? 640 : 565) && frame.zoomStage === 'out';
   const zoomText = String(Math.round(camera.zoom * 100));
   const zoomStageLabel =
     frame.zoomStage === 'out'
@@ -2213,19 +2227,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           style={{
             position: 'absolute',
             left: 16,
-            bottom: footerCenter ? footerCenter - 14 : hintBottom ?? 0,
+            bottom: footerCenter ? footerCenter - 14 : inlineKey ? 16 : hintBottom ?? 0,
             display: hintBottom === null ? 'none' : 'flex',
             maxWidth: width - 32,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 10,
-            paddingHorizontal: 11,
             height: 28,
-            borderRadius: radius.pill,
-            backgroundColor: P.floatingPillBg,
-            borderWidth: 1,
-            borderColor: P.border,
-            ...webGlassStyle,
+            ...(inlineKey ? { paddingHorizontal: 4 } : {
+              paddingHorizontal: 11, borderRadius: radius.pill,
+              backgroundColor: P.floatingPillBg, borderWidth: 1, borderColor: P.border,
+              ...webGlassStyle,
+            }),
           }}
         >
           {([4, 3, 2, 1] as const).map(g => {
@@ -2240,18 +2253,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     backgroundColor: P.text,
                   }}
                 />
-                <Text style={{ fontSize: 10.5, fontWeight: '600', color: P.textSecondary }}>{`D${g}`}</Text>
+                <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, fontWeight: '600', color: P.textSecondary }}>{`D${g}`}</Text>
               </View>
             );
           })}
           <Text style={{ fontSize: 10, color: P.borderBright }}>|</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-            <Text style={{ fontSize: 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
+            <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
-            <Text style={{ fontSize: 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
+            <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
           </View>
         </View>
       )}
@@ -2280,7 +2293,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               gap: 5,
               height: 36,
               paddingHorizontal: 11,
-              borderRadius: radius.pill,
+              borderRadius: docked ? radius.control : radius.pill,
               backgroundColor: P.cardElevatedBg,
               borderWidth: 1,
               borderColor: P.cyanBorder,
@@ -2299,7 +2312,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             gap: 2,
             height: 36,
             paddingHorizontal: 4,
-            borderRadius: radius.pill,
+            borderRadius: docked ? radius.control : radius.pill,
             backgroundColor: P.floatingPillBg,
             borderWidth: 1,
             borderColor: P.border,
