@@ -259,6 +259,7 @@ export const chatTranslations = {
   'chat.file.previewFailed': ['预览失败：{error}', 'Preview failed: {error}'],
   'chat.file.previewBinary': ['这不是文本文件，请下载后打开', 'Not a text file; download it to open'],
   'chat.file.previewTooLarge': ['文件超过 1 MB，请下载后打开', 'Larger than 1 MB; download it to open'],
+  'chat.file.previewHtmlTooLarge': ['HTML 文件超过 5 MB，请下载后打开', 'HTML file is larger than 5 MB; download it to open'],
   'chat.file.previewTruncated': ['（内容太长，只显示前 20 万字；完整内容请下载）', '(Too long: showing the first 200,000 characters; download for the full file)'],
   'chat.file.saveAs': ['另存为', 'Save as'],
   'chat.file.revealFailed': ['无法显示文件: {error}', 'Could not reveal file: {error}'],

@@ -1,0 +1,7 @@
+{
+  "name": "anet-html-preview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sandboxed native HTML preview using system WKWebView (iOS) and WebView (Android).",
+  "main": "index.ts"
+}
