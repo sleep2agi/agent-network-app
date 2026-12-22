@@ -347,7 +347,7 @@ for (const aec of [false, true]) {
   await duplex.tasks.submit('检查日志');
   await duplex.tasks.check(false);
   assert.equal(live.output, 'speaking');
-  duplex.feed(signal(8), 16000, 1);
+  duplex.feed(signal(10), 16000, 1);
   assert.equal(listening, aec ? 1 : 0);
   assert.equal(aborted, aec);
   duplex.close();
@@ -387,7 +387,7 @@ for (const mode of ['tap', 'route', 'mute']) {
     if (mode === 'route') {
       session.feed(signal(1), 16000, 1, true);
       assert.equal(starts, 0, 'do not reuse pre-route speech');
-      session.feed(signal(6), 16000, 1, true);
+      session.feed(signal(9), 16000, 1, true);
     } else {
       if (mode === 'mute') session.mute();
       session.talkNow();
@@ -890,4 +890,160 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
     Date.now = realNow;
   }
   console.log('PASS call: #6627 half-duplex buffering guard, no self-barge-in, 4s timeout unlock and manual cut');
+}
+
+// #6631: 0ms instant send even while background tasks are running (never falls back to 1.5s steer),
+// passes dispatchMode='direct_async', tracks multiple parallel async background tasks (bounded <= 6),
+// and politely queues earlier task completion without interrupting active follow-up capture or playback.
+{
+  let pLive!: LiveView;
+  let pPhrase = '';
+  const rtCalls: Array<{ text: string; dispatchMode?: string }> = [];
+  const controlCalls: string[] = [];
+  const spokenReplies: string[] = [];
+  let finishClip: (() => void) | undefined;
+  let reqSeq = 0;
+  const taskStatus = new Map<string, { status: string; result?: string; turn_id?: string; thread_id?: string; consumed_at?: string }>();
+  let holdSecondTurnStream: (() => void) | undefined;
+
+  const pSession = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => ({ push() {}, cancel() {}, finish: async () => pPhrase }),
+      prefetch: async text => ({ audio: text }),
+      playClip: (clip, abort, playing) => new Promise<void>(resolve => {
+        spokenReplies.push(`clip:${clip.audio}`);
+        playing();
+        const done = () => resolve();
+        abort.addEventListener('abort', done, { once: true });
+        finishClip = done;
+      }),
+      speak: async (text, _abort, playing) => {
+        playing();
+        spokenReplies.push(`speak:${text}`);
+      },
+    },
+    {
+      ...transport,
+      requestId: () => `rt-${++reqSeq}`,
+      control: async cmd => { controlCalls.push(cmd.operation); return 'applied'; },
+      inspect: async id => {
+        const st = taskStatus.get(id) ?? { status: 'delivered' };
+        return {
+          task: {
+            ...row,
+            task_id: id,
+            meta_json: undefined,
+            status: st.status,
+            consumed_at: st.consumed_at,
+            turn_id: st.turn_id,
+            thread_id: st.thread_id,
+            result: st.result,
+          },
+          diagnostic: null,
+        };
+      },
+      canRealtime: () => true,
+      realtime: async (req, handlers, abort) => {
+        rtCalls.push({ text: req.text, dispatchMode: req.dispatchMode });
+        if (req.text === '查第一项构建') {
+          taskStatus.set('bg-1', { status: 'delivered', consumed_at: '2026-12-22 11:00:00', thread_id: 'th-1', turn_id: 'turn-1' });
+          handlers.onSentence?.({ index: 0, text: '好，后台帮你查第一项。' });
+          handlers.onTaskDispatched?.({
+            task_id: 'bg-1', task: req.text, summary: '查第一项构建',
+            alias: 'Alice', node_id: 'agent-A', status: 'delivered', idempotent_replay: false, async: true,
+          });
+          return { model: 'fast', provider: 'hub', sentences: 1, dispatched: true, task_id: 'bg-1' };
+        }
+        if (req.text === '顺便查第二项日志') {
+          taskStatus.set('bg-2', { status: 'delivered', consumed_at: '2026-12-22 11:00:05', thread_id: 'th-2', turn_id: 'turn-2' });
+          handlers.onSentence?.({ index: 0, text: '收到，第二项也派给后台了。' });
+          handlers.onTaskDispatched?.({
+            task_id: 'bg-2', task: req.text, summary: '查第二项日志',
+            alias: 'Alice', node_id: 'agent-A', status: 'delivered', idempotent_replay: false, async: true,
+          });
+          await new Promise<void>(resolve => {
+            holdSecondTurnStream = resolve;
+            abort.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { model: 'fast', provider: 'hub', sentences: 1, dispatched: true, task_id: 'bg-2' };
+        }
+        handlers.onSentence?.({ index: 0, text: '收到。' });
+        return { model: 'fast', provider: 'hub', sentences: 1, dispatched: false };
+      },
+    },
+    { end: () => pSession.close(), lost: () => assert.fail(), show: v => { pLive = v; }, refresh: () => {} },
+    true,
+  );
+
+  const pSay = async (text: string) => {
+    pPhrase = text;
+    pSession.feed(signal(12), 16000, 1);
+    pSession.feed(signal(20, 0), 16000, 1);
+    await wait();
+  };
+
+  pSession.feed(signal(1, 0), 16000, 1);
+  // 1) Dispatch first async background task at 0ms.
+  await pSay('查第一项构建');
+  assert.equal(rtCalls.length, 1);
+  assert.equal(rtCalls[0].dispatchMode, 'direct_async');
+  assert.equal(pLive.sendAt, undefined, '0ms instant send');
+  assert.equal(pLive.task?.id, 'bg-1');
+  finishClip?.();
+  await wait();
+  // Sync turn_id/thread_id so steerTarget() would previously have hijacked the next utterance!
+  await pSession.tasks.check(false);
+  assert.equal(pSession.steerTarget(), undefined, 'realtime mode never hijacks follow-up into steerTarget');
+
+  // 2) While bg-1 is still running, follow-up utterance ALSO sends at 0ms directly to /api/voice/realtime!
+  await pSay('顺便查第二项日志');
+  assert.equal(rtCalls.length, 2, 'follow-up sends immediately to realtime without 1.5s countdown or steer');
+  assert.equal(rtCalls[1].dispatchMode, 'direct_async');
+  assert.equal(controlCalls.length, 0, 'never invokes steer control when realtime is active');
+  assert.equal(pLive.sendAt, undefined);
+  assert.equal(pLive.task?.id, 'bg-2');
+  assert.equal(pSession.tasks.backgroundCount, 2, 'both bg-1 and bg-2 tracked in parallel');
+
+  // 3) bg-1 finishes while turn 2 stream + clip are still active -> queued politely without interrupting!
+  taskStatus.set('bg-1', { status: 'replied', result: '[Alice] 第一项构建已绿。' });
+  await pSession.tasks.check(false);
+  assert.equal(pSession.tasks.backgroundCount, 1, 'completed bg-1 removed, bg-2 still tracked');
+  assert.ok(!spokenReplies.includes('speak:第一项构建已绿。'), 'does not interrupt active realtime stream/clip');
+  assert.equal(pLive.caption, '收到，第二项也派给后台了。', 'does not clobber active realtime caption');
+
+  // Finish turn 2 stream & clip -> queued bg-1 completion plays automatically right after!
+  holdSecondTurnStream?.();
+  finishClip?.();
+  await wait(20);
+  assert.ok(spokenReplies.includes('speak:第一项构建已绿。'), 'earlier bg-1 reply plays politely once turn 2 finishes');
+
+  // 4) bg-2 finishes later -> plays cleanly too.
+  taskStatus.set('bg-2', { status: 'replied', result: '[Alice] 第二项日志正常。' });
+  await pSession.tasks.check(false);
+  await wait(120);
+  assert.ok(spokenReplies.includes('speak:第二项日志正常。'), 'bg-2 reply plays on completion');
+  assert.equal(pSession.tasks.backgroundCount, 0);
+
+  // 5) Background tracking table stays strictly bounded at <= 6 concurrent tasks.
+  for (let i = 1; i <= 8; i++) {
+    pSession.tasks.trackDispatched({
+      task_id: `cap-${i}`, task: `任务${i}`, summary: `任务${i}`,
+      alias: 'Alice', node_id: 'agent-A', status: 'delivered', idempotent_replay: false, async: true,
+    }, `cap-req-${i}`);
+  }
+  assert.equal(pSession.tasks.backgroundCount, 6, 'background task tracker capped at 6');
+
+  // 6) Manual mode still holds draft until explicit confirm(), then sends direct_async to realtime.
+  pSession.setManual(true);
+  await pSay('手动确认后再执行');
+  assert.equal(rtCalls.length, 2, 'manual mode holds draft');
+  assert.equal(pLive.pending, '手动确认后再执行');
+  await pSession.confirm();
+  assert.equal(rtCalls.length, 3);
+  assert.equal(rtCalls[2].dispatchMode, 'direct_async');
+
+  pSession.close();
+  console.log('PASS call: #6631 0ms instant send with active bg tasks, parallel tracking (<=6) and polite reply queue');
 }

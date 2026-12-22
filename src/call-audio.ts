@@ -4,7 +4,8 @@ import { toStreamPcm } from './voice-utterance';
 
 const FRAME = 320; // 20 ms, mono 16 kHz
 const PRE_ROLL = 12;
-const END_SILENCE = 26; // 520 ms. Keep short pauses inside the sentence.
+const END_SILENCE = 18; // 360 ms. Fast turn end while preserving brief intra-word pauses.
+const CLIPPED_SILENCE = 26; // 520 ms. Safe silence recovery after an overflow latch.
 const MAX_FRAMES = 25 * 50;
 
 export type SpeechEvents = {
@@ -52,14 +53,14 @@ export class CallAudioGate {
     let energy = 0;
     for (const sample of frame) energy += sample * sample;
     const rms = Math.sqrt(energy / FRAME);
-    const speaking = rms >= Math.max(playing ? 920 : 265, this.noise * (this.frames ? 1.8 : 3.1));
+    const speaking = rms >= Math.max(playing ? 1150 : 265, this.noise * (this.frames ? 1.8 : 3.1));
     if (!speaking && !this.frames && !playing) {
       this.noise = Math.min(850, 0.95 * this.noise + 0.05 * rms);
     }
     this.silence = speaking ? 0 : this.silence + 1;
     // Never treat the trailing half of a truncated requirement as an instruction.
     if (this.clipped) {
-      if (this.silence >= END_SILENCE) {
+      if (this.silence >= CLIPPED_SILENCE) {
         this.clipped = false;
         this.reset();
       }
@@ -69,7 +70,7 @@ export class CallAudioGate {
       this.history.push(frame);
       if (this.history.length > PRE_ROLL) this.history.shift();
       this.activity = Math.max(0, this.activity + (speaking ? 1 : -2));
-      if (this.activity < (playing ? 7 : 5)) return false;
+      if (this.activity < (playing ? 10 : 5)) return false;
       this.frames = this.history.length;
       this.events.begin();
       for (const sample of this.history) this.events.pcm(sample);
