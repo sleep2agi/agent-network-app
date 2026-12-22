@@ -111,6 +111,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
   page.setDefaultTimeout(12000);
   const id = key => page.getByTestId(key);
   const tr = (zh, en) => english ? en : zh;
+  const phone = mobile && height >= 480 && width < 610 && !grok;
   // Check before any click. Playwright otherwise scrolls a clipped button into view.
   const controls = async (...names) => {
     const failures = await id('agent-call').evaluate((root, keys) => {
@@ -312,6 +313,18 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
           await page.waitForFunction(() => window.callTest.send.length === 1);
           if (auto === 'steer') await id('call-stop-task').waitFor();
           else await id('call-task').getByText('已接手', { exact: false }).waitFor();
+          if (phone) {
+            await controls('task', 'options', 'mic', 'speaker', 'hangup');
+            assert.ok((await panel.boundingBox()).height <= 140, 'Leave the chat visible below a live call');
+            assert.equal(await id('call-manual').count(), 0);
+            await capture('summary');
+            await id('call-task').click();
+            await controls('manual', 'status');
+            assert.equal(await id('call-options').getAttribute('aria-expanded'), 'true');
+            await id('call-options').click();
+            assert.equal(await id('call-options').getAttribute('aria-expanded'), 'false');
+            assert.equal(await page.evaluate(() => window.callTest.send.length), 1);
+          }
           await say(next);
           await id('call-caption').filter({ hasText: auto === 'queue' ? '将排队发送' : '即将追加' }).waitFor();
           await controls('send', 'discard', 'retake');
@@ -377,6 +390,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         } else await page.evaluate(() => { window.callTest.lost = true; });
         await id('call-send').click();
         if (fold) {
+          if (await id('call-options').isVisible()) await id('call-task').click();
           await id('call-stop-task').waitFor();
           await page.evaluate(() => { window.callTest.nextText = '只看最近三次。'; window.talk(); });
           await id('call-send').getByText('追加').waitFor();
@@ -401,6 +415,11 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-edit').click();
         await page.waitForFunction(() => window.micTrack.readyState === 'ended');
       } else {
+        if (phone) {
+          await controls('options', 'mic', 'speaker', 'hangup');
+          assert.equal(await id('call-cut').count(), 0, 'No disabled interruption button while listening');
+          await id('call-options').click();
+        }
         assert.equal(await id('call-manual').getAttribute('aria-checked'), 'true');
         await id('call-mic').click();
         await panel.getByText(tr('麦克风已静音', 'Mic muted')).waitFor();
@@ -410,7 +429,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         const caption = id('call-caption');
         const voiceHint = /确认发送|confirm send/i;
         await caption.filter({ hasText: voiceHint }).waitFor();
-        await controls('hangup', 'mic', 'speaker', 'cut', 'discard', 'edit', 'retake', 'send');
+        await controls('hangup', 'mic', 'speaker', ...(phone ? [] : ['cut']), 'discard', 'edit', 'retake', 'send');
         assert.equal(await id('call-send').getAttribute('aria-label'), tr('发送指令', 'Send task'));
         assert.equal(await id('call-edit').getAttribute('title'), tr('结束通话并转草稿', 'End call and move to draft'));
         assert.deepEqual(await page.evaluate(() => window.callTest.spoken), []);
@@ -429,21 +448,23 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-toggle').click();
         assert.equal(await id('call-caption').count(), 0);
         await capture('collapsed');
-        await controls('cut', 'speaker', 'mic', 'hangup');
-        const cut = await id('call-cut').boundingBox();
-        assert.deepEqual([cut.width, cut.height], [44, 44]);
+        await controls(phone ? 'options' : 'cut', 'speaker', 'mic', 'hangup');
+        const tool = await id(phone ? 'call-options' : 'call-cut').boundingBox();
+        assert.deepEqual([tool.width, tool.height], [44, 44]);
         const speaker = await id('call-speaker').getAttribute('aria-label');
-        assert.equal(await id('call-cut').isDisabled(), true);
+        if (phone) assert.equal(await id('call-cut').count(), 0);
+        else assert.equal(await id('call-cut').isDisabled(), true);
         await panel.getByText(tr('正在聆听', 'Listening')).waitFor();
         assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
-        assert.equal(await id('call-cut').isDisabled(), true);
+        if (phone) assert.equal(await id('call-cut').count(), 0);
+        else assert.equal(await id('call-cut').isDisabled(), true);
         assert.equal(await call.getAttribute('aria-label'), tr('展开字幕', 'Expand captions'));
         await call.click();
         await id('call-caption').waitFor();
         assert.equal(await page.evaluate(() => window.micTrack.readyState), 'live');
         await page.evaluate(() => window.talk());
         await id('call-send').getByText(tr('追加', 'Add')).waitFor();
-        await controls('hangup', 'cut', 'mic', 'speaker', 'discard', 'edit', 'retake', 'send');
+        await controls('hangup', ...(phone ? [] : ['cut']), 'mic', 'speaker', 'discard', 'edit', 'retake', 'send');
         assert.ok(await id('call-details').evaluate(e => e.scrollHeight <= e.clientHeight + 1),
           name + ': short follow-up should be readable without scrolling');
         await capture('follow-up');
@@ -453,6 +474,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await controls('hangup', 'send');
         await id('call-send').click();
         await caption.filter({ hasText: tr('已追加到当前任务。', 'Added to the current task.') }).waitFor();
+        if (phone) await id('call-task').click();
         await id('call-stop-task').click();
         await id('call-stop-confirm').waitFor();
         await controls('hangup', 'keep', 'stop-confirm');
@@ -479,6 +501,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await capture('reply');
         if (reduced) assert.equal(await id('call-playback').evaluate(e => getComputedStyle(e).opacity), '1');
         await id('call-toggle').click();
+        await controls('cut', 'mic', 'speaker', 'hangup');
         await id('call-cut').click();
         assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
         await id('call-hangup').click();

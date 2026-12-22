@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { callDelivery, callEntryLayout, callCommand, callHint, spokenSummary, voiceConfirmationAllowed } from './agent-call';
+import { callDelivery, callEntryLayout, callCommand, callHint, canSummarizeCall, spokenSummary, voiceConfirmationAllowed } from './agent-call';
 import { initialLive } from './call-session';
 import { CallTasks, ownTask, readReceipt, type CallTarget, type CallTransport } from './call-tasks';
 import { t, setLanguagePreference } from './i18n';
@@ -25,6 +25,14 @@ assert.equal(voiceConfirmationAllowed('检查完删除旧文件'), false);
 assert.equal(voiceConfirmationAllowed('请发布版本'), false);
 const task = { id: 'task', status: 'working', terminal: false };
 const review = { ...initialLive, pending: '检查最新一次构建。' };
+assert.equal(canSummarizeCall(initialLive), true);
+assert.equal(canSummarizeCall({ ...initialLive, task }), true);
+for (const change of [
+  { pending: review.pending }, { heard: '追加要求' }, { retake: 'active' }, { retake: 'failed' },
+  { playbackFailed: true }, { stopTarget: task }, { uncertain: true }, { input: 'sending' },
+] as const) {
+  assert.equal(canSummarizeCall({ ...initialLive, task, ...change }), false);
+}
 for (const cancel of ['不用发了', '不用发送了', '取消', "Don't send it.", 'Cancel']) {
   assert.equal(callCommand(cancel), 'cancel');
 }

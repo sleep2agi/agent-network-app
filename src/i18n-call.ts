@@ -2,6 +2,8 @@ import { registerTranslations } from './i18n';
 
 registerTranslations({
   'call.standard': ['标准通话', 'Standard'],
+  'call.options': ['通话选项', 'Call options'],
+  'call.details': ['任务详情', 'Task details'],
   'call.grokStart': ['接通 Grok', 'Call with Grok'],
   'call.grokAbout': ['说出给 {name} 的任务，点发送后就能追问进度。语音由 Grok 处理，连接期间可能计费。', 'Describe a task for {name}. Tap Send, then ask for progress. Grok processes your audio and may charge while connected.'],
   'call.tapOnly': ['核对后点发送', 'Tap to send after review'],
