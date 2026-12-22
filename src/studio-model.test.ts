@@ -174,6 +174,24 @@ test('switching org filters members and requirements by department subtree immed
   assert.equal(metrics.overallProgressPct, 75);
 });
 
+test('a requirement never borrows the portrait of a namesake or an employee on the wrong team', () => {
+  const member = normalizeStudioMembers(sampleNodes, sampleSessions, sampleOrg, STUDIO_ALL_ORG_ID)[0];
+  const roster = ['a', 'b'].map(nodeId => ({ ...member, nodeId, alias: '质检', displayName: '质检' }));
+  const task = { ...sampleReqs[0], assignee: '质检', agentOwner: undefined };
+  const rows: Requirement[] = [
+    { ...task, id: 'outside', agentOwner: { kind: 'node', id: 'other-team' } },
+    { ...task, id: 'ambiguous' },
+    { ...task, id: 'identified', agentOwner: { kind: 'node', id: 'a' } },
+    { ...task, id: 'legacy', owner: { kind: 'node', id: 'b' } },
+    { ...task, id: 'human', owner: { kind: 'user', id: 'human' } },
+  ];
+  assert.deepEqual(normalizeStudioRequirements(rows, roster, false).map(i => i.ownerNodeId),
+    ['other-team', null, 'a', 'b', null]);
+  assert.deepEqual(normalizeStudioRequirements(rows, roster, true).map(i => i.id), ['identified', 'legacy']);
+  assert.deepEqual(normalizeStudioRequirements(rows, roster.slice(0, 1), true).map(i => i.id),
+    ['ambiguous', 'identified'], 'keep unique legacy assignees when no owner id exists');
+});
+
 test('desktop navigation places independent studio tab right below org and above settings without touching org or mobile', () => {
   const appSrc = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
   const desktopBlock = appSrc.slice(appSrc.indexOf('const DESKTOP_TABS = ['), appSrc.indexOf('] as const;', appSrc.indexOf('const DESKTOP_TABS = [')));

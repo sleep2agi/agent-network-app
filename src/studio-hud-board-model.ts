@@ -7,6 +7,7 @@
 // Zero react-native imports for direct deterministic Bun unit tests.
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import { hubHandoff } from './studio-flow-direction';
+import { studioOwnerLookup } from './studio-owner';
 import { stripDuplicateAliasPrefix } from './agent-row-model';
 import { plainTextForNotification } from './notify-text';
 import type { StudioCanvasNode, StudioLegionActionKind, StudioSankeyLink, StudioTopologyLayout } from './studio-canvas-model';
@@ -201,19 +202,7 @@ export function resolveBoardCardTarget(
   topology: StudioTopologyLayout,
 ): StudioBoardCardTarget | null {
   if (!item) return null;
-  const direct = item.ownerNodeId
-    ? topology.allNodes.find(n => n.nodeId === item.ownerNodeId)
-    : undefined;
-  const ownerNorm = item.ownerLabel.trim().toLowerCase();
-  const byLabel = !direct && ownerNorm
-    ? topology.allNodes.find(
-      n => n.nodeId.toLowerCase() === ownerNorm
-        || n.alias.toLowerCase() === ownerNorm
-        || n.displayName.toLowerCase() === ownerNorm
-        || n.code.toLowerCase() === ownerNorm,
-    )
-    : undefined;
-  const matchedNode = direct ?? byLabel ?? null;
+  const matchedNode = studioOwnerLookup(topology.allNodes)(item);
 
   let groupId = matchedNode?.groupId ?? null;
   if (!groupId && item.groupName) {
@@ -623,18 +612,8 @@ export function buildEmployeeInspectorData(input: {
     ? input.externalSnapshot.items
     : input.requirements;
 
-  const ownedTasks = effectiveReqs.filter(r => {
-    if (r.ownerNodeId && r.ownerNodeId === node.nodeId) return true;
-    const lbl = r.ownerLabel.trim().toLowerCase();
-    return Boolean(
-      lbl && (
-        lbl === node.nodeId.toLowerCase()
-        || lbl === node.alias.toLowerCase()
-        || lbl === node.displayName.toLowerCase()
-        || lbl === node.code.toLowerCase()
-      ),
-    );
-  });
+  const ownerFor = studioOwnerLookup(input.topology.allNodes);
+  const ownedTasks = effectiveReqs.filter(r => ownerFor(r)?.nodeId === node.nodeId);
 
   const nodeById = new Map(input.topology.allNodes.map(n => [n.nodeId, n]));
   const upstream: StudioInspectorCollaborator[] = [];
@@ -975,13 +954,11 @@ export function resolveStudioCorridorArtifacts(input: {
 
   // Match a requirement ONLY if explicitly referenced (#seq) OR owned by this handoff's receiver with shared topic token
   const msgTokens = extractMatchTokens(`${msg} ${reply}`);
+  const ownerFor = studioOwnerLookup(input.allNodes);
+  const recipient = ownerFor({ ownerNodeId: pEv.to_node_id, ownerLabel: pEv.to_name || '' });
   const matchedReq = sortedReqs.find(r => {
     if (r.seq != null && new RegExp(`#${r.seq}\\b`).test(`${msg} ${reply}`)) return true;
-    const ownedByTarget = Boolean(
-      (r.ownerNodeId && r.ownerNodeId === pEv.to_node_id)
-      || (r.ownerLabel && r.ownerLabel === pEv.to_name),
-    );
-    if (!ownedByTarget) return false;
+    if (!recipient || ownerFor(r)?.nodeId !== recipient.nodeId) return false;
     const reqTokens = extractMatchTokens(r.title);
     return reqTokens.some(tok => msgTokens.includes(tok));
   }) ?? null;
