@@ -6,6 +6,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.util.Base64
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -15,13 +17,22 @@ import kotlin.concurrent.thread
 // Each call owns its recorder and effect. Never change global audio mode or
 // assume that requesting VOICE_COMMUNICATION actually enabled processing.
 class AnetCallAudioModule : Module() {
-  private class Capture(val id: String, val mic: AudioRecord, val aec: AcousticEchoCanceler?, val realtime: Boolean) {
+  private class Capture(
+    val id: String,
+    val mic: AudioRecord,
+    val aec: AcousticEchoCanceler?,
+    val ns: NoiseSuppressor?,
+    val agc: AutomaticGainControl?,
+    val realtime: Boolean
+  ) {
     var output: CallPlayout? = null
 
     fun release() {
       output?.clear(release = true)
       runCatching { mic.stop() }
       runCatching { aec?.release() }
+      runCatching { ns?.release() }
+      runCatching { agc?.release() }
       mic.release()
     }
   }
@@ -70,8 +81,16 @@ class AnetCallAudioModule : Module() {
     val aec = runCatching {
       if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(mic.audioSessionId) else null
     }.getOrNull()
-    val call = Capture(id, mic, aec, realtime)
+    val ns = runCatching {
+      if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(mic.audioSessionId) else null
+    }.getOrNull()
+    val agc = runCatching {
+      if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(mic.audioSessionId) else null
+    }.getOrNull()
+    val call = Capture(id, mic, aec, ns, agc, realtime)
     val enabled = runCatching { aec?.setEnabled(true) == AudioEffect.SUCCESS }.getOrDefault(false)
+    runCatching { ns?.setEnabled(true) }
+    runCatching { agc?.setEnabled(true) }
     try {
       if (realtime) {
         call.output = CallPlayout(

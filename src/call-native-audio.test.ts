@@ -108,7 +108,11 @@ console.log('PASS Android call PCM, AEC, ownership, playout, interruption and st
   mock.module('./SpeechPlayback', () => ({ playSpeech: async () => null }));
   mock.module('./useVoiceInput', () => ({ currentRoute: () => 'flash', nativeWsFactory: () => null, transcribeCaptured: async () => '' }));
   mock.module('./voice-credentials', () => ({ loadVoiceCredentials: async () => null }));
-  mock.module('./voice-prefs', () => ({ loadSystemVoiceId: async () => '' }));
+  mock.module('./voice-prefs', () => ({
+    loadSystemVoiceId: async () => '',
+    currentPrimarySpeakerOnly: () => false,
+    currentSpeakerProfile: () => null,
+  }));
   const { speakNativeSystemVoice } = await import('./call-media');
 
   type SpeakCall = { text: string; options?: Record<string, unknown> };

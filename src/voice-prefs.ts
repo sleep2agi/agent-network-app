@@ -12,10 +12,13 @@ import { Platform } from 'react-native';
 import { parseMode, type VoiceMode, type VoicePlatform } from './voice-stream-policy';
 import { parseComposerInputMode, type ComposerInputMode } from './voice-input-model';
 import type { StreamFailure } from './doubao-stream';
+import { parseSpeakerProfile, type SpeakerProfile } from './speaker-profile';
 
 const MODE_KEY = 'voice_asr_mode_v1';
 const COMPOSER_KEY = 'voice_composer_input_mode_v1';
 const SYSTEM_VOICE_KEY = 'voice_system_tts_v1';
+const PRIMARY_SPEAKER_KEY = 'voice_primary_speaker_only_v1';
+const SPEAKER_PROFILE_KEY = 'voice_speaker_profile_v1';
 const PREFS_FILE = () => `${FileSystem.documentDirectory}voice_prefs_v1.json`;
 
 export function voicePlatform(): VoicePlatform {
@@ -33,6 +36,8 @@ const webStorage = (): Storage | null => {
 
 let mode: VoiceMode | undefined;
 let systemVoiceId: string | undefined;
+let primarySpeakerOnly: boolean | undefined;
+let speakerProfile: SpeakerProfile | null | undefined;
 let unavailable: { failure: StreamFailure; upstream?: string } | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const l of listeners) l(); };
@@ -42,7 +47,13 @@ export function subscribeVoicePrefs(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-type PrefsFile = { [MODE_KEY]?: string; [COMPOSER_KEY]?: string; [SYSTEM_VOICE_KEY]?: string };
+type PrefsFile = {
+  [MODE_KEY]?: string;
+  [COMPOSER_KEY]?: string;
+  [SYSTEM_VOICE_KEY]?: string;
+  [PRIMARY_SPEAKER_KEY]?: string;
+  [SPEAKER_PROFILE_KEY]?: string;
+};
 
 async function readNative(): Promise<PrefsFile> {
   try {
@@ -144,5 +155,57 @@ export function markStreamUnavailable(failure: StreamFailure, upstream?: string)
 export function clearStreamUnavailable(): void {
   if (!unavailable) return;
   unavailable = null;
+  emit();
+}
+
+/** 通话「只识别本人声音」门控开关（仅存本机偏好，默认关闭）。 */
+export async function loadPrimarySpeakerOnly(): Promise<boolean> {
+  const ls = webStorage();
+  if (ls) {
+    try { primarySpeakerOnly = ls.getItem(PRIMARY_SPEAKER_KEY) === '1'; } catch { primarySpeakerOnly ??= false; }
+    return primarySpeakerOnly;
+  }
+  if (primarySpeakerOnly !== undefined) return primarySpeakerOnly;
+  primarySpeakerOnly = (await readKey(PRIMARY_SPEAKER_KEY)) === '1';
+  return primarySpeakerOnly;
+}
+
+export function currentPrimarySpeakerOnly(): boolean {
+  const ls = webStorage();
+  if (ls) {
+    try { primarySpeakerOnly = ls.getItem(PRIMARY_SPEAKER_KEY) === '1'; } catch { /* ignore */ }
+  }
+  return primarySpeakerOnly === true;
+}
+
+export async function savePrimarySpeakerOnly(next: boolean): Promise<void> {
+  primarySpeakerOnly = Boolean(next);
+  await writeKey(PRIMARY_SPEAKER_KEY, primarySpeakerOnly ? '1' : '0');
+  emit();
+}
+
+/** 本地本人声纹特征向量（F0 + 13 维对数梅尔包络；仅存本机，绝不上传原始音频）。 */
+export async function loadSpeakerProfile(): Promise<SpeakerProfile | null> {
+  const ls = webStorage();
+  if (ls) {
+    try { speakerProfile = parseSpeakerProfile(ls.getItem(SPEAKER_PROFILE_KEY)); } catch { speakerProfile ??= null; }
+    return speakerProfile;
+  }
+  if (speakerProfile !== undefined) return speakerProfile;
+  speakerProfile = parseSpeakerProfile(await readKey(SPEAKER_PROFILE_KEY));
+  return speakerProfile;
+}
+
+export function currentSpeakerProfile(): SpeakerProfile | null {
+  const ls = webStorage();
+  if (ls) {
+    try { speakerProfile = parseSpeakerProfile(ls.getItem(SPEAKER_PROFILE_KEY)); } catch { /* ignore */ }
+  }
+  return speakerProfile ?? null;
+}
+
+export async function saveSpeakerProfile(profile: SpeakerProfile | null): Promise<void> {
+  speakerProfile = profile;
+  await writeKey(SPEAKER_PROFILE_KEY, profile ? JSON.stringify(profile) : '');
   emit();
 }
