@@ -41,7 +41,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const titleSize = short ? 14 : width < 320 ? 15 : height < 50 ? 16 : width < 390 || allowTwoLines ? 17 : height < 62 ? 18 : 21;
   const arrowWidth = width < 360 ? 16 : 24;
   return <>
-    {labels.map(({ left, top, width: w, x, y, end, name, segments }, i) => {
+    {labels.map(({ left, top, width: w, x, y, end, name, segments, iconOnly }, i) => {
       const lineLeft = Math.min(x, end) - 2;
       const lineTop = Math.min(y, top + 14) - 2;
       const point = (f: number) => `${x - lineLeft + f * (end - x)} ${y - lineTop + f * (top + 14 - y)}`;
@@ -52,17 +52,17 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
             {segments.length > 0 && <Path d={segments.map(s => `M ${point(s.start)} L ${point(s.stop)}`).join(' ')}
               stroke={ink} strokeWidth={1.2} strokeOpacity={.7} />}
           </Svg>
-          <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" onPress={open}
+          <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" accessibilityLabel={name} onPress={open}
             style={{ flex: 1, gap: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-              borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: ink + '8C', borderWidth: 1, paddingHorizontal: 5 }}>
-            <StudioPortrait alias={names[i].alias} avatarUrl={names[i].avatarUrl} size={21} />
-            <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: P.textBright, flexShrink: 1, fontWeight: '600' }}>{name}</Text>
+              borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: ink + '8C', borderWidth: 1, paddingHorizontal: iconOnly ? 1 : 5 }}>
+            <StudioPortrait alias={names[i].alias} avatarUrl={names[i].avatarUrl} size={iconOnly ? 24 : 21} />
+            {!iconOnly && <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: P.textBright, flexShrink: 1, fontWeight: '600' }}>{name}</Text>}
           </Pressable>
         </View>
       );
     })}
     <Pressable testID="panorama-exchange" accessibilityRole="button"
-      accessibilityState={{ expanded: selected }}
+      accessibilityState={{ expanded: selected }} aria-expanded={selected}
       accessibilityLabel={reviewing ? t('studio.pairLatest') : selected ? t('studio.pairClose') : `${from.displayName} → ${to.displayName} · ${phase} · ${item.summary}`}
       onPress={open}
       style={({ hovered, focused, pressed }: { hovered?: boolean; focused?: boolean; pressed: boolean }) => ({

@@ -1,7 +1,40 @@
+import { hubHandoff } from './studio-flow-direction';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { Panorama3DStar, ProjectedPanorama3DFrame } from './studio-panorama-3d';
 import { buildStudioHandoffFeed, handoffPhase, parseStudioTimestampMs, type StudioHandoffEntry } from './studio-hud-board-model';
 import type { PanoramaPairSelection } from './studio-panorama-interaction';
+
+// Only a detailed task with verified endpoints can open a record. Never
+// infer an employee identity from an aggregate line or a shared alias.
+export function inspectableRoutes(frame: Pick<ProjectedPanorama3DFrame, 'arcs'>, events: readonly OrgLiveFlowEvent[]) {
+  const records = new Map(events.map(ev => [ev.task_id, ev]));
+  return frame.arcs.filter(arc => {
+    const ev = records.get(arc.id);
+    if (!ev?.task_id || arc.fromNodeId === arc.toNodeId) return false;
+    const { fromId, toId } = hubHandoff(ev);
+    return fromId === arc.fromNodeId && toId === arc.toNodeId;
+  });
+}
+
+// Match the actual rendered polyline in logical pixels. The caller has
+// already given the names, people and team entry targets first refusal.
+export function routeAt(routes: ProjectedPanorama3DFrame['arcs'], x: number, y: number, featured?: string) {
+  let best: typeof routes[number] | undefined;
+  let nearest = 7;
+  for (const arc of routes) {
+    for (let i = 1; i < arc.points.length; i++) {
+      const a = arc.points[i - 1], b = arc.points[i];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      const distance = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+      if (distance < nearest || (distance === nearest && arc.id === featured)) {
+        nearest = distance;
+        best = arc;
+      }
+    }
+  }
+  return best;
+}
 
 // Keep the spatial context. With two people selected only an actual exchange
 // between them should move. A team lead's spoke is not proof of a handoff.
@@ -134,17 +167,17 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
     occupied.push({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 20, pad: 13 });
   }
   const headings = occupied.slice(frame.stars.length);
-  type Marker = { left: number; top: number; width: number; x: number; y: number; end: number; name: string };
+  type Marker = { left: number; top: number; width: number; x: number; y: number; end: number; name: string; iconOnly: boolean };
   // Scan the actual gaps rather than trying fixed side offsets. At the
   // same y every label expands all obstacles by the same width, so one
   // left-to-right sort serves both people.
   occupied.sort((a, b) => (a.x - a.half) - (b.x - b.half));
   const route = frame.arcs.find(a => a.id === exchange.edgeId)?.points;
-  function candidates(person: Panorama3DStar) {
+  function candidates(person: Panorama3DStar, iconOnly: boolean) {
     const anchor = frame.stars.find(s => s.star === person);
     if (!anchor) return [];
     // Two in-flight names get portraits. Include the 21px portrait, gap and padding in the collision bounds.
-    const width = Math.min(178, 40 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
+    const width = iconOnly ? 28 : Math.min(178, 40 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
     const { x, y } = anchor;
     const options: (Marker & { cost: number })[] = [];
     for (let dy = -200; dy <= 200; dy += 8) {
@@ -163,7 +196,7 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
         const crossesHeading = headings.some(h => headingOverlap(h, x, y, end - x, dy));
         const cost = distance + Math.abs(left + width / 2 - x) * .12 + (crossesHeading ? 48 : 0)
           + Math.max(0, 40 - Math.abs(dy)) * .65 + (crossesFlow ? 90 : 0);
-        options.push({ left, top: center - 14, width, x, y, end, name: person.displayName, cost });
+        options.push({ left, iconOnly, top: center - 14, width, x, y, end, name: person.displayName, cost });
       };
       let start = 12;
       for (const box of occupied) {
@@ -178,20 +211,30 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
 
   // Pick both positions together. A greedy first choice may consume the
   // second employee's only space, particularly inside the same department.
-  const from = candidates(exchange.from);
-  const to = candidates(exchange.to);
-  let best = Infinity;
-  let labels: Marker[] = [];
-  for (const a of from) {
-    if (a.cost >= best) break;
-    for (const b of to) {
-      const total = a.cost + b.cost;
-      if (total >= best) break;
-      if (Math.abs(a.top - b.top) < 32 && a.left < b.left + b.width + 6 && b.left < a.left + a.width + 6) continue;
-      labels = [a, b];
-      best = total;
-      break;
+  const place = (icons: boolean) => {
+    const from = candidates(exchange.from, icons);
+    const to = candidates(exchange.to, icons);
+    let best = Infinity;
+    let labels: Marker[] = [];
+    for (const a of from) {
+      if (a.cost >= best) break;
+      for (const b of to) {
+        const total = a.cost + b.cost;
+        if (total >= best) break;
+        if (Math.abs(a.top - b.top) < 32 && a.left < b.left + b.width + 6 && b.left < a.left + a.width + 6) continue;
+        labels = [a, b];
+        best = total;
+        break;
+      }
     }
+    return labels;
+  };
+  // In a dense view keep the two portraits near their people, with the
+  // full names still above the map and available to screen readers.
+  let labels = place(false);
+  if (!labels.length || labels.some(l => Math.hypot(l.end - l.x, l.top + 14 - l.y) > 138)) {
+    const compact = place(true);
+    if (compact.length) labels = compact;
   }
   return labels.map(label => {
     const { x, y, end, top } = label;

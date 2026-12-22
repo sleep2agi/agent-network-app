@@ -18,7 +18,7 @@ import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
-import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels, pairFrame, stoppedTransfers } from './studio-exchange';
+import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels, inspectableRoutes, routeAt, pairFrame, stoppedTransfers } from './studio-exchange';
 import { StudioExchange } from './StudioExchange';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
@@ -961,6 +961,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const labels = useMemo(() => exchange ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
     [exchange, frame, headline, height]);
   const featuredEdgeId = exchange?.edgeId;
+  const routes = useMemo(() => !activeDrawerTeamId && !selection.nodeAId && !hasSearchOrFilter && frame.zoomStage === 'out'
+    ? inspectableRoutes(frame, mapEvents) : [], [activeDrawerTeamId, selection.nodeAId, hasSearchOrFilter, frame, mapEvents]);
+  const routeRef = useRef({ routes, featuredEdgeId });
+  routeRef.current = { routes, featuredEdgeId };
+  const [overRoute, setOverRoute] = useState(false);
   const openExchange = useCallback((nodeAId: string, nodeBId: string) => {
     if (reviewing) { setRecordId(null); return; }
     setHoveredTeamId(null);
@@ -1151,6 +1156,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         }
         return;
       }
+      const route = routeAt(routes, x, y, featuredEdgeId);
+      if (route) {
+        setOverRoute(false);
+        openExchange(route.fromNodeId, route.toNodeId);
+        setRecordId(route.id);
+        return;
+      }
       // Clicking empty deep space smoothly returns to full 1.0x panorama
       if (activeDrawerTeamId || cameraRef.current.zoom > 1.06 || Math.hypot(cameraRef.current.panX, cameraRef.current.panY) > 12) {
         resetToFullPanorama();
@@ -1158,11 +1170,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         setSelection(EMPTY_PANORAMA_SELECTION);
       }
     },
-    [flyIntoDepartment, activeDrawerTeamId, onInspectMember, selection, setSelection, resetToFullPanorama],
+    [flyIntoDepartment, activeDrawerTeamId, onInspectMember, selection, setSelection, resetToFullPanorama, routes, featuredEdgeId, openExchange],
   );
 
   const teamAt = useCallback((x: number, y: number) => {
     const hit = hitTestPanorama3D(frameRef.current, x, y);
+    const { routes, featuredEdgeId } = routeRef.current;
+    setOverRoute(!hit && !!routeAt(routes, x, y, featuredEdgeId));
     if (hit?.kind === 'team') return hit.team.team.id;
     return hit?.kind === 'star' && !hit.star.star.isUngrouped ? hit.star.star.teamId : null;
   }, []);
@@ -1356,6 +1370,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     const onPointerLeave = (ev: PointerEvent) => {
       cancelPreview();
+      setOverRoute(false);
       hoverOrigin = null;
       if (pointers.size || ev.pointerType === 'touch') return;
       if (ev.relatedTarget instanceof Node && hoverElement()?.contains(ev.relatedTarget)) return;
@@ -1571,7 +1586,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
   const stageCursor =
     Platform.OS === 'web'
-      ? ({ cursor: hoveredTeamId ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
+      ? ({ cursor: hoveredTeamId || (overRoute && routes.length) ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
       : null;
 
   const stage = (
