@@ -28,9 +28,9 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const fontSize = compact ? 12 : 14;
   const names = [from, to];
   const open = () => onOpen(from.nodeId, to.nodeId);
-  const size = height < 50 ? 25 : height < 62 ? 28 : 36;
-  const titleSize = width < 360 || height < 50 ? 15 : width < 490 ? 17 : 19;
-  const arrowWidth = width < 360 ? 32 : width < 460 ? 48 : 66;
+  const size = height < 50 ? 25 : width < 300 || height < 62 ? 28 : 36;
+  const titleSize = width < 300 ? 14 : width < 360 || height < 50 ? 15 : width < 490 ? 17 : 19;
+  const arrowWidth = width < 300 ? 24 : width < 360 ? 32 : width < 460 ? 48 : 66;
   return <>
     {labels.map(({ left, top, width: w, x, y, end, name, segments }, i) => {
       const lineLeft = Math.min(x, end) - 2;
@@ -89,7 +89,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
         </View>
         {height >= 50 && (
           <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
-            <Text fixedSize style={{ color, fontSize: 12, fontWeight: '600' }}>{phase} · {item.timeLabel}</Text>
+            <Text fixedSize numberOfLines={1} style={{ color, flexShrink: 0, fontSize: 12, fontWeight: '600' }}>{phase} · {item.timeLabel}</Text>
             <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: width < 340 ? 12 : 13, flexShrink: 1 }}>{item.summary}</Text>
             <Ionicons name={selected ? 'close' : 'chevron-forward'} size={13} color={P.textSecondary} />
           </View>
