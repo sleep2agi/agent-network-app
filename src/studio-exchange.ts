@@ -36,6 +36,26 @@ const MIN_HANDOFF_WIDTH = 290;
 const MIN_MAP_WIDTH = LEGEND_ROOM + MIN_HANDOFF_WIDTH + ZOOM_ROOM;
 const MIN_MAP_HEIGHT = 460;
 
+// In a desktop workspace the space ABOVE the people is often the only
+// uninterrupted row. Leave the ungrouped count and status controls usable.
+export function exchangeHeadline(frame: ProjectedPanorama3DFrame) {
+  const { width: w, height: h } = frame;
+  if (w < 608 || h < 380) return;
+  const right = w - 212;
+  const width = Math.min(584, Math.max(266, w - 424));
+  const left = Math.min(right - width, Math.floor((w - width) / 2));
+  let room = h;
+  for (const { x, y, r } of frame.stars) {
+    if (x >= left - 12 && x <= left + width + 12) room = Math.min(room, y - r - 9);
+  }
+  for (const d of frame.domains) if (d.showLabel) room = Math.min(room, d.labelY - 14);
+  for (const t of frame.teams) if (t.showLabel) room = Math.min(room, t.labelY - 14);
+  const height = Math.min(74, Math.floor(room) - 6);
+  if (height < 34) return;
+  const top = Math.min(20, Math.max(6, Math.floor((room - height) * .46)));
+  return { left, width, bottom: h - top - height, height };
+}
+
 // Keep the zoom buttons stationary when a handoff arrives or the user zooms.
 // In a short desktop window the three controls share a single baseline.
 export function compactFooterCenter(width: number, height: number) {
@@ -81,7 +101,7 @@ function headingOverlap(h: { x: number; y: number; half: number }, x: number, y:
 
 // Labels must never consume a star or an existing navigation target. Decline
 // both labels when the canvas is too busy, leaving the footer as the entry.
-export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: FeaturedExchange) {
+export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: FeaturedExchange, headingBottom = 0) {
   const occupied = frame.stars.map(({ x, y, r }) => ({ x, y, half: Math.max(11, r + 5), pad: Math.max(11, r + 5) }));
   for (const d of frame.domains) if (d.showLabel) {
     occupied.push({ x: d.labelX, y: d.labelY, half: d.domain.name.length * 8 + 20, pad: 14 });
@@ -105,7 +125,7 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
     const options: (Marker & { cost: number })[] = [];
     for (let dy = -200; dy <= 200; dy += 8) {
       const center = y + dy;
-      if (center < 70 || center > frame.height - 100) continue;
+      if (center < Math.max(70, headingBottom + 20) || center > frame.height - 100) continue;
       const gap = (start: number, stop: number) => {
         if (stop - start < width) return;
         const left = Math.max(start, Math.min(stop - width, x - width / 2));

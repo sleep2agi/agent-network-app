@@ -18,7 +18,7 @@ import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
-import { compactFooterCenter, featuredExchange, exchangePosition, exchangeLabels } from './studio-exchange';
+import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels } from './studio-exchange';
 import { StudioExchange } from './StudioExchange';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
@@ -776,9 +776,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const hasSearchOrFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
   const pairSelected = !!(selection.nodeAId && selection.nodeBId);
   const showExchange = !activeDrawerTeamId && (!selection.nodeAId || (docked && pairSelected)) && !focusedMemberId
-    && !hasSearchOrFilter && Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) <= .005
-    && Math.hypot(camera.panX, camera.panY) <= 12;
-  const position = useMemo(() => showExchange ? exchangePosition(frame) : undefined, [frame, showExchange]);
+    && !hasSearchOrFilter && camera.zoom <= PANORAMA_3D_HOME_CAMERA.zoom + .005
+    && Math.abs(camera.panX) <= 12 + Math.max(0, 1 - camera.zoom) * width / 2
+    && Math.abs(camera.panY) <= 12 + Math.max(0, 1 - camera.zoom) * height / 2;
+  const headline = useMemo(() => showExchange && docked && navigationRef && liveFlowEvents.length
+    ? exchangeHeadline(frame) : undefined, [frame, showExchange, docked, navigationRef, liveFlowEvents.length]);
+  // The reset control occupies the right end of the footer while zoomed.
+  const position = useMemo(() => headline ?? (showExchange && Math.abs(camera.zoom - 1) <= .005
+    ? exchangePosition(frame) : undefined), [headline, camera.zoom, frame, showExchange]);
   // The normal Hub poll re-renders on a 304 as well. Expire stale exchanges
   // on that cadence without scheduling a second poll or a render loop.
   const currentMinute = Math.floor(Date.now() / 60_000);
@@ -787,7 +792,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const exchange = !pairSelected || (latest
     && ((selection.nodeAId === latest.from.nodeId && selection.nodeBId === latest.to.nodeId)
       || (selection.nodeAId === latest.to.nodeId && selection.nodeBId === latest.from.nodeId))) ? latest : undefined;
-  const labels = useMemo(() => exchange ? exchangeLabels(frame, exchange) : [], [exchange, frame]);
+  const labels = useMemo(() => exchange ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
+    [exchange, frame, headline, height]);
   const featuredEdgeId = exchange?.edgeId;
   const openExchange = useCallback((nodeAId: string, nodeBId: string) => {
     setHoveredTeamId(null);
@@ -1557,7 +1563,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       </View>
 
       {position && exchange && (
-        <StudioExchange key={exchange.item.id} exchange={exchange} position={position} labels={labels} selected={pairSelected} onOpen={openExchange} />
+        <StudioExchange key={exchange.item.id} exchange={exchange} headline={!!headline}
+          position={position} labels={labels} selected={pairSelected} onOpen={openExchange} />
       )}
 
       {/* Minimalist Floating Top Control Bar */}
@@ -1655,7 +1662,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           })}
         </View>
 
-        {!compactBar && (
+        {!compactBar && !(headline && exchange) && (
           <View
             testID="panorama-scope-pill"
             style={{

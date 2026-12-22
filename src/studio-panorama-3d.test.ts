@@ -18,7 +18,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
-import { exchangeLabels, exchangePosition, featuredExchange } from './studio-exchange';
+import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange } from './studio-exchange';
 import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -431,6 +431,20 @@ await test('featured work uses actual sender direction, readable room and curren
   assert.equal(exchangePosition({ ...frame, width: 730 }), undefined);
   const bottom = { ...frame.stars[0], x: frame.width / 2, y: frame.height - 22 };
   assert.equal(exchangePosition({ ...frame, stars: [bottom] }), undefined);
+});
+
+await test('1200px window keeps the handoff clear of employees, controls and labels at 100% and 86%', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  for (const zoom of [1, .86]) {
+    const frame = projectPanorama3DFrame({ scene, width: 807, height: 566, camera: { ...PANORAMA_3D_HOME_CAMERA, zoom } });
+    const head = exchangeHeadline(frame);
+    assert(head && head.height >= 34 && head.left >= 130 && head.left + head.width <= 807 - 212);
+    const edge = frame.height - head.bottom;
+    assert(!frame.stars.some(s => s.x >= head.left - 12 && s.x <= head.left + head.width + 12 && s.y - s.r < edge + 8));
+    assert.equal(exchangeHeadline({ ...frame, stars: [{ ...frame.stars[0], x: 380, y: 35 }] }), undefined);
+    assert.equal(exchangeHeadline({ ...frame, width: 400 }), undefined);
+  }
 });
 
 await test('laptop handoff fits between legend and camera without covering any employee', () => {
