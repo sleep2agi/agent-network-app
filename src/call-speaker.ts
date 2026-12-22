@@ -87,22 +87,111 @@ export function webCallSpeaker(ctx: AudioContext, interrupted: () => void) {
 
 // Shared Web AudioContext unlocked on user gesture (call start / listen tap) so
 // hands-free VAD MP3 playback bypasses WKWebView / Safari Autoplay blocks.
-let webSpeechCtx: AudioContext | null = null;
+export const WEB_AUDIO_RESUME_TIMEOUT_MS = 400;
+export const WEB_AUDIO_DECODE_TIMEOUT_MS = 3000;
+export const MAX_ACTIVE_NATIVE_PLAYERS = 4;
 
-export function unlockWebSpeechAudio(): void {
-  const Ctx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+let webSpeechCtx: AudioContext | null = null;
+const activeWebBufferSources = new Set<AudioBufferSourceNode>();
+// Strong-ref active HTMLAudioElement instances until stop/onended/onerror to prevent GC drops.
+export const activeWebAudios = new Set<HTMLAudioElement>();
+
+function getWebAudioContextCtor(): typeof AudioContext | undefined {
+  return globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+}
+
+function isRunningAudioState(ctx: AudioContext | null | undefined): boolean {
+  return !!ctx && (ctx.state as string) === 'running';
+}
+
+function closeContextQuietly(ctx: AudioContext | null | undefined): void {
+  if (!ctx || typeof ctx.close !== 'function') return;
+  try {
+    void ctx.close().catch(() => {});
+  } catch { /* already closed */ }
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise<T>(resolve => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function rebuildWebSpeechContext(Ctx: typeof AudioContext, stale: AudioContext | null): AudioContext {
+  closeContextQuietly(stale);
+  const fresh = new Ctx();
+  webSpeechCtx = fresh;
+  return fresh;
+}
+
+async function ensureRunningWebSpeechContext(
+  Ctx: typeof AudioContext,
+  resumeTimeoutMs = WEB_AUDIO_RESUME_TIMEOUT_MS,
+): Promise<AudioContext | null> {
+  let ctx = webSpeechCtx;
+  if (!ctx || ctx.state === 'closed') {
+    ctx = new Ctx();
+    webSpeechCtx = ctx;
+  }
+  if (isRunningAudioState(ctx)) return ctx;
+
+  // Attempt resume synchronously with bounded timeout (handles suspended and WKWebView/WebKit 'interrupted').
+  if (typeof ctx.resume === 'function') {
+    let resumePromise: Promise<unknown>;
+    try { resumePromise = Promise.resolve(ctx.resume()); } catch { resumePromise = Promise.resolve(); }
+    await raceWithTimeout(resumePromise.then(() => true), resumeTimeoutMs, false);
+  }
+  if (isRunningAudioState(ctx)) return ctx;
+
+  // Still not running (stuck in 'interrupted'/'suspended' or resume timed out): close & recreate.
+  const fresh = rebuildWebSpeechContext(Ctx, ctx);
+  if (!isRunningAudioState(fresh) && typeof fresh.resume === 'function') {
+    let resumePromise: Promise<unknown>;
+    try { resumePromise = Promise.resolve(fresh.resume()); } catch { resumePromise = Promise.resolve(); }
+    await raceWithTimeout(resumePromise.then(() => true), resumeTimeoutMs, false);
+  }
+  return isRunningAudioState(fresh) ? fresh : null;
+}
+
+export function unlockWebSpeechAudio(resumeTimeoutMs = WEB_AUDIO_RESUME_TIMEOUT_MS): void {
+  const Ctx = getWebAudioContextCtor();
   if (!Ctx) return;
   try {
-    if (!webSpeechCtx || webSpeechCtx.state === 'closed') webSpeechCtx = new Ctx();
-    if (webSpeechCtx.state === 'suspended') void webSpeechCtx.resume().catch(() => {});
+    if (!webSpeechCtx || webSpeechCtx.state === 'closed' || (webSpeechCtx.state as string) === 'interrupted') {
+      webSpeechCtx = rebuildWebSpeechContext(Ctx, webSpeechCtx);
+    }
+    const ctx = webSpeechCtx;
+    if (!ctx || isRunningAudioState(ctx)) return;
+    if (typeof ctx.resume === 'function') {
+      // Call ctx.resume() synchronously inside the user gesture stack (Safari / WKWebView requirement).
+      const resumePromise = Promise.resolve(ctx.resume());
+      void raceWithTimeout(resumePromise.then(() => true), resumeTimeoutMs, false).then(() => {
+        if (webSpeechCtx === ctx && !isRunningAudioState(ctx)) {
+          const fresh = rebuildWebSpeechContext(Ctx, ctx);
+          if (!isRunningAudioState(fresh) && typeof fresh.resume === 'function') {
+            void Promise.resolve(fresh.resume()).catch(() => {});
+          }
+        }
+      });
+    }
   } catch { /* fallback to HTMLAudioElement */ }
 }
 
 export function __resetWebSpeechAudioForTest(): void {
-  if (webSpeechCtx && typeof webSpeechCtx.close === 'function') {
-    void webSpeechCtx.close().catch(() => {});
-  }
+  closeContextQuietly(webSpeechCtx);
   webSpeechCtx = null;
+  activeWebBufferSources.clear();
+  activeWebAudios.clear();
+}
+
+export function __getWebSpeechAudioForTest(): AudioContext | null {
+  return webSpeechCtx;
 }
 
 export async function playWebAudioMp3(
@@ -110,36 +199,45 @@ export async function playWebAudioMp3(
   signal: AbortSignal,
   finish: (failed: boolean) => void,
   onPlaying?: () => void,
+  opts?: { resumeTimeoutMs?: number; decodeTimeoutMs?: number },
 ): Promise<{ stop: () => void } | null> {
   if (signal.aborted) return null;
-  const Ctx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const Ctx = getWebAudioContextCtor();
   if (!Ctx) return null;
   try {
-    if (!webSpeechCtx || webSpeechCtx.state === 'closed') webSpeechCtx = new Ctx();
-    const ctx = webSpeechCtx;
+    const ctx = await ensureRunningWebSpeechContext(Ctx, opts?.resumeTimeoutMs ?? WEB_AUDIO_RESUME_TIMEOUT_MS);
+    if (signal.aborted || !ctx) return null;
     if (typeof ctx.decodeAudioData !== 'function' || typeof ctx.createBufferSource !== 'function') return null;
-    if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
-    if (signal.aborted || ctx.state !== 'running') return null;
     const bytes = base64ToBytes(data);
     const arrayBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const decoded = await ctx.decodeAudioData(arrayBuf);
-    if (signal.aborted) return null;
+    const decoded = await raceWithTimeout<AudioBuffer | null>(
+      Promise.resolve().then(() => ctx.decodeAudioData(arrayBuf)),
+      opts?.decodeTimeoutMs ?? WEB_AUDIO_DECODE_TIMEOUT_MS,
+      null,
+    );
+    if (signal.aborted || !decoded) return null;
     const source = ctx.createBufferSource();
     source.buffer = decoded;
     source.connect(ctx.destination);
+    activeWebBufferSources.add(source);
     let stopped = false;
+    const cleanup = () => {
+      signal.removeEventListener('abort', stop);
+      activeWebBufferSources.delete(source);
+      source.onended = null;
+      try { source.disconnect(); } catch { /* already disconnected */ }
+    };
     const stop = () => {
       if (stopped) return;
       stopped = true;
-      source.onended = null;
       try { source.stop(); } catch { /* already stopped */ }
-      try { source.disconnect(); } catch { /* already disconnected */ }
+      cleanup();
     };
     signal.addEventListener('abort', stop, { once: true });
     source.onended = () => {
       if (stopped) return;
       stopped = true;
-      try { source.disconnect(); } catch { /* ignore */ }
+      cleanup();
       finish(false);
     };
     source.start(0);
@@ -148,4 +246,65 @@ export async function playWebAudioMp3(
   } catch {
     return null;
   }
+}
+
+export async function playWebHtmlAudio(
+  data: string,
+  signal: AbortSignal,
+  finish: (failed: boolean) => void,
+  onPlaying?: () => void,
+): Promise<{ stop: () => void } | null> {
+  if (signal.aborted) return null;
+  const audio = new Audio('data:audio/mpeg;base64,' + data);
+  activeWebAudios.add(audio);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    signal.removeEventListener('abort', stop);
+    activeWebAudios.delete(audio);
+    audio.onplaying = null;
+    audio.onended = null;
+    audio.onerror = null;
+    try { audio.pause(); } catch { /* ignore */ }
+    try { audio.removeAttribute('src'); } catch { /* ignore */ }
+    try { audio.load(); } catch { /* ignore */ }
+  };
+  const stop = () => { release(); };
+  signal.addEventListener('abort', stop, { once: true });
+  audio.onplaying = () => onPlaying?.();
+  audio.onended = () => { release(); finish(false); };
+  audio.onerror = () => { release(); finish(true); };
+  try {
+    await audio.play();
+    if (signal.aborted) { release(); return null; }
+    return { stop };
+  } catch (err) {
+    release();
+    throw err;
+  }
+}
+
+/**
+ * Evict oldest lingering native expo-audio player instances once pool reaches cap
+ * so long calls never exhaust Android MediaCodec decoder pools (16-32 instances).
+ */
+export function enforceNativePlayerPoolLimit(
+  pool: Set<object>,
+  cleanups: Map<object, () => void>,
+  maxActive = MAX_ACTIVE_NATIVE_PLAYERS,
+): number {
+  let evicted = 0;
+  while (pool.size >= maxActive) {
+    const oldest = pool.values().next().value;
+    if (!oldest) break;
+    pool.delete(oldest);
+    const cleanup = cleanups.get(oldest);
+    cleanups.delete(oldest);
+    evicted++;
+    if (cleanup) {
+      try { cleanup(); } catch { /* ignore eviction error */ }
+    }
+  }
+  return evicted;
 }

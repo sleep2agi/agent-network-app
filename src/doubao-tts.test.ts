@@ -2,12 +2,15 @@
 import { readFileSync } from 'node:fs';
 import {
   DEFAULT_DOUBAO_TTS_VOICE,
+  DOUBAO_TTS_COOLDOWN_MS,
+  DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS,
   DOUBAO_TTS_PRESETS,
   DOUBAO_TTS_RESOURCE_V1,
   DOUBAO_TTS_RESOURCE_V2,
   DOUBAO_TTS_V3_ENDPOINT,
   DoubaoTtsError,
   FALLBACK_DOUBAO_TTS_V1_VOICE,
+  allowPersonalDoubaoTtsReprobeOnNewCall,
   buildDoubaoTtsHeaders,
   canUsePersonalDoubaoTts,
   defaultVoiceForSource,
@@ -221,13 +224,13 @@ async function run() {
       media.includes('await speakWithSystemVoice()') &&
       media.includes('timeoutMs: 3500'));
 
-    // #6643: 45000030 / 45000000 / 55000000 map to not_enabled and trip circuit breaker on first failure (0 retries).
-    for (const errCode of ['45000030', '45000000', '55000000']) {
+    // #6650: Only true resource-not-granted codes (45000010, 45000030) map to not_enabled and enter 60s TTL cooldown.
+    for (const errCode of ['45000010', '45000030']) {
       resetPersonalDoubaoTtsState();
       let calls = 0;
       let mappedCode = '';
       try {
-        await synthesizeDoubaoTts(apiKeyCreds, '测试首错熔断', {
+        await synthesizeDoubaoTts(apiKeyCreds, '测试未开通冷却', {
           fetchImpl: async () => {
             calls++;
             return {
@@ -241,13 +244,55 @@ async function run() {
       } catch (e) {
         if (e instanceof DoubaoTtsError) {
           mappedCode = e.code;
+          if (e.code === 'not_enabled' || e.code === 'auth_failed') markPersonalDoubaoTtsUnavailable(apiKeyCreds, 1_000_000);
+        }
+      }
+      ck(`#6650 未开通错误码 ${errCode} 映射为 not_enabled 并进入 60s TTL 冷却（到期自动恢复）`,
+        mappedCode === 'not_enabled' &&
+        calls === 2 &&
+        canUsePersonalDoubaoTts(apiKeyCreds, 1_000_000 + 30_000) === false &&
+        canUsePersonalDoubaoTts(apiKeyCreds, 1_000_000 + DOUBAO_TTS_COOLDOWN_MS) === true,
+        `code=${mappedCode}, calls=${calls}`);
+    }
+
+    // #6650: Transient server fault (55000000) -> network, single-sentence param issue (45000000) -> invalid_response; NEITHER blacklists credentials!
+    for (const [errCode, expectedCode] of [['55000000', 'network'], ['45000000', 'invalid_response']] as const) {
+      resetPersonalDoubaoTtsState();
+      let calls = 0;
+      let mappedCode = '';
+      try {
+        await synthesizeDoubaoTts(apiKeyCreds, '测试瞬时故障不拉黑', {
+          fetchImpl: async () => {
+            calls++;
+            return {
+              status: 200,
+              headers: { get: (k: string) => k === 'X-Api-Status-Code' ? errCode : 'application/json' },
+              text: async () => JSON.stringify({ code: Number(errCode), message: 'transient error' }),
+              arrayBuffer: async () => new ArrayBuffer(0),
+            };
+          },
+        });
+      } catch (e) {
+        if (e instanceof DoubaoTtsError) {
+          mappedCode = e.code;
           if (e.code === 'not_enabled' || e.code === 'auth_failed') markPersonalDoubaoTtsUnavailable(apiKeyCreds);
         }
       }
-      ck(`#6643 错误码 ${errCode} 映射为 not_enabled 并在首错后立即熔断（后续句子 0 次请求）`,
-        mappedCode === 'not_enabled' && calls === 2 && canUsePersonalDoubaoTts(apiKeyCreds) === false,
+      ck(`#6650 瞬时错误码 ${errCode} 映射为 ${expectedCode}，单句回退系统语音且绝不拉黑凭据`,
+        mappedCode === expectedCode && calls === 1 && canUsePersonalDoubaoTts(apiKeyCreds) === true,
         `code=${mappedCode}, calls=${calls}`);
     }
+
+    // #6650: New call reprobes cooled-down credentials once >= 15s elapsed.
+    resetPersonalDoubaoTtsState();
+    const t0 = 5_000_000;
+    markPersonalDoubaoTtsUnavailable(apiKeyCreds, t0);
+    ck('#6650 冷却未满 15s 时新通话保持冷却',
+      allowPersonalDoubaoTtsReprobeOnNewCall(apiKeyCreds, t0 + DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS - 1) === false &&
+      canUsePersonalDoubaoTts(apiKeyCreds, t0 + DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS - 1) === false);
+    ck('#6650 冷却超 15s 后发起新通话自动清除冷却放行重探',
+      allowPersonalDoubaoTtsReprobeOnNewCall(apiKeyCreds, t0 + DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS) === true &&
+      canUsePersonalDoubaoTts(apiKeyCreds, t0 + DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS) === true);
     resetPersonalDoubaoTtsState();
 
     ck('HubVoiceModels.tsx 开放 Doubao TTS 预设、模型选择、自定义音色与试听',

@@ -2,7 +2,13 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, Pressable, View } from 'react-native';
 import { claimAudioPlayback, releaseAudioPlayback } from './attachment-audio-model';
 import type { HubConfig } from './api';
-import { playWebAudioMp3, unlockWebSpeechAudio } from './call-speaker';
+import {
+  MAX_ACTIVE_NATIVE_PLAYERS,
+  enforceNativePlayerPoolLimit,
+  playWebAudioMp3,
+  playWebHtmlAudio,
+  unlockWebSpeechAudio,
+} from './call-speaker';
 import { runSpeechModel } from './hub-speech-api';
 import { captureSpeech, getHubVoiceSnapshot, speechForAccount, subscribeHubVoice } from './hub-voice';
 import { Ionicons } from './icons';
@@ -13,8 +19,10 @@ import { Text } from './ui-text';
 
 type Playback = { stop: () => void };
 
-// Strong-ref active expo-audio AudioPlayer instances until stop()/finish to prevent mid-utterance GC.
+// Strong-ref active expo-audio AudioPlayer instances + cleanup hooks to prevent mid-utterance GC
+// and evict lingering instances before Android MediaCodec decoder pools exhaust (#6650).
 const activeNativePlayers = new Set<object>();
+const nativePlayerCleanups = new Map<object, () => void>();
 
 export { unlockWebSpeechAudio };
 
@@ -23,17 +31,7 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
   if (Platform.OS === 'web') {
     const viaWebAudio = await playWebAudioMp3(data, signal, finish, onPlaying);
     if (viaWebAudio || signal.aborted) return viaWebAudio;
-    const audio = new Audio('data:audio/mpeg;base64,' + data);
-    const stop = () => {
-      audio.onplaying = null; audio.onended = null; audio.onerror = null;
-      audio.pause(); audio.removeAttribute('src'); audio.load();
-    };
-    signal.addEventListener('abort', stop, { once: true });
-    audio.onplaying = () => onPlaying?.();
-    audio.onended = () => finish(false);
-    audio.onerror = () => finish(true);
-    await audio.play();
-    return { stop };
+    return playWebHtmlAudio(data, signal, finish, onPlaying);
   }
   const [audio, files, crypto] = await Promise.all([
     import('expo-audio'), import('expo-file-system/legacy'), import('expo-crypto'),
@@ -43,13 +41,34 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
   const uri = files.cacheDirectory + 'anet-speech-' + crypto.randomUUID() + '.mp3';
   let player: ReturnType<typeof audio.createAudioPlayer> | undefined;
   let off: (() => void) | undefined;
-  function stop() {
+  let disposed = false;
+  function disposeNow() {
+    if (disposed) return;
+    disposed = true;
+    signal.removeEventListener('abort', stop);
     off?.();
+    off = undefined;
     const ref = player;
     player = undefined;
-    if (ref) activeNativePlayers.delete(ref);
-    try { ref?.pause(); ref?.remove(); } catch { /* already stopped */ }
+    if (ref) {
+      activeNativePlayers.delete(ref);
+      nativePlayerCleanups.delete(ref);
+    }
+    try { ref?.pause(); } catch { /* already stopped */ }
+    try { ref?.remove(); } catch { /* already removed */ }
     void files.deleteAsync(uri, { idempotent: true }).catch(() => {});
+  }
+  function stop() {
+    disposeNow();
+  }
+  // Never re-enter player.remove() synchronously inside playbackStatusUpdate callback stack.
+  function deferDispose() {
+    const ref = player;
+    if (ref) {
+      activeNativePlayers.delete(ref);
+      nativePlayerCleanups.delete(ref);
+    }
+    queueMicrotask(disposeNow);
   }
   try {
     await files.writeAsStringAsync(uri, data, { encoding: files.EncodingType.Base64 });
@@ -63,12 +82,14 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
       await audio.setAudioModeAsync({ playsInSilentMode: true, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' }).catch(() => {});
     }
     if (signal.aborted) { stop(); return null; }
+    enforceNativePlayerPoolLimit(activeNativePlayers, nativePlayerCleanups, MAX_ACTIVE_NATIVE_PLAYERS);
     player = audio.createAudioPlayer(uri, { updateInterval: onPlaying ? 80 : 200, keepAudioSessionActive: !!onPlaying });
     activeNativePlayers.add(player);
+    nativePlayerCleanups.set(player, disposeNow);
     const sub = player.addListener('playbackStatusUpdate', status => {
       if (status.playing) onPlaying?.();
-      if (status.didJustFinish) { if (player) activeNativePlayers.delete(player); finish(false); }
-      if (status.playbackState === 'error') { if (player) activeNativePlayers.delete(player); finish(true); }
+      if (status.didJustFinish) { deferDispose(); finish(false); }
+      else if (status.playbackState === 'error') { deferDispose(); finish(true); }
     });
     off = () => sub.remove();
     signal.addEventListener('abort', stop, { once: true });

@@ -31,7 +31,11 @@ export const DOUBAO_TTS_PRESETS: readonly DoubaoTtsPreset[] = [
 const MAX_TTS_BYTES = 6 * 1024 * 1024;
 const MAX_TTS_BASE64_LEN = 8_388_608;
 const DEFAULT_TIMEOUT_MS = 10_000;
-const RESOURCE_FALLBACK_CODES = new Set(['45000000', '45000010', '45000030', '55000000']);
+// Only real resource-not-granted codes fall back V2 -> V1 and map to 'not_enabled'.
+// Transient server errors (55000000) and single-sentence param issues (45000000) must NOT trip the breaker.
+const RESOURCE_FALLBACK_CODES = new Set(['45000010', '45000030']);
+export const DOUBAO_TTS_COOLDOWN_MS = 60_000;
+export const DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS = 15_000;
 
 export type DoubaoTtsErrorCode =
   | 'not_configured'
@@ -169,7 +173,9 @@ const newRequestId = (): string => {
 function mapErrorCode(code: string): DoubaoTtsError {
   if (/^(?:429|45000292)/.test(code)) return new DoubaoTtsError('rate_limited', code);
   if (/^401/.test(code)) return new DoubaoTtsError('auth_failed', code);
-  if (/^403/.test(code) || RESOURCE_FALLBACK_CODES.has(code) || /^450000(?:0[0-9]|1[0-9]|3[0-9])$/.test(code)) {
+  if (code === '55000000' || /^55\d{6}$/.test(code)) return new DoubaoTtsError('network', code);
+  if (code === '45000000') return new DoubaoTtsError('invalid_response', code);
+  if (/^403/.test(code) || RESOURCE_FALLBACK_CODES.has(code) || /^450000(?:1[0-9]|3[0-9])$/.test(code)) {
     return new DoubaoTtsError('not_enabled', code);
   }
   return new DoubaoTtsError('invalid_response', code);
@@ -265,8 +271,8 @@ export async function synthesizeDoubaoTts(
   throw new DoubaoTtsError('not_enabled');
 }
 
-// ── 本次运行内个人豆包 TTS 能力记忆（不存明文密钥；换 Key 自动重测） ─────────────────────────
-const disabledFingerprints = new Set<string>();
+// ── 本次运行内个人豆包 TTS 冷却记忆（60s TTL，不存明文密钥；到期/新通话/换 Key 自动重探） ────────
+const disabledFingerprints = new Map<string, number>();
 
 function credentialFingerprint(creds: VoiceCredentials): string {
   const token = creds.accessToken || '';
@@ -274,14 +280,44 @@ function credentialFingerprint(creds: VoiceCredentials): string {
   return `${authMode(creds)}|${creds.appId || ''}|${token.length}|${tail}`;
 }
 
-export function canUsePersonalDoubaoTts(creds: VoiceCredentials | null | undefined): boolean {
+export function canUsePersonalDoubaoTts(creds: VoiceCredentials | null | undefined, now = Date.now()): boolean {
   if (!creds?.accessToken) return false;
-  return !disabledFingerprints.has(credentialFingerprint(creds));
+  const fp = credentialFingerprint(creds);
+  const expiresAt = disabledFingerprints.get(fp);
+  if (expiresAt === undefined) return true;
+  if (now >= expiresAt) {
+    disabledFingerprints.delete(fp);
+    return true;
+  }
+  return false;
 }
 
-export function markPersonalDoubaoTtsUnavailable(creds: VoiceCredentials): void {
+export function markPersonalDoubaoTtsUnavailable(
+  creds: VoiceCredentials,
+  now = Date.now(),
+  ttlMs = DOUBAO_TTS_COOLDOWN_MS,
+): void {
   if (!creds.accessToken) return;
-  disabledFingerprints.add(credentialFingerprint(creds));
+  disabledFingerprints.set(credentialFingerprint(creds), now + Math.max(0, ttlMs));
+}
+
+/**
+ * 新发起一通电话时，若上次冷却已超过 15 秒，则清除冷却记录允许重新探活恢复。
+ */
+export function allowPersonalDoubaoTtsReprobeOnNewCall(
+  creds: VoiceCredentials | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!creds?.accessToken) return false;
+  const fp = credentialFingerprint(creds);
+  const expiresAt = disabledFingerprints.get(fp);
+  if (expiresAt === undefined) return true;
+  const reprobeAfter = expiresAt - (DOUBAO_TTS_COOLDOWN_MS - DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS);
+  if (now >= reprobeAfter) {
+    disabledFingerprints.delete(fp);
+    return true;
+  }
+  return false;
 }
 
 export function resetPersonalDoubaoTtsState(): void {
