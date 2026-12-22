@@ -998,16 +998,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [flyIntoDepartment, activeDrawerTeamId, onInspectMember, selection, setSelection, resetToFullPanorama],
   );
 
-  const updateHoverAt = useCallback((x: number, y: number) => {
+  const teamAt = useCallback((x: number, y: number) => {
     const hit = hitTestPanorama3D(frameRef.current, x, y);
-    if (hit?.kind === 'team') {
-      setHoveredTeamId(prev => (prev === hit.team.team.id ? prev : hit.team.team.id));
-    } else if (hit?.kind === 'star' && !hit.star.star.isUngrouped) {
-      setHoveredTeamId(prev => (prev === hit.star.star.teamId ? prev : hit.star.star.teamId));
-    } else {
-      setHoveredTeamId(prev => (prev === null ? prev : null));
-    }
+    if (hit?.kind === 'team') return hit.team.team.id;
+    return hit?.kind === 'star' && !hit.star.star.isUngrouped ? hit.star.star.teamId : null;
   }, []);
+  const updateHoverAt = useCallback((x: number, y: number) => {
+    setHoveredTeamId(teamAt(x, y));
+  }, [teamAt]);
 
   // Web 2x DPR Canvas Drawing Effect
   const lightCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1072,6 +1070,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     const pointers = new Map<number, { x: number; y: number; startX: number; startY: number; pointerType: string }>();
     let hoverOrigin: { x: number; y: number } | null = null;
     const hoverElement = () => hoverCardRef.current as unknown as HTMLElement | null;
+    let previewTimer: number | undefined;
+    const cancelPreview = () => {
+      if (previewTimer !== undefined) window.clearTimeout(previewTimer);
+      previewTimer = undefined;
+    };
     let dragged = false;
     let pinch: StudioPinch | null = null;
 
@@ -1081,6 +1084,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     };
 
     const onPointerDown = (ev: PointerEvent) => {
+      cancelPreview();
       if (ev.button !== 0 && ev.pointerType === 'mouse') return;
       const pt = getLocalPos(ev);
       pointers.set(ev.pointerId, { x: pt.x, y: pt.y, startX: pt.x, startY: pt.y, pointerType: ev.pointerType });
@@ -1106,12 +1110,24 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       const pt = getLocalPos(ev);
       const tracked = pointers.get(ev.pointerId);
       if (!tracked) {
+        cancelPreview();
         // Do not switch to a neighbour in the gap on the way to the card.
         const cursor = { x: ev.clientX, y: ev.clientY };
         const card = hoverElement();
         if (hoverOrigin && card && headingToTeamCard(hoverOrigin, cursor, card.getBoundingClientRect())) return;
         hoverOrigin = cursor;
-        updateHoverRef.current(pt.x, pt.y);
+        // Passing over a busy team must not put its clickable preview in
+        // front of the next label. Only mouse previews wait for a pause.
+        const team = teamAt(pt.x, pt.y);
+        if (!team || ev.pointerType !== 'mouse') {
+          setHoveredTeamId(team);
+          return;
+        }
+        if (card) setHoveredTeamId(prev => prev === team ? prev : null);
+        previewTimer = window.setTimeout(() => {
+          previewTimer = undefined;
+          if (teamAt(pt.x, pt.y) === team) setHoveredTeamId(team);
+        }, 160);
         return;
       }
 
@@ -1176,6 +1192,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     };
 
     const onPointerLeave = (ev: PointerEvent) => {
+      cancelPreview();
       hoverOrigin = null;
       if (pointers.size || ev.pointerType === 'touch') return;
       if (ev.relatedTarget instanceof Node && hoverElement()?.contains(ev.relatedTarget)) return;
@@ -1183,6 +1200,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     };
 
     const onWheel = (ev: WheelEvent) => {
+      cancelPreview();
       ev.preventDefault();
       stopCameraAnim();
       const pt = getLocalPos(ev);
@@ -1192,6 +1210,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        cancelPreview();
         setHoveredTeamId(null);
         const cam = cameraRef.current;
         if (drawerActiveRef.current || Math.abs(cam.zoom - 1) > 0.01 || Math.hypot(cam.panX, cam.panY) > 10) {
@@ -1215,6 +1234,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
+      cancelPreview();
       cv.removeEventListener('touchend', onTouchEnd);
       cv.removeEventListener('pointerdown', onPointerDown);
       cv.removeEventListener('pointermove', onPointerMove);
@@ -1224,7 +1244,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       cv.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [width, height, stopCameraAnim, applyZoom]);
+  }, [width, height, stopCameraAnim, applyZoom, teamAt]);
 
   // Native Touch Handlers (1-finger glide/pan + 2-finger pinch Semantic Zoom without PanResponder)
   const nativeTouchRef = useRef<{
