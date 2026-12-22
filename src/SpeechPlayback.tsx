@@ -44,8 +44,13 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
     await files.writeAsStringAsync(uri, data, { encoding: files.EncodingType.Base64 });
     if (signal.aborted) { stop(); return null; }
     // A call already owns a recording-capable audio session. Switching the iOS
-    // category here would interrupt its microphone.
-    if (!onPlaying) await audio.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
+    // category here would interrupt its microphone; on Android, still configure
+    // speaker routing and audio focus without touching iOS allowsRecording.
+    if (!onPlaying) {
+      await audio.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
+    } else if (Platform.OS === 'android') {
+      await audio.setAudioModeAsync({ playsInSilentMode: true, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' }).catch(() => {});
+    }
     if (signal.aborted) { stop(); return null; }
     player = audio.createAudioPlayer(uri, { updateInterval: onPlaying ? 80 : 200, keepAudioSessionActive: !!onPlaying });
     const sub = player.addListener('playbackStatusUpdate', status => {

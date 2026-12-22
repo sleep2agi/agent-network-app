@@ -15,7 +15,7 @@ import kotlin.concurrent.thread
 // Each call owns its recorder and effect. Never change global audio mode or
 // assume that requesting VOICE_COMMUNICATION actually enabled processing.
 class AnetCallAudioModule : Module() {
-  private class Capture(val id: String, val mic: AudioRecord, val aec: AcousticEchoCanceler?) {
+  private class Capture(val id: String, val mic: AudioRecord, val aec: AcousticEchoCanceler?, val realtime: Boolean) {
     var output: CallPlayout? = null
 
     fun release() {
@@ -70,7 +70,7 @@ class AnetCallAudioModule : Module() {
     val aec = runCatching {
       if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(mic.audioSessionId) else null
     }.getOrNull()
-    val call = Capture(id, mic, aec)
+    val call = Capture(id, mic, aec, realtime)
     val enabled = runCatching { aec?.setEnabled(true) == AudioEffect.SUCCESS }.getOrDefault(false)
     try {
       if (realtime) {
@@ -105,7 +105,9 @@ class AnetCallAudioModule : Module() {
         val device = mic.routedDevice?.id
         if (firstDevice == null) firstDevice = device
         if (device != firstDevice) changed = true
-        val processed = enabled && !changed && device != null && aec != null &&
+        // Standard calls play TTS via expo-audio / expo-speech on STREAM_MUSIC rather than
+        // CallPlayout's VOICE_COMMUNICATION reference, so hardware AEC cannot cancel playback.
+        val processed = call.realtime && enabled && !changed && device != null && aec != null &&
           runCatching { aec.hasControl() && aec.enabled }.getOrDefault(false)
         sendEvent("onCallSamples", mapOf(
           "id" to call.id, "pcm" to Base64.encodeToString(bytes, 0, n, Base64.NO_WRAP),
