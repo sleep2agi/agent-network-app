@@ -1,4 +1,4 @@
-import { callCommand, voiceConfirmationAllowed, type CallExit } from './agent-call';
+import { callCommand, callWelcomeKey, voiceConfirmationAllowed, type CallExit } from './agent-call';
 import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
@@ -199,7 +199,7 @@ export class CallSession {
       this.first = false;
       this.patch({ since: this.lastFrame });
       if (this.view.realtime) this.tell(t('call.grokWelcome'), true);
-      else this.tell(t('call.welcome'));
+      else this.tell(this.welcomeCaption());
     }
     if (this.view.muted || this.view.input === 'recognizing' || this.view.input === 'sending') return;
     const halfDuplexBuffering = !this.echoCancellation && this.view.output === 'buffering' &&
@@ -345,10 +345,19 @@ export class CallSession {
     this.patch({ retake: failed ? 'failed' : undefined });
   }
 
+  private welcomeCaption(manual = this.view.manual): string {
+    return t(callWelcomeKey({
+      canSend: this.speech.canSend,
+      canRealtime: this.canUseRealtime(),
+      manual,
+    }));
+  }
+
   setManual(manual: boolean) {
     if (this.view.realtime) return;
     this.pauseSend();
-    this.patch({ manual });
+    const wasWelcome = !this.first && this.view.caption === this.welcomeCaption();
+    this.patch(wasWelcome ? { manual, caption: this.welcomeCaption(manual) } : { manual });
   }
 
   private pauseSend() {
