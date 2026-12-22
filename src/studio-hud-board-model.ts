@@ -18,12 +18,13 @@ import type {
   StudioRequirementItem,
 } from './studio-model';
 
-export type StudioBoardFilter = 'all' | 'p0' | 'active' | 'done';
+export type StudioBoardFilter = 'all' | 'p0' | 'active' | 'doing' | 'done';
 
 export interface StudioBoardFilterCounts {
   all: number;
   p0: number;
   active: number;
+  doing: number;
   done: number;
 }
 
@@ -136,13 +137,15 @@ export function isP0Priority(priority?: string | null): boolean {
 export function computeBoardFilterCounts(items: readonly StudioRequirementItem[]): StudioBoardFilterCounts {
   let p0 = 0;
   let active = 0;
+  let doing = 0;
   let done = 0;
   for (const item of items) {
     if (isP0Priority(item.priority)) p0 += 1;
+    if (item.column === 'doing') doing += 1;
     if (item.column === 'done') done += 1;
     else active += 1;
   }
-  return { all: items.length, p0, active, done };
+  return { all: items.length, p0, active, doing, done };
 }
 
 /** Filter items for the 2x5 pure project board (capped at 10 cards), with optional top-bar query. */
@@ -156,6 +159,7 @@ export function filterStudioBoardItems(
   const filtered = items.filter(item => {
     if (filter === 'p0' && !isP0Priority(item.priority)) return false;
     if (filter === 'active' && item.column === 'done') return false;
+    if (filter === 'doing' && item.column !== 'doing') return false;
     if (filter === 'done' && item.column !== 'done') return false;
     if (q) {
       const hay = `${item.code ?? ''} ${item.seq ? `#${item.seq}` : ''} ${item.title} ${item.ownerLabel} ${item.groupName ?? ''} ${item.evidence ?? ''}`.toLowerCase();

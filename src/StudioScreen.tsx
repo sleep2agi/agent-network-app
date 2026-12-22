@@ -181,6 +181,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
 
   const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
   const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
+  const boardOwner = boardHighlight?.ownerNodeId;
   const showOrg = isAllOrg && !data.externalSnapshot && allViewMode === 'organization';
   const queryText = showPanorama ? panoramaSearch : topSearch;
   const setQueryText = showPanorama ? setPanoramaSearch : setTopSearch;
@@ -327,9 +328,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     setPreviewPageId(pageId);
   }, []);
 
+  const desktopMap = wide && showPanorama;
+  // Use the board for progress, and keep the actual queue count in reach even
+  // with no tasks on the board. Do not infer it from employee availability.
+  const executionCount = data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
+    team={isAllOrg ? null : data.selectedOrg.name} />;
   const allViewToggle = isAllOrg && !data.externalSnapshot && topology.allNodes.length > 0 && !data.loading ? (
-    <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
-      backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }}>
+    <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? {
+      gap: size.width < 1050 ? 1 : 5,
+    } : { borderRadius: radius.control, padding: 3, backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }]}>
       {(['panorama', 'organization', 'classic'] as const).map(mode => {
         const active = allViewMode === mode;
         return (
@@ -341,12 +348,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               handleClearCanvasSelection();
               setAllViewMode(mode);
             }}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 28, gap: 5,
-              paddingHorizontal: 9, borderRadius: radius.item,
-              backgroundColor: active ? P.cardHoverBg : pressed ? P.blueSoft : 'transparent' })}>
+            style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+              flexDirection: 'row', alignItems: 'center', height: wide ? 36 : 28, gap: 6,
+              paddingHorizontal: wide && size.width < 1050 ? 6 : 9, borderRadius: radius.item,
+              backgroundColor: pressed || hovered || focused || (active && !wide) ? P.cardHoverBg : 'transparent',
+            })}>
+            {wide && active && <View style={{ position: 'absolute', bottom: -6, height: 2, left: 8, right: 8,
+              backgroundColor: P.cyan, borderRadius: radius.inline }} />}
             <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
-              size={14} color={active ? P.cyan : P.textSecondary} />
-            <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: 12, fontWeight: active ? '600' : '500' }}>
+              size={wide ? 16 : 14} color={active ? P.cyan : P.textSecondary} />
+            <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: wide ? 13 : 12, fontWeight: active ? '600' : '500' }}>
               {t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic')}
             </Text>
           </Pressable>
@@ -415,7 +426,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           zIndex: 20,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide ? 16 : compactBar ? 4 : 8, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide && size.width >= 1050 ? 16 : compactBar ? 4 : 8, flex: 1, minWidth: 0 }}>
           {!isAllOrg && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar ? 0 : 5 }}>
               <Pressable testID="studio-back-panorama" accessibilityRole="button" accessibilityLabel={t('studio.backToPanorama')}
@@ -452,20 +463,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               paddingHorizontal: compactBar ? 6 : 10,
               paddingVertical: 5,
               borderRadius: radius.item,
-              borderWidth: 1,
+              borderWidth: wide ? 0 : 1,
               borderColor: dropdownOpen ? P.cyanBorder : P.border,
-              backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : P.cardBg,
+              backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : wide ? 'transparent' : P.cardBg,
             })}
           >
             {(!compactBar || isAllOrg) && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
-            <Text style={{ color: P.textBright, fontSize: wide ? 14 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
+            <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
               {data.selectedOrg.name}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
           </Pressable>
+          {wide && allViewToggle && <View style={{ width: 1, height: 18, backgroundColor: P.border }} />}
           {wide && allViewToggle}
           {wide && mapControls}
           {wide && <View style={{ flex: 1 }} />}
+          {desktopMap && !empty && executionCount}
           <View
             onLayout={e => setSearchX(e.nativeEvent.layout.x + barInset)}
             style={{
@@ -473,11 +486,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               alignItems: 'center',
               gap: compactBar ? 4 : 6,
               height: 34,
-              flex: wide ? undefined : 1, minWidth: 0, width: wide ? Math.min(320, size.width * 0.235) : undefined,
+              flex: wide ? undefined : 1, flexShrink: 1, minWidth: wide ? 116 : 0,
+              width: wide ? Math.min(320, size.width * 0.235) : undefined,
               paddingHorizontal: compactBar ? 6 : 10,
               borderRadius: radius.item,
               borderWidth: 1,
-              borderColor: queryText.trim() || showResults ? P.cyanBorder : P.border,
+              borderColor: queryText.trim() || showResults ? P.cyanBorder : wide ? 'transparent' : P.border,
               backgroundColor: P.inputBg,
             }}
           >
@@ -525,9 +539,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 paddingHorizontal: compactBar ? 3 : 9,
                 paddingVertical: 4,
                 borderRadius: radius.pill,
-                borderWidth: 1,
+                borderWidth: wide ? 0 : 1,
                 borderColor: P.emeraldBorder,
-                backgroundColor: P.emeraldSoft,
+                backgroundColor: wide ? 'transparent' : P.emeraldSoft,
               }}
             >
               <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
@@ -545,7 +559,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               style={({ pressed }) => ({
                 width: 32, height: 32, borderRadius: radius.item,
                 alignItems: 'center', justifyContent: 'center',
-                backgroundColor: pressed ? P.cardHoverBg : P.insetBg,
+                backgroundColor: pressed ? P.cardHoverBg : wide ? 'transparent' : P.insetBg,
               })}
             >
               <Ionicons name={P.mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={17} color={P.text} />
@@ -739,7 +753,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
         </View>
       ) : null}
 
-      {!empty && (
+      {!empty && !desktopMap && (
         <View
           testID="studio-progress-strip"
           style={{
@@ -785,8 +799,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             {showPanorama && size.width > 1020 && !data.execution &&
               <Text style={{ color: P.textSecondary, fontSize: 12 }}> · {t('studio.findTeamHint')}</Text>}
           </View>}
-          {data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
-            team={data.selectedOrgId === STUDIO_ALL_ORG_ID ? null : data.selectedOrg.name} />}
+          {executionCount}
           {size.width >= 910 && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '72%' }}>
               {progressStages.slice(0, 4).filter(stage => hasProgress || data.externalSnapshot ||
@@ -1006,6 +1019,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 <StudioProjectBoard
                   key={data.selectedOrgId}
                   teamDock={wide && !isAllOrg && !data.externalSnapshot}
+                  overview={desktopMap ? {
+                    pct, onLocate: boardOwner ? () => chooseNode(boardOwner) : undefined,
+                  } : undefined}
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
                   width={size.width - side}
