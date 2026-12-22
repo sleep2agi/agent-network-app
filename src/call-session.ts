@@ -155,7 +155,7 @@ export class CallSession {
         const stopChanged = !!this.view.stopTarget && !this.tasks.controls(this.view.stopTarget);
         const updateCaption = (this.view.task?.status === this.view.caption || this.view.caption === t('call.sending')) &&
           !this.view.pending && !this.ttsQueue?.isActive && !this.realtimeCtrl;
-        const firstResult = task.terminal && !this.view.task?.terminal;
+        const firstResult = task.terminal && (this.view.task?.id !== task.id || !this.view.task?.terminal);
         this.patch({ task, uncertain: false, ...(updateCaption && { caption: text }),
           ...(stopChanged && { stopTarget: undefined }) });
         // The worker result stays local. Only fixed status phrases may be
@@ -167,6 +167,7 @@ export class CallSession {
           return;
         }
         if (announce && !this.view.stopTarget && !this.recognition && !this.liveInput &&
+            !this.ttsQueue?.isActive && !this.realtimeCtrl && !this.playback &&
             (!this.view.pending || this.view.input === 'sending')) this.tell(text);
       },
     });
@@ -361,9 +362,9 @@ export class CallSession {
     // Only a final, non-command transcript can start an automatic send.
     // In particular a literal control phrase dictated in a retake stays put.
     if (this.view.realtime || this.view.manual || callCommand(pending) !== 'text') return;
-    // Hub /api/voice/realtime is conversational with server-side verbal gating,
-    // so hands-free turns skip the extra 1.5s countdown unless steering a task.
-    if (this.canUseRealtime() && !this.steerTarget()) {
+    // Hub /api/voice/realtime is conversational with server-side async dispatch,
+    // so hands-free turns always send at 0ms even while background tasks run.
+    if (this.canUseRealtime()) {
       void this.confirm();
       return;
     }
@@ -378,6 +379,7 @@ export class CallSession {
   }
 
   steerTarget() {
+    if (this.canUseRealtime()) return;
     const { followUp, pending } = this.view;
     const current = this.tasks.current;
     if (!followUp || pending.length > 1200 || current?.id !== followUp.id) return;
@@ -445,8 +447,11 @@ export class CallSession {
     const { pending, input } = this.view;
     if (!this.canConfirm() || input !== 'listening' || !this.speech.current()) return;
     this.pauseSend();
-    const target = this.steerTarget();
-    if (target) return this.control(target, 'steer');
+    const useRealtime = this.canUseRealtime();
+    if (!useRealtime) {
+      const target = this.steerTarget();
+      if (target) return this.control(target, 'steer');
+    }
     this.cut();
     this.gate.reset();
     const dispatch = ++this.dispatch;
@@ -455,10 +460,9 @@ export class CallSession {
     const taskTitle = words.length > 85 ? words.slice(0, 84).join('') + '…' : words.join('');
     // Free the microphone for the next utterance even while the Hub is
     // acknowledging this one. A late response never overwrites a new draft.
-    const useRealtime = this.canUseRealtime();
+    const keepActiveBgTask = useRealtime && !!this.view.task && !this.view.task.terminal;
     this.patch({
-      task: undefined,
-      taskTitle,
+      ...(keepActiveBgTask ? {} : { task: undefined, taskTitle }),
       lastHeard: taskTitle,
       thinking: useRealtime,
       pending: '',
@@ -504,7 +508,7 @@ export class CallSession {
     const historySnapshot = this.turns.slice(-VOICE_REALTIME_MAX_TURNS);
     try {
       await realtime(
-        { text: pending, requestId, nodeId: this.target.nodeId, turns: historySnapshot },
+        { text: pending, requestId, nodeId: this.target.nodeId, turns: historySnapshot, dispatchMode: 'direct_async' },
         {
           onSentence: ev => {
             if (this.closed || ctrl.signal.aborted || this.realtimeCtrl !== ctrl) return;
@@ -574,7 +578,7 @@ export class CallSession {
 
   private playNext() {
     if (this.closed || this.playback || this.ttsQueue?.isActive || this.realtimeCtrl || this.resumeReplies ||
-        this.view.pending || this.view.stopTarget || this.view.input !== 'listening') return;
+        this.view.thinking || this.view.pending || this.view.stopTarget || this.view.input !== 'listening') return;
     const next = this.replies.shift();
     if (next) this.tell(next, true);
   }
@@ -626,7 +630,7 @@ export class CallSession {
       this.patch({ heard: '' });
     }
     if (drainEcho && this.view.output === 'speaking') {
-      this.quietUntil = Date.now() + (this.echoCancellation ? 100 : 320);
+      this.quietUntil = Date.now() + (this.echoCancellation ? 100 : 360);
       this.gate.reset();
     }
     rt?.abort();

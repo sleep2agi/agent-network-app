@@ -16,6 +16,8 @@ export type VoiceRealtimeTurn = {
   text: string;
 };
 
+export type VoiceRealtimeDispatchMode = 'direct_async' | 'confirm_only';
+
 export type VoiceRealtimeRequest = {
   networkId: string;
   alias: string;
@@ -23,6 +25,7 @@ export type VoiceRealtimeRequest = {
   text: string;
   clientRequestId?: string;
   turns?: readonly VoiceRealtimeTurn[];
+  dispatchMode?: VoiceRealtimeDispatchMode;
 };
 
 export type VoiceRealtimeBody = {
@@ -32,6 +35,7 @@ export type VoiceRealtimeBody = {
   text: string;
   client_request_id?: string;
   turns?: VoiceRealtimeTurn[];
+  dispatch_mode?: VoiceRealtimeDispatchMode;
 };
 
 export type VoiceRealtimeSentenceEvent = { index: number; text: string };
@@ -43,6 +47,7 @@ export type VoiceRealtimeDispatchedEvent = {
   node_id: string;
   status: 'delivered' | 'queued';
   idempotent_replay: boolean;
+  async?: boolean;
 };
 export type VoiceRealtimeBlockedEvent = { error: string };
 export type VoiceRealtimeDoneEvent = {
@@ -98,6 +103,9 @@ export function buildVoiceRealtimeBody(req: VoiceRealtimeRequest): VoiceRealtime
   };
   const reqId = (req.clientRequestId || '').trim();
   if (reqId && SAFE_CLIENT_REQ_RE.test(reqId)) body.client_request_id = reqId;
+  if (req.dispatchMode === 'direct_async' || req.dispatchMode === 'confirm_only') {
+    body.dispatch_mode = req.dispatchMode;
+  }
   if (req.turns && req.turns.length > 0) {
     const cleaned: VoiceRealtimeTurn[] = [];
     for (const turn of req.turns) {
@@ -177,6 +185,7 @@ function dispatchSseFrame(frame: ParsedSseFrame, handlers: VoiceRealtimeHandlers
           node_id: rec.node_id,
           status: rec.status === 'delivered' ? 'delivered' : 'queued',
           idempotent_replay: rec.idempotent_replay === true,
+          ...(typeof rec.async === 'boolean' ? { async: rec.async } : {}),
         });
       }
       return null;

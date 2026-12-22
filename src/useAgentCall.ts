@@ -264,6 +264,7 @@ function transport(cfg: HubConfig, alias: string): CallTransport {
         text: req.text,
         clientRequestId: req.requestId,
         turns: req.turns,
+        dispatchMode: req.dispatchMode,
       },
       handlers,
       { signal },

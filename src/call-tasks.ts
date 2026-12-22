@@ -8,11 +8,14 @@ import { type TaskDiagnostic, taskExecutionState } from './task-execution';
 import { isDefiniteSendRejection } from './send-failure-reason';
 import { callDelivery, spokenSummary, type CallDelivery } from './agent-call';
 import type {
+  VoiceRealtimeDispatchMode,
   VoiceRealtimeDispatchedEvent,
   VoiceRealtimeDoneEvent,
   VoiceRealtimeHandlers,
   VoiceRealtimeTurn,
 } from './voice-realtime-client';
+
+const MAX_BACKGROUND_TASKS = 6;
 
 export type CallTarget = { cfg: HubConfig; alias: string; nodeId: string };
 export type CallReceipt = {
@@ -31,6 +34,7 @@ export type CallRealtimeRequest = {
   requestId: string;
   nodeId: string;
   turns: readonly VoiceRealtimeTurn[];
+  dispatchMode?: VoiceRealtimeDispatchMode;
 };
 
 export type CallTransport = {
@@ -98,11 +102,13 @@ export type TaskEvents = {
 
 export class CallTasks {
   private active = new Set<CallRequest>();
+  private bgTasks = new Map<string, CallRequest>();
   private latest?: CallRequest;
   private closed = false;
 
   constructor(private target: CallTarget, private net: CallTransport, private events: TaskEvents) {}
   get busy() { return this.active.size > 0; }
+  get backgroundCount() { return this.bgTasks.size; }
   get current() { return this.latest?.current; }
   // The provider may ask about this call's latest task. Never send an ID,
   // recipient, arbitrary phase string, reply text or a stale progress guess.
@@ -118,19 +124,23 @@ export class CallTasks {
     return this.latest?.control(target, op, text) ?? Promise.resolve('changed' as const);
   }
 
-  private createRequest(): CallRequest {
+  private createRequest(bgTaskId?: string): CallRequest {
     const request: CallRequest = new CallRequest(this.target, this.net, {
       refresh: this.events.refresh,
       posting: () => { if (this.latest === request) this.events.posting?.(); },
       issue: reason => { if (this.latest === request) this.events.issue(reason); },
       receipt: (row, speak) => {
-        if (row.terminal) this.active.delete(request);
+        if (row.terminal) {
+          this.active.delete(request);
+          if (bgTaskId && this.bgTasks.get(bgTaskId) === request) this.bgTasks.delete(bgTaskId);
+        }
         if (this.latest === request) this.events.receipt(row, speak);
         else if (row.terminal && row.result) this.events.earlierReply?.(row.result);
       },
     });
     this.latest = request;
     this.active.add(request);
+    if (bgTaskId) this.bgTasks.set(bgTaskId, request);
     return request;
   }
 
@@ -148,14 +158,23 @@ export class CallTasks {
     if (this.closed || !ev.task_id) return false;
     if (ev.node_id && ev.node_id !== this.target.nodeId) return false;
     if (ev.alias && ev.alias !== this.target.alias) return false;
-    for (const existing of this.active) {
-      if (existing.current?.id === ev.task_id) {
-        this.events.refresh();
-        void existing.check(false);
-        return true;
+    const existing = this.bgTasks.get(ev.task_id) ?? [...this.active].find(r => r.current?.id === ev.task_id);
+    if (existing) {
+      this.events.refresh();
+      void existing.check(false);
+      return true;
+    }
+    while (this.bgTasks.size >= MAX_BACKGROUND_TASKS) {
+      const oldestId = this.bgTasks.keys().next().value;
+      if (!oldestId) break;
+      const oldest = this.bgTasks.get(oldestId);
+      this.bgTasks.delete(oldestId);
+      if (oldest) {
+        this.active.delete(oldest);
+        oldest.close();
       }
     }
-    this.createRequest().attachDispatched(ev, requestId || this.net.requestId());
+    this.createRequest(ev.task_id).attachDispatched(ev, requestId || this.net.requestId());
     return true;
   }
 
@@ -168,7 +187,9 @@ export class CallTasks {
   close() {
     this.closed = true;
     for (const request of this.active) request.close();
+    for (const request of this.bgTasks.values()) request.close();
     this.active.clear();
+    this.bgTasks.clear();
     this.latest?.close();
   }
 }

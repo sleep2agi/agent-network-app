@@ -59,6 +59,10 @@ async function run() {
     ck('合法 client_request_id 保留，非法字符自动剔除',
       body.client_request_id === 'req_abc-123:1' &&
       buildVoiceRealtimeBody({ networkId: 'n', alias: 'a', nodeId: 'id', text: 'hi', clientRequestId: 'bad id!' }).client_request_id === undefined);
+    ck('#6631 dispatchMode 透传为 dispatch_mode（direct_async / confirm_only），未传时省略',
+      buildVoiceRealtimeBody({ networkId: 'n', alias: 'a', nodeId: 'id', text: 'hi', dispatchMode: 'direct_async' }).dispatch_mode === 'direct_async' &&
+      buildVoiceRealtimeBody({ networkId: 'n', alias: 'a', nodeId: 'id', text: 'hi', dispatchMode: 'confirm_only' }).dispatch_mode === 'confirm_only' &&
+      !('dispatch_mode' in buildVoiceRealtimeBody({ networkId: 'n', alias: 'a', nodeId: 'id', text: 'hi' })));
   }
 
   console.log('# 2 SSE 增量解析：跨 chunk 拆行、\\r\\n\\r\\n、UTF-8 多字节拆分与全 5 类事件');
@@ -77,7 +81,7 @@ async function run() {
     const fullSse = [
       'event: sentence\ndata: {"index":0,"text":"收到，我马上派给后台执行。"}\n\n',
       'event: sentence\ndata: {"index":1,"text":"完成后第一时间告诉你。"}\r\n\r\n',
-      'event: task_dispatched\ndata: {"task_id":"t_99","task":"检查 Mac 构建","summary":"检查 Mac 构建","alias":"通信鸽2号","node_id":"n_2","status":"delivered","idempotent_replay":false}\n\n',
+      'event: task_dispatched\ndata: {"task_id":"t_99","task":"检查 Mac 构建","summary":"检查 Mac 构建","alias":"通信鸽2号","node_id":"n_2","status":"delivered","idempotent_replay":false,"async":true}\n\n',
       'event: dispatch_blocked\ndata: {"error":"node_queue_blocked"}\n\n',
       'event: error\ndata: {"error":"partial_warn"}\n\n',
       'event: done\ndata: {"model":"fast-llm","provider":"hub","sentences":2,"dispatched":true,"task_id":"t_99"}\n\n',
@@ -125,7 +129,7 @@ async function run() {
       sentences.length === 2 &&
       sentences[0].text === '收到，我马上派给后台执行。' &&
       sentences[1].index === 1 &&
-      dispatched.length === 1 && dispatched[0].task_id === 't_99' && dispatched[0].status === 'delivered' &&
+      dispatched.length === 1 && dispatched[0].task_id === 't_99' && dispatched[0].status === 'delivered' && dispatched[0].async === true &&
       blocked[0] === 'node_queue_blocked' &&
       errors[0] === 'partial_warn' &&
       doneEv?.dispatched === true && ret?.task_id === 't_99');
