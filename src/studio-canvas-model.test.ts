@@ -190,6 +190,21 @@ test('MES 8-group 21-node enhanced mode places Left Commander independently with
   assert(layout.allNodes.find(n => n.nodeId === 'mes-g3-n1')?.artifactBadge?.label === 'feat/wip');
   assert.equal(layout.allNodes.find(n => n.nodeId === 'mes-g2-n1')?.isWorkingLive, true);
 
+  // Opening the same people as one department used to push the last two
+  // rows under the board even though both sides of the stage were empty.
+  const everyone = layout.groups.flatMap(g => g.nodes);
+  const oneGroup = { ...layout, groups: [{ ...layout.groups[0], nodes: everyone }] };
+  for (const [width, height] of [[787, 512], [1068, 568], [1708, 888]]) {
+    const scene = studioStage(oneGroup, width, height);
+    assert(scene.canvasHeight <= height && scene.canvasWidth <= width, 'fit 20 people plus lead');
+    assert.deepEqual(new Set(scene.allNodes.map(n => n.nodeId)), new Set(layout.allNodes.map(n => n.nodeId)));
+    for (const person of scene.groups[0].nodes) {
+      assert(person.width >= 104 && person.height >= 76);
+      assert(person.x + person.width <= width && person.y + person.height <= height);
+      assert(!scene.allNodes.some(n => n !== person && boxesOverlap(n, person)));
+    }
+  }
+
   for (const [width, height] of [[787, 462], [1068, 568], [1708, 888]]) {
     const scene = studioStage(layout, width, height);
     assert(scene.canvasWidth <= width && scene.canvasHeight <= height);
