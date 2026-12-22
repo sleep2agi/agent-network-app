@@ -1,7 +1,16 @@
 // @ts-nocheck -- repository test scripts run directly under Bun; the app
 // tsconfig intentionally excludes Node ambient types.
 import { readFileSync } from 'node:fs';
-import { appFetch, decodePooledResponse, pooledErrorAction, pooledHttpEnabled, setPooledHttpEnabled, POOLED_HTTP_OFF_KEY } from './app-fetch';
+import {
+  appFetch,
+  decodePooledResponse,
+  encodePooledRequest,
+  LEGACY_JSON_BODY_MAX_BYTES,
+  pooledErrorAction,
+  pooledHttpEnabled,
+  setPooledHttpEnabled,
+  POOLED_HTTP_OFF_KEY,
+} from './app-fetch';
 
 let passed = 0;
 let total = 0;
@@ -49,6 +58,7 @@ const libSource = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.ur
 const hubHttpSource = readFileSync(new URL('../src-tauri/src/hub_http.rs', import.meta.url), 'utf8');
 const cargoToml = readFileSync(new URL('../src-tauri/Cargo.toml', import.meta.url), 'utf8');
 ck('pooled_fetch is registered with the Tauri shell', /hub_http::pooled_fetch,/.test(libSource));
+ck('pooled_fetch_bin is registered with the Tauri shell', /hub_http::pooled_fetch_bin,/.test(libSource));
 ck('pooled_fetch keeps ONE client for the process (not a builder per request)', /static CLIENT: LazyLock</.test(hubHttpSource) && !/async fn pooled_fetch[\s\S]*ClientBuilder::new\(\)/.test(hubHttpSource));
 const poolDep = cargoToml.match(/reqwest_pool = \{[^\n]*\}/)?.[0] ?? '';
 // Same TLS / proxy / gzip as tauri-plugin-http's defaults + our gzip, so only the pooling changes.
@@ -104,7 +114,8 @@ try {
 
   calls.length = 0;
   const bodyless = await appFetch('http://h/api/status');
-  ck('GET without a body sends data: null', calls[0]?.args?.request?.data === null && bodyless.ok);
+  const legacyGet = calls.find(c => c.cmd === 'pooled_fetch');
+  ck('GET without a body sends data: null on legacy pooled_fetch fallback', legacyGet?.args?.request?.data === null && bodyless.ok);
 
   // Errors: fall back to the plugin when that cannot double-send; a POST that may have landed
   // surfaces its error instead of being replayed.
@@ -189,15 +200,94 @@ try {
     ? frame({ status: 200, statusText: 'OK', url: 'http://h/api/host-supervisors', headers: [['content-type', 'application/json']] }, '{"ok":true}')
     : pluginAnswer(cmd);
   const withHint = await appFetch('http://h/api/host-supervisors', { timeoutMs: 8000 });
+  const hintedCall = calls.find(c => c.cmd === 'pooled_fetch');
   ck('desktop forwards timeoutMs hint to pooled_fetch request payload',
-    withHint.ok && calls[0]?.cmd === 'pooled_fetch' && calls[0]?.args?.request?.timeoutMs === 8000);
+    withHint.ok && hintedCall?.args?.request?.timeoutMs === 8000);
 
   calls.length = 0;
   const bypassed = await appFetch('http://h/api/host-supervisors', { bypassPool: true });
   ck('desktop bypassPool=true skips pooled_fetch and uses a fresh plugin-http client directly',
     (await bypassed.json()).via === 'plugin'
-    && !calls.some(c => c.cmd === 'pooled_fetch')
+    && !calls.some(c => c.cmd === 'pooled_fetch' || c.cmd === 'pooled_fetch_bin')
     && calls.some(c => c.cmd === 'plugin:http|fetch'));
+
+  // #6596: raw binary IPC (`pooled_fetch_bin`) encodes [u32 BE metaLen][meta JSON][raw body bytes]
+  // without calling Array.from on the binary payload, and refuses to OOM via JSON fallback for >4 MiB.
+  {
+    const sample = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0x7f]);
+    const encoded = encodePooledRequest({ method: 'PUT', url: 'https://s3.example/k', headers: [['x-amz-acl', 'private']], timeoutMs: 600_000 }, sample);
+    const metaLen = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength).getUint32(0, false);
+    const parsedMeta = JSON.parse(new TextDecoder().decode(encoded.subarray(4, 4 + metaLen)));
+    const parsedBody = encoded.subarray(4 + metaLen);
+    ck('#6596 encodePooledRequest produces length-prefixed meta JSON + exact raw body bytes',
+      parsedMeta.method === 'PUT'
+      && parsedMeta.url === 'https://s3.example/k'
+      && parsedMeta.timeoutMs === 600_000
+      && parsedBody.length === sample.length
+      && parsedBody.every((b, idx) => b === sample[idx]));
+
+    calls.length = 0;
+    const origArrayFrom = Array.from;
+    let arrayFromCalledOnBytes = false;
+    (Array as any).from = function (input: unknown, ...rest: unknown[]) {
+      if (input instanceof Uint8Array && input.byteLength >= sample.byteLength) arrayFromCalledOnBytes = true;
+      return origArrayFrom.call(Array, input as any, ...(rest as []));
+    };
+    try {
+      answer = (cmd, args) => {
+        if (cmd === 'pooled_fetch_bin' && args instanceof Uint8Array) {
+          return frame({ status: 200, statusText: 'OK', url: 'https://s3.example/k', headers: [] }, '');
+        }
+        return null;
+      };
+      const putRes = await appFetch('https://s3.example/k', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: sample,
+        timeoutMs: 600_000,
+      });
+      const binCall = calls.find(c => c.cmd === 'pooled_fetch_bin');
+      const mLen = binCall ? new DataView(binCall.args.buffer, binCall.args.byteOffset, binCall.args.byteLength).getUint32(0, false) : 0;
+      const mJson = binCall ? JSON.parse(new TextDecoder().decode(binCall.args.subarray(4, 4 + mLen))) : null;
+      ck('#6596 desktop Uint8Array PUT uses pooled_fetch_bin raw Uint8Array frame without Array.from or legacy JSON fallback',
+        putRes.ok
+        && binCall?.args instanceof Uint8Array
+        && mJson?.timeoutMs === 600_000
+        && !arrayFromCalledOnBytes
+        && !calls.some(c => c.cmd === 'pooled_fetch' || c.cmd.startsWith('plugin:http|')));
+    } finally {
+      Array.from = origArrayFrom;
+    }
+
+    // Large (>4 MiB) binary upload MUST NEVER fall back to legacy JSON `pooled_fetch` or `plugin:http|fetch`.
+    const largeBytes = new Uint8Array(LEGACY_JSON_BODY_MAX_BYTES + 16);
+    calls.length = 0;
+    answer = () => null;
+    let largeUnsupportedErr = '';
+    try {
+      await appFetch('https://s3.example/large', { method: 'PUT', body: largeBytes, timeoutMs: 600_000 });
+    } catch (e: any) {
+      largeUnsupportedErr = String(e?.message ?? e);
+    }
+    ck('#6596 >4 MiB upload fails cleanly when pooled_fetch_bin is unavailable (never falls back to Array.from JSON IPC)',
+      largeUnsupportedErr.includes('pooled_fetch_ipc_unsupported')
+      && !calls.some(c => c.cmd === 'pooled_fetch' || c.cmd.startsWith('plugin:http|')));
+
+    calls.length = 0;
+    answer = (cmd) => {
+      if (cmd === 'pooled_fetch_bin') throw 'pooled_fetch/not_sent: [connect] connection refused';
+      return pluginAnswer(cmd);
+    };
+    let largeConnectErr = '';
+    try {
+      await appFetch('https://s3.example/large', { method: 'PUT', body: largeBytes, timeoutMs: 600_000 });
+    } catch (e: any) {
+      largeConnectErr = String(e?.message ?? e);
+    }
+    ck('#6596 >4 MiB upload connect error surfaces directly without falling back to OOM plugin-http',
+      largeConnectErr.includes('[connect] connection refused')
+      && !calls.some(c => c.cmd === 'pooled_fetch' || c.cmd.startsWith('plugin:http|')));
+  }
 } finally {
   delete g.__TAURI_INTERNALS__;
   if (hadWindow) g.window = origWindow; else delete g.window;

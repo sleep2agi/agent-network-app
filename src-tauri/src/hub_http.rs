@@ -20,16 +20,20 @@
 // keep-alive + 60 s idle pool reaping + 10 s connect timeout so dead sockets are evicted before
 // JS aborts while leaving healthy long uploads/downloads (up to 300 s) intact.
 //
-// Wire format back to JS (raw IPC bytes, no JSON array of numbers):
-//   [u32 big-endian meta length][meta JSON {status,statusText,url,headers}][body bytes]
+// Wire format in BOTH directions (raw IPC bytes, no JSON array of numbers):
+//   Request (`pooled_fetch_bin`):  [u32 big-endian meta length][meta JSON {method,url,headers,timeoutMs?}][body bytes]
+//   Response (`pooled_fetch*`):    [u32 big-endian meta length][meta JSON {status,statusText,url,headers}][body bytes]
 
 use serde::{Deserialize, Serialize};
 use std::error::Error as StdError;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-// Attachments / images come through here too: the cap is for a stuck body, not a slow link.
+// Attachments / images come through here too: the default cap is 300s for a stuck body, while
+// explicit per-request `timeout_ms` may request up to 900s (aligned with Hub 900s presign TTL
+// for 137MB–500MB direct external storage uploads).
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const MAX_EXPLICIT_REQUEST_TIMEOUT: Duration = Duration::from_secs(900);
 pub(crate) const MIN_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -335,7 +339,7 @@ pub(crate) fn resolve_request_timeout(timeout_ms: Option<u64>) -> Option<Duratio
     if ms == 0 {
         return None;
     }
-    Some(Duration::from_millis(ms).clamp(MIN_REQUEST_TIMEOUT, REQUEST_TIMEOUT))
+    Some(Duration::from_millis(ms).clamp(MIN_REQUEST_TIMEOUT, MAX_EXPLICIT_REQUEST_TIMEOUT))
 }
 
 pub(crate) fn is_managed_hop_header(name: &str) -> bool {
@@ -359,6 +363,46 @@ pub struct HubFetchRequest {
     timeout_ms: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct HubFetchRequestMeta {
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    #[serde(default, alias = "timeoutMs")]
+    timeout_ms: Option<u64>,
+}
+
+/// Decode a raw binary request frame (`[u32 BE meta_len][meta JSON][raw body bytes]`)
+/// produced by JS `encodePooledRequest` without JSON number-array expansion.
+pub(crate) fn decode_request_frame(raw: &[u8]) -> Result<HubFetchRequest, String> {
+    if raw.len() < 4 {
+        return Err(not_sent("invalid binary request frame: truncated header"));
+    }
+    let meta_len = u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
+    let body_offset = 4usize
+        .checked_add(meta_len)
+        .ok_or_else(|| not_sent("invalid binary request frame: meta length overflow"))?;
+    if body_offset > raw.len() {
+        return Err(not_sent("invalid binary request frame: truncated meta"));
+    }
+    // Never include serde_json error details verbatim so Authorization/Cookie header values in
+    // malformed meta JSON cannot leak into diagnostic error strings.
+    let meta: HubFetchRequestMeta = serde_json::from_slice(&raw[4..body_offset])
+        .map_err(|_| not_sent("invalid binary request frame: bad meta json"))?;
+    let data = if body_offset < raw.len() {
+        Some(raw[body_offset..].to_vec())
+    } else {
+        None
+    };
+    Ok(HubFetchRequest {
+        method: meta.method,
+        url: meta.url,
+        headers: meta.headers,
+        data,
+        timeout_ms: meta.timeout_ms,
+    })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResponseMeta {
@@ -376,8 +420,7 @@ pub fn frame(meta: &[u8], body: &[u8]) -> Vec<u8> {
     out
 }
 
-#[tauri::command]
-pub async fn pooled_fetch(request: HubFetchRequest) -> Result<tauri::ipc::Response, String> {
+async fn execute_pooled_fetch(request: HubFetchRequest) -> Result<tauri::ipc::Response, String> {
     let client = CLIENT.as_ref().map_err(not_sent)?;
     let url = reqwest_pool::Url::parse(&request.url).map_err(|_| not_sent("invalid URL"))?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -420,14 +463,31 @@ pub async fn pooled_fetch(request: HubFetchRequest) -> Result<tauri::ipc::Respon
     Ok(tauri::ipc::Response::new(frame(&meta, &body)))
 }
 
+#[tauri::command]
+pub async fn pooled_fetch(request: HubFetchRequest) -> Result<tauri::ipc::Response, String> {
+    execute_pooled_fetch(request).await
+}
+
+#[tauri::command]
+pub async fn pooled_fetch_bin(request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    let parsed = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => decode_request_frame(bytes)?,
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err(not_sent("pooled_fetch_bin requires raw binary IPC body"));
+        }
+    };
+    execute_pooled_fetch(parsed).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        body_error, build_client, build_client_builder, frame, is_managed_hop_header,
-        resolve_request_timeout, sanitize_error_text, send_error, HubFetchRequest, HubHttpConfig,
-        CONNECT_TIMEOUT, HTTP2_KEEP_ALIVE_INTERVAL, HTTP2_KEEP_ALIVE_TIMEOUT,
-        HTTP2_KEEP_ALIVE_WHILE_IDLE, MAYBE_SENT, MIN_REQUEST_TIMEOUT, NOT_SENT, POOL_IDLE_TIMEOUT,
-        REQUEST_TIMEOUT, TCP_KEEPALIVE,
+        body_error, build_client, build_client_builder, decode_request_frame, frame,
+        is_managed_hop_header, resolve_request_timeout, sanitize_error_text, send_error,
+        HubFetchRequest, HubHttpConfig, CONNECT_TIMEOUT, HTTP2_KEEP_ALIVE_INTERVAL,
+        HTTP2_KEEP_ALIVE_TIMEOUT, HTTP2_KEEP_ALIVE_WHILE_IDLE, MAX_EXPLICIT_REQUEST_TIMEOUT,
+        MAYBE_SENT, MIN_REQUEST_TIMEOUT, NOT_SENT, POOL_IDLE_TIMEOUT, REQUEST_TIMEOUT,
+        TCP_KEEPALIVE,
     };
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -482,7 +542,38 @@ mod tests {
         assert_eq!(resolve_request_timeout(Some(0)), None);
         assert_eq!(resolve_request_timeout(Some(250)), Some(MIN_REQUEST_TIMEOUT));
         assert_eq!(resolve_request_timeout(Some(12_000)), Some(Duration::from_secs(12)));
-        assert_eq!(resolve_request_timeout(Some(999_999)), Some(REQUEST_TIMEOUT));
+        assert_eq!(resolve_request_timeout(Some(600_000)), Some(Duration::from_secs(600)));
+        assert_eq!(resolve_request_timeout(Some(999_999)), Some(MAX_EXPLICIT_REQUEST_TIMEOUT));
+        assert_eq!(MAX_EXPLICIT_REQUEST_TIMEOUT, Duration::from_secs(900));
+    }
+
+    #[test]
+    fn decode_request_frame_parses_binary_body_empty_body_and_rejects_malformed_without_leaks() {
+        let meta = br#"{"method":"PUT","url":"https://bucket.s3-accelerate.amazonaws.com/k","headers":[["content-type","application/vnd.openxmlformats-officedocument.presentationml.presentation"]],"timeoutMs":600000}"#;
+        let payload = vec![0x50u8, 0x4b, 0x03, 0x04, 0xff, 0x00, 0x7f];
+        let encoded = frame(meta, &payload);
+        let parsed = decode_request_frame(&encoded).expect("valid binary request frame");
+        assert_eq!(parsed.method, "PUT");
+        assert_eq!(parsed.url, "https://bucket.s3-accelerate.amazonaws.com/k");
+        assert_eq!(parsed.timeout_ms, Some(600_000));
+        assert_eq!(parsed.data.as_deref(), Some(payload.as_slice()));
+
+        let empty_meta = br#"{"method":"GET","url":"https://hub.example.com/api/status","headers":[]}"#;
+        let empty = decode_request_frame(&frame(empty_meta, b"")).expect("empty body frame");
+        assert_eq!(empty.method, "GET");
+        assert_eq!(empty.data, None);
+        assert_eq!(empty.timeout_ms, None);
+
+        let err_short = decode_request_frame(&[0, 1]).err().unwrap();
+        assert!(err_short.starts_with(NOT_SENT), "{err_short}");
+
+        let err_trunc = decode_request_frame(&[0, 0, 0, 99, b'{']).err().unwrap();
+        assert!(err_trunc.starts_with(NOT_SENT), "{err_trunc}");
+
+        let bad_json_with_secret = br#"{"Authorization":"Bearer utok_LEAK_GUARD_999""#;
+        let err_bad = decode_request_frame(&frame(bad_json_with_secret, b"abc")).err().unwrap();
+        assert!(err_bad.starts_with(NOT_SENT), "{err_bad}");
+        assert!(!err_bad.contains("utok_LEAK_GUARD_999"), "{err_bad}");
     }
 
     #[test]

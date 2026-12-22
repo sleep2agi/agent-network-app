@@ -11,7 +11,7 @@ import { createSerialQueue, resizeForUpload } from './native-resize';
 import { attachmentFromFile } from './desktop-file-intake';
 import { resolveUploadNetworkId, uploadUrlFor, type UploadOptions } from './upload-url';
 import { getHubStorageSnapshot } from './hub-storage';
-import { computeSha256Hex, HUB_LOCAL_FALLBACK_MAX_BYTES, tryDirectUploadBytes, tryNativeDirectUpload } from './direct-storage';
+import { computeSha256Hex, computeUploadDeadlineMs, HUB_LOCAL_FALLBACK_MAX_BYTES, tryDirectUploadBytes, tryNativeDirectUpload } from './direct-storage';
 import { isTauriDesktop } from './desktop-download';
 import { isHarmonyShell } from './harmony-bridge';
 import { t } from './i18n';
@@ -306,7 +306,7 @@ export const UPLOAD_DEADLINE_MS = 120_000;
 let uploadDeadlineMs = UPLOAD_DEADLINE_MS;
 /** Test-only. No args = production value. */
 export function __setUploadDeadlineForTest(ms: number = UPLOAD_DEADLINE_MS): void { uploadDeadlineMs = ms; }
-const uploadTimeoutMessage = () => `上传 ${Math.round(uploadDeadlineMs / 1000)} 秒内没有完成`;
+const uploadTimeoutMessage = (ms = uploadDeadlineMs) => `上传 ${Math.round(ms / 1000)} 秒内没有完成`;
 
 export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: UploadOptions = {}): Promise<UploadedFile & { file_id: string }> => {
   // Accounts in 2+ networks get 400 network_id_required without it (fiona, 10-04): always attribute the
@@ -333,6 +333,7 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
         }
       })();
       if (bytes && bytes.byteLength > 0) {
+        const directDeadlineMs = computeUploadDeadlineMs(bytes.byteLength, uploadDeadlineMs);
         const ctrl = new AbortController();
         const directRes = await withDeadline(
           tryDirectUploadBytes({
@@ -346,14 +347,15 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
             isPlainBrowser: !isTauriDesktop() && !isHarmonyShell(),
             fetchImpl: appFetch,
             signal: ctrl.signal,
+            timeoutMs: directDeadlineMs,
           }),
-          uploadDeadlineMs,
+          directDeadlineMs,
           () => null,
         );
         if (!directRes) {
           ctrl.abort();
           if (bytes.byteLength > HUB_LOCAL_FALLBACK_MAX_BYTES) {
-            throw new Error(uploadTimeoutMessage());
+            throw new Error(uploadTimeoutMessage(directDeadlineMs));
           }
           // <=12 MiB direct upload timed out: fall through to Hub /api/upload below.
         } else if (directRes.kind === 'uploaded') {
@@ -373,6 +375,7 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
         ? (fileInfo as any).size as number
         : (img.fileSize ?? 0);
       if (size > 0) {
+        const directDeadlineMs = computeUploadDeadlineMs(size, uploadDeadlineMs);
         let sha256 = '';
         if (!hubStorage.configured || hubStorage.provider === 'modelscope') {
           try {
@@ -391,9 +394,9 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
           mime: img.mimeType,
           size,
           sha256: sha256 || undefined,
-          timeoutMessage: uploadTimeoutMessage(),
+          timeoutMessage: uploadTimeoutMessage(directDeadlineMs),
           fetchImpl: (input, init) => withDeadline(appFetch(input, init), 30_000, () => {
-            throw new Error(uploadTimeoutMessage());
+            throw new Error(uploadTimeoutMessage(30_000));
           }),
           putFile: (url, headers) => withDeadline(
             FileSystem.uploadAsync(url, img.uri, {
@@ -401,7 +404,7 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
               uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
               headers,
             }).catch(() => ({ status: 0 })),
-            uploadDeadlineMs,
+            directDeadlineMs,
             () => null,
           ),
         });

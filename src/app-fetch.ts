@@ -64,7 +64,7 @@ async function transport(input: RequestInfo | URL, rawInit?: AppFetchInit): Prom
     : rawInit;
   if (isHarmonyShell()) return harmonyFetch(input, init);
   if ((globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-    if (pooledHttpEnabled() && !bypassPool) {
+    if (!bypassPool && (pooledHttpEnabled() || isLargeBinaryBody(init?.body))) {
       const pooled = await pooledFetch(input, init, timeoutMs);
       if (pooled) return pooled;
     }
@@ -114,8 +114,35 @@ export function pooledErrorAction(error: unknown, method: string): { fallback: t
 /** Same message the plugin rejects with, so callers see one abort shape on either path. */
 const ERROR_REQUEST_CANCELLED = 'Request cancelled';
 const NULL_BODY_STATUS = [101, 103, 204, 205, 304];
+/** Never expand a >4 MiB binary body via `Array.from` + JSON (137MB explodes >1.6GB in WKWebView JSC). */
+export const LEGACY_JSON_BODY_MAX_BYTES = 4 * 1024 * 1024;
 
 type PooledMeta = { status: number; statusText: string; url: string; headers: [string, string][] };
+export type PooledRequestMeta = {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  timeoutMs?: number;
+};
+
+function isLargeBinaryBody(body: BodyInit | null | undefined): boolean {
+  if (!body) return false;
+  if (body instanceof Uint8Array || body instanceof ArrayBuffer) return body.byteLength > LEGACY_JSON_BODY_MAX_BYTES;
+  if (ArrayBuffer.isView(body)) return body.byteLength > LEGACY_JSON_BODY_MAX_BYTES;
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return body.size > LEGACY_JSON_BODY_MAX_BYTES;
+  return false;
+}
+
+/** Wire format of `pooled_fetch_bin`: [u32 BE meta length][meta JSON][raw body bytes]. */
+export function encodePooledRequest(meta: PooledRequestMeta, body: Uint8Array | null): Uint8Array {
+  const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
+  const bodyLen = body?.byteLength ?? 0;
+  const out = new Uint8Array(4 + metaBytes.byteLength + bodyLen);
+  new DataView(out.buffer).setUint32(0, metaBytes.byteLength, false);
+  out.set(metaBytes, 4);
+  if (body && bodyLen > 0) out.set(body, 4 + metaBytes.byteLength);
+  return out;
+}
 
 /** Wire format of `pooled_fetch`: [u32 BE meta length][meta JSON][body]. */
 export function decodePooledResponse(raw: ArrayBuffer | Uint8Array): Response {
@@ -129,40 +156,123 @@ export function decodePooledResponse(raw: ArrayBuffer | Uint8Array): Response {
   return res;
 }
 
+function isPooledRustError(error: unknown): boolean {
+  const text = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+  return text.startsWith(NOT_SENT) || text.startsWith(MAYBE_SENT);
+}
+
+function stripPooledPrefix(error: unknown): string {
+  const text = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error ?? '');
+  if (text.startsWith(NOT_SENT)) return text.slice(NOT_SENT.length);
+  if (text.startsWith(MAYBE_SENT)) return text.slice(MAYBE_SENT.length);
+  return text;
+}
+
+async function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) throw new Error(ERROR_REQUEST_CANCELLED);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error(ERROR_REQUEST_CANCELLED));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+async function extractRequestParts(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<{ method: string; url: string; headers: [string, string][]; body: Uint8Array | null }> {
+  const headers = new Headers(init?.headers);
+  const rawBody = init?.body;
+  const isAbsoluteUrl = (typeof input === 'string' && /^https?:\/\//i.test(input)) || input instanceof URL;
+  // Fast path: avoid `new Request(input, init)` + `req.arrayBuffer()` duplicating 100MB+ binary bodies.
+  if (
+    isAbsoluteUrl
+    && (rawBody === undefined || rawBody === null || rawBody instanceof Uint8Array || rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody))
+  ) {
+    let body: Uint8Array | null = null;
+    if (rawBody instanceof Uint8Array) {
+      body = rawBody.byteLength ? rawBody : null;
+    } else if (rawBody instanceof ArrayBuffer) {
+      body = rawBody.byteLength ? new Uint8Array(rawBody) : null;
+    } else if (ArrayBuffer.isView(rawBody)) {
+      body = rawBody.byteLength ? new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength) : null;
+    }
+    return {
+      method: (init?.method || 'GET').toUpperCase(),
+      url: typeof input === 'string' ? input : input.toString(),
+      headers: Array.from(headers.entries()),
+      body,
+    };
+  }
+  // Normalise other body shapes (FormData boundary, string text/plain, Blob, Request) like the plugin.
+  const req = new Request(input, init);
+  const buffer = await req.arrayBuffer();
+  for (const [key, value] of req.headers) if (!headers.get(key)) headers.set(key, value);
+  return {
+    method: req.method,
+    url: req.url,
+    headers: Array.from(headers.entries()),
+    body: buffer.byteLength ? new Uint8Array(buffer) : null,
+  };
+}
+
 /** null ⇒ use the plugin for this request: the shell has no `pooled_fetch` (answered with a
  *  non-binary value), or it failed in a way that is safe to retry (pooledErrorAction). */
 async function pooledFetch(input: RequestInfo | URL, init?: RequestInit, timeoutMs?: number): Promise<Response | null> {
   const signal = init?.signal;
   if (signal?.aborted) throw new Error(ERROR_REQUEST_CANCELLED);
-  // Normalise exactly like the plugin: Request fills in method, URL and the body's content type
-  // (FormData boundary, text/plain, …); the caller's own headers win.
-  const headers = new Headers(init?.headers);
-  const req = new Request(input, init);
-  const buffer = await req.arrayBuffer();
-  for (const [key, value] of req.headers) if (!headers.get(key)) headers.set(key, value);
-  const request = {
-    method: req.method,
-    url: req.url,
-    headers: Array.from(headers.entries()),
-    data: buffer.byteLength ? Array.from(new Uint8Array(buffer)) : null,
-    ...(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
-      ? { timeoutMs: Math.round(timeoutMs) }
-      : {}),
+  const { method, url, headers, body } = await extractRequestParts(input, init);
+  const normalizedTimeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.round(timeoutMs)
+    : undefined;
+  const meta: PooledRequestMeta = {
+    method,
+    url,
+    headers,
+    ...(normalizedTimeout !== undefined ? { timeoutMs: normalizedTimeout } : {}),
   };
   const { invoke } = await import('@tauri-apps/api/core');
   if (signal?.aborted) throw new Error(ERROR_REQUEST_CANCELLED);
+
+  const bodyLen = body?.byteLength ?? 0;
+  const binFrame = encodePooledRequest(meta, body);
+
+  // 1. Primary path: raw binary IPC (`pooled_fetch_bin`) — zero Array.from / JSON body expansion.
+  const FALLBACK_PLUGIN = Symbol('fallback_plugin');
+  const binRaw = await raceAbort(
+    invoke<ArrayBuffer | Uint8Array | null>('pooled_fetch_bin', binFrame).catch((error: unknown) => {
+      if (!isPooledRustError(error)) return null;
+      const action = pooledErrorAction(error, method);
+      if (!action.fallback) throw action.error;
+      // Never hand a >4 MiB binary body to @tauri-apps/plugin-http (it runs Array.from + JSON and OOMs).
+      if (bodyLen > LEGACY_JSON_BODY_MAX_BYTES) throw new Error(stripPooledPrefix(error));
+      return FALLBACK_PLUGIN;
+    }),
+    signal,
+  );
+  if (binRaw === FALLBACK_PLUGIN) return null;
+  if (binRaw instanceof ArrayBuffer || binRaw instanceof Uint8Array) {
+    return decodePooledResponse(binRaw);
+  }
+
+  // Never fall back to legacy JSON number-array IPC (`pooled_fetch` or plugin-http) for large binary bodies.
+  if (bodyLen > LEGACY_JSON_BODY_MAX_BYTES) {
+    throw new Error('pooled_fetch_ipc_unsupported: binary IPC command unavailable for large upload');
+  }
+
+  // 2. Legacy compatibility path for older shells / test stubs mocking `pooled_fetch` (small bodies only).
+  const request = {
+    ...meta,
+    data: body && bodyLen > 0 ? Array.from(body) : null,
+  };
+  if (signal?.aborted) throw new Error(ERROR_REQUEST_CANCELLED);
   const sent = invoke<ArrayBuffer | Uint8Array | null>('pooled_fetch', { request }).catch((error: unknown) => {
-    const action = pooledErrorAction(error, req.method);
+    const action = pooledErrorAction(error, method);
     if (action.fallback) return null;
     throw action.error;
   });
-  const raw = signal
-    ? await new Promise<ArrayBuffer | Uint8Array | null>((resolve, reject) => {
-      const onAbort = () => reject(new Error(ERROR_REQUEST_CANCELLED));
-      signal.addEventListener('abort', onAbort, { once: true });
-      sent.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
-    })
-    : await sent;
+  const raw = await raceAbort(sent, signal);
   if (!(raw instanceof ArrayBuffer) && !(raw instanceof Uint8Array)) return null;
   return decodePooledResponse(raw);
 }

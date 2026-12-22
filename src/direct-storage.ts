@@ -1,7 +1,71 @@
 // Direct external storage upload & download helpers (ModelScope / Aliyun OSS / AWS S3).
 // Pure TypeScript (no react-native import) so bun unit tests run directly.
 
-export type DirectFetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+export type DirectFetchInit = RequestInit & { timeoutMs?: number };
+export type DirectFetchLike = (input: RequestInfo | URL, init?: DirectFetchInit) => Promise<Response>;
+
+export const UPLOAD_BASE_DEADLINE_MS = 120_000;
+export const UPLOAD_MAX_DEADLINE_MS = 900_000;
+export const UPLOAD_CONSERVATIVE_BPS = 256 * 1024;
+
+/**
+ * Dynamic upload timeout budget aligned with Hub PRESIGN_TTL_SECONDS (900s):
+ * - Base 120s for normal files;
+ * - Scales linearly at a conservative 256 KiB/s floor (+30s margin) for large files, capped at 900s.
+ */
+export function computeUploadDeadlineMs(sizeBytes: number, baseMs = UPLOAD_BASE_DEADLINE_MS): number {
+  const safeBase = Number.isFinite(baseMs) && baseMs > 0 ? Math.round(baseMs) : UPLOAD_BASE_DEADLINE_MS;
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return Math.min(safeBase, UPLOAD_MAX_DEADLINE_MS);
+  if (safeBase < UPLOAD_BASE_DEADLINE_MS) return safeBase;
+  const estimatedMs = Math.ceil((sizeBytes / UPLOAD_CONSERVATIVE_BPS) * 1000) + 30_000;
+  return Math.min(UPLOAD_MAX_DEADLINE_MS, Math.max(safeBase, estimatedMs));
+}
+
+export function classifyDirectPutError(
+  error: unknown,
+  signal?: AbortSignal,
+): { error: string; message: string; abortLoop?: boolean } {
+  const raw = typeof error === 'string'
+    ? error
+    : error instanceof Error
+      ? `${error.name}: ${error.message}`
+      : String(error ?? '');
+  const lower = raw.toLowerCase();
+  if (
+    signal?.aborted
+    || (error instanceof Error && error.name === 'AbortError')
+    || lower.includes('request cancelled')
+    || lower.includes('aborted')
+    || lower.includes('[timeout]')
+    || lower.includes('timed out')
+    || lower.includes('timeout')
+  ) {
+    return {
+      error: 'storage_put_timeout',
+      message: '直传外部存储超时或已取消，请检查上行网络后重试',
+      abortLoop: !!signal?.aborted || lower.includes('request cancelled'),
+    };
+  }
+  if (
+    error instanceof RangeError
+    || lower.includes('out of memory')
+    || lower.includes('allocation failed')
+    || lower.includes('invalid array length')
+    || lower.includes('invalid string length')
+    || lower.includes('pooled_fetch_ipc')
+    || lower.includes('ipc')
+  ) {
+    return {
+      error: 'storage_put_local_ipc',
+      message: '客户端本地传输异常（内存或 IPC 受限），请重试或升级客户端',
+      abortLoop: true,
+    };
+  }
+  return {
+    error: 'storage_put_network',
+    message: '直传外部存储连接失败',
+  };
+}
 
 const FILE_ID_FROM_URL_RE = /\/api\/files\/([A-Za-z0-9_-]{8,64})(?:[?#]|$)/;
 
@@ -136,6 +200,8 @@ export async function tryDirectUploadBytes(opts: {
   isPlainBrowser?: boolean;
   fetchImpl: DirectFetchLike;
   signal?: AbortSignal;
+  /** Optional explicit PUT timeout hint (ms); defaults to computeUploadDeadlineMs(bytes.byteLength). */
+  timeoutMs?: number;
 }): Promise<DirectUploadResult> {
   const base = opts.serverUrl.replace(/\/+$/, '');
   const sha256 = await computeSha256Hex(opts.bytes);
@@ -223,6 +289,7 @@ export async function tryDirectUploadBytes(opts: {
 
     let putOk = false;
     let lastErr: DirectUploadResult = { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
+    const putTimeoutMs = opts.timeoutMs ?? computeUploadDeadlineMs(opts.bytes.byteLength);
     for (const cand of candidates) {
       if (opts.isPlainBrowser && hasForbiddenBrowserHeader(cand.headers)) {
         if (canFallbackHub) return { kind: 'fallback_hub', corsFallback: true };
@@ -236,8 +303,10 @@ export async function tryDirectUploadBytes(opts: {
         const putRes = await opts.fetchImpl(cand.url, {
           method: cand.method,
           headers: cand.headers,
-          body: new Blob([new Uint8Array(opts.bytes)], { type: opts.mime || 'application/octet-stream' }),
+          // Pass Uint8Array directly to avoid duplicating 100MB+ buffers through `new Blob([new Uint8Array(...)])`.
+          body: opts.bytes as unknown as BodyInit,
           signal: opts.signal,
+          timeoutMs: putTimeoutMs,
         });
         if (!putRes.ok) {
           lastErr = { kind: 'error', error: `storage_put_${putRes.status}`, message: `直传存储失败（HTTP ${putRes.status}）` };
@@ -256,12 +325,14 @@ export async function tryDirectUploadBytes(opts: {
           putOk = true;
           break;
         }
-      } catch {
-        lastErr = { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
+      } catch (err) {
+        const classified = classifyDirectPutError(err, opts.signal);
+        lastErr = { kind: 'error', error: classified.error, message: classified.message };
+        if (classified.abortLoop) break;
       }
     }
     if (!putOk) {
-      if (canFallbackHub) {
+      if (canFallbackHub && !opts.signal?.aborted) {
         return opts.isPlainBrowser
           ? { kind: 'fallback_hub', corsFallback: true }
           : { kind: 'fallback_hub', degradedFallback: true };
