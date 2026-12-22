@@ -190,22 +190,29 @@ function drawRoundedRect(
 const PAPER_SKY = { center: '#F5F7F3', middle: '#FAFAF7', edge: '#FFFFFF' };
 const NIGHT_SKY = { center: '#1A2530', middle: '#0F1720', edge: '#080B12' };
 
-// A single, bounded texture per mounted panorama. The large gradients have
-// no fine detail. Always draw the actual people and text at the current DPR.
-const skies = new WeakMap<HTMLCanvasElement, { day: boolean; ratio: number; bitmap: HTMLCanvasElement }>();
-function drawStudioSky(target: CanvasRenderingContext2D, w: number, h: number, day: boolean) {
-  const ratio = w / h;
-  const last = skies.get(target.canvas);
-  if (last?.day === day && last.ratio === ratio) {
-    target.drawImage(last.bitmap, 0, 0, w, h);
-    return;
+// Cap only the background. The main canvas always paints the people,
+// handoffs, and labels from the current projection at its own resolution.
+const skies = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
+function paintBackdrop(target: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean) {
+  const { width, height } = frame;
+  if (width <= 0 || height <= 0) return;
+  let ctx = skies.get(target.canvas);
+  if (!ctx) {
+    ctx = document.createElement('canvas').getContext('2d', { alpha: false }) ?? undefined;
+    if (!ctx) {
+      target.fillStyle = day ? PAPER_SKY.middle : NIGHT_SKY.middle;
+      target.fillRect(0, 0, width, height);
+      return;
+    }
+    skies.set(target.canvas, ctx);
   }
-  const bitmap = document.createElement('canvas');
-  const scale = Math.min(1, 640 / Math.max(w, h));
-  const width = bitmap.width = Math.max(1, Math.round(w * scale));
-  const height = bitmap.height = Math.max(1, Math.round(h * scale));
-  const ctx = bitmap.getContext('2d');
-  if (!ctx) return;
+  // While the camera moves, only broad washes remain. Draw the fine
+  // contours again at CSS resolution when the camera settles, even on 2x.
+  const scale = Math.min(1, (moving ? 160 : 1440) / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+  if (ctx.canvas.width !== w) ctx.canvas.width = w;
+  if (ctx.canvas.height !== h) ctx.canvas.height = h;
+  ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
   const sky = day ? PAPER_SKY : NIGHT_SKY;
   const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
   shade.addColorStop(0, sky.center);
@@ -213,9 +220,9 @@ function drawStudioSky(target: CanvasRenderingContext2D, w: number, h: number, d
   shade.addColorStop(1, sky.edge);
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
-
-  skies.set(target.canvas, { day, ratio, bitmap });
-  target.drawImage(bitmap, 0, 0, w, h);
+  drawRelief(ctx, frame, day, moving);
+  if (!moving) drawSeating(ctx, frame, day);
+  target.drawImage(ctx.canvas, 0, 0, width, height);
 }
 
 function renderObservatoryCanvas2D(
@@ -255,19 +262,16 @@ function renderObservatoryCanvas2D(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  drawStudioSky(ctx, width, height, day);
-  drawRelief(ctx, frame, day, !!opts.moving);
-  drawSeating(ctx, frame, day);
+  paintBackdrop(ctx, frame, day, opts.moving);
 
   // Subpixel grains are deliberately fainter and smaller than the
   // dimmest node. They share the perspective of the distant dust.
-  for (const ad of day ? [] : frame.ambientDust) {
+  for (const ad of day || opts.moving ? [] : frame.ambientDust) {
     if (ad.alpha <= 0.008) continue;
     ctx.fillStyle = `rgba(190, 204, 219, ${ad.alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(ad.x, ad.y, ad.r, 0, Math.PI * 2);
     ctx.fill();
-    if (opts.moving) continue;
     for (let j = 1; j <= 4; j++) {
       const angle = (ad.r * 51 + j) * 2.4;
       ctx.fillRect(ad.x + Math.cos(angle) * 22 * j, ad.y + Math.sin(angle) * 17 * j, 0.8, 0.8);
@@ -663,6 +667,65 @@ function TeamPreview<T>({ title, testID, items, size, children }: {
     </View>
   );
 }
+
+const webGlassStyle = Platform.OS === 'web' ? ({ backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' } as object) : null;
+
+// Panning changes the projection, never the legend. Only resize, theme,
+// locale and the placement of surrounding controls affect this subtree.
+const PanoramaLegend = memo(function PanoramaLegend({ bottom, width, inlineKey }: {
+  bottom: number | null; width: number; inlineKey: boolean;
+}) {
+  const P = useStudioPalette();
+  const { t } = useTranslation();
+  return (
+    <View
+      testID="panorama-grade-legend"
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: 16,
+        bottom: bottom ?? 0,
+        display: bottom === null ? 'none' : 'flex',
+        maxWidth: width - 32,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        height: 28,
+        ...(inlineKey ? { paddingHorizontal: 4 } : {
+          paddingHorizontal: 11, borderRadius: radius.pill,
+          backgroundColor: P.floatingPillBg, borderWidth: 1, borderColor: P.border,
+          ...webGlassStyle,
+        }),
+      }}
+    >
+      {([4, 3, 2, 1] as const).map(g => {
+        const dotSize = Math.round(PANORAMA_GRADE_RADIUS[g] * 1.45);
+        return (
+          <View key={g} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View
+              style={{
+                width: dotSize,
+                height: dotSize,
+                borderRadius: radius.pill,
+                backgroundColor: P.text,
+              }}
+            />
+            <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, fontWeight: '600', color: P.textSecondary }}>{`D${g}`}</Text>
+          </View>
+        );
+      })}
+      <Text style={{ fontSize: 10, color: P.borderBright }}>|</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+        <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
+        <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
+      </View>
+    </View>
+  );
+});
 
 const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   members,
@@ -1425,7 +1488,6 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [scene.stars, selection.nodeAId],
   );
 
-  const webGlassStyle = Platform.OS === 'web' ? ({ backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' } as object) : null;
   const stageCursor =
     Platform.OS === 'web'
       ? ({ cursor: hoveredTeamId ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
@@ -1573,7 +1635,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
       {/* Zero-footprint non-interactive anchor markers for accessibility & E2E coordinate resolution */}
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height }}>
-        {frame.teams.map(td => (
+        {frame.teams.map(td => Platform.OS === 'web' ? (
+          <div
+            key={td.team.id}
+            data-testid={`panorama-team-anchor-${td.team.id}`}
+            style={{ position: 'absolute', left: 0, top: 0, width: 4, height: 4, pointerEvents: 'none',
+              transform: `translate(${td.x - 2}px,${td.y - 2}px)` }}
+          />
+        ) : (
           <View
             key={`anchor-${td.team.id}`}
             testID={`panorama-team-anchor-${td.team.id}`}
@@ -2248,52 +2317,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           </Text>
         </View>
       ) : (
-        <View
-          testID="panorama-grade-legend"
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: 16,
-            bottom: footerCenter ? footerCenter - 14 : inlineKey ? 16 : hintBottom ?? 0,
-            display: hintBottom === null ? 'none' : 'flex',
-            maxWidth: width - 32,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            height: 28,
-            ...(inlineKey ? { paddingHorizontal: 4 } : {
-              paddingHorizontal: 11, borderRadius: radius.pill,
-              backgroundColor: P.floatingPillBg, borderWidth: 1, borderColor: P.border,
-              ...webGlassStyle,
-            }),
-          }}
-        >
-          {([4, 3, 2, 1] as const).map(g => {
-            const dotSize = Math.round(PANORAMA_GRADE_RADIUS[g] * 1.45);
-            return (
-              <View key={g} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View
-                  style={{
-                    width: dotSize,
-                    height: dotSize,
-                    borderRadius: radius.pill,
-                    backgroundColor: P.text,
-                  }}
-                />
-                <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, fontWeight: '600', color: P.textSecondary }}>{`D${g}`}</Text>
-              </View>
-            );
-          })}
-          <Text style={{ fontSize: 10, color: P.borderBright }}>|</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-            <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
-            <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
-          </View>
-        </View>
+        <PanoramaLegend
+          bottom={hintBottom === null ? null : footerCenter ? footerCenter - 14 : inlineKey ? 16 : hintBottom}
+          width={width} inlineKey={inlineKey}
+        />
       )}
 
       {/* Bottom-Right Continuous Semantic Zoom HUD + Smooth "Back to Cosmos" Button */}
