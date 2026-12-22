@@ -80,7 +80,8 @@ const sampleSnap: StudioExternalSnapshot = {
 
 test('2x5 project board filters cleanly, supports topbar search, and resolves owner node + specialist group', () => {
   const counts = computeBoardFilterCounts(sampleItems);
-  assert.deepEqual(counts, { all: 3, p0: 2, active: 2, done: 1 });
+  assert.deepEqual(counts, { all: 3, p0: 2, active: 2, doing: 1, done: 1 });
+  assert.deepEqual(filterStudioBoardItems(sampleItems, 'doing').map(i => i.id), ['t1']);
   assert.deepEqual(filterStudioBoardItems(sampleItems, 'p0').map(i => i.id), ['t1', 't2']);
   assert.deepEqual(filterStudioBoardItems(sampleItems, 'active').map(i => i.id), ['t1', 't3']);
   assert.deepEqual(filterStudioBoardItems(sampleItems, 'done').map(i => i.id), ['t2']);

@@ -184,6 +184,17 @@ try {
   await item('board-rows').waitFor();
   const firstPage = page.locator('[data-testid^="studio-req-"]');
   assert.equal(await firstPage.count(), 5);
+  assert.equal(await item('board-zone').getByTestId('studio-progress-pct').count(), 1);
+  const heightBefore = (await item('canvas-zone').boundingBox()).height;
+  await item('board-filter-doing').click();
+  assert.match(await item('board-filter-doing').innerText(), /20/);
+  await item('req-r0').click();
+  assert.match(await item('board-detail').innerText(), /Task 0/);
+  assert(await item('board-locate').isVisible());
+  await item('board-close').click();
+  await item('board-detail').waitFor({ state: 'detached' });
+  assert.equal((await item('canvas-zone').boundingBox()).height, heightBefore);
+  await item('board-filter-all').click();
   await item('next').click();
   const firstOnSecond = await firstPage.first().getAttribute('data-testid');
   await item('board-rows').click();
