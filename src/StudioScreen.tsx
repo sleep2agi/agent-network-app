@@ -9,6 +9,7 @@ import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
+import { StudioOnStage } from './StudioOnStage';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
 import ProjectBoard from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
@@ -70,6 +71,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | 'people' | null>(null);
   const [searchX, setSearchX] = useState(126);
+  const [shortSearch, setShortSearch] = useState(false);
   const [showResults, setShowResults] = useState(false);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -329,6 +331,19 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   }, []);
 
   const desktopMap = wide && showPanorama;
+  const [stage, setStage] = useState(false);
+  const canPresent = desktopMap && topology.allNodes.length > 0 && !data.loading;
+  const presenting = stage && canPresent;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !presenting) return;
+    const exit = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing ||
+        dropdownOpen || showResults || previewPageId || e.target instanceof HTMLInputElement) return;
+      setStage(false);
+    };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [presenting, dropdownOpen, showResults, previewPageId]);
   // Use the board for progress, and keep the actual queue count in reach even
   // with no tasks on the board. Do not infer it from employee availability.
   const executionCount = data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
@@ -480,13 +495,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           {wide && <View style={{ flex: 1 }} />}
           {desktopMap && !empty && executionCount}
           <View
-            onLayout={e => setSearchX(e.nativeEvent.layout.x + barInset)}
+            onLayout={({ nativeEvent: { layout } }) => {
+              setSearchX(layout.x + barInset);
+              setShortSearch(layout.width < 234);
+            }}
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               gap: compactBar ? 4 : 6,
               height: 34,
-              flex: wide ? undefined : 1, flexShrink: 1, minWidth: wide ? 116 : 0,
+              flex: wide ? undefined : 1, flexShrink: 1, minWidth: canPresent ? 92 : wide ? 116 : 0,
               width: wide ? Math.min(320, size.width * 0.235) : undefined,
               paddingHorizontal: compactBar ? 6 : 10,
               borderRadius: radius.item,
@@ -508,7 +526,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 else if (queryText.trim()) { setShowResults(false); setPane('board'); }
               }}
               accessibilityLabel={t('studio.topSearchPlaceholder')}
-              placeholder={t('studio.topSearchPlaceholder')}
+              placeholder={t(shortSearch ? 'studio.shortSearch' : 'studio.topSearchPlaceholder')}
               placeholderTextColor={P.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
@@ -549,6 +567,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
               </Text>}
             </View>
+          )}
+          {canPresent && (
+            <Pressable testID="studio-present" accessibilityRole="button"
+              accessibilityLabel={t(presenting ? 'studio.exitStage' : 'studio.present')}
+              aria-pressed={presenting}
+              onPress={() => setStage(v => !v)}
+              style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6,
+                paddingHorizontal: 8, height: 32, borderRadius: radius.item,
+                backgroundColor: pressed || hovered || focused ? P.cardHoverBg : presenting ? P.cyanSoft : P.inputBg,
+              })}>
+              <Ionicons name={presenting ? 'contract-outline' : 'expand-outline'} size={16} color={P.cyan} />
+              {size.width >= 1110 && <Text style={{ fontSize: 13, color: P.textBright, fontWeight: '500' }}>
+                {t(presenting ? 'studio.exitStage' : 'studio.present')}
+              </Text>}
+            </Pressable>
           )}
           {onToggleAppearance && (
             <Pressable
@@ -1015,7 +1049,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   )}
                 </View>
               )}
-              {(wide ? !showOrg && boardItems.length > 0 : pane === 'board') && (
+              {presenting && !team && !selectedMemberId && !data.error && size.height >= 640 && (
+                <StudioOnStage members={data.members} online={data.metrics.onlineCount} total={data.metrics.totalMembers}
+                  width={size.width} onLocate={chooseNode} />
+              )}
+              {(wide ? !showOrg && !presenting && boardItems.length > 0 : pane === 'board') && (
                 <StudioProjectBoard
                   key={data.selectedOrgId}
                   teamDock={wide && !isAllOrg && !data.externalSnapshot}
@@ -1044,7 +1082,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           {team && (
             <View style={{ width: side, minHeight: 0, display: selectedMemberId ? 'none' : 'flex' }}>{team}</View>
           )}
-          {(wide ? (!showOrg && !team) || Boolean(selectedMemberId) : pane === 'activity') && (
+          {(wide ? (!showOrg && !team && !presenting) || Boolean(selectedMemberId) : pane === 'activity') && (
             <StudioRightHud
               key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}
               team={isAllOrg ? null : data.selectedOrg}
