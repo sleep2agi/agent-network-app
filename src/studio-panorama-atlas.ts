@@ -1,5 +1,64 @@
 import type { ProjectedPanorama3DFrame } from './studio-panorama-3d';
 
+// Keep the map background neutral in both the canvas and native SVG renderers.
+export const PAPER_SKY = { center: '#BCDBDA', middle: '#E6F0F0', edge: '#FFFFFF' };
+export const NIGHT_SKY = { center: '#0F3445', middle: '#091B27', edge: '#050B13' };
+
+// Cap only the background. The main canvas always paints the people,
+// handoffs, and labels from the current projection at its own resolution.
+interface BackdropSurface {
+  ctx: CanvasRenderingContext2D;
+  still?: { frame: ProjectedPanorama3DFrame; day: boolean };
+}
+const skies = new WeakMap<HTMLCanvasElement, BackdropSurface>();
+
+export function paintBackdrop(target: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean) {
+  const { width, height } = frame;
+  if (width <= 0 || height <= 0) return;
+  const owner = target.canvas;
+  let surface = skies.get(owner);
+  if (!surface) {
+    const ctx = owner.ownerDocument.createElement('canvas').getContext('2d', { alpha: false });
+    if (!ctx) {
+      target.fillStyle = day ? PAPER_SKY.middle : NIGHT_SKY.middle;
+      target.fillRect(0, 0, width, height);
+      return;
+    }
+    surface = { ctx };
+    skies.set(owner, surface);
+    ctx.canvas.addEventListener('contextrestored', () => skies.delete(owner), { once: true });
+  }
+  const { ctx, still } = surface;
+  // Hover changes foreground emphasis, not the immutable projection.
+  // Only the last full-quality background is reusable. A travel pass
+  // overwrites this same surface, even if it ends on the very same frame.
+  if (!moving && still?.frame === frame && still.day === day) {
+    target.drawImage(ctx.canvas, 0, 0, width, height);
+    return;
+  }
+  surface.still = undefined;
+  // While the camera moves, only broad washes remain. Draw the fine
+  // contours again at CSS resolution when the camera settles, even on 2x.
+  const scale = Math.min(1, (moving ? 160 : 1440) / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+  if (ctx.canvas.width !== w) ctx.canvas.width = w;
+  if (ctx.canvas.height !== h) ctx.canvas.height = h;
+  ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
+  const sky = day ? PAPER_SKY : NIGHT_SKY;
+  const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
+  shade.addColorStop(0, sky.center);
+  shade.addColorStop(.56, sky.middle);
+  shade.addColorStop(1, sky.edge);
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+  drawRelief(ctx, frame, day, moving);
+  if (!moving) {
+    drawSeating(ctx, frame, day);
+    surface.still = { frame, day };
+  }
+  target.drawImage(ctx.canvas, 0, 0, width, height);
+}
+
 // Seat order is independent of depth order. A faint ribbon marks the outside
 // seats without drawing apparent messages between adjacent people.
 export function drawSeating(ctx: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean) {

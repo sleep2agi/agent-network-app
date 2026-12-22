@@ -4,7 +4,7 @@
 //   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
 //   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
 import assert from 'node:assert/strict';
-import { coastlines } from './studio-panorama-atlas';
+import { coastlines, paintBackdrop } from './studio-panorama-atlas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import type { StudioMember, StudioRequirementItem } from './studio-model';
@@ -547,6 +547,33 @@ await test('only an actual transfer with matching endpoint IDs opens a task from
   assert.equal(routeAt([line], -1, 24), undefined);
   assert.equal(routeAt([line, crossing], 34, 13, 'other'), crossing);
   assert.equal(routeAt([line, crossing], 34, 16, 'other'), line);
+});
+
+await test('hover reuses only the same stationary terrain, never a travel pass or a restored bitmap', () => {
+  const scene = buildPanorama3DScene({ members: [] });
+  const frame = projectPanorama3DFrame({ scene, width: 1920, height: 1000, camera: PANORAMA_3D_HOME_CAMERA });
+  const painted: number[] = [], shown: number[] = [];
+  const scratch = Object.assign(new EventTarget(), { width: 0, height: 0 });
+  const ctx = {
+    canvas: scratch, setTransform() {},
+    createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect: () => painted.push(scratch.width),
+  };
+  const target = {
+    canvas: { ownerDocument: { createElement: () => ({ getContext: () => ctx }) } },
+    drawImage: () => shown.push(scratch.width),
+  } as unknown as CanvasRenderingContext2D;
+  paintBackdrop(target, frame, false, false);
+  paintBackdrop(target, frame, false, false);
+  paintBackdrop(target, frame, true, false);
+  paintBackdrop(target, frame, true, true);
+  paintBackdrop(target, frame, true, false);
+  const shifted = { ...frame };
+  paintBackdrop(target, shifted, true, false);
+  scratch.dispatchEvent(new Event('contextrestored'));
+  paintBackdrop(target, shifted, true, false);
+  assert.deepEqual(painted, [1440, 1440, 160, 1440, 1440, 1440]);
+  assert.deepEqual(shown, [1440, 1440, 1440, 160, 1440, 1440, 1440]);
 });
 
 await test('team relief closes each footprint and its holes, including the edge of the viewport', () => {
