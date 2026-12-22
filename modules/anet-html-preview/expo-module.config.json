@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "android": { "modules": ["expo.modules.anethtmlpreview.AnetHtmlPreviewModule"] },
+  "apple": { "modules": ["AnetHtmlPreviewModule"] }
+}

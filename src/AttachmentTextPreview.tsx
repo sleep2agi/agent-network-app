@@ -6,10 +6,20 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } fro
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import MarkdownMessage from './MarkdownMessage';
+import HtmlPreviewView from './HtmlPreviewView';
 import { appFetch } from './app-fetch';
 import { downloadAuthedBytes } from './desktop-download';
 import { readLocalNodeBinary, type LocalNodeFileRef } from './local-node-attachments';
-import { decodePreviewText, isMarkdownFile } from './attachment-file-model';
+import {
+  decodePreviewHtml,
+  decodePreviewText,
+  HTML_PREVIEW_MAX_BYTES,
+  isHtmlFile,
+  isMarkdownFile,
+  prepareSandboxedHtml,
+  TEXT_PREVIEW_MAX_BYTES,
+  TEXT_PREVIEW_MAX_CHARS,
+} from './attachment-file-model';
 import { colors, radius, onThemeChange } from './theme';
 import { useTranslation } from './i18n-react';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -29,13 +39,22 @@ export default function AttachmentTextPreview({ url, token, name, mime, localFil
 }) {
   const { t } = useTranslation();
   const safe = useModalSafePadding('overlay');
-  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'ready'; text: string; truncated: boolean } | { kind: 'error'; message: string }>({ kind: 'loading' });
+  const htmlFile = isHtmlFile(name, mime);
+  const markdown = !htmlFile && isMarkdownFile(name, mime);
+  const [state, setState] = useState<
+    | { kind: 'loading' }
+    | { kind: 'ready'; text: string; preparedHtml?: string; truncated: boolean }
+    | { kind: 'error'; message: string }
+  >({ kind: 'loading' });
   const [raw, setRaw] = useState(false);
   useEffect(() => {
     let live = true;
+    setRaw(false);
+    setState({ kind: 'loading' });
+    const maxBytes = htmlFile ? HTML_PREVIEW_MAX_BYTES : TEXT_PREVIEW_MAX_BYTES;
     const loadBytes = async (): Promise<Uint8Array> => {
       if (localFile) {
-        const direct = await readLocalNodeBinary(localFile.cfg, localFile.nodeId, localFile.relPath, 1024 * 1024);
+        const direct = await readLocalNodeBinary(localFile.cfg, localFile.nodeId, localFile.relPath, maxBytes);
         if (direct.matched) {
           if (direct.ok) return direct.bytes;
           if (!url || direct.exists) throw new Error(direct.message);
@@ -45,20 +64,31 @@ export default function AttachmentTextPreview({ url, token, name, mime, localFil
     };
     loadBytes().then(bytes => {
       if (!live) return;
+      if (htmlFile) {
+        const decoded = decodePreviewHtml(bytes);
+        setState(decoded.ok
+          ? { kind: 'ready', text: decoded.html, preparedHtml: prepareSandboxedHtml(decoded.html), truncated: false }
+          : { kind: 'error', message: t(decoded.reason === 'binary' ? 'chat.file.previewBinary' : 'chat.file.previewHtmlTooLarge') });
+        return;
+      }
       const decoded = decodePreviewText(bytes);
       setState(decoded.ok ? { kind: 'ready', text: decoded.text, truncated: decoded.truncated }
         : { kind: 'error', message: t(decoded.reason === 'binary' ? 'chat.file.previewBinary' : 'chat.file.previewTooLarge') });
     }).catch(error => { if (live) setState({ kind: 'error', message: error instanceof Error ? error.message : String(error) }); });
     return () => { live = false; };
-  }, [url, token, localFile?.nodeId, localFile?.relPath]);
-  const markdown = isMarkdownFile(name, mime);
+  }, [url, token, htmlFile, localFile?.nodeId, localFile?.relPath]);
+  const canToggleRaw = markdown || htmlFile;
+  const sourceTruncated = state.kind === 'ready' && htmlFile && raw && state.text.length > TEXT_PREVIEW_MAX_CHARS;
+  const sourceText = state.kind === 'ready'
+    ? (sourceTruncated ? state.text.slice(0, TEXT_PREVIEW_MAX_CHARS) : state.text)
+    : '';
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
       <Pressable style={[styles.backdrop, { paddingTop: safe.paddingTop + 16, paddingBottom: safe.paddingBottom + 16, paddingLeft: safe.paddingLeft + 16, paddingRight: safe.paddingRight + 16 }]} onPress={onClose} accessibilityLabel={t('chat.file.previewClose')}>
         <Pressable style={styles.sheet} onPress={() => {}} testID="attachment-text-preview">
           <View style={styles.header}>
             <Text style={styles.title} numberOfLines={1} testID="attachment-text-preview-name">{name}</Text>
-            {markdown && state.kind === 'ready' ? (
+            {canToggleRaw && state.kind === 'ready' ? (
               <Pressable accessibilityRole="button" testID="attachment-text-preview-raw" onPress={() => setRaw(v => !v)} hitSlop={6}>
                 <Text style={styles.toggle}>{raw ? t('chat.file.previewRendered') : t('chat.file.previewSource')}</Text>
               </Pressable>
@@ -71,12 +101,14 @@ export default function AttachmentTextPreview({ url, token, name, mime, localFil
             <View style={styles.center}><ActivityIndicator color={colors.textMuted} /></View>
           ) : state.kind === 'error' ? (
             <Text style={styles.error} testID="attachment-text-preview-error">{t('chat.file.previewFailed', { error: state.message })}</Text>
+          ) : htmlFile && !raw ? (
+            <HtmlPreviewView html={state.preparedHtml ?? state.text} title={name} style={styles.body} />
           ) : (
             <ScrollView style={styles.body} contentContainerStyle={{ padding: 16 }}>
               {markdown && !raw
                 ? <MarkdownMessage>{state.text}</MarkdownMessage>
-                : <Text selectable style={styles.mono}>{state.text}</Text>}
-              {state.truncated ? <Text style={styles.note}>{t('chat.file.previewTruncated')}</Text> : null}
+                : <Text selectable style={styles.mono}>{sourceText}</Text>}
+              {state.truncated || sourceTruncated ? <Text style={styles.note}>{t('chat.file.previewTruncated')}</Text> : null}
             </ScrollView>
           )}
         </Pressable>

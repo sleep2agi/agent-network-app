@@ -90,7 +90,10 @@ export function filePresentation(name: string, mime = ''): FilePresentation {
   if (/^(zip|rar|7z|gz|tar|bz2|xz)$/.test(ext) || /zip|compressed|tar/.test(mime)) {
     return { label: 'ZIP', badge: 'ZIP', kind: 'zip', icon: 'archive', color: '#a21caf', darkColor: '#e879f9', extension: suffix };
   }
-  if (/^(js|jsx|ts|tsx|json|py|rs|go|java|c|cpp|h|html|css|sh|yaml|yml|xml|sql)$/.test(ext) || /json|javascript|xml/.test(mime)) {
+  if (/^(html?|xhtml)$/.test(ext) || /^(text\/html|application\/xhtml\+xml)\b/i.test(mime)) {
+    return { label: 'HTML', badge: 'HTML', kind: 'code', icon: 'code-slash', color: '#ea580c', darkColor: '#fb923c', extension: suffix };
+  }
+  if (/^(js|jsx|ts|tsx|json|py|rs|go|java|c|cpp|h|css|sh|yaml|yml|xml|sql)$/.test(ext) || /json|javascript|xml/.test(mime)) {
     return { label: 'CODE', badge: 'CODE', kind: 'code', icon: 'code-slash', color: '#0f766e', darkColor: '#2dd4bf', extension: suffix };
   }
   if (/^(md|markdown|mdx)$/.test(ext) || mime === 'text/markdown') {
@@ -105,6 +108,8 @@ export function filePresentation(name: string, mime = ''): FilePresentation {
 // ── admin 2026-11-11「能不能新增 md 文档预览」──────────────────────────────────────────
 /** 预览上限：再大就只给下载（预览是读进内存再渲染的）。 */
 export const TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
+/** HTML 渲染预览上限（5 MiB，支撑带内联 SVG/图表/样式的完整报告页）。 */
+export const HTML_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
 /** 渲染上限：超过的部分截掉并注明，避免一份长日志把聊天窗口卡住。 */
 export const TEXT_PREVIEW_MAX_CHARS = 200_000;
 
@@ -112,14 +117,51 @@ export function isMarkdownFile(name: string, mime = ''): boolean {
   return /\.(md|markdown|mdx)$/i.test(name) || mime === 'text/markdown';
 }
 
+export function isHtmlFile(name: string, mime = ''): boolean {
+  if (/\.(html?|xhtml)$/i.test(name)) return true;
+  const cleanMime = mime.split(';')[0].trim().toLowerCase();
+  return cleanMime === 'text/html' || cleanMime === 'application/xhtml+xml';
+}
+
 /** 能在应用里直接预览的文本类附件（大小未知时也给预览入口，读的时候再卡上限）。 */
 export function isTextPreviewable(name: string, mime = '', size?: number): boolean {
-  if (size !== undefined && Number.isFinite(size) && size > TEXT_PREVIEW_MAX_BYTES) return false;
+  const maxBytes = isHtmlFile(name, mime) ? HTML_PREVIEW_MAX_BYTES : TEXT_PREVIEW_MAX_BYTES;
+  if (size !== undefined && Number.isFinite(size) && size > maxBytes) return false;
   if (/\.(docx?|xlsx?|pptx?|odt|ods|odp|pdf|zip|rar|7z|gz|tar|bz2|xz|png|jpe?g|gif|webp|bmp|heic|mp4|mov|webm|mkv|mp3|m4a|wav|ogg|aac|opus)$/i.test(name)) return false;
-  if (isMarkdownFile(name, mime)) return true;
+  if (isMarkdownFile(name, mime) || isHtmlFile(name, mime)) return true;
   if (/\.(txt|log|json|ya?ml|toml|csv|tsv|ini|conf|env\.example|sh|py|ts|tsx|js|jsx|go|rs|java|sql|xml|html|css)$/i.test(name)) return true;
   const cleanMime = mime.split(';')[0].trim().toLowerCase();
   return cleanMime.startsWith('text/') || /(^|\/)(json|yaml|x-yaml|xml)$|\+(json|xml)$/.test(cleanMime);
+}
+
+/** HTML 完整解码（≤5 MiB、无 NUL 二进制字节；渲染态绝不按 200,000 字符截断标签/SVG/样式）。 */
+export function decodePreviewHtml(
+  bytes: Uint8Array,
+): { ok: true; html: string } | { ok: false; reason: 'binary' | 'too_large' } {
+  if (bytes.byteLength > HTML_PREVIEW_MAX_BYTES) return { ok: false, reason: 'too_large' };
+  if (bytes.subarray(0, 8192).includes(0)) return { ok: false, reason: 'binary' };
+  return { ok: true, html: utf8(bytes).replace(/^\uFEFF/, '') };
+}
+
+const HAS_HTML_CHARSET_RE = /<meta\b[^>]*(?:\bcharset\s*=|http-equiv\s*=\s*["']?content-type\b)/i;
+const HAS_HTML_VIEWPORT_RE = /<meta\b[^>]*\bname\s*=\s*["']?viewport\b/i;
+
+/** 温和补齐缺失的 UTF-8 声明与移动端响应式 viewport（幂等，不篡改已有 meta）。 */
+export function prepareSandboxedHtml(rawHtml: string): string {
+  const hasCharset = HAS_HTML_CHARSET_RE.test(rawHtml);
+  const hasViewport = HAS_HTML_VIEWPORT_RE.test(rawHtml);
+  const tags = [
+    hasCharset ? '' : '<meta charset="utf-8">',
+    hasViewport ? '' : '<meta name="viewport" content="width=device-width, initial-scale=1">',
+  ].filter(Boolean).join('');
+  if (!tags) return rawHtml;
+  if (/<head\b[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<head\b[^>]*>/i, match => `${match}${tags}`);
+  }
+  if (/<html\b[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<html\b[^>]*>/i, match => `${match}<head>${tags}</head>`);
+  }
+  return `<!doctype html><html><head>${tags}</head><body>${rawHtml}</body></html>`;
 }
 
 /** UTF-8 解码 + 截断。二进制（含 NUL）直接判为不可预览。 */
