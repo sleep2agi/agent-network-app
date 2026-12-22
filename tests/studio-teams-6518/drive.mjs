@@ -34,6 +34,10 @@ try {
     window.teamScopes = [];
     window.liveTransfers = [];
     window.__routeOverride = url => {
+      if (url.pathname === '/api/studio/permission-check') return window.hiddenAccess ? { __status: 403 } : {
+        ok: true, from_node_id: url.searchParams.get('from'), to_node_id: url.searchParams.get('to'),
+        forward: { status: 'restricted', reason: 'allowlist_restricted' }, reverse: { status: 'allowed', reason: 'allowed' },
+      };
       if (url.pathname.startsWith('/api/studio/mes/')) {
         window.teamScopes.push(url.searchParams.get('department_id'));
         if (window.availableTeamFeed) return { ok: true, title: 'MES', items: [], pages: [], events: [], screens: [] };
@@ -189,6 +193,34 @@ try {
   await page.evaluate(() => { window.showUnassigned = false; });
   await id('studio-refresh').click();
   await id('studio-working-solo').waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1600, height: 870 });
+  await publish({ to_node_id: 'n4', to_name: 'MES-Check', status: 'replied', reply_preview: 'Report ready', deliverables: [{ kind: 'file', label: 'review.pdf' }] }, 'delivery');
+  const openPair = id('panorama-exchange');
+  await openPair.click();
+  const pair = id('panorama-pair-card');
+  await pair.waitFor();
+  assert.equal(await id('panorama-pair-title').getByTestId('studio-portrait').count(), 2);
+  assert.match(await pair.innerText(), /Report ready/);
+  assert.doesNotMatch(await pair.innerText(), /Inspect/);
+  await id('panorama-record-live').press('Enter');
+  assert.match(await id('panorama-record-request').innerText(), /Inspect/);
+  await id('panorama-pair-tab-files').click();
+  assert.match(await id('panorama-pair-files').innerText(), /review.pdf[\s\S]*MES-Check → MES-Display/);
+  await id('panorama-pair-tab-permissions').click();
+  assert.match(await id('panorama-perm-forward').innerText(), /MES-Check → MES-Display[\s\S]*(白名单|allowlist)/i);
+  await id('panorama-pair-swap').click();
+  assert.match(await id('panorama-perm-forward').innerText(), /MES-Display → MES-Check[\s\S]*(可派单|allowed)/i);
+  await id('panorama-pair-tab-files').click();
+  assert.match(await id('panorama-pair-files').innerText(), /MES-Check → MES-Display/);
+  await id('panorama-pair-close').click();
+  await page.evaluate(() => { window.hiddenAccess = true; });
+  await openPair.click();
+  await id('panorama-pair-tab-permissions').click();
+  await id('panorama-perm-fallback').waitFor();
+  assert.equal(await id('panorama-perm-forward').count(), 0);
+  await page.keyboard.press('Escape');
+  await pair.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1280, height: 720 });
   await publish({ status: 'replied', reply_preview: 'Ready for review' }, 'reply');
   await page.evaluate(() => {
     const head = window.liveTransfers[0];
