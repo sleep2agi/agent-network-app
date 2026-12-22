@@ -98,12 +98,14 @@ try {
       await new Promise(requestAnimationFrame);
       if (getComputedStyle(light).visibility === 'hidden') break;
     }
-    return { before, during: el.width, expected: Math.round(box.width),
-      alpha: el.getContext('2d').getImageData(2, 2, 1, 1).data[3] };
+    const [r, g, b] = el.getContext('2d').getImageData(2, 2, 1, 1).data;
+    return { before, during: el.width, expected: Math.round(box.width), brightness: r + g + b };
   });
   assert.equal(sample.before, 2 * sample.expected);
   assert.equal(sample.during, sample.expected);
-  assert.equal(sample.alpha, 255, 'moving map still paints the sky');
+  // alpha is always 255 on the opaque main canvas, even for a blank frame.
+  assert(sample.brightness > 12, 'the moving map must not flash black');
+  assert.equal(sample.brightness > 480, skyIsLight, 'the moving map keeps the chosen theme');
   const checkRestored = async () => {
     await light.waitFor({ state: 'visible' });
     assert.equal(await sky.evaluate(el => el.width), sample.before);
