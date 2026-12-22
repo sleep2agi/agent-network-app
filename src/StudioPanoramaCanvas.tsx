@@ -238,6 +238,7 @@ function renderObservatoryCanvas2D(
     selection: PanoramaPairSelection;
     selRelatedNodeIds: ReadonlySet<string>;
     moving: boolean;
+    reviewing: boolean;
     featuredEdgeId?: string;
     stopped: ReadonlySet<string>;
     selActive: boolean;
@@ -644,7 +645,7 @@ function renderObservatoryCanvas2D(
   }
 
   ctx.restore();
-  if (opts.moving) paintMovingTraces(ctx, traces);
+  if (opts.moving && !opts.reviewing) paintMovingTraces(ctx, traces);
   ctx.restore();
   return { lights, traces };
 }
@@ -825,16 +826,49 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const drawerBottom = !docked && !wideDrawer ? drawerHeight : 0;
   const ungroupedLabel = t('studio.panoramaUngrouped');
 
+  // Lazy A/B star pair layout compatibility (computed ONLY when an individual star pair is selected)
+  const legacyPairLayout = useMemo(
+    () =>
+      selection.nodeAId
+        ? buildStudioPanoramaLayout({ members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel })
+        : null,
+    [selection.nodeAId, members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel],
+  );
+  const selOverlay = useMemo(
+    () =>
+      legacyPairLayout
+        ? buildPanoramaSelectionOverlay(legacyPairLayout, selection, liveFlowEvents, liveFlowEdges)
+        : { active: false, arcs: [], relatedNodeIds: new Set<string>() },
+    [legacyPairLayout, selection, liveFlowEvents, liveFlowEdges],
+  );
+  const pairSummary = useMemo(
+    () =>
+      legacyPairLayout
+        ? buildPanoramaPairSummary(legacyPairLayout, selection, liveFlowEvents, liveFlowEdges)
+        : null,
+    [legacyPairLayout, selection, liveFlowEvents, liveFlowEdges],
+  );
+
+  // Keep the full feed in the rail, but project just the selected record.
+  // Identical routes are normally coalesced. Filtering before projection
+  // lets an older file and a later failure retain their own directions.
+  const [recordId, setRecordId] = useState<string | null>(null);
+  const reviewing = !!recordId && !activeDrawerTeamId && !!pairSummary?.events.some(event => event.id === recordId);
+  useEffect(() => {
+    if (recordId && !reviewing) setRecordId(null);
+  }, [recordId, reviewing]);
+  const mapEvents = useMemo(() => reviewing ? liveFlowEvents.filter(event => event.task_id === recordId) : liveFlowEvents,
+    [reviewing, liveFlowEvents, recordId]);
   const scene = useMemo(
     () =>
       buildPanorama3DScene({
         members,
         orgData,
-        liveFlowEvents,
-        liveFlowEdges,
+        liveFlowEvents: mapEvents,
+        liveFlowEdges: reviewing ? [] : liveFlowEdges,
         ungroupedLabel,
       }),
-    [members, orgData, liveFlowEvents, liveFlowEdges, ungroupedLabel],
+    [members, orgData, mapEvents, reviewing, liveFlowEdges, ungroupedLabel],
   );
 
   const projected = useMemo(
@@ -867,8 +901,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   // The normal Hub poll re-renders on a 304 as well. Expire stale exchanges
   // on that cadence without scheduling a second poll or a render loop.
   const currentMinute = Math.floor(Date.now() / 60_000);
-  const latest = useMemo(() => position && featuredExchange(frame, liveFlowEvents, Date.now()),
-    [position, frame, liveFlowEvents, currentMinute]);
+  const latest = useMemo(() => position && featuredExchange(frame, mapEvents, Date.now()),
+    [position, frame, mapEvents, currentMinute]);
   const exchange = !pairSelected || (latest
     && ((selection.nodeAId === latest.from.nodeId && selection.nodeBId === latest.to.nodeId)
       || (selection.nodeAId === latest.to.nodeId && selection.nodeBId === latest.from.nodeId))) ? latest : undefined;
@@ -876,37 +910,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [exchange, frame, headline, height]);
   const featuredEdgeId = exchange?.edgeId;
   const openExchange = useCallback((nodeAId: string, nodeBId: string) => {
+    if (reviewing) { setRecordId(null); return; }
     setHoveredTeamId(null);
     onDismissInspector?.();
     setSelection(pairSelected ? EMPTY_PANORAMA_SELECTION : { nodeAId, nodeBId });
-  }, [setSelection, onDismissInspector, pairSelected]);
+  }, [setSelection, onDismissInspector, pairSelected, reviewing]);
 
   const baseFocus = useMemo(
     () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
     [scene, hoveredTeamId, statusFilter, searchQuery],
-  );
-
-  // Lazy A/B star pair layout compatibility (computed ONLY when an individual star pair is selected)
-  const legacyPairLayout = useMemo(
-    () =>
-      selection.nodeAId
-        ? buildStudioPanoramaLayout({ members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel })
-        : null,
-    [selection.nodeAId, members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel],
-  );
-  const selOverlay = useMemo(
-    () =>
-      legacyPairLayout
-        ? buildPanoramaSelectionOverlay(legacyPairLayout, selection, liveFlowEvents, liveFlowEdges)
-        : { active: false, arcs: [], relatedNodeIds: new Set<string>() },
-    [legacyPairLayout, selection, liveFlowEvents, liveFlowEdges],
-  );
-  const pairSummary = useMemo(
-    () =>
-      legacyPairLayout
-        ? buildPanoramaPairSummary(legacyPairLayout, selection, liveFlowEvents, liveFlowEdges)
-        : null,
-    [legacyPairLayout, selection, liveFlowEvents, liveFlowEdges],
   );
 
   // Hover Summary Float-Card payload (hidden if hovering the exact cluster already open in the drawer)
@@ -1127,19 +1139,19 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (cv.height !== targetH) cv.height = targetH;
       const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
         palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
-        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, moving: travel,
+        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, reviewing, moving: travel,
       });
       // While dragging, paint the trails with the scene. Don't restart an
       // observer and a second full-canvas animation on every input event.
       layer.style.visibility = travel ? 'hidden' : 'visible';
-      if (!travel) return illuminate(layer, width, height, lights, traces);
+      if (!travel) return illuminate(layer, width, height, lights, traces, reviewing);
     };
     if (!moving) return paint(false);
     paint(true);
     let dispose: (() => void) | undefined;
     const restore = window.setTimeout(() => { dispose = paint(false); }, 140);
     return () => { window.clearTimeout(restore); dispose?.(); };
-  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped]);
+  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
@@ -1672,7 +1684,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
       {position && exchange && (
         <StudioExchange key={exchange.item.id} exchange={exchange} headline={!!headline}
-          position={position} labels={labels} selected={pairSelected} onOpen={openExchange} />
+          position={position} labels={labels} selected={pairSelected} reviewing={reviewing} onOpen={openExchange} />
       )}
 
       {/* Minimalist Floating Top Control Bar */}
@@ -2279,6 +2291,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const pair = pairSummary && !activeDrawerTeamId ? (
     <StudioPanoramaPairCard
       summary={pairSummary} docked={docked} permissionState={permissionState}
+      recordId={reviewing ? recordId : null} onReview={setRecordId}
       onSwap={handleSwap} onClose={closePair}
     />
   ) : null;
