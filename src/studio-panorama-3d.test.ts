@@ -409,6 +409,11 @@ await test('featured work uses actual sender direction, readable room and curren
   const exchange = featuredExchange(frame, events, now);
   assert(exchange);
   assert.equal(exchange.item.phase, 'delivery');
+  const other = featuredExchange(frame, events, now, events[0].task_id);
+  assert(other && other.edgeId === events[0].task_id && other.edgeId !== exchange.edgeId);
+  assert.equal(featuredExchange(frame, events, now, 'unavailable'), undefined);
+  assert.equal(featuredExchange(frame, events, now + 900_000, other.edgeId), undefined);
+  assert.equal(featuredExchange(frame, [{ ...events[0], from_node_id: null }, events[1]], now, other.edgeId), undefined);
   assert.equal(exchange.from.nodeId, events[1].to_node_id);
   assert.equal(exchange.to.nodeId, events[1].from_node_id);
   assert.equal(featuredExchange(frame, events, now + 900_000), undefined);

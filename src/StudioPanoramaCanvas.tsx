@@ -956,23 +956,40 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const currentMinute = Math.floor(Date.now() / 60_000);
   const latest = useMemo(() => position && featuredExchange(frame, mapEvents, Date.now()),
     [position, frame, mapEvents, currentMinute]);
-  const exchange = !pairSelected || (latest
-    && ((selection.nodeAId === latest.from.nodeId && selection.nodeBId === latest.to.nodeId)
-      || (selection.nodeAId === latest.to.nodeId && selection.nodeBId === latest.from.nodeId))) ? latest : undefined;
-  const labels = useMemo(() => exchange ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
-    [exchange, frame, headline, height]);
-  const featuredEdgeId = exchange?.edgeId;
   const routes = useMemo(() => !activeDrawerTeamId && !selection.nodeAId && !hasSearchOrFilter && frame.zoomStage === 'out'
     ? inspectableRoutes(frame, mapEvents) : [], [activeDrawerTeamId, selection.nodeAId, hasSearchOrFilter, frame, mapEvents]);
+  const [overRoute, setOverRoute] = useState<string | null>(null);
+  const [previewRoute, setPreviewRoute] = useState<string | null>(null);
+  // Let the pointer cross a busy map without turning the headline into a ticker.
+  // Only a deliberate pause on an inspectable handoff borrows the headline.
+  const candidate = overRoute && headline && !paused && !pairSelected && overRoute !== latest?.edgeId
+    && routes.some(r => r.id === overRoute) ? overRoute : null;
+  useEffect(() => {
+    if (!candidate) { setPreviewRoute(null); return; }
+    const timer = setTimeout(() => setPreviewRoute(candidate), 160);
+    return () => clearTimeout(timer);
+  }, [candidate]);
+  const preview = useMemo(() => {
+    if (!candidate || candidate !== previewRoute) return;
+    return featuredExchange(frame, mapEvents, Date.now(), candidate);
+  }, [candidate, previewRoute, frame, mapEvents, currentMinute]);
+  const inSelectedPair = latest && ((selection.nodeAId === latest.from.nodeId && selection.nodeBId === latest.to.nodeId)
+    || (selection.nodeAId === latest.to.nodeId && selection.nodeBId === latest.from.nodeId));
+  const exchange = !pairSelected ? preview ?? latest : inSelectedPair ? latest : undefined;
+  // A transient label must never intercept the click that opens the line.
+  const labels = useMemo(() => exchange && !preview ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
+    [exchange, frame, headline, height, preview]);
+  const featuredEdgeId = exchange?.edgeId;
   const routeRef = useRef({ routes, featuredEdgeId });
   routeRef.current = { routes, featuredEdgeId };
-  const [overRoute, setOverRoute] = useState(false);
   const openExchange = useCallback((nodeAId: string, nodeBId: string) => {
     if (reviewing) { setRecordId(null); return; }
     setHoveredTeamId(null);
+    setOverRoute(null);
+    if (preview) setRecordId(preview.edgeId);
     onDismissInspector?.();
     setSelection(pairSelected ? EMPTY_PANORAMA_SELECTION : { nodeAId, nodeBId });
-  }, [setSelection, onDismissInspector, pairSelected, reviewing]);
+  }, [setSelection, onDismissInspector, pairSelected, reviewing, preview]);
 
   const baseFocus = useMemo(
     () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
@@ -1159,7 +1176,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       }
       const route = routeAt(routes, x, y, featuredEdgeId);
       if (route) {
-        setOverRoute(false);
+        setOverRoute(null);
         openExchange(route.fromNodeId, route.toNodeId);
         setRecordId(route.id);
         return;
@@ -1174,10 +1191,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [flyIntoDepartment, activeDrawerTeamId, onInspectMember, selection, setSelection, resetToFullPanorama, routes, featuredEdgeId, openExchange],
   );
 
-  const teamAt = useCallback((x: number, y: number) => {
+  const teamAt = useCallback((x: number, y: number, mouse = false) => {
     const hit = hitTestPanorama3D(frameRef.current, x, y);
     const { routes, featuredEdgeId } = routeRef.current;
-    setOverRoute(!hit && !!routeAt(routes, x, y, featuredEdgeId));
+    setOverRoute(!hit && mouse ? routeAt(routes, x, y, featuredEdgeId)?.id ?? null : null);
     if (hit?.kind === 'team') return hit.team.team.id;
     return hit?.kind === 'star' && !hit.star.star.isUngrouped ? hit.star.star.teamId : null;
   }, []);
@@ -1230,6 +1247,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const applyZoom = useCallback((next: Panorama3DCamera) => {
     stopCameraAnim();
     setHoveredTeamId(null);
+    setOverRoute(null);
     if (next.zoom <= 1.16) {
       setActiveDrawerTeamId(null);
       setFocusedMemberId(null);
@@ -1296,7 +1314,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         hoverOrigin = cursor;
         // Passing over a busy team must not put its clickable preview in
         // front of the next label. Only mouse previews wait for a pause.
-        const team = teamAt(pt.x, pt.y);
+        const team = teamAt(pt.x, pt.y, ev.pointerType === 'mouse');
         if (!team || ev.pointerType !== 'mouse') {
           setHoveredTeamId(team);
           return;
@@ -1331,6 +1349,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
       if (travel > 6) {
         dragged = true;
+        setOverRoute(null);
         stopCameraAnim();
         setHoveredTeamId(null);
         setCamera(prev => {
@@ -1371,7 +1390,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     const onPointerLeave = (ev: PointerEvent) => {
       cancelPreview();
-      setOverRoute(false);
+      setOverRoute(null);
       hoverOrigin = null;
       if (pointers.size || ev.pointerType === 'touch') return;
       if (ev.relatedTarget instanceof Node && hoverElement()?.contains(ev.relatedTarget)) return;
@@ -1390,6 +1409,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         cancelPreview();
+        setOverRoute(null);
         setHoveredTeamId(null);
         const cam = cameraRef.current;
         if (drawerActiveRef.current || Math.abs(cam.zoom - 1) > 0.01 || Math.hypot(cam.panX, cam.panY) > 10) {

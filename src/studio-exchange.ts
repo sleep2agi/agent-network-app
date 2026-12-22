@@ -61,10 +61,15 @@ export function stoppedTransfers(events: readonly OrgLiveFlowEvent[], edges: rea
 
 // Use only confirmed endpoints on a line that actually exists on the map.
 // Name matching is ambiguous when two teams use the same role names.
-export function featuredExchange(frame: Pick<ProjectedPanorama3DFrame, 'arcs' | 'stars'>, events: readonly OrgLiveFlowEvent[], now: number) {
+export function featuredExchange(
+  frame: Pick<ProjectedPanorama3DFrame, 'arcs' | 'stars'>, events: readonly OrgLiveFlowEvent[], now: number, taskId?: string,
+) {
   if (!events.length || !frame.arcs.length) return;
   const lines = new Map(frame.arcs.map(edge => ['hub-' + edge.id, edge]));
-  const feed = buildStudioHandoffFeed({ liveFlowEvents: events, limit: events.length });
+  // Hover must describe that specific task, even with other handoffs between
+  // the same employees. Both the preview and the default use the checks below.
+  const liveFlowEvents = taskId === undefined ? events : events.filter(ev => ev.task_id === taskId);
+  const feed = buildStudioHandoffFeed({ liveFlowEvents, limit: liveFlowEvents.length });
   let nearby: FeaturedExchange | undefined;
   for (const item of feed) {
     const edge = lines.get(item.id);
