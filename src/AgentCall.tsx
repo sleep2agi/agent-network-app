@@ -8,16 +8,16 @@ import { uiScale } from './ui-scale';
 import { fullTextTitleRef } from './full-text-title';
 import { formatElapsed } from './voice-input-model';
 import { useAgentCall, type CallProps } from './useAgentCall';
-import { callHint, type CallExit } from './agent-call';
+import { callHint, canSummarizeCall, type CallExit } from './agent-call';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
 // Allow two 44 pt rows and a readable line of transcript between them.
 const stackedHeight = 144;
-function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = false, pulse, textOnly }: {
+function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = false, pulse, textOnly, expanded }: {
   id: string; title: string; icon: Icon; onPress(): void;
   label?: boolean | string; tone?: 'normal' | 'danger' | 'outline' | 'selected' | 'primary' | 'plain';
-  disabled?: boolean; pulse?: Animated.Value; textOnly?: boolean;
+  disabled?: boolean; pulse?: Animated.Value; textOnly?: boolean; expanded?: boolean;
 }) {
   const backgroundColor = tone === 'danger' ? colors.failed : tone === 'primary' ? colors.solidBrand :
     tone === 'selected' ? colors.tonalBg : tone === 'plain' || tone === 'outline' ? 'transparent' : colors.subtleFill;
@@ -27,7 +27,7 @@ function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = f
     style={icon === 'call' && tone === 'danger' ? s.hang : undefined} />;
   return (
     <Pressable testID={'call-' + id} accessibilityRole="button" accessibilityLabel={title}
-      accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+      accessibilityState={{ disabled, expanded }} aria-expanded={expanded} disabled={disabled} onPress={onPress}
       ref={fullTextTitleRef(title)}
       style={({ pressed, hovered }: any) => [s.action, !!label && s.labeled, !!label && id === 'mic' && s.micAction,
         id === 'cut' && !!label && textOnly && s.compactCut,
@@ -35,6 +35,29 @@ function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = f
         opacity: disabled ? 0.45 : pressed ? 0.68 : hovered ? 0.84 : 1 }]}>
       {pulse ? <Animated.View testID="call-playback" style={{ opacity: pulse }}>{glyph}</Animated.View> : !textOnly && glyph}
       {label && <Text numberOfLines={1} style={[s.label, s.shrink, { color }]}>{label === true ? title : label}</Text>}
+    </Pressable>
+  );
+}
+
+function PhoneTaskSummary({ title, status, caption, onPress }: {
+  title?: string; status: string; caption: string; onPress(): void;
+}) {
+  const { t } = useTranslation();
+  const detail = caption === status ? '' : caption;
+  return (
+    <Pressable accessibilityRole="button" testID="call-task" onPress={onPress}
+      accessibilityLabel={[title, status, detail, t('call.details')].filter(Boolean).join(', ')}
+      style={({ pressed }) => [s.tight, s.phoneTask, { backgroundColor: pressed ? colors.rowActive : colors.subtleFill }]}>
+      <View style={[s.fill, s.summary]}>
+        <View style={s.tight}>
+          {!!title && <Text testID="call-task-subject" numberOfLines={2}
+            style={[s.fill, s.phoneSubject, { color: colors.text }]}>{title}</Text>}
+          <Text numberOfLines={2} style={[s.meta, { color: colors.accent }, title ? s.phoneStatus : s.fill]}>{status}</Text>
+        </View>
+        {!!detail && <Text testID="call-caption" accessibilityLiveRegion="polite" numberOfLines={2}
+          style={[s.meta, { color: colors.textSecondary }]}>{detail}</Text>}
+      </View>
+      <Ionicons name="chevron-forward" size={13} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -125,6 +148,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const wide = props.desktop && width >= 610;
   const narrow = width <= 375;
   const short = height < 480;
+  const phone = !props.desktop && !short && width > 0 && width < 610 && !c.grok;
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const ready = stage === 'ready';
   const wait = stage === 'checking' || stage === 'connecting';
   const setup = stage === 'needAsr';
@@ -157,7 +182,19 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const action = live.sendAt ? t(append ? 'call.appendNow' : 'call.sendNow') : t(append ? 'call.append' : 'call.send');
   const inlineHint = width >= 460 && !!hint;
   const showTranscript = !stopping && (pending || !!live.heard);
-  const showLastHeard = !stopping && !showTranscript && !live.task && !!live.lastHeard;
+  // Keep the transcript and every decision visible. Only secondary controls
+  // move behind the options button while the user is free to keep talking.
+  const canCondense = phone && canSummarizeCall(live);
+  const concise = canCondense && !optionsOpen;
+  // An explicit tap opens the scrollable detail. Keep room for the transcript
+  // and action row when confirmation or a retake takes over instead.
+  const taskLines = canCondense && optionsOpen ? undefined : stopping || !wide ? 2 : 1;
+  const showLastHeard = !concise && !stopping && !showTranscript && !live.task && !!live.lastHeard;
+  const showOptions = canCondense && !playing &&
+    (!!c.speech?.canSend || !!session?.canReplay || !!live.task || !!live.lastHeard || !!live.device);
+  const audioTone = phone ? 'plain' : 'normal';
+  const phoneTimerInline = width >= 365 && uiScale().fontMultiplier <= 1.15;
+  const captionText = hint ? t(hint, { action }) : live.caption;
   // A multiline draft can leave less room than the window size suggests. Let the
   // transcript share a row with the bottom actions instead of shrinking it away.
   const beside = short && width >= 460 && panelHeight < stackedHeight && !collapsed &&
@@ -187,20 +224,20 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
         alignItems: manual ? 'flex-end' : 'flex-start' }]}>
         <View style={s.switchThumb} />
       </View>
-      <Text style={[s.label, foreground]}>{t(short || (running && actionWidth < 420) ? 'call.manualShort' : 'call.manual')}</Text>
+      <Text style={[s.label, foreground]}>{t(short || (running && actionWidth < 420) || (phone && stage === 'live') ? 'call.manualShort' : 'call.manual')}</Text>
     </Pressable>
   );
   const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={c.end} />;
   const caption = c.grok && !hint && live.task?.status === live.caption ? null :
     <Text testID="call-caption" accessibilityLiveRegion="polite"
-    style={[s.body, foreground, inlineHint && s.fill]}>{hint ? t(hint, { action }) : live.caption}</Text>;
+    style={[s.body, foreground, inlineHint && s.fill]}>{captionText}</Text>;
   return (
     <View testID="agent-call" onLayout={e => setPanelSize(e.nativeEvent.layout)}
       style={[{ maxHeight: Math.max(160, height - 174), flexShrink: 1,
         backgroundColor: mixHex(colors.card, colors.tonalBg, 0.18), borderColor: colors.border,
         borderBottomWidth: StyleSheet.hairlineWidth }, stage === 'live' && [
           s.surface, wide && s.wide, narrow && s.narrow, (short || collapsed) && s.compact,
-          beside && s.beside,
+          beside && s.beside, phone && s.phone,
         ]]}>
       {stage !== 'live' ? <ScrollView keyboardShouldPersistTaps="handled" bounces={false}
         contentContainerStyle={[s.surface, wide && s.wide, narrow && s.narrow, compactSetup && s.compact]}>
@@ -256,54 +293,72 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
           </View>
         </View>}
       </ScrollView> : <>
-        <View style={[s.row, (narrow || beside) && s.closeGap]}>
+        <View style={[s.row, (phone || narrow || beside) && s.closeGap]}>
           <Pressable accessibilityRole="button" testID="call-toggle"
-            accessibilityLabel={t(collapsed ? 'call.expand' : 'call.collapse')} accessibilityState={{ expanded: !collapsed }}
-            onPress={() => collapse(!collapsed)} style={[s.row, s.fill, beside && s.smallStatus]}>
-            {wide && <Level value={level} />}
-            <View style={s.fill}>
+            accessibilityLabel={t(collapsed ? 'call.expand' : 'call.collapse')} accessibilityState={{ expanded: !collapsed }} aria-expanded={!collapsed}
+            onPress={() => { setOptionsOpen(false); collapse(!collapsed); }} style={[s.row, s.fill, beside && s.smallStatus]}>
+            {phone ? <View style={[s.fill, s.phoneTitle]}>
               <View style={[s.tight, narrow && s.closeGap]}>
-                <Text style={[s.title, foreground, s.shrink, narrow && s.smallTitle]} numberOfLines={narrow ? 2 : 1}>{t(status)}</Text>
-                <Ionicons name={collapsed ? 'chevron-down' : 'chevron-up'} size={12} color={colors.textMuted} />
+                <View style={[s.indicator, { backgroundColor: live.muted ? colors.textMuted : playing ? colors.accent : colors.running }]} />
+                <Text style={[s.smallTitle, s.shrink, foreground, s.strong]} numberOfLines={2}>{t(status)}</Text>
+                {phoneTimerInline && (live.input === 'capturing' ? <Level value={level} /> : <Timer since={live.since} />)}
+                <Ionicons name={collapsed ? 'chevron-down' : 'chevron-up'} size={12} color={colors.textSecondary} />
               </View>
-              <View style={s.tight}>
+              {!phoneTimerInline && <View style={s.tight}>
                 <Timer since={live.since} />
-                {!wide && (c.grok && live.input !== 'capturing'
-                  ? <Text style={[s.meta, secondary, s.shrink]} numberOfLines={1}>{narrow ? 'Grok' : 'Grok Voice'}</Text>
-                  : <Level value={level} />)}
-                {wide && <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{live.mic || t('call.device')} · {route}{c.grok && live.device ? ' · Grok Voice' : ''}</Text>}
+                {live.input === 'capturing' && <Level value={level} />}
+              </View>}
+            </View> : <>
+              {wide && <Level value={level} />}
+              <View style={s.fill}>
+                <View style={[s.tight, narrow && s.closeGap]}>
+                  <Text style={[s.title, foreground, s.shrink, narrow && s.smallTitle]} numberOfLines={narrow ? 2 : 1}>{t(status)}</Text>
+                  <Ionicons name={collapsed ? 'chevron-down' : 'chevron-up'} size={12} color={colors.textMuted} />
+                </View>
+                <View style={s.tight}>
+                  <Timer since={live.since} />
+                  {!wide && (c.grok && live.input !== 'capturing'
+                    ? <Text style={[s.meta, secondary, s.shrink]} numberOfLines={1}>{narrow ? 'Grok' : 'Grok Voice'}</Text>
+                    : <Level value={level} />)}
+                  {wide && <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{live.mic || t('call.device')} · {route}{c.grok && live.device ? ' · Grok Voice' : ''}</Text>}
+                </View>
               </View>
-            </View>
+            </>}
           </Pressable>
           {beside && inlineHint && caption}
-          <View style={[s.tools, (narrow || beside) && s.closeGap]}>
-            <Action id="cut" icon="pause" title={t(canTalk ? 'call.talkNow' : 'call.pause')} disabled={!playing}
+          <View style={[s.tools, (narrow || beside) && s.closeGap, phone && s.phoneTools]}>
+            {showOptions && <Action id="options" icon="options-outline" expanded={optionsOpen && !collapsed}
+              title={t('call.options')} tone={optionsOpen && !collapsed ? 'selected' : 'plain'}
+              onPress={() => { setOptionsOpen(collapsed || !optionsOpen); if (collapsed) collapse(false); }} />}
+            {(!phone || playing) && <Action id="cut" icon="pause" title={t(canTalk ? 'call.talkNow' : 'call.pause')} disabled={!playing}
               label={canTalk && (smallCut ? t('call.talkShort') : true)} textOnly={smallCut && canTalk}
-              tone={playing ? 'selected' : 'normal'} onPress={() => session?.talkNow()} />
+              tone={playing ? 'selected' : 'normal'} onPress={() => session?.talkNow()} />}
             <Action id="mic" icon={live.muted ? 'mic-off' : 'mic-outline'} label={wide}
-              title={t(live.muted ? 'chat.call.unmute' : 'chat.call.mute')} tone={live.muted ? 'selected' : 'normal'}
+              title={t(live.muted ? 'chat.call.unmute' : 'chat.call.mute')} tone={live.muted ? 'selected' : audioTone}
               onPress={() => session?.mute()} />
             <Action id="speaker" icon={live.quiet ? 'volume-mute-outline' : speaking ? 'volume-high' : 'volume-high-outline'}
               pulse={speaking ? motion.opacity : undefined}
-              title={t(live.quiet ? 'call.unquiet' : 'call.quiet')} tone={live.quiet || speaking ? 'selected' : 'normal'}
+              title={t(live.quiet ? 'call.unquiet' : 'call.quiet')} tone={live.quiet || speaking ? 'selected' : audioTone}
               onPress={() => session?.setQuiet(!live.quiet)} />
             <Action id="hangup" icon="call" tone="danger" title={t('chat.call.end')} onPress={c.end} />
           </View>
         </View>
-        {!collapsed && <View style={[s.content, short && s.closeGap, beside && s.sideRow]}>
+        {!collapsed && <View style={[s.content, (phone || short) && s.closeGap, beside && s.sideRow]}>
           <ScrollView testID="call-details" keyboardShouldPersistTaps="handled" bounces={false}
             style={[s.scroll, beside && s.sideText]}
-            contentContainerStyle={[s.details, wide && !beside && s.detailWide, short && s.closeGap]}>
-            {!wide && !!route && <View style={s.tight}>
+            contentContainerStyle={[s.details, wide && !beside && s.detailWide, (phone || short) && s.closeGap]}>
+            {!concise && !wide && !!route && <View style={s.tight}>
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
               <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
             </View>}
             {(live.task || showTranscript || showLastHeard) && <View style={[s.details, beside && s.reviewFirst, split && s.columns]}>
-              {live.task && <View style={[s.tight, s.task, short && s.shortCard, split && s.taskColumn,
-                { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
+              {live.task && (concise ? <PhoneTaskSummary title={live.taskTitle} status={live.task.status}
+                caption={captionText} onPress={() => setOptionsOpen(true)} /> : <View style={[s.tight, s.task, short && s.shortCard, split && s.taskColumn,
+                phone ? { backgroundColor: colors.subtleFill, borderWidth: 0 } :
+                  { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
                 <View style={s.fill}>
                   {!!live.taskTitle && <Text testID="call-task-subject" style={[s.label, compactText && s.compactText, foreground]}
-                    numberOfLines={stopping || !wide ? 2 : 1}>{live.taskTitle}</Text>}
+                    numberOfLines={taskLines}>{live.taskTitle}</Text>}
                   <View style={s.tight}>
                     <Ionicons name={live.task.terminal ? 'chatbubble-ellipses-outline' : 'time-outline'} size={14} color={colors.accent} />
                     <Text numberOfLines={2} style={[s.meta, secondary, s.shrink]}>{live.task.status}</Text>
@@ -312,7 +367,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                 </View>
                 {canStop && !pending && !stopping && <Action id="stop-task" icon="stop-circle-outline" label tone="plain"
                   title={t('call.stopTask')} onPress={() => session?.requestStop(live.task)} />}
-              </View>}
+              </View>)}
               {showTranscript && <View testID="call-transcript"
                 style={[s.transcript, short && s.shortCard, beside && s.sideTranscript, split && s.fill, { backgroundColor: colors.card }]}>
                 {(!beside || draftOnly || !!live.heard) && <Text style={[s.meta, { color: colors.accent }]}>
@@ -329,11 +384,12 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
               </View>}
             </View>}
             {live.playbackFailed && <Text accessibilityRole="alert" style={[s.meta, secondary]}>{t('call.playbackError')}</Text>}
-            {!inlineHint && caption}
+            {concise ? !live.task && <Text testID="call-caption" accessibilityLiveRegion="polite"
+              style={[s.phoneCaption, secondary]}>{captionText}</Text> : !inlineHint && caption}
           </ScrollView>
-          {(stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, wide && !beside && s.detailWide, beside && s.bottom]}>
+          {!concise && (stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, wide && !beside && s.detailWide, beside && s.bottom]}>
             {!beside && inlineHint && caption}
-            <View style={s.actionGroup}>
+            <View style={[s.actionGroup, phone && !stopping && !pending && !retaking && s.phoneActions]}>
               {stopping ? <>
                 <Action id="keep" icon="play" label title={t('call.stopCancel')} onPress={() => session?.cancelStop()} />
                 <Action id="stop-confirm" icon="stop" label tone="outline" title={t('call.stopTask')}
@@ -352,7 +408,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                   title={action} onPress={() => void session?.confirm()} />}
               </> : <>
                 {confirmation}
-                {!playing && session?.canReplay && <Action id="replay" label={actionWidth >= 420} icon="play-outline"
+                {!playing && session?.canReplay && <Action id="replay" label={actionWidth >= 420 || (phone && actionWidth >= 365)} icon="play-outline"
                   tone="plain" title={t('call.replay')} onPress={() => session.replay()} />}
                 {running && <Action id="status" icon="refresh-outline" label tone="plain"
                   title={t('call.status')} onPress={() => session?.status()} />}
@@ -373,6 +429,17 @@ const createStyles = () => StyleSheet.create({
   switchTrack: { width: 34, height: 20, borderRadius: radius.pill, padding: 2 },
   switchThumb: { width: 16, height: 16, borderRadius: radius.pill, backgroundColor: '#fff' },
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
+  phone: { paddingHorizontal: 12, paddingTop: 5, paddingBottom: 6, gap: 4 },
+  phoneTitle: { justifyContent: 'center', paddingLeft: 4 },
+  phoneTools: { gap: 2 },
+  indicator: { width: 7, height: 7, borderRadius: radius.mark },
+  strong: { fontWeight: '600' },
+  phoneTask: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.control },
+  summary: { gap: 2 },
+  phoneActions: { flex: 1, justifyContent: 'space-between', paddingLeft: 4 },
+  phoneSubject: { fontSize: 13, lineHeight: 19, fontWeight: '500' },
+  phoneStatus: { maxWidth: '38%', flexShrink: 1 },
+  phoneCaption: { paddingHorizontal: 4, fontSize: 13, lineHeight: 18 },
   task: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 12, paddingRight: 6, paddingVertical: 7 },
   wide: { paddingHorizontal: 22, paddingVertical: 14 },
   compact: { paddingTop: 5, paddingBottom: 5, gap: 4 },

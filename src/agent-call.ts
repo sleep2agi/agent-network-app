@@ -144,6 +144,12 @@ export function voiceConfirmationAllowed(text: string): boolean {
     !/(发|删|密|上[线传]|付款|买|转账|部署|授权|运行|执行|改|写|重启|提交|合并|安装|清|关机|停|移|推送|key|token|secret|password|send|delete|remove|edit|write|change|publish|deploy|exec|restart|install|push|merge|pay|sudo|[;；\n&|])/i.test(text);
 }
 
+// Hide secondary actions only. A pending decision or an error needs the full panel.
+export function canSummarizeCall(view: LiveView): boolean {
+  return !view.heard && !view.pending && !view.stopTarget && !view.retake &&
+    !view.playbackFailed && !view.uncertain && view.input !== 'sending';
+}
+
 // Only replace the redundant task status or a review prompt. Keep receipts,
 // errors and the reason a submission is held visible in the original caption.
 export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean) {
