@@ -1,6 +1,30 @@
-import type { OrgLiveFlowEvent } from './org-live-flow';
+import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { Panorama3DStar, ProjectedPanorama3DFrame } from './studio-panorama-3d';
-import { buildStudioHandoffFeed, parseStudioTimestampMs, type StudioHandoffEntry } from './studio-hud-board-model';
+import { buildStudioHandoffFeed, handoffPhase, parseStudioTimestampMs, type StudioHandoffEntry } from './studio-hud-board-model';
+import type { PanoramaPairSelection } from './studio-panorama-interaction';
+
+// Keep the spatial context. With two people selected only an actual exchange
+// between them should move. A team lead's spoke is not proof of a handoff.
+export function pairFrame(frame: ProjectedPanorama3DFrame, { nodeAId: a, nodeBId: b }: PanoramaPairSelection) {
+  if (!a || !b || a === b) return frame;
+  return {
+    ...frame,
+    arcs: frame.arcs.filter(arc => (arc.fromNodeId === a && arc.toNodeId === b)
+      || (arc.fromNodeId === b && arc.toNodeId === a)),
+    sunPlanetLinks: [],
+  };
+}
+
+// A stopped task is still inspectable, but never animate it as a live transfer.
+export function stoppedTransfers(events: readonly OrgLiveFlowEvent[], edges: readonly OrgLiveFlowEdge[]) {
+  const stopped = new Set<string>();
+  for (const edge of edges) if (handoffPhase(edge.latest_status, false) === 'failed') stopped.add(edge.latest_task_id);
+  for (const event of events) {
+    if (handoffPhase(event.status, false) === 'failed') stopped.add(event.task_id);
+    else stopped.delete(event.task_id); // Detailed events have priority over aggregate edges.
+  }
+  return stopped;
+}
 
 // Use only confirmed endpoints on a line that actually exists on the map.
 // Name matching is ambiguous when two teams use the same role names.
