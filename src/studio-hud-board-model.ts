@@ -7,6 +7,8 @@
 // Zero react-native imports for direct deterministic Bun unit tests.
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import { hubHandoff } from './studio-flow-direction';
+import { stripDuplicateAliasPrefix } from './agent-row-model';
+import { plainTextForNotification } from './notify-text';
 import type { StudioCanvasNode, StudioLegionActionKind, StudioSankeyLink, StudioTopologyLayout } from './studio-canvas-model';
 import type {
   StudioExternalAdapterStatus,
@@ -61,6 +63,26 @@ export function handoffPhase(status: string, artifact: boolean, externalType = '
   if (/delivered|\back\b|acked|running|working|accepted|in_progress|executing/.test(label)) return 'seen';
   if (/created|pending|sent|queued|dispatch|assigned/.test(label)) return 'task';
   return 'other';
+}
+
+// Hub can end a preview inside a Markdown span. Keep other speakers' names.
+function handoffPreview(raw: string, speaker: string) {
+  const plain = plainTextForNotification(raw, 600);
+  return stripDuplicateAliasPrefix(plain, speaker).replace(/(^|\s)\*\*(?=\S)/g, '$1');
+}
+
+// The overview, activity rail and pair detail must describe the same result.
+// A failure can have a diagnostic in reply_preview without being a delivery.
+export function handoffCopy(ev: OrgLiveFlowEvent, flow: ReturnType<typeof hubHandoff>) {
+  const phase = handoffPhase(ev.status, flow.returned && Boolean(flow.result));
+  const instruction = handoffPreview(ev.message_preview, ev.from_name);
+  const result = handoffPreview(ev.reply_preview, ev.to_name)
+    || (flow.returned ? flow.result?.label?.trim() : '');
+  return {
+    phase,
+    preview: result || instruction,
+    request: result && result !== instruction ? instruction : '',
+  };
 }
 
 export interface StudioHandoffEntry {
@@ -441,6 +463,7 @@ export function buildStudioHandoffFeed(input: {
   for (const ev of input.liveFlowEvents) {
     const flow = hubHandoff(ev);
     const firstDeliv = flow.result;
+    const copy = handoffCopy(ev, flow);
     const action = classifyFeedAction(ev.status, ev.status, Boolean(firstDeliv));
     const rawAt = ev.completed_at || ev.created_at;
     out.push({
@@ -449,9 +472,9 @@ export function buildStudioHandoffFeed(input: {
       targetId: flow.toId || undefined,
       fromLabel: flow.fromName || flow.fromId || (flow.returned ? 'node' : 'hub'),
       toLabel: flow.toName || flow.toId || (flow.returned ? 'hub' : 'node'),
-      phase: handoffPhase(ev.status, flow.returned && Boolean(firstDeliv)),
+      phase: copy.phase,
       action,
-      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || '',
+      summary: copy.preview,
       timeLabel: formatShortTime(rawAt, input.tzOffsetMinutes),
       rawAt,
     });
