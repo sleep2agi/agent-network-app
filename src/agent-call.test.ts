@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { callDelivery, callEntryLayout, callCommand, callHint, canSummarizeCall, spokenSummary, voiceConfirmationAllowed } from './agent-call';
+import { callAboutKey, callDelivery, callEntryLayout, callCommand, callHint, callSendMode, callWelcomeKey, canSummarizeCall, spokenSummary, voiceConfirmationAllowed } from './agent-call';
 import { initialLive } from './call-session';
 import { CallTasks, ownTask, readReceipt, type CallTarget, type CallTransport } from './call-tasks';
 import { t, setLanguagePreference } from './i18n';
@@ -247,4 +247,90 @@ console.log('PASS calls: dispatch once, reconcile a lost response, require a mat
   assert.ok(!ui.includes('call-grok') && !ui.includes('Grok Voice') && !ui.includes('chooseLive'),
     'AgentCall.tsx removes Grok Voice switcher and labels');
   console.log('PASS #6628: Grok Voice settings & call UI entry points cleanly removed');
+}
+
+// #6641: Calibrate pre-call and welcome send-mode copy across all 4 modes (zh + en, full + short layouts).
+{
+  assert.equal(callSendMode({ canSend: true, canRealtime: true, manual: false }), 'realtime');
+  assert.equal(callSendMode({ canSend: true, canRealtime: false, manual: false }), 'auto');
+  assert.equal(callSendMode({ canSend: true, canRealtime: undefined, manual: false }), 'auto');
+  assert.equal(callSendMode({ canSend: true, canRealtime: true, manual: true }), 'manual');
+  assert.equal(callSendMode({ canSend: true, canRealtime: false, manual: true }), 'manual');
+  assert.equal(callSendMode({ canSend: false, canRealtime: true, manual: false }), 'legacy');
+  assert.equal(callSendMode({ canSend: false, canRealtime: false, manual: true }), 'legacy');
+
+  assert.equal(callAboutKey({ canSend: true, canRealtime: true, manual: false, compact: false }), 'call.aboutRealtime');
+  assert.equal(callAboutKey({ canSend: true, canRealtime: true, manual: false, compact: true }), 'call.aboutRealtimeShort');
+  assert.equal(callAboutKey({ canSend: true, canRealtime: false, manual: false, compact: false }), 'call.about');
+  assert.equal(callAboutKey({ canSend: true, canRealtime: false, manual: false, compact: true }), 'call.aboutShort');
+  assert.equal(callAboutKey({ canSend: true, canRealtime: true, manual: true, compact: false }), 'call.aboutManual');
+  assert.equal(callAboutKey({ canSend: true, canRealtime: true, manual: true, compact: true }), 'call.aboutManualShort');
+  assert.equal(callAboutKey({ canSend: false, canRealtime: true, manual: false, compact: false }), 'call.legacy');
+  assert.equal(callAboutKey({ canSend: false, canRealtime: true, manual: false, compact: true }), 'call.legacy');
+
+  assert.equal(callWelcomeKey({ canSend: true, canRealtime: true, manual: false }), 'call.welcomeRealtime');
+  assert.equal(callWelcomeKey({ canSend: true, canRealtime: false, manual: false }), 'call.welcome');
+  assert.equal(callWelcomeKey({ canSend: true, canRealtime: true, manual: true }), 'call.welcomeManual');
+  assert.equal(callWelcomeKey({ canSend: true, canRealtime: false, manual: true }), 'call.welcomeManual');
+  assert.equal(callWelcomeKey({ canSend: false, canRealtime: true, manual: false }), 'call.welcomeLegacy');
+
+  for (const locale of ['zh', 'en'] as const) {
+    setLanguagePreference(locale);
+    const name = 'Alice';
+    // 1) Realtime hands-free: explicitly sends immediately, NEVER mentions 1.5s delay/cancel.
+    const rtFull = t(callAboutKey({ canSend: true, canRealtime: true, manual: false, compact: false }), { name });
+    const rtShort = t(callAboutKey({ canSend: true, canRealtime: true, manual: false, compact: true }), { name });
+    const rtWelcome = t(callWelcomeKey({ canSend: true, canRealtime: true, manual: false }));
+    for (const copy of [rtFull, rtShort, rtWelcome]) {
+      assert.doesNotMatch(copy, /1\.5/, `${locale} realtime copy must not claim a 1.5s wait: ${copy}`);
+      assert.match(copy, /立即|即发|immediately/i, `${locale} realtime copy must state immediate send: ${copy}`);
+    }
+    assert.ok(rtFull.includes(name) && rtShort.includes(name));
+
+    // 2) Standard non-realtime auto: preserves 1.5s pause + cancel explanation.
+    const autoFull = t(callAboutKey({ canSend: true, canRealtime: false, manual: false, compact: false }), { name });
+    const autoShort = t(callAboutKey({ canSend: true, canRealtime: false, manual: false, compact: true }), { name });
+    const autoWelcome = t(callWelcomeKey({ canSend: true, canRealtime: false, manual: false }));
+    for (const copy of [autoFull, autoShort, autoWelcome]) {
+      assert.match(copy, /1\.5/, `${locale} standard auto copy must keep 1.5s explanation: ${copy}`);
+      assert.match(copy, /取消|cancel/i, `${locale} standard auto copy must mention cancel: ${copy}`);
+    }
+    assert.ok(autoFull.includes(name) && autoShort.includes(name));
+
+    // 3) Manual confirmation: explicitly requires tapping Send / confirmation, never mentions 1.5s.
+    const manFull = t(callAboutKey({ canSend: true, canRealtime: true, manual: true, compact: false }), { name });
+    const manShort = t(callAboutKey({ canSend: true, canRealtime: true, manual: true, compact: true }), { name });
+    const manWelcome = t(callWelcomeKey({ canSend: true, canRealtime: true, manual: true }));
+    for (const copy of [manFull, manShort, manWelcome]) {
+      assert.doesNotMatch(copy, /1\.5/, `${locale} manual copy must not mention 1.5s: ${copy}`);
+      assert.match(copy, /点击发送|确认|tap Send/i, `${locale} manual copy must state tap-to-send confirmation: ${copy}`);
+    }
+    assert.ok(manFull.includes(name) && manShort.includes(name));
+
+    // 4) Legacy dictation-only & separate Grok route copy do not regress.
+    const legacy = t(callAboutKey({ canSend: false, canRealtime: true, manual: false }), { name });
+    const legacyWelcome = t(callWelcomeKey({ canSend: false, canRealtime: true, manual: false }));
+    assert.match(legacy, /不支持通话派单|dictation only/i);
+    assert.match(legacyWelcome, /仅听写|dictation only/i);
+    assert.doesNotMatch(legacyWelcome, /1\.5/);
+    assert.match(t('call.grokAbout', { name }), /Grok/);
+    assert.ok(t('call.grokWelcome').length > 0);
+
+    // Compact short-screen and phone live caption length guards (prevent overflow on 320px/375px/short windows).
+    const maxShort = locale === 'zh' ? 32 : 68;
+    for (const compactCopy of [rtShort, autoShort, manShort, rtWelcome, autoWelcome, manWelcome, legacyWelcome]) {
+      assert.ok(compactCopy.length <= maxShort, `${locale} compact copy too long (${compactCopy.length} > ${maxShort}): ${compactCopy}`);
+    }
+  }
+  setLanguagePreference('zh');
+
+  // Wiring guard: AgentCall uses callAboutKey with c.speech?.canRealtime, useAgentCall exposes canRealtime.
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const ui = read('./AgentCall.tsx');
+  const hook = read('./useAgentCall.ts');
+  assert.ok(ui.includes('callAboutKey(') && ui.includes('canRealtime: c.speech?.canRealtime'),
+    'AgentCall.tsx routes pre-call about text through callAboutKey with speech.canRealtime');
+  assert.ok(hook.includes('canRealtime: ready.current.net.canRealtime?.() === true'),
+    'useAgentCall.ts exposes live Hub voice_realtime_v1 capability on ready speech summary');
+  console.log('PASS #6641: pre-call and welcome copy calibrated across realtime, auto 1.5s, manual and legacy modes');
 }

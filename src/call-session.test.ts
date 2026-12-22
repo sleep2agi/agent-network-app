@@ -1125,3 +1125,70 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   sSession.close();
   console.log('PASS call: #6643 wait-window noise does not swallow onSentence and buffering enforces high barge-in gate');
 }
+
+// #6641: CallSession opening caption matches actual send mode across all 4 modes without changing send timing.
+{
+  const mkSession = (opts: { canSend?: boolean; canRealtime?: boolean }) => {
+    let view!: LiveView;
+    const spokenLocal: string[] = [];
+    const sess = new CallSession(
+      target,
+      { ...speech, canSend: opts.canSend ?? true, speak: async text => { spokenLocal.push(text); } },
+      {
+        ...transport,
+        canRealtime: () => opts.canRealtime === true,
+        realtime: async () => ({ model: 'fast', provider: 'hub', sentences: 0, dispatched: false }),
+      },
+      { end: () => sess.close(), lost: () => assert.fail(), show: v => { view = v; }, refresh: () => {} },
+      true,
+    );
+    return { sess, getView: () => view, spokenLocal };
+  };
+
+  for (const locale of ['zh', 'en'] as const) {
+    setLanguagePreference(locale);
+
+    // 1) Realtime hands-free: welcome caption states immediate send, never mentions 1.5s, stays silent.
+    const rt = mkSession({ canSend: true, canRealtime: true });
+    rt.sess.feed(signal(1, 0), 16000, 1);
+    assert.equal(rt.getView().caption, t('call.welcomeRealtime'));
+    assert.doesNotMatch(rt.getView().caption, /1\.5/);
+    assert.deepEqual(rt.spokenLocal, [], 'opening welcome caption stays silent');
+    // Toggling manual confirmation before speaking updates the welcome caption in-place.
+    rt.sess.setManual(true);
+    assert.equal(rt.getView().caption, t('call.welcomeManual'));
+    rt.sess.setManual(false);
+    assert.equal(rt.getView().caption, t('call.welcomeRealtime'));
+    // Once a real caption appears (e.g. tooLong / unheard), toggling manual must not clobber it.
+    rt.sess.feed(signal(1260), 16000, 1);
+    assert.equal(rt.getView().caption, t('call.tooLong'));
+    rt.sess.setManual(true);
+    assert.equal(rt.getView().caption, t('call.tooLong'));
+    rt.sess.close();
+
+    // 2) Standard non-realtime auto: preserves 1.5s auto-send + cancel explanation.
+    const auto = mkSession({ canSend: true, canRealtime: false });
+    auto.sess.feed(signal(1, 0), 16000, 1);
+    assert.equal(auto.getView().caption, t('call.welcome'));
+    assert.match(auto.getView().caption, /1\.5/);
+    assert.deepEqual(auto.spokenLocal, []);
+    auto.sess.close();
+
+    // 3) Manual set before first audio frame (matching useAgentCall start(true) handoff).
+    const man = mkSession({ canSend: true, canRealtime: true });
+    man.sess.setManual(true);
+    man.sess.feed(signal(1, 0), 16000, 1);
+    assert.equal(man.getView().caption, t('call.welcomeManual'));
+    assert.doesNotMatch(man.getView().caption, /1\.5/);
+    man.sess.close();
+
+    // 4) Legacy dictation-only Hub.
+    const legacy = mkSession({ canSend: false, canRealtime: true });
+    legacy.sess.feed(signal(1, 0), 16000, 1);
+    assert.equal(legacy.getView().caption, t('call.welcomeLegacy'));
+    assert.doesNotMatch(legacy.getView().caption, /1\.5/);
+    legacy.sess.close();
+  }
+  setLanguagePreference('zh');
+  console.log('PASS call: #6641 CallSession welcome caption matches realtime/auto/manual/legacy modes');
+}

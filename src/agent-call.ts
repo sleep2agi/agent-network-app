@@ -150,6 +150,45 @@ export function canSummarizeCall(view: LiveView): boolean {
     !view.playbackFailed && !view.uncertain && view.input !== 'sending';
 }
 
+export type CallSendMode = 'legacy' | 'manual' | 'realtime' | 'auto';
+
+export function callSendMode({ canSend, canRealtime, manual }: {
+  canSend: boolean;
+  canRealtime?: boolean;
+  manual: boolean;
+}): CallSendMode {
+  if (!canSend) return 'legacy';
+  if (manual) return 'manual';
+  return canRealtime ? 'realtime' : 'auto';
+}
+
+export function callAboutKey(opts: {
+  canSend: boolean;
+  canRealtime?: boolean;
+  manual: boolean;
+  compact?: boolean;
+}): string {
+  switch (callSendMode(opts)) {
+    case 'legacy': return 'call.legacy';
+    case 'manual': return opts.compact ? 'call.aboutManualShort' : 'call.aboutManual';
+    case 'realtime': return opts.compact ? 'call.aboutRealtimeShort' : 'call.aboutRealtime';
+    case 'auto': return opts.compact ? 'call.aboutShort' : 'call.about';
+  }
+}
+
+export function callWelcomeKey(opts: {
+  canSend: boolean;
+  canRealtime?: boolean;
+  manual: boolean;
+}): string {
+  switch (callSendMode(opts)) {
+    case 'legacy': return 'call.welcomeLegacy';
+    case 'manual': return 'call.welcomeManual';
+    case 'realtime': return 'call.welcomeRealtime';
+    case 'auto': return 'call.welcome';
+  }
+}
+
 // Only replace the redundant task status or a review prompt. Keep receipts,
 // errors and the reason a submission is held visible in the original caption.
 export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean) {

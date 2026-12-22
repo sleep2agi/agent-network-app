@@ -205,6 +205,7 @@ export function useAgentCall(props: CallProps) {
   const [stage, setStage] = useState<Stage>('checking');
   const [live, setLive] = useState(initialLive);
   const [attempt, setAttempt] = useState(0);
+  const [, setVoiceCapsTick] = useState(0);
 
   function disconnect() {
     counter.current++;
@@ -273,6 +274,7 @@ export function useAgentCall(props: CallProps) {
       void init().catch(() => { if (generation === counter.current) setStage('targetError'); });
     }
     const off = subscribeHubVoice(() => {
+      setVoiceCapsTick(n => n + 1);
       if (!ready.current || ready.current.speech.current()) return;
       end();
     });
@@ -324,8 +326,12 @@ export function useAgentCall(props: CallProps) {
 
   return {
     stage, live, level,
-    speech: ready.current && { input: ready.current.speech.input, output: ready.current.speech.output,
-      canSend: ready.current.speech.canSend },
+    speech: ready.current && {
+      input: ready.current.speech.input,
+      output: ready.current.speech.output,
+      canSend: ready.current.speech.canSend,
+      canRealtime: ready.current.net.canRealtime?.() === true,
+    },
     session: active.current?.session,
     start, end, retry: () => setAttempt(n => n + 1),
     settings: () => { end(); props.onSettings?.(); },

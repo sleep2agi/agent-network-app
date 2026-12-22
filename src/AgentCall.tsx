@@ -8,7 +8,7 @@ import { uiScale } from './ui-scale';
 import { fullTextTitleRef } from './full-text-title';
 import { formatElapsed } from './voice-input-model';
 import { useAgentCall, type CallProps } from './useAgentCall';
-import { callHint, canSummarizeCall, type CallExit } from './agent-call';
+import { callAboutKey, callHint, canSummarizeCall, type CallExit } from './agent-call';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
@@ -213,8 +213,12 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const chip = { backgroundColor: colors.tonalBg };
   const systemSettings = stage === 'unsupported' && (Platform.OS === 'ios' || Platform.OS === 'android');
   const compactSetup = ready && short;
-  const about = t(ready && !c.speech?.canSend ? 'call.legacy' : ready && manual ? 'call.aboutManual' :
-    compactSetup ? 'call.aboutShort' : help, { name: props.alias });
+  const about = t(ready ? callAboutKey({
+    canSend: !!c.speech?.canSend,
+    canRealtime: c.speech?.canRealtime,
+    manual,
+    compact: compactSetup,
+  }) : help, { name: props.alias });
   const confirmation = c.speech?.canSend && (
     <Pressable testID="call-manual" accessibilityRole="switch" accessibilityLabel={t('call.manual')}
       accessibilityState={{ checked: manual }} aria-checked={manual} style={[s.tight, { minHeight: 44 }]}
@@ -240,7 +244,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
       {stage !== 'live' ? <ScrollView keyboardShouldPersistTaps="handled" bounces={false}
         contentContainerStyle={[s.surface, wide && s.wide, narrow && s.narrow, compactSetup && s.compact]}>
         <View style={s.row}>
-          {compactSetup ? <Text style={[s.body, foreground, s.fill]}>{about}</Text> : <>
+          {compactSetup ? <Text testID="call-about" style={[s.body, foreground, s.fill]}>{about}</Text> : <>
             <View style={[s.badge, chip]}>
               <Ionicons name={setup ? 'mic-outline' : wait ? 'radio-outline' : 'call-outline'} size={20} color={colors.accent} />
             </View>
@@ -254,7 +258,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
           {close}
         </View>
         {!wait && <View style={[s.intro, wide && !short && s.indent]}>
-          {!compactSetup && <Text style={[s.body, secondary]}>{about}</Text>}
+          {!compactSetup && <Text testID="call-about" style={[s.body, secondary]}>{about}</Text>}
           {ready && !short && confirmation}
           <View style={[s.actions, !ready && s.wrap]}>
             {compactSetup && confirmation}
