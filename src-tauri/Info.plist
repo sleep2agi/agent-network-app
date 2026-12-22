@@ -6,5 +6,10 @@
        Tauri CLI 会把 src-tauri/Info.plist 合并进生成的 Info.plist。 -->
   <key>NSMicrophoneUsageDescription</key>
   <string>ANet 使用麦克风进行语音输入和通话。所选语音服务会处理你的语音。标准通话可自动发送指令，Grok Voice 通话需点按确认。</string>
+  <!-- #6638 通话视觉协同:桌面通话中仅在用户主动点击开启摄像头或共享屏幕时采集关键帧,关闭或挂断立即释放。 -->
+  <key>NSCameraUsageDescription</key>
+  <string>ANet 仅在你于实时通话中主动点击「开启摄像头」时使用摄像头，用于本地预览与按需截取关键帧。关闭或挂断通话后将立即释放摄像头。</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>ANet 仅在你于实时通话中主动选择共享屏幕或指定窗口时截取画面关键帧。停止共享或挂断通话后将立即停止采集。</string>
 </dict>
 </plist>

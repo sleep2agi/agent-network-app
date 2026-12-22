@@ -4,6 +4,7 @@
 const SESSION_SERVICE: &str = "top.vansin.agentnetwork.desktop";
 const SESSION_ACCOUNT: &str = "active-hub-session";
 mod chat_notify;
+mod call_vision;
 mod hub_http;
 mod tray;
 mod local_credentials;
@@ -1361,6 +1362,9 @@ pub fn run() {
             local_node_fs::reveal_local_node_file,
             local_node_fs::read_local_node_reply_attachments,
             local_ipc::local_ipc_command,
+            call_vision::vision_list_sources,
+            call_vision::vision_capture_frame,
+            call_vision::vision_open_permission_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

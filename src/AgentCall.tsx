@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState, type ComponentProps, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type Ref } from 'react';
 import { AccessibilityInfo, Animated, Linking, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
@@ -9,6 +9,8 @@ import { fullTextTitleRef } from './full-text-title';
 import { formatElapsed } from './voice-input-model';
 import { useAgentCall, type CallProps } from './useAgentCall';
 import { callAboutKey, callHint, canSummarizeCall, type CallExit } from './agent-call';
+import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, type VisionState } from './call-vision';
+import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
@@ -142,7 +144,32 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const [beforeStart, setBeforeStart] = useState(false);
   const manual = session ? live.manual : beforeStart;
   const { collapsed, onCollapse: collapse } = props;
-  useImperativeHandle(props.endRef, () => c.end);
+  const desktopVisionEnabled = isDesktopVisionAvailable(props.desktop);
+  const visionRef = useRef<CallVisionController | null>(null);
+  if (desktopVisionEnabled && !visionRef.current) {
+    visionRef.current = new CallVisionController();
+  }
+  const [visionState, setVisionState] = useState<VisionState>(INITIAL_VISION_STATE);
+  useEffect(() => {
+    const ctrl = visionRef.current;
+    if (!ctrl) return;
+    setVisionState(ctrl.snapshot);
+    return ctrl.subscribe(setVisionState);
+  }, [desktopVisionEnabled]);
+  useEffect(() => {
+    if (!desktopVisionEnabled || stage !== 'live') {
+      visionRef.current?.stopAll();
+    }
+  }, [desktopVisionEnabled, stage]);
+  useEffect(() => () => {
+    visionRef.current?.dispose();
+    visionRef.current = null;
+  }, []);
+  const endCall = () => {
+    visionRef.current?.stopAll();
+    c.end();
+  };
+  useImperativeHandle(props.endRef, () => endCall);
   const [{ width, height: panelHeight }, setPanelSize] = useState({ width: 0, height: 0 });
   const { height } = useWindowDimensions();
   const wide = props.desktop && width >= 610;
@@ -230,7 +257,38 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
       <Text style={[s.label, foreground]}>{t(short || (running && actionWidth < 420) || (phone && stage === 'live') ? 'call.manualShort' : 'call.manual')}</Text>
     </Pressable>
   );
-  const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={c.end} />;
+  const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={endCall} />;
+  const visionCtrl = desktopVisionEnabled ? visionRef.current : null;
+  const screenActive = visionState.activeKind === 'screen' || visionState.activeKind === 'window';
+  const cameraActive = visionState.activeKind === 'camera';
+  const showVisionToolbar = desktopVisionEnabled && !!visionCtrl && stage === 'live' && wide;
+  const showVisionInlineButtons = desktopVisionEnabled && !!visionCtrl && stage === 'live' && !wide && !short;
+  const visionButtons = visionCtrl ? <>
+    <Action
+      id="vision-screen"
+      icon="desktop-outline"
+      title={t(screenActive ? 'call.vision.stopScreen' : 'call.vision.shareScreen')}
+      tone={screenActive || visionState.pickerOpen ? 'selected' : 'normal'}
+      onPress={() => {
+        if (screenActive) visionCtrl.stopAll();
+        else if (visionState.pickerOpen) visionCtrl.closeScreenPicker();
+        else {
+          if (collapsed) collapse(false);
+          void visionCtrl.openScreenPicker('user_tap');
+        }
+      }}
+    />
+    <Action
+      id="vision-camera"
+      icon={cameraActive ? 'videocam' : 'videocam-outline'}
+      title={t(cameraActive ? 'call.vision.cameraOff' : 'call.vision.cameraOn')}
+      tone={cameraActive ? 'selected' : 'normal'}
+      onPress={() => {
+        if (!cameraActive && collapsed) collapse(false);
+        void visionCtrl.toggleCamera('user_tap');
+      }}
+    />
+  </> : null;
   const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
     style={[s.body, foreground, inlineHint && s.fill]}>{captionText}</Text>;
   return (
@@ -316,17 +374,27 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
             <Action id="mic" icon={live.muted ? 'mic-off' : 'mic-outline'} label={wide}
               title={t(live.muted ? 'chat.call.unmute' : 'chat.call.mute')} tone={live.muted ? 'selected' : audioTone}
               onPress={() => session?.mute()} />
+            {showVisionToolbar && visionButtons}
             <Action id="speaker" icon={live.quiet ? 'volume-mute-outline' : speaking ? 'volume-high' : 'volume-high-outline'}
               pulse={speaking ? motion.opacity : undefined}
               title={t(live.quiet ? 'call.unquiet' : 'call.quiet')} tone={live.quiet || speaking ? 'selected' : audioTone}
               onPress={() => session?.setQuiet(!live.quiet)} />
-            <Action id="hangup" icon="call" tone="danger" title={t('chat.call.end')} onPress={c.end} />
+            <Action id="hangup" icon="call" tone="danger" title={t('chat.call.end')} onPress={endCall} />
           </View>
         </View>
+        {desktopVisionEnabled && visionCtrl && visionState.activeKind && (
+          <View style={[wide && !beside && s.detailWide]}>
+            <CallVisionIndicator state={visionState} controller={visionCtrl} />
+          </View>
+        )}
         {!collapsed && <View style={[s.content, (phone || short) && s.closeGap, beside && s.sideRow]}>
           <ScrollView testID="call-details" keyboardShouldPersistTaps="handled" bounces={false}
             style={[s.scroll, beside && s.sideText]}
             contentContainerStyle={[s.details, wide && !beside && s.detailWide, (phone || short) && s.closeGap]}>
+            {showVisionInlineButtons && <View style={s.tools}>{visionButtons}</View>}
+            {desktopVisionEnabled && visionCtrl && (
+              <CallVisionOverlay state={visionState} controller={visionCtrl} />
+            )}
             {!concise && !wide && !!route && <View style={s.tight}>
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
               <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
