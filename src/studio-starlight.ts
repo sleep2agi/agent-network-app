@@ -43,17 +43,19 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, headings }: Trace, phase: number) {
   const color = arc.kind === 'delivery' ? (day ? '#AC5B29' : '#F2BB86') : (day ? '#2C6889' : '#8EC3DB');
   const { x, y } = tracePoint(arc.points, phase);
+  const a = arc.points[0], b = arc.points[arc.points.length - 1];
+  const span = Math.hypot(b.x - a.x, b.y - a.y);
   // Keep the two ends of the highlighted exchange legible when motion is off.
   if (featured) {
     ctx.strokeStyle = color;
-    for (const [i, end] of [arc.points[0], arc.points[arc.points.length - 1]].entries()) {
+    for (const [i, end] of [a, b].entries()) {
       const beat = i ? Math.max(0, phase - .72) / .28 : Math.min(1, phase / .28);
       ctx.globalAlpha = alpha * .72;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.arc(end.x, end.y, 9, 0, Math.PI * 2);
+      ctx.arc(end.x, end.y, Math.min(9, span * .38), 0, Math.PI * 2);
       ctx.stroke();
-      if (beat > 0 && beat < 1) {
+      if (span >= 36 && beat > 0 && beat < 1) {
         ctx.globalAlpha = alpha * (1 - beat) * .8;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
@@ -87,8 +89,7 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, h
   ctx.globalAlpha = strength;
   // A directional fold distinguishes the current handoff even when the
   // user prefers a still scene. Short hops keep the unobtrusive dot.
-  const a = arc.points[0], b = arc.points[arc.points.length - 1];
-  if (featured && Math.hypot(b.x - a.x, b.y - a.y) >= 76) {
+  if (featured && span >= 76) {
     const behind = tracePoint(arc.points, phase - .015);
     ctx.save();
     ctx.translate(x, y);
@@ -115,15 +116,16 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, h
   }
   if (day) {
     ctx.beginPath();
-    ctx.arc(x, y, featured ? 3.8 : 2.8, 0, 2 * Math.PI);
+    ctx.arc(x, y, featured && span >= 24 ? 3.8 : 2.8, 0, 2 * Math.PI);
     ctx.fill();
   } else {
-    const halo = ctx.createRadialGradient(x, y, 0, x, y, 12);
+    const radius = Math.min(12, Math.max(4, span / 2));
+    const halo = ctx.createRadialGradient(x, y, 0, x, y, radius);
     halo.addColorStop(0, color);
     halo.addColorStop(0.24, color + '83');
     halo.addColorStop(1, color + '00');
     ctx.fillStyle = halo;
-    ctx.fillRect(x - 12, y - 12, 24, 24);
+    ctx.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
   }
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();

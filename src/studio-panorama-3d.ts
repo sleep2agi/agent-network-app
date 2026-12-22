@@ -1958,7 +1958,7 @@ export function projectPanorama3DFrame(input: {
     }
   }
 
-  // 7. Project cross-department real collaboration micro-arcs
+  // 7. Project actual handoffs, including a reply to the next seat.
   const arcs: ProjectedArc3D[] = [];
   for (let i = 0; i < input.scene.flows.length; i++) {
     const fl = input.scene.flows[i];
@@ -1970,14 +1970,16 @@ export function projectPanorama3DFrame(input: {
     const dy = p1.y - p0.y;
     const dz = p1.z - p0.z;
     const dist = Math.hypot(dx, dy, dz);
-    if (dist < 0.06) continue;
+    if (dist === 0) continue;
 
     const inv2 = Math.max(0.05, Math.hypot(dx, dy));
     const perpX = -dy / inv2;
     const perpY = dx / inv2;
     const bowSign = i % 2 === 0 ? 1 : -1;
-    const bowMag = Math.min(0.24, Math.max(0.09, dist * 0.17)) * bowSign;
-    const zLift = 0.13 + (i % 3) * 0.03;
+    // Cap curvature and depth by the distance between people. A minimum
+    // long-range bow would send a short reply on a loop across the team.
+    const bowMag = Math.min(0.24, dist * 0.55, Math.max(0.09, dist * 0.17)) * bowSign;
+    const zLift = Math.min(dist * 0.5, 0.13 + (i % 3) * 0.03);
 
     const c1: Vec3 = {
       x: p0.x + dx * 0.32 + perpX * bowMag,
