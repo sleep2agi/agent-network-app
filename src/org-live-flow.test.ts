@@ -222,6 +222,26 @@ const NOW_MS = Date.parse(NOW_ISO);
     && urls.some(u => u.includes('/api/tasks?') && u.includes('limit=40') && u.includes('skip_stats=1')));
 }
 
+// A failed Hub is different from an idle legacy Hub. The workspace relies
+// on a rejected fetch to distinguish a cached snapshot from a fresh one.
+{
+  const cfg: HubConfig = { serverUrl: 'https://flow-state.example.com', token: 'test', networkId: 'test' };
+  const run = (status?: object, tasks?: object) => fetchOrgLiveFlow(cfg, {
+    fetchImpl: (async url => {
+      const path = new URL(String(url)).pathname;
+      const body = path === '/api/status' ? status : path === '/api/tasks' ? tasks : null;
+      return new Response(JSON.stringify(body), { status: body ? 200 : 503 });
+    }) as typeof fetch, nowMs: NOW_MS,
+  });
+  const unavailable = () => false;
+  ck('all 503 responses cannot create a fresh empty snapshot', await run().then(unavailable, () => true));
+  ck('malformed fallback data is not live', await run({}, {}).then(unavailable, () => true));
+  const idle = await run(undefined, { tasks: [] });
+  ck('an empty task list is still a valid legacy response', idle.kind === 'ok' && !idle.snapshot.events.length);
+  const statusOnly = await run({ sessions: [] });
+  ck('a valid session response still works by itself', statusOnly.kind === 'ok' && statusOnly.statusByAlias?.size === 0);
+}
+
 // 4. 高频同向边折叠 + 泡泡硬上限 ≤ 5 + 交付物硬上限 ≤ 6（方向为执行方 → 发起方）
 {
   const manyTasks: HubTask[] = [];

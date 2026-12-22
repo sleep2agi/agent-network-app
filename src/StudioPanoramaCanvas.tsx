@@ -70,6 +70,7 @@ export interface StudioPanoramaNavigation {
 }
 export interface StudioPanoramaCanvasProps {
   members: readonly StudioMember[];
+  paused?: boolean;
   orgData?: OrgData | null;
   liveFlowEvents?: readonly OrgLiveFlowEvent[];
   liveFlowEdges?: readonly OrgLiveFlowEdge[];
@@ -817,7 +818,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   permissionState = { phase: 'idle' },
   onSwapPair,
   onSelectTeam,
-  onInspectMember, onDismissInspector, workspace,
+  onInspectMember, onDismissInspector, workspace, paused = false,
 }: StudioPanoramaCanvasProps) {
   const P = useStudioPalette();
   const sky = P.mode === 'light' ? PAPER_SKY : NIGHT_SKY;
@@ -1191,19 +1192,19 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (cv.height !== targetH) cv.height = targetH;
       const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
         palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
-        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, reviewing, moving: travel,
+        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, reviewing: reviewing || paused, moving: travel,
       });
       // While dragging, paint the trails with the scene. Don't restart an
       // observer and a second full-canvas animation on every input event.
       layer.style.visibility = travel ? 'hidden' : 'visible';
-      if (!travel) return illuminate(layer, width, height, lights, traces, reviewing);
+      if (!travel) return illuminate(layer, width, height, lights, traces, reviewing || paused);
     };
     if (!moving) return paint(false);
     paint(true);
     let dispose: (() => void) | undefined;
     const restore = window.setTimeout(() => { dispose = paint(false); }, 140);
     return () => { window.clearTimeout(restore); dispose?.(); };
-  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing]);
+  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing, paused]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
