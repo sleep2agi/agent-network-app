@@ -19,7 +19,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
-import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, pairFrame, stoppedTransfers } from './studio-exchange';
+import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
 import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -503,6 +503,26 @@ await test('laptop handoff fits between legend and camera without covering any e
     assert(!frame.stars.some(s => s.x >= bar.left - 12 && s.x <= bar.left + bar.width + 12
       && s.y + s.r + 8 > height - bar.bottom - bar.height));
   }
+});
+
+await test('only an actual transfer with matching endpoint IDs opens a task from its curve', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const frame = projectPanorama3DFrame({ scene, width: 980, height: 600, camera: PANORAMA_3D_HOME_CAMERA });
+  const event = events[1];
+  const [arc] = inspectableRoutes(frame, [event]);
+  assert.equal(arc.fromNodeId, event.to_node_id);
+  assert.equal(arc.toNodeId, event.from_node_id);
+  assert.deepEqual(inspectableRoutes(frame, []), []);
+  assert.deepEqual(inspectableRoutes(frame, [{ ...event, to_node_id: null }]), []);
+  assert.deepEqual(inspectableRoutes(frame, [{ ...event, from_node_id: 'somebody-else' }]), []);
+  const line = { ...arc, points: [{ x: 8, y: 24 }, { x: 8, y: 24 }, { x: 60, y: 2 }, { x: 96, y: 24 }] };
+  const crossing = { ...line, id: 'other', points: [{ x: 0, y: 13 }, { x: 100, y: 13 }] };
+  assert.equal(routeAt([line], 34, 15), line);
+  assert.equal(routeAt([line], 34, 24), undefined);
+  assert.equal(routeAt([line], -1, 24), undefined);
+  assert.equal(routeAt([line, crossing], 34, 13, 'other'), crossing);
+  assert.equal(routeAt([line, crossing], 34, 16, 'other'), line);
 });
 
 await test('team relief closes each footprint and its holes, including the edge of the viewport', () => {

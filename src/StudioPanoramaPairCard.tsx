@@ -99,7 +99,7 @@ function ExchangeRow({ pair, event, first, last, open, onReview }: {
   return (
     <Pressable
       testID={`panorama-record-${event.id}`} accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
+      accessibilityState={{ expanded: open }} aria-expanded={open}
       accessibilityLabel={`${time}  ${from.displayName} → ${to.displayName}  ${phaseLabel}  ${event.preview}`}
       onPress={() => onReview(open ? null : event.id)}
       style={({ hovered, pressed, focused }: Interaction) => ({
