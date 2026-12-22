@@ -503,7 +503,7 @@ auto.feed(signal(40, 0), 16000, 1);
 await wait();
 assert.equal(answers.at(-1), '任务4完成。');
 finishAnswer();
-await wait(380);
+await wait(350);
 await speakLine('挂断前这一句不能发。');
 assert.ok(live.sendAt);
 auto.close();

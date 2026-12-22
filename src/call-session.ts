@@ -630,7 +630,7 @@ export class CallSession {
       this.patch({ heard: '' });
     }
     if (drainEcho && this.view.output === 'speaking') {
-      this.quietUntil = Date.now() + (this.echoCancellation ? 100 : 360);
+      this.quietUntil = Date.now() + (this.echoCancellation ? 100 : 320);
       this.gate.reset();
     }
     rt?.abort();
