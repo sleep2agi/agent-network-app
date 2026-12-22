@@ -303,6 +303,7 @@ export interface ProjectedPanorama3DFrame {
   domains: ProjectedDomainHeader3D[];
   teams: ProjectedTeamCluster3D[];
   stars: ProjectedStar3D[];
+  seatLanes: ProjectedStar3D[][];
   hierarchyEdges: ProjectedHierarchyEdge3D[];
   sunPlanetLinks: ProjectedSunPlanetLink3D[];
   arcs: ProjectedArc3D[];
@@ -461,6 +462,8 @@ function buildCamera3D(cam: Panorama3DCamera, width: number, height: number): Ca
 
 // Leave the lead in the centre. Allocate the other seats in proportion
 // to circumference, rotating each team independently of activity.
+function seatLaneCount(people: number) { return Math.ceil(people / 150); }
+
 function panoramaSeats(count: number, rx: number, ry: number, rotation = 0) {
   const seats = [{ x: 0, y: 0 }];
   const rings = Math.max(1, Math.round(Math.sqrt(count / 4)));
@@ -1292,7 +1295,7 @@ export function buildPanorama3DScene(input: {
   const ungroupedCount = ungroupedBucket?.members.length ?? 0;
   if (ungroupedBucket) {
     const uMembers = ungroupedBucket.members;
-    const lanes = Math.ceil(ungroupedCount / 150);
+    const lanes = seatLaneCount(ungroupedCount);
     const solo = teams.length ? null : panoramaSeats(ungroupedCount, 1.4, 0.72);
     for (let i = 0; i < uMembers.length; i++) {
       const m = uMembers[i];
@@ -1596,6 +1599,16 @@ export function projectPanorama3DFrame(input: {
     }
     ps.alpha = a;
   }
+  // Preserve seat order before depth sorting. Never join two people across a
+  // missing seat (e.g. a clipped projection or a filtered scene).
+  const seatLanes = zoomStage === 'out' && input.scene.teams.length && input.scene.ungroupedCount >= 40
+    ? Array.from({ length: seatLaneCount(input.scene.ungroupedCount) }, (): ProjectedStar3D[] => [])
+    : [];
+  if (seatLanes.length) {
+    let i = 0;
+    for (const p of stars) if (p.star.isUngrouped) seatLanes[i++ % seatLanes.length].push(p);
+    if (i !== input.scene.ungroupedCount) seatLanes.length = 0;
+  }
   stars.sort((a, b) => a.star.gradeRank - b.star.gradeRank || b.depth - a.depth);
   const starProjById = new Map(stars.map(s => [s.star.nodeId, s]));
 
@@ -1715,7 +1728,7 @@ export function projectPanorama3DFrame(input: {
     const box = {
       x: d.labelX,
       y: d.labelY,
-      w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 15) + 26,
+      w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) + 26,
       h: 24,
     };
     if (domains.length > 6 && !priority(d) && (
@@ -1785,9 +1798,9 @@ export function projectPanorama3DFrame(input: {
       td.showLabel = false;
       continue;
     }
-    const fs = td.team.orgLevel === 3 ? 10.0 : 11.4;
+    const fs = td.team.orgLevel === 3 ? 11.2 : 12.5;
     const w = Math.ceil(estimateLabelWidth(td.team.displayLabel, fs) + 10);
-    const h = td.team.orgLevel === 3 ? 14 : 16;
+    const h = td.team.orgLevel === 3 ? 15 : 17;
     const angles = [
       Math.PI * 0.5,
       -Math.PI * 0.5,
@@ -1864,13 +1877,13 @@ export function projectPanorama3DFrame(input: {
       memberOccupied.push({
         x: d.labelX,
         y: d.labelY,
-        w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 15) + 18,
+        w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) + 18,
         h: 22,
       });
     }
     for (const td of rawTeams) {
       if (!td.showLabel) continue;
-      const fs = td.team.orgLevel === 3 ? 10.0 : 11.4;
+      const fs = td.team.orgLevel === 3 ? 11.2 : 12.5;
       memberOccupied.push({
         x: td.labelX,
         y: td.labelY,
@@ -2030,6 +2043,7 @@ export function projectPanorama3DFrame(input: {
     domains,
     teams,
     stars,
+    seatLanes,
     hierarchyEdges,
     sunPlanetLinks,
     arcs,
@@ -2052,13 +2066,13 @@ export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y:
   if (frame.zoomStage === 'out') {
     for (const d of frame.domains) {
       if (!d.showLabel || Math.abs(d.labelY - y) > 10) continue;
-      if (Math.abs(d.labelX - x) > estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 15) / 2 + 3) continue;
+      if (Math.abs(d.labelX - x) > estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) / 2 + 3) continue;
       const team = frame.teams.find(t => t.team.id === d.domain.coreTeamId);
       if (team) return { kind: 'team', team };
     }
     for (const t of frame.teams) {
       if (!t.showLabel || Math.abs(t.labelY - y) > 9) continue;
-      const width = estimateLabelWidth(t.team.displayLabel, t.team.orgLevel === 3 ? 10 : 11.4);
+      const width = estimateLabelWidth(t.team.displayLabel, t.team.orgLevel === 3 ? 11.2 : 12.5);
       if (Math.abs(t.labelX - x) <= width / 2 + 3) return { kind: 'team', team: t };
     }
   } else {

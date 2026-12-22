@@ -185,6 +185,8 @@ await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D
     height: 560,
   });
   assert.equal(frame.zoomStage, 'out');
+  assert.deepEqual(frame.seatLanes.map(lane => lane.length), [143, 142]);
+  assert.equal(new Set(frame.seatLanes.flat().map(p => p.star.nodeId)).size, 285);
   for (const p of frame.stars.filter(s => s.star.isUngrouped)) {
     const hit = hitTestPanorama3D(frame, p.x, p.y);
     assert(hit?.kind === 'star' && hit.star.star.nodeId === p.star.nodeId, 'outer seats stay individually selectable');
