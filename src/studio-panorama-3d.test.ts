@@ -4,6 +4,7 @@
 //   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
 //   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
 import assert from 'node:assert/strict';
+import { coastlines } from './studio-panorama-atlas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import type { StudioMember, StudioRequirementItem } from './studio-model';
@@ -501,6 +502,21 @@ await test('laptop handoff fits between legend and camera without covering any e
     assert(bar.height >= 32 && bar.width >= 290);
     assert(!frame.stars.some(s => s.x >= bar.left - 12 && s.x <= bar.left + bar.width + 12
       && s.y + s.r + 8 > height - bar.bottom - bar.height));
+  }
+});
+
+await test('team relief closes each footprint and its holes, including the edge of the viewport', () => {
+  const field = new Float32Array(10 * 7);
+  assert.deepEqual(coastlines(field, 10, .5, 4), []);
+  for (let y = 1; y < 6; y++) for (let x = 1; x < 6; x++) field[y * 10 + x] = 1;
+  field[33] = 0;
+  field[38] = 1;
+  const rings = coastlines(field, 10, .5, 4);
+  assert.deepEqual(rings.map(r => r.length).sort((a, b) => a - b), [4, 4, 20]);
+  assert.equal(Math.min(...rings.flat().map(p => p.x)), -2);
+  for (const ring of rings) for (const [i, pt] of ring.entries()) {
+    const q = ring[(i + 1) % ring.length];
+    assert(Math.hypot(pt.x - q.x, pt.y - q.y) <= Math.SQRT2 * 4);
   }
 });
 

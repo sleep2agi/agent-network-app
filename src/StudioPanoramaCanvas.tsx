@@ -37,6 +37,7 @@ import {
   type Panorama3DFocusResult,
   type PanoramaClusterSummary,
   type PanoramaHomologousTint,
+  type ProjectedArc3D,
   type ProjectedPanorama3DFrame,
 } from './studio-panorama-3d';
 import {
@@ -187,8 +188,8 @@ function drawRoundedRect(
 }
 
 // Keep the map background neutral in both the canvas and native SVG renderers.
-const PAPER_SKY = { center: '#F5F7F3', middle: '#FAFAF7', edge: '#FFFFFF' };
-const NIGHT_SKY = { center: '#1A2530', middle: '#0F1720', edge: '#080B12' };
+const PAPER_SKY = { center: '#BCDBDA', middle: '#E6F0F0', edge: '#FFFFFF' };
+const NIGHT_SKY = { center: '#0F3445', middle: '#091B27', edge: '#050B13' };
 
 // Cap only the background. The main canvas always paints the people,
 // handoffs, and labels from the current projection at its own resolution.
@@ -223,6 +224,41 @@ function paintBackdrop(target: CanvasRenderingContext2D, frame: ProjectedPanoram
   drawRelief(ctx, frame, day, moving);
   if (!moving) drawSeating(ctx, frame, day);
   target.drawImage(ctx.canvas, 0, 0, width, height);
+}
+
+// Ground the handoff at both employees. The flares remain behind the
+// grade/status marks and text. There is no beacon for a stopped route.
+function drawAnchors(ctx: CanvasRenderingContext2D, arc: ProjectedArc3D, rgb: string, day: boolean, strength: number) {
+  const start = arc.points[0], end = arc.points[arc.points.length - 1];
+  const span = Math.hypot(start.x - end.x, start.y - end.y);
+  if (span < 42) return;
+  ctx.save();
+  ctx.globalAlpha = strength;
+  for (const p of [start, end]) {
+    const h = Math.min(72, span * .26, p.y);
+    if (h < 12) continue;
+    const r = h * (day ? .46 : .68);
+    const pool = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    pool.addColorStop(0, day ? '#FFFFFF' : '#FFF3D4');
+    pool.addColorStop(.23, `rgba(${rgb}, ${day ? .28 : .48})`);
+    pool.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = pool;
+    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    const spire = ctx.createLinearGradient(0, p.y - h, 0, p.y);
+    spire.addColorStop(0, `rgba(${rgb}, 0)`);
+    spire.addColorStop(1, `rgba(${rgb}, .88)`);
+    ctx.fillStyle = spire;
+    ctx.fillRect(p.x - .65, p.y - h, 1.3, h);
+    ctx.beginPath();
+    ctx.moveTo(p.x - h * .21, p.y - h);
+    ctx.lineTo(p.x + h * .21, p.y - h);
+    ctx.lineTo(p.x + 3, p.y);
+    ctx.lineTo(p.x - 3, p.y);
+    ctx.globalAlpha = strength * (day ? .19 : .46);
+    ctx.fill();
+    ctx.globalAlpha = strength;
+  }
+  ctx.restore();
 }
 
 function renderObservatoryCanvas2D(
@@ -389,6 +425,7 @@ function renderObservatoryCanvas2D(
     const hot = featured || involvesFocus || involvesSel;
     const rgb = arc.kind === 'delivery' ? (day ? '166, 83, 33' : '242, 187, 134') : (day ? '44, 104, 137' : '142, 195, 219');
 
+    if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
     ctx.strokeStyle = stopped ? P.rose : `rgba(${rgb}, ${((featured ? .85 : hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
     ctx.lineWidth = featured ? 1.7 : hot ? 1.15 : 0.85;
@@ -401,7 +438,22 @@ function renderObservatoryCanvas2D(
     for (let i = 1; i < arc.points.length; i++) {
       ctx.lineTo(arc.points[i].x, arc.points[i].y);
     }
+    if (featured && !stopped && !opts.moving) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const [width, opacity] of [[14, .08], [7, .16], [3.5, .48]]) {
+        ctx.lineWidth = width;
+        ctx.strokeStyle = `rgba(${rgb},${opacity * mult})`;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     ctx.stroke();
+    if (featured && !stopped && !day) {
+      ctx.lineWidth = .9;
+      ctx.strokeStyle = 'rgba(255,251,234,.94)';
+      ctx.stroke();
+    }
 
     // The light canvas animates the same projected arc in sender order.
     if (stopped) {
