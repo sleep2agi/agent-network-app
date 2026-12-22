@@ -14,6 +14,7 @@ import type { CallTarget, CallTransport } from './call-tasks';
 import { layoutGeneration } from './layout-handoff';
 import { micApiAvailable, openMicStream, stopStream } from './mic-device';
 import { stopAllAudioPlayback } from './attachment-audio-model';
+import { unlockWebSpeechAudio } from './SpeechPlayback';
 import { streamVoiceRealtime } from './voice-realtime-client';
 import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
 
@@ -302,6 +303,8 @@ export function useAgentCall(props: CallProps) {
     const data = ready.current;
     if (!data || stage !== 'ready' || !foreground || active.current) return;
     if (!data.speech.current()) { end(); return; }
+    // Unlock shared Web AudioContext synchronously inside the Start Call tap gesture.
+    unlockWebSpeechAudio();
     const generation = ++counter.current;
     setStage('connecting');
     const unlock = await acquireCall();

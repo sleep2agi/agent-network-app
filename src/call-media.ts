@@ -128,7 +128,7 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
         }
         if (personalTts && canUsePersonalDoubaoTts(personalTts)) {
           try {
-            const audio = await synthesizeDoubaoTts(personalTts, text, { signal, timeoutMs: 7000 });
+            const audio = await synthesizeDoubaoTts(personalTts, text, { signal, timeoutMs: 3500 });
             return signal.aborted ? null : { audio };
           } catch (err) {
             if (err instanceof DoubaoTtsError && (err.code === 'not_enabled' || err.code === 'auth_failed')) {
@@ -356,7 +356,7 @@ function speakOnce(
         else finish(true);
       } else if (personalTts && canUsePersonalDoubaoTts(personalTts)) {
         try {
-          const data = await synthesizeDoubaoTts(personalTts, text, { signal: playback.signal, timeoutMs: 7000 });
+          const data = await synthesizeDoubaoTts(personalTts, text, { signal: playback.signal, timeoutMs: 3500 });
           if (stopped) return;
           await playSpeech(data, playback.signal, finish, start);
         } catch (err) {

@@ -1,6 +1,7 @@
 // The transport can finish before a single sample reaches the speaker.
 // Completion belongs to the active output generation and its actual buffers.
 import { claimAudioPlayback, releaseAudioPlayback } from './attachment-audio-model';
+import { base64ToBytes } from './doubao-tts';
 
 const RATE = 24000;
 let serial = 0;
@@ -82,4 +83,69 @@ export function webCallSpeaker(ctx: AudioContext, interrupted: () => void) {
       active.clear();
     },
   }, interrupted);
+}
+
+// Shared Web AudioContext unlocked on user gesture (call start / listen tap) so
+// hands-free VAD MP3 playback bypasses WKWebView / Safari Autoplay blocks.
+let webSpeechCtx: AudioContext | null = null;
+
+export function unlockWebSpeechAudio(): void {
+  const Ctx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    if (!webSpeechCtx || webSpeechCtx.state === 'closed') webSpeechCtx = new Ctx();
+    if (webSpeechCtx.state === 'suspended') void webSpeechCtx.resume().catch(() => {});
+  } catch { /* fallback to HTMLAudioElement */ }
+}
+
+export function __resetWebSpeechAudioForTest(): void {
+  if (webSpeechCtx && typeof webSpeechCtx.close === 'function') {
+    void webSpeechCtx.close().catch(() => {});
+  }
+  webSpeechCtx = null;
+}
+
+export async function playWebAudioMp3(
+  data: string,
+  signal: AbortSignal,
+  finish: (failed: boolean) => void,
+  onPlaying?: () => void,
+): Promise<{ stop: () => void } | null> {
+  if (signal.aborted) return null;
+  const Ctx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    if (!webSpeechCtx || webSpeechCtx.state === 'closed') webSpeechCtx = new Ctx();
+    const ctx = webSpeechCtx;
+    if (typeof ctx.decodeAudioData !== 'function' || typeof ctx.createBufferSource !== 'function') return null;
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+    if (signal.aborted || ctx.state !== 'running') return null;
+    const bytes = base64ToBytes(data);
+    const arrayBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const decoded = await ctx.decodeAudioData(arrayBuf);
+    if (signal.aborted) return null;
+    const source = ctx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(ctx.destination);
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      source.onended = null;
+      try { source.stop(); } catch { /* already stopped */ }
+      try { source.disconnect(); } catch { /* already disconnected */ }
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    source.onended = () => {
+      if (stopped) return;
+      stopped = true;
+      try { source.disconnect(); } catch { /* ignore */ }
+      finish(false);
+    };
+    source.start(0);
+    onPlaying?.();
+    return { stop };
+  } catch {
+    return null;
+  }
 }

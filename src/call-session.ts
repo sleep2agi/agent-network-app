@@ -205,7 +205,9 @@ export class CallSession {
     const halfDuplexBuffering = !this.echoCancellation && this.view.output === 'buffering' &&
       this.bufferingSince > 0 && this.lastFrame - this.bufferingSince < HALF_DUPLEX_BUFFERING_GUARD_MS;
     if (this.lastFrame < this.quietUntil || (!this.echoCancellation && this.view.output === 'speaking') || halfDuplexBuffering) return;
-    this.gate.feed(pcm, rate, channels, this.view.output === 'speaking');
+    const highGate = this.view.output === 'speaking' || this.view.output === 'buffering' ||
+      (this.view.thinking && !!this.realtimeCtrl);
+    this.gate.feed(pcm, rate, channels, highGate);
   };
 
   private beginLive(voice: GrokVoice) {
@@ -516,11 +518,16 @@ export class CallSession {
             if (!text) return;
             spokenParts.push(text);
             this.lastReply = spokenParts.join(' ');
-            if (this.view.quiet || this.recognition || !this.speech.current()) {
+            if (this.view.quiet || !this.speech.current()) {
               this.patch({ thinking: false, caption: text });
             } else {
+              // Do not swallow sentence playback when an unconfirmed wait-window noise capture opened.
+              if (this.recognition && !this.view.heard.trim()) {
+                this.resetInput();
+              }
               if (this.view.thinking) this.patch({ thinking: false });
-              this.ttsQueue?.enqueue(text, ev.index);
+              if (this.recognition) this.patch({ caption: text });
+              else this.ttsQueue?.enqueue(text, ev.index);
             }
           },
           onTaskDispatched: ev => {

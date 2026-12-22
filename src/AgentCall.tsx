@@ -359,7 +359,12 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                 <Text style={[s.body, compactText && s.compactText, foreground]} numberOfLines={3} selectable>{live.lastHeard}</Text>
               </View>}
             </View>}
-            {live.playbackFailed && <Text accessibilityRole="alert" style={[s.meta, secondary]}>{t('call.playbackError')}</Text>}
+            {live.playbackFailed && (
+              <View testID="call-playback-error" accessibilityRole="alert" style={[s.tight, s.playbackAlert, { backgroundColor: colors.subtleFill }]}>
+                <Ionicons name="volume-mute-outline" size={14} color={colors.failed} />
+                <Text style={[s.meta, s.fill, { color: colors.failed }]}>{t('call.playbackError')}</Text>
+              </View>
+            )}
             {concise ? !live.task && <Text testID="call-caption" accessibilityLiveRegion="polite"
               style={[s.phoneCaption, secondary]}>{captionText}</Text> : !inlineHint && caption}
           </ScrollView>
@@ -444,6 +449,7 @@ const createStyles = () => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   tight: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   outcome: { justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+  playbackAlert: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.item },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'flex-end' },
   wrap: { flexWrap: 'wrap' },
