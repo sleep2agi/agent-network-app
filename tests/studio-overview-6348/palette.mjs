@@ -179,6 +179,22 @@ try {
     await page.screenshot({ scale: 'css', path: out + '/' + id + '.png' });
     console.log(id, count, 'cards visible');
   }
+  // Presentation keeps the same canvas and gives it the full workspace.
+  assert.equal(await item('present').count(), 0, 'narrow tab navigation is unchanged');
+  await page.setViewportSize({ width: 1440, height: 880 });
+  await item('board-zone').waitFor();
+  const map = await sky.elementHandle();
+  await item('present').click();
+  await item('on-stage').waitFor();
+  assert.equal(await item('hud-zone').count(), 0);
+  assert.equal(await item('board-zone').count(), 0);
+  assert.equal(await map.evaluate(el => el.isConnected), true);
+  assert.equal((await item('canvas-zone').boundingBox()).width, (await item('screen').boundingBox()).width);
+  await page.keyboard.press('Escape');
+  await item('board-zone').waitFor();
+  await item('hud-zone').waitFor();
+  assert.equal(await item('on-stage').count(), 0);
+  assert.equal(await map.evaluate(el => el.isConnected), true);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
