@@ -31,6 +31,7 @@ import {
   swapPermissionOutcome,
 } from './studio-panorama-interaction';
 import { buildStudioPanoramaLayout } from './studio-panorama-model';
+import { buildStudioHandoffFeed } from './studio-hud-board-model';
 
 let passed = 0;
 const test = async (name: string, fn: () => void | Promise<void>) => {
@@ -182,6 +183,24 @@ await test('star selection state machine, hit-test, <=5 neighbor arcs on click A
   assert.deepEqual(detailed?.files.map(f => f.direction), ['forward', 'reverse']);
   const other = { ...events[0], from_node_id: 'not-n1' };
   assert.equal(buildPanoramaPairSummary(layout, paired, [other], [])?.events.length, 0);
+
+  const interrupted = { ...events[0], status: 'failed', deliverables: [],
+    message_preview: '[agent-1] 核对 **#1932** 的 `line_2`',
+    reply_preview: '[agent-2] **提交超时**，详见 [说明](https://example.org/notes)' };
+  const story = (event: OrgLiveFlowEvent) => buildPanoramaPairSummary(layout, paired, [event], [])!.events[0];
+  const stopped = story(interrupted);
+  assert.equal(stopped.preview, '提交超时，详见 说明');
+  assert.equal(stopped.request, '核对 #1932 的 line_2');
+  assert.deepEqual([stopped.phase, stopped.direction], ['failed', 'forward']);
+  assert.equal(buildStudioHandoffFeed({ liveFlowEvents: [interrupted] })[0].summary, stopped.preview);
+  const silent = story({ ...interrupted, reply_preview: '' });
+  assert.equal(silent.preview, stopped.request);
+  assert.equal(silent.request, '');
+  const forwarded = story({ ...interrupted, status: 'replied', reply_preview: '[审核员] **已确认**' });
+  assert.equal(forwarded.direction, 'reverse');
+  assert.equal(forwarded.preview, '[审核员] 已确认');
+  assert.equal(story({ ...events[0], reply_preview: '' }).preview, '#2169');
+  assert.equal(story({ ...interrupted, status: 'running', reply_preview: '', message_preview: '**核对' }).preview, '核对');
 });
 
 await test('fetchStudioPermissionCheck parses allowed/restricted/unverified, swaps cleanly, and degrades gracefully on legacy 404 Hub', async () => {

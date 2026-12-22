@@ -1,7 +1,7 @@
 // #6414 (parent #6412, Hub #6417) — Pure interaction model & read-only permission-check client
 // for the Studio Panorama A/B star inspection flow (zero react-native imports).
 import { hubHandoff } from './studio-flow-direction';
-import { handoffPhase, parseStudioTimestampMs, type HandoffPhase } from './studio-hud-board-model';
+import { handoffCopy, parseStudioTimestampMs, type HandoffPhase } from './studio-hud-board-model';
 import { appFetch } from './app-fetch';
 import type { HubConfig } from './api';
 import type { OrgLiveDeliverable, OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
@@ -271,14 +271,10 @@ export function buildPanoramaPairSummary(
     else reverseCount += 1;
     const flow = hubHandoff(ev);
     const direction = isFwd !== flow.returned ? 'forward' : 'reverse';
-    const request = (ev.message_preview || '').trim();
-    const preview = (flow.returned ? (ev.reply_preview || flow.result?.label || '') : request).trim();
     pairEvents.push({
       id: ev.task_id,
       direction,
-      preview,
-      request: flow.returned ? request : '',
-      phase: handoffPhase(ev.status, flow.returned && !!flow.result),
+      ...handoffCopy(ev, flow),
       at: ev.completed_at || ev.created_at || '',
       deliverables: ev.deliverables ?? [],
     });
