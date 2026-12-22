@@ -129,6 +129,20 @@ try {
   // miss the regression where the card disappeared between the two targets.
   const plant = await id('panorama-team-anchor-plant').boundingBox();
   const aim = { x: plant.x + plant.width / 2, y: plant.y + plant.height / 2 };
+  // A mouse travelling across MES must not spawn a card over its next
+  // destination. Check on paint while the pointer is still in motion.
+  const previewDuringMove = await canvas.evaluate(async (surface, point) => {
+    for (let i = -3; i <= 3; i++) {
+      const t = performance.now();
+      surface.dispatchEvent(new PointerEvent('pointermove', {
+        pointerType: 'mouse', clientX: point.x + i, clientY: point.y, bubbles: true,
+      }));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (performance.now() - t < 100 && document.querySelector('[data-testid="panorama-hover-card"]')) return true;
+    }
+    return false;
+  }, aim);
+  assert.equal(previewDuringMove, false, 'a passing pointer should keep the map clear');
   await page.mouse.move(aim.x, aim.y);
   const hover = id('panorama-hover-card').filter({ hasText: 'MES' });
   await hover.waitFor();
