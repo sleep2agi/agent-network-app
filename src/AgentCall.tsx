@@ -429,7 +429,7 @@ const createStyles = () => StyleSheet.create({
   phone: { paddingHorizontal: 12, paddingTop: 5, paddingBottom: 6, gap: 4 },
   phoneTitle: { justifyContent: 'center', paddingLeft: 4 },
   phoneTools: { gap: 2 },
-  indicator: { width: 7, height: 7, borderRadius: 4 },
+  indicator: { width: 7, height: 7, borderRadius: radius.mark },
   strong: { fontWeight: '600' },
   phoneTask: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.control },
   summary: { gap: 2 },
