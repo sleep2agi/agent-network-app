@@ -5,7 +5,7 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
-import type { FeaturedExchange, exchangePosition, exchangeLabels } from './studio-exchange';
+import { headlineScale, type FeaturedExchange, type exchangePosition, type exchangeLabels } from './studio-exchange';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { Text } from './ui-text';
 import { radius } from './theme';
@@ -36,9 +36,10 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const showPortraits = !selected && (!short || (!labels.length && width >= 360));
   // The route already identifies both people on the map. Give the outcome
   // the largest type here, keeping the byline inside the empty strip above it.
-  const allowTwoLines = height >= 72;
-  const size = height < 50 || width < 360 ? 19 : height < 62 || allowTwoLines ? 22 : 24;
-  const titleSize = short ? 14 : width < 320 ? 15 : height < 50 ? 16 : width < 390 || allowTwoLines ? 17 : height < 62 ? 18 : 21;
+  const scale = headline ? headlineScale(width, height, item.summary) : undefined;
+  const allowTwoLines = scale?.wrap ?? height >= 72;
+  const size = scale?.portrait ?? (height < 50 || width < 360 ? 19 : height < 62 || allowTwoLines ? 22 : 24);
+  const titleSize = scale?.size ?? (short ? 14 : width < 320 ? 15 : height < 50 ? 16 : width < 390 || allowTwoLines ? 17 : height < 62 ? 18 : 21);
   const arrowWidth = width < 360 ? 16 : 24;
   return <>
     {labels.map(({ left, top, width: w, x, y, end, name, segments, iconOnly }, i) => {
@@ -68,7 +69,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
       style={({ hovered, focused, pressed }: { hovered?: boolean; focused?: boolean; pressed: boolean }) => ({
         position: 'absolute', ...position, borderRadius: radius.surface, overflow: 'hidden',
         ...(headline ? {
-          justifyContent: 'center' as const, gap: short ? Math.min(3, height - 34) : height < 50 ? 1 : height < 62 || allowTwoLines ? 3 : 6,
+          justifyContent: 'center' as const, gap: scale ? 4 : short ? Math.min(3, height - 34) : height < 50 ? 1 : height < 62 || allowTwoLines ? 3 : 6,
           paddingHorizontal: 6, alignItems: 'center' as const,
           backgroundColor: hovered || focused || pressed ? P.floatingPillBg : 'transparent',
           borderWidth: 1, borderColor: focused ? P.workspace.activeBorder : 'transparent',
@@ -90,20 +91,20 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
                 </Svg>
               )}
               {showPortraits && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={short ? 14 : size} />}
-              <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textSecondary, fontSize: short || width < 360 ? 12 : 13,
-                lineHeight: short ? 14 : 18, fontWeight: '500' }}>
+              <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textSecondary, fontSize: scale?.name ?? (short || width < 360 ? 12 : 13),
+                lineHeight: scale ? scale.name + 4 : short ? 14 : 18, fontWeight: '500' }}>
                 {n.displayName}
               </Text>
             </View>
           ))}
-          <Text fixedSize numberOfLines={1} style={{ color, maxWidth: '42%', fontSize: 12, lineHeight: short ? 14 : 16, fontWeight: '600' }}>
+          <Text fixedSize numberOfLines={1} style={{ color, maxWidth: '42%', fontSize: scale ? scale.name - 1 : 12, lineHeight: scale ? scale.name + 3 : short ? 14 : 16, fontWeight: '600' }}>
             {phase} · {item.timeLabel}
           </Text>
-          <Ionicons name={actionIcon} size={13} color={P.textSecondary} />
+          <Ionicons name={actionIcon} size={scale?.name ?? 13} color={P.textSecondary} />
         </View>
         <Text fixedSize testID="panorama-exchange-outcome" numberOfLines={allowTwoLines ? 2 : 1} textBreakStrategy="balanced"
           style={{ width: '100%', textAlign: 'center', color: P.textBright, fontSize: titleSize,
-            lineHeight: short ? 18 : titleSize + 5, fontWeight: '600', ...(allowTwoLines && Platform.OS === 'web' ? { textWrap: 'balance' } : {}) }}>
+            lineHeight: short ? 18 : titleSize + (scale?.leading ?? 5), fontWeight: '600', ...(allowTwoLines && Platform.OS === 'web' ? { textWrap: 'balance' } : {}) }}>
           {item.summary}
         </Text>
       </> : <>

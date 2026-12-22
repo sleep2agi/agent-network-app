@@ -19,7 +19,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
-import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
+import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
 import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -489,6 +489,25 @@ await test('1200px window keeps the handoff clear of employees, controls and lab
     assert.equal(exchangeHeadline({ ...frame, stars: [{ ...frame.stars[0], x: 380, y: 35 }] }), undefined);
     assert.equal(exchangeHeadline({ ...frame, width: 400 }), undefined);
   }
+});
+
+await test('a larger presentation gives a short result more room and preserves two lines for long handoffs', () => {
+  const short = '夜班排程已更新，预计可完成 360 件。';
+  assert.equal(headlineScale(584, 78, short), undefined);
+  assert.equal(headlineScale(784, 40, short), undefined);
+  let previous = 0;
+  for (let height = 51; height <= 98; height++) {
+    const single = headlineScale(784, height, short)!;
+    assert(!single.wrap && single.size >= previous);
+    previous = single.size;
+    for (const text of [short, short.repeat(4), 'Night shift schedule updated. '.repeat(4)]) {
+      const { portrait, size, leading, wrap } = headlineScale(784, height, text)!;
+      assert.equal(wrap, text !== short && height >= 65);
+      assert(portrait + 6 + (size + leading) * (wrap ? 2 : 1) <= height);
+      assert(size >= 16);
+    }
+  }
+  assert(previous >= 28);
 });
 
 await test('laptop handoff fits between legend and camera without covering any employee', () => {

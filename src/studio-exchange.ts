@@ -99,7 +99,7 @@ export function exchangeHeadline(frame: ProjectedPanorama3DFrame) {
   const { width: w, height: h } = frame;
   if (w < 608 || h < 380) return;
   const right = w - 212;
-  const width = Math.min(584, Math.max(266, w - 424));
+  const width = Math.min(Math.max(584, Math.round(w * .54)), 784, Math.max(266, w - 424));
   const left = Math.min(right - width, Math.floor((w - width) / 2));
   let room = h;
   for (const { x, y, r } of frame.stars) {
@@ -107,10 +107,24 @@ export function exchangeHeadline(frame: ProjectedPanorama3DFrame) {
   }
   for (const d of frame.domains) if (d.showLabel) room = Math.min(room, d.labelY - 14);
   for (const t of frame.teams) if (t.showLabel) room = Math.min(room, t.labelY - 14);
-  const height = Math.min(74, Math.floor(room) - 6);
+  const height = Math.min(width >= 620 ? 98 : 74, Math.floor(room) - 6);
   if (height < 34) return;
   const top = Math.min(20, Math.max(6, Math.floor((room - height) * .46)));
   return { left, width, bottom: h - top - height, height };
+}
+
+// Use the space above the first row of people. Reserving two lines for every
+// result made a short outcome shrink as soon as the display got taller.
+export function headlineScale(width: number, height: number, summary: string) {
+  if (width < 620 || height < 51) return;
+  const face = Math.min(32, Math.floor(height * .41));
+  const single = Math.min(30, height - face - 11);
+  const em = Array.from(summary).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .66), 0);
+  const wrap = height >= 65 && (em * single > width - 26 || /[\n\r]/.test(summary));
+  const portrait = wrap ? Math.floor(height * .31) : face;
+  const leading = wrap && height < 74 ? 3 : 5;
+  const size = wrap ? Math.min(26, Math.floor((height - portrait - 6) / 2) - leading) : single;
+  return { portrait, size, wrap, leading, name: Math.round(portrait * .25 + 8) };
 }
 
 // Keep the zoom buttons stationary when a handoff arrives or the user zooms.
