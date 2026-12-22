@@ -266,15 +266,15 @@ try {
   await page.keyboard.press('Escape');
   await pair.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1280, height: 720 });
-  // A cross-team reply has a visible route on the overview, even at 720p.
-  await publish({ to_node_id: 'n4', to_name: 'MES-Check', status: 'replied', reply_preview: 'Inventory checked' }, 'reply');
-  const result = id('panorama-exchange-outcome').filter({ hasText: 'Inventory checked' });
+  // A reply within Line also has a visible route on the overview.
+  await publish({ status: 'replied', reply_preview: 'Ready for review' }, 'reply');
+  const result = id('panorama-exchange-outcome').filter({ hasText: 'Ready for review' });
   await result.waitFor();
+  assert.match(await openPair.innerText(), /MES-UI[\s\S]*MES-Display/);
   const area = await openPair.boundingBox();
   const line = await result.boundingBox();
   assert.ok(line.height > 0 && line.y >= area.y && line.y + line.height <= area.y + area.height + 1,
     'the handoff result stays visible on a short laptop screen');
-  await publish({ status: 'replied', reply_preview: 'Ready for review' }, 'reply');
   await page.evaluate(() => {
     const head = window.liveTransfers[0];
     window.liveTransfers = [head, ...[1, 2].map(i => ({

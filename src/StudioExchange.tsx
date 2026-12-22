@@ -31,9 +31,9 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const fontSize = compact ? 12 : 14;
   const names = [from, to];
   const open = () => onOpen(from.nodeId, to.nodeId);
-  // A short laptop window leaves 34–43 px above the map. The two portraits
-  // remain at their seats, so use this space for the handoff and its result.
+  // In short windows, only keep portraits here if both seat labels can't fit.
   const short = height < 44;
+  const showPortraits = !selected && (!short || (!labels.length && width >= 360));
   // The route already identifies both people on the map. Give the outcome
   // the largest type here, keeping the byline inside the empty strip above it.
   const allowTwoLines = height >= 72;
@@ -89,7 +89,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
                     strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
                 </Svg>
               )}
-              {!short && !selected && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={size} />}
+              {showPortraits && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={short ? 14 : size} />}
               <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textSecondary, fontSize: short || width < 360 ? 12 : 13,
                 lineHeight: short ? 14 : 18, fontWeight: '500' }}>
                 {n.displayName}

@@ -376,6 +376,30 @@ await test('a pair keeps every seat, removes third parties and distinguishes sto
   assert.deepEqual([...stoppedTransfers([{ ...events[0], status: 'failed' }, events[1]], [])], ['ev-cross-1']);
 });
 
+await test('a reply between adjacent teammates stays visible and points back to the requester', () => {
+  const { members, orgData, events } = build583Fixture();
+  const [sender, recipient] = members.filter(m => m.departmentId === 'd-mes');
+  const reply = {
+    ...events[1], task_id: 'near', from_node_id: sender.nodeId, from_name: sender.alias,
+    to_node_id: recipient.nodeId, to_name: recipient.alias, reply_preview: 'Inventory checked', deliverables: [],
+  };
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: [reply] });
+  // Fix the spacing independently of the department layout algorithm.
+  const a = scene.stars.find(s => s.nodeId === sender.nodeId)!;
+  const b = scene.stars.find(s => s.nodeId === recipient.nodeId)!;
+  b.pos = { ...a.pos, x: a.pos.x + .04 };
+  const frame = projectPanorama3DFrame({ scene, width: 863, height: 530, camera: PANORAMA_3D_HOME_CAMERA });
+  const pick = featuredExchange(frame, [reply], Date.parse('2026-12-19T09:49:00Z'));
+  assert(pick);
+  assert.deepEqual([pick.from.nodeId, pick.to.nodeId, pick.item.summary], [b.nodeId, a.nodeId, 'Inventory checked']);
+  const { points } = frame.arcs[0];
+  const start = points[0], end = points[points.length - 1];
+  const distance = Math.hypot(end.x - start.x, end.y - start.y);
+  assert(distance > 0 && points.every(p => Math.hypot(p.x - start.x, p.y - start.y) <= distance * 1.05),
+    'a short exchange must not loop over other seats');
+  assert.equal(featuredExchange(frame, [], Date.now()), undefined);
+});
+
 await test('featured work uses actual sender direction, readable room and current employee identities', () => {
   const { members, orgData, events } = build583Fixture();
   const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
