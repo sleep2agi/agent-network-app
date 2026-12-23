@@ -179,7 +179,13 @@ import { keyboardAvoidEnabled, useKeyboardVisible } from './keyboard-visibility'
 import { useScreenKeyboardInset } from './screen-keyboard-inset';
 import { filesTreeMode, nodePageColumnMaxWidth } from './node-files-tree';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
-import { DEPARTMENT_ROW_TESTID, canEditDepartments, departmentDisplayLabel, type OrgLike } from './node-department-edit';
+import {
+  DEPARTMENT_ROW_TESTID,
+  canEditDepartments,
+  departmentDisplayLabel,
+  departmentReadonlyReasonKey,
+  type OrgLike,
+} from './node-department-edit';
 import { resolveNodeDetailScope } from './node-detail-scope';
 import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, desktopHeaderShowsInlineQuota, factText, formatNodeStatusLabel, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, resolveNodeDetailSurfaceColors, resolveNodeRailItemColors, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
 import { formatNodeIdentitySubline } from './runtime-brand';
@@ -721,10 +727,10 @@ export default function NodeDetailScreen({
       setHasDepartments(!!org && org.departments.length > 0);
       setOrgTree(org);
       // #4863：未归属也要有这一行（admin 2026-11-15：在节点里找不到调整归属的入口，就是因为这行没出现）。
-      setDepartment(departmentDisplayLabel(org, explicitDepartmentId));
+      setDepartment(departmentDisplayLabel(org, explicitDepartmentId, t('nodeDepartment.unassigned')));
     })();
     return () => { live = false; };
-  }, [effectiveCfg, effectiveNetworkId, explicitDepartmentId]);
+  }, [effectiveCfg, effectiveNetworkId, explicitDepartmentId, t]);
 
   // board #585 —— 启动请求提交后:节点上线 / daemon 报失败 / 2 分钟没动静,各说一句。
   const watchOnline = state.kind === 'ready' && state.session.status !== 'offline';
@@ -1547,16 +1553,17 @@ export default function NodeDetailScreen({
           <View testID="node-overview-facts-card" style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
             {primary.map(fact => {
               if (fact.label === '所属部门' && department) {
+                const readonlyReason = !deptEditable ? t(departmentReadonlyReasonKey(orgTree)) : null;
+                const displayNote = deptNote ?? readonlyReason;
                 return (
                   <View key={fact.label} style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.xs, paddingRight: spacing.lg, gap: 2 }}>
                     <Pressable
                       testID={DEPARTMENT_ROW_TESTID}
                       accessibilityRole={deptEditable ? 'button' : 'text'}
-                      accessibilityLabel={`所属部门：${department}`}
+                      accessibilityLabel={`${t('nodeDepartment.row')}：${department}`}
                       onPress={() => {
                         if (!deptEditable) {
-                          const none = (orgTree?.departments?.length ?? 0) === 0;
-                          setDeptNote(t(none ? 'nodeDepartment.noDepartments' : 'nodeDepartment.readonlyHint'));
+                          setDeptNote(t(departmentReadonlyReasonKey(orgTree)));
                           return;
                         }
                         setDeptNote(null);
@@ -1575,7 +1582,7 @@ export default function NodeDetailScreen({
                         ];
                       }}
                     >
-                      <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>所属部门</Text>
+                      <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('nodeDepartment.row')}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
                         <Text style={{ color: colors.text, fontSize: typeScale.body, flexShrink: 1, minWidth: 0 }} numberOfLines={2}>
                           {department}
@@ -1583,8 +1590,8 @@ export default function NodeDetailScreen({
                         {deptEditable ? <Ionicons name="chevron-down" size={14} color={colors.textMuted} /> : null}
                       </View>
                     </Pressable>
-                    {deptNote ? (
-                      <Text testID="node-department-note" style={{ color: colors.textMuted, fontSize: typeScale.small }}>{deptNote}</Text>
+                    {displayNote ? (
+                      <Text testID="node-department-note" style={{ color: colors.textMuted, fontSize: typeScale.small }}>{displayNote}</Text>
                     ) : null}
                   </View>
                 );
@@ -2190,6 +2197,14 @@ export default function NodeDetailScreen({
             setDeptPickerOpen(false);
             if (!key) {
               setDeptNote(t('nodeDepartment.saved'));
+              // #4863：保存成功后回读一次最新节点归属，确保节点页概览行即时刷新（不靠本地猜测）。
+              void fetchHubNode(effectiveCfg, effectiveNodeId ? { nodeId: effectiveNodeId, force: true } : { alias, force: true })
+                .then(({ node: updated }) => {
+                  if (!updated) return;
+                  setNode(updated);
+                  setDepartment(departmentDisplayLabel(orgTree, updated.department_id ?? null, t('nodeDepartment.unassigned')));
+                })
+                .catch(() => {});
               return;
             }
             // 403 时把 Hub 原文附在后面（不吞成「失败」）。

@@ -282,7 +282,14 @@ import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './a
 import MessageSenderInfo from './MessageSenderInfo';
 import { messageAvatarAuthor } from './message-avatar-target';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
-import { canEditDepartments, departmentDisplayLabel, type OrgLike } from './node-department-edit';
+import {
+  canEditDepartments,
+  departmentDisplayLabel,
+  departmentReadonlyReasonKey,
+  nodeDepartmentsVersion,
+  subscribeNodeDepartments,
+  type OrgLike,
+} from './node-department-edit';
 import { fetchOrg } from './org-api';
 import { useDesktopWindowPin } from './DesktopWindowPin';
 import { nodeInfoSectionKey, requestNodeSection } from './node-section-request';
@@ -1095,7 +1102,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   useEffect(() => { setContextPopoverOpen(false); }, [alias]);
   // #4863 —— 聊天信息里的「所属部门」：值 + 节点/组织上下文（点开直接改，未归属也显示）。
   const [deptInfo, setDeptInfo] = useState<{ label: string; nodeId: string | null; departmentId: string | null; org: OrgLike; editable: boolean; permissionsAllowed: boolean } | null>(null);
+  const [deptNote, setDeptNote] = useState<string | null>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
+  const deptVersion = useSyncExternalStore(subscribeNodeDepartments, nodeDepartmentsVersion, nodeDepartmentsVersion);
   const [agySwitch, setAgySwitch] = useState<{ scope: object; observedAt: string } | null>(null);
   const [agyNodeInfo, setAgyNodeInfo] = useState<{ scope?: object; alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
@@ -5187,20 +5196,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 取不到（旧 Hub / 无部门表）也照样给一行「未归属」——**这一行不能消失**。
   useEffect(() => {
     if (!infoOpen) return;
+    setDeptNote(null);
     let live = true;
     void (async () => {
       // 优先按 node_id 精确匹配（controlSession.node_id 是权威绑定）；
       // 只有拿不到 node_id 时才退回 alias —— 别用 alias 猜归属，猜错会把「已归属」显示成「未归属」。
       const wantedId = controlSession?.node_id ?? null;
+      const force = deptVersion > 0;
       const [nodeRes, org] = await Promise.all([
-        fetchHubNode(cfg, wantedId ? { nodeId: wantedId } : { alias }).catch(() => ({ node: null, matches: [], fromCache: false })),
+        fetchHubNode(cfg, wantedId ? { nodeId: wantedId, force } : { alias, force }).catch(() => ({ node: null, matches: [], fromCache: false })),
         fetchOrg(cfg, cfg.networkId ?? '').catch(() => null),
       ]);
       if (!live) return;
       const node = nodeRes.node ?? null;
       const departmentId = node?.department_id ?? null;
       setDeptInfo({
-        label: departmentDisplayLabel(org, departmentId),
+        label: departmentDisplayLabel(org, departmentId, t('nodeDepartment.unassigned')),
         nodeId: node?.node_id ?? null,
         departmentId,
         org,
@@ -5219,7 +5230,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       });
     })();
     return () => { live = false; };
-  }, [cfg, alias, infoOpen, controlSession?.node_id, effectiveScope]);
+  }, [cfg, alias, infoOpen, controlSession?.node_id, effectiveScope, deptVersion, t]);
 
   // "正在处理…" only while a real (non-echo) task is still in a pre-result
   // state AND was created within the last 10 min. The 10-min cutoff is a
@@ -6081,7 +6092,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     skillsCapable: sessionCaps.skills,
     secretsCapable: sessionCaps.secrets,
     permissionsAllowed: deptInfo?.permissionsAllowed === true,
-    department: deptInfo ? { label: deptInfo.label, editable: deptInfo.editable } : null,
+    department: deptInfo
+      ? {
+          label: deptInfo.label,
+          editable: deptInfo.editable,
+          readonlySuffix: t('nodeDepartment.readonlySuffix'),
+          note: deptNote ?? (!deptInfo.editable ? t(departmentReadonlyReasonKey(deptInfo.org)) : null),
+        }
+      : null,
     agyLogin: agyCapable ? { state: agyLoginState, detail: agyAccount.detail } : null,
     codexLogin: codexCapable
       ? {
@@ -6140,8 +6158,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setGrokLoginOpen(true);
         return;
       case 'department':
-        // #4863：不可编辑时**不弹选择器**（里面只有「未归属」，点了只会 403）；行上已标「（只读）」。
-        setInfoOpen(false);
+        // #4863：不可编辑时**不弹选择器**，保持面板展开展示只读原因。
+        if (!deptInfo?.editable) { setDeptNote(t(departmentReadonlyReasonKey(deptInfo?.org))); return; }
+        setDeptNote(null); setInfoOpen(false);
         if (deptInfo?.editable) setDeptPickerOpen(true);
         return;
       default:
@@ -8096,14 +8115,16 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onResult={(key, detail) => {
             setDeptPickerOpen(false);
             if (!key) {
+              setDeptNote(t('nodeDepartment.saved'));
               // 重新取一次归属，侧栏分组也会随之变化（不靠本地猜测）。
               void fetchHubNodes(cfg, { light: true }).then(r => {
                 const n = (r.nodes ?? []).find((x: any) => x.node_id === deptInfo.nodeId);
-                setDeptInfo(prev => prev ? { ...prev, departmentId: n?.department_id ?? null, label: departmentDisplayLabel(prev.org, n?.department_id ?? null) } : prev);
+                setDeptInfo(prev => prev ? { ...prev, departmentId: n?.department_id ?? null, label: departmentDisplayLabel(prev.org, n?.department_id ?? null, t('nodeDepartment.unassigned')) } : prev);
               }).catch(() => {});
               return;
             }
-            setDeptInfo(prev => prev ? { ...prev, label: detail ? `${t(key)}（Hub：${detail}）` : t(key) } : prev);
+            setDeptNote(detail ? `${t(key)}（Hub：${detail}）` : t(key));
+            setInfoOpen(true);
           }}
         />
       ) : null}

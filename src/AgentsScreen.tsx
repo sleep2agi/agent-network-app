@@ -145,6 +145,7 @@ import {
 } from './agent-row-menu';
 import { bindConversationFlags, getConversationFlags, subscribeConversationFlags, updateConversationFlags } from './conversation-flags';
 import { agentRowBadge, isHostSupervisorAlias, nodeRolesVersion, subscribeNodeRoles } from './daemon-node';
+import { nodeDepartmentsVersion, subscribeNodeDepartments } from './node-department-edit';
 import { applyAgentFilter, filterLabel, isFilterActive, STATUS_FILTER_LABEL, type AgentListFilter, type AgentStatusFilter } from './server-stats';
 import { pointerUi } from './pointer-ui';
 import { conversationDraftKey, draftPreview, draftTextFor, useDraftsVersion, type DraftConversation } from './composer-drafts';
@@ -454,6 +455,8 @@ export default function AgentsScreen({
   const convFlags = useSyncExternalStore(subscribeConversationFlags, getConversationFlags, getConversationFlags);
   // #692:谁是守护节点来自 App 轮询的 /api/nodes;变了要重画行(红点)。
   const rolesVersion = useSyncExternalStore(subscribeNodeRoles, nodeRolesVersion, nodeRolesVersion);
+  // #4863:聊天信息 / 节点页 / 组织页调整部门后即时同步侧栏分组。
+  const deptVersion = useSyncExternalStore(subscribeNodeDepartments, nodeDepartmentsVersion, nodeDepartmentsVersion);
   const [showHidden, setShowHidden] = useState(false);
   const [hoveredAlias, setHoveredAlias] = useState<string | null>(null);
   const [unreadSnap, setUnreadSnap] = useState(getUnreadSnapshot);
@@ -872,7 +875,7 @@ export default function AgentsScreen({
       setDeptByAlias(map);
     })().catch(() => { if (alive) setDeptByAlias(new Map()); });
     return () => { alive = false; };
-  }, [org, cfg, orgNetworkId]);
+  }, [org, cfg, orgNetworkId, deptVersion]);
 
   const peopleGroups = useMemo(() => groupPeopleByDepartment(org, peopleShown.rows), [org, peopleShown.rows]);
   const peopleGroupHeadHRef = useRef<number | null>(null);

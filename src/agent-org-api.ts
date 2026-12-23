@@ -4,6 +4,7 @@ import { appFetch } from './app-fetch';
 import type { HubConfig } from './api';
 import type { AgentOrgData, OrgAgent, OrgOwner } from './agent-org-model';
 import { fetchOrg } from './org-api';
+import { notifyNodeDepartmentChanged } from './node-department-edit';
 import type { Department } from './org-model';
 
 // 手机经中转从国内读,通讯录一页可能要十几秒;12 s 太紧(admin 2026-11-16 手机上「组织架构没有读到」)。
@@ -201,6 +202,7 @@ export async function moveAgentDepartment(
     if (res.status === 400) return { ok: false, reason: contractError === 'department_not_found' ? 'department' : 'error' };
     if (res.status < 200 || res.status >= 300) return { ok: false, reason: 'error' };
     if (body && typeof body === 'object' && (body as { ok?: unknown }).ok === false) return { ok: false, reason: 'error' };
+    notifyNodeDepartmentChanged();
     return { ok: true };
   } catch {
     return { ok: false, reason: 'error' };
