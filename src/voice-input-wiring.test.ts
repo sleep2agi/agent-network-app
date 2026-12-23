@@ -76,7 +76,7 @@ ck('SettingsScreen 渲染 VoiceSettingsSection', settings.includes("sectionsToRe
 const appJson = JSON.parse(read('app.json'));
 const audioPlugin = (appJson.expo.plugins as unknown[]).find(pl => Array.isArray(pl) && pl[0] === 'expo-audio') as [string, Record<string, unknown>] | undefined;
 ck('app.json 注册 expo-audio 插件(→ RECORD_AUDIO / NSMicrophoneUsageDescription)', !!audioPlugin && audioPlugin[1].recordAudioAndroid === true && typeof audioPlugin[1].microphonePermission === 'string');
-ck('不开后台录音/后台播放(不引入前台服务权限)', audioPlugin?.[1].enableBackgroundRecording === false && audioPlugin?.[1].enableBackgroundPlayback === false);
+ck('开启后台录音/后台播放(支持锁屏与退后台实时通话 #6658)', audioPlugin?.[1].enableBackgroundRecording === true && audioPlugin?.[1].enableBackgroundPlayback === true);
 const pkg = JSON.parse(read('package.json'));
 ck('expo-audio 钉在 SDK 56(~56.x)', /^~56\./.test(pkg.dependencies['expo-audio'] ?? ''));
 const macPurpose = read('src-tauri/Info.plist').match(/<key>NSMicrophoneUsageDescription<\/key>\s*<string>([^<]+)<\/string>/)?.[1];

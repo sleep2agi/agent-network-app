@@ -4,6 +4,11 @@ import { base64ToBytes } from '../../src/sha256';
 import { callSpeaker } from '../../src/call-speaker';
 import { bytesToBase64, float32ToInt16 } from '../../src/voice-wav';
 
+export interface OpenNativeCallOptions {
+  onInterrupted?: (paused: boolean) => void;
+  alias?: string;
+}
+
 interface CallAudio {
   start(id: string): Promise<{ input: string; output: string; unsupported?: boolean }>;
   startRealtime(id: string): ReturnType<CallAudio['start']>;
@@ -13,6 +18,7 @@ interface CallAudio {
   addListener(name: 'onCallPlayed', listener: (event: { id: string; seq: number }) => void): { remove(): void };
   addListener(name: 'onCallSamples', listener: (buf: { id: string; pcm: string; rate: number; echoCancellation?: boolean }) => void): { remove(): void };
   addListener(name: 'onCallEnded', listener: (event: { id: string }) => void): { remove(): void };
+  addListener(name: 'onCallInterrupted', listener: (event: { id: string; paused?: boolean }) => void): { remove(): void };
 }
 
 const android = Platform.OS === 'android';
@@ -23,7 +29,12 @@ export const nativeCallPlaybackAvailable = typeof capture?.startRealtime === 'fu
   typeof capture?.playPcm === 'function' && typeof capture?.clearPcm === 'function';
 let nextId = 0;
 
-export function openNativeCall(onData: (samples: Int16Array, rate: number, echoCancellation: boolean) => void, onEnded: () => void, realtime = false) {
+export function openNativeCall(
+  onData: (samples: Int16Array, rate: number, echoCancellation: boolean) => void,
+  onEnded: () => void,
+  realtime = false,
+  options?: OpenNativeCallOptions,
+) {
   const stream = capture;
   if (!stream || (realtime && !nativeCallPlaybackAvailable)) throw Error('call_audio_unavailable');
   const id = String(++nextId);
@@ -38,6 +49,16 @@ export function openNativeCall(onData: (samples: Int16Array, rate: number, echoC
   const ended = stream.addListener('onCallEnded', e => {
     if (e.id === id && !stopped) onEnded();
   });
+  let interruptedSub: { remove(): void } | null = null;
+  if (typeof stream.addListener === 'function') {
+    try {
+      interruptedSub = stream.addListener('onCallInterrupted', e => {
+        if (e.id === id && !stopped) options?.onInterrupted?.(Boolean(e.paused));
+      });
+    } catch {
+      interruptedSub = null;
+    }
+  }
   let nextSeq = 0;
   const queued = new Map<number, () => void>();
   const played = realtime ? stream.addListener('onCallPlayed', event => {
@@ -69,6 +90,8 @@ export function openNativeCall(onData: (samples: Int16Array, rate: number, echoC
       stopped = true;
       speaker?.clear();
       played?.remove();
+      interruptedSub?.remove();
+      interruptedSub = null;
       data.remove();
       ended.remove();
       void stream.stop(id).catch(() => {});

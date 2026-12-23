@@ -23,15 +23,49 @@ type Playback = { stop: () => void };
 // and evict lingering instances before Android MediaCodec decoder pools exhaust (#6650).
 const activeNativePlayers = new Set<object>();
 const nativePlayerCleanups = new Map<object, () => void>();
+let webVisibilityResumeWired = false;
+let activeWebSpeechCount = 0;
+
+function ensureWebBackgroundAudioResume(): void {
+  if (webVisibilityResumeWired || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+  webVisibilityResumeWired = true;
+  document.addEventListener('visibilitychange', () => {
+    // WebView/desktop windows can suspend Web AudioContext when hidden; auto-resume while speech is active (#6658).
+    if (activeWebSpeechCount > 0) unlockWebSpeechAudio();
+  });
+}
 
 export { unlockWebSpeechAudio };
 
 export async function playSpeech(data: string, signal: AbortSignal, finish: (failed: boolean) => void, onPlaying?: () => void): Promise<Playback | null> {
   if (signal.aborted) return null;
   if (Platform.OS === 'web') {
-    const viaWebAudio = await playWebAudioMp3(data, signal, finish, onPlaying);
-    if (viaWebAudio || signal.aborted) return viaWebAudio;
-    return playWebHtmlAudio(data, signal, finish, onPlaying);
+    ensureWebBackgroundAudioResume();
+    unlockWebSpeechAudio();
+    let released = false;
+    activeWebSpeechCount++;
+    const releaseWeb = () => {
+      if (released) return;
+      released = true;
+      activeWebSpeechCount = Math.max(0, activeWebSpeechCount - 1);
+    };
+    const wrappedFinish = (failed: boolean) => {
+      releaseWeb();
+      finish(failed);
+    };
+    try {
+      const viaWebAudio = await playWebAudioMp3(data, signal, wrappedFinish, onPlaying);
+      if (viaWebAudio) {
+        return { stop: () => { releaseWeb(); viaWebAudio.stop(); } };
+      }
+      if (signal.aborted) { releaseWeb(); return null; }
+      const viaHtmlAudio = await playWebHtmlAudio(data, signal, wrappedFinish, onPlaying);
+      if (!viaHtmlAudio) { releaseWeb(); return null; }
+      return { stop: () => { releaseWeb(); viaHtmlAudio.stop(); } };
+    } catch (error) {
+      releaseWeb();
+      throw error;
+    }
   }
   const [audio, files, crypto] = await Promise.all([
     import('expo-audio'), import('expo-file-system/legacy'), import('expo-crypto'),
@@ -77,9 +111,20 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
     // category here would interrupt its microphone; on Android, still configure
     // speaker routing and audio focus without touching iOS allowsRecording.
     if (!onPlaying) {
-      await audio.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
+      await audio.setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        allowsRecording: false,
+        shouldRouteThroughEarpiece: false,
+        interruptionMode: 'doNotMix',
+      });
     } else if (Platform.OS === 'android') {
-      await audio.setAudioModeAsync({ playsInSilentMode: true, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' }).catch(() => {});
+      await audio.setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        shouldRouteThroughEarpiece: false,
+        interruptionMode: 'doNotMix',
+      }).catch(() => {});
     }
     if (signal.aborted) { stop(); return null; }
     enforceNativePlayerPoolLimit(activeNativePlayers, nativePlayerCleanups, MAX_ACTIVE_NATIVE_PLAYERS);
