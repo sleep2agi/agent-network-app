@@ -10,8 +10,17 @@ import { normalizePickedGalleryAsset } from './media-picker-model';
 import { createSerialQueue, resizeForUpload } from './native-resize';
 import { attachmentFromFile } from './desktop-file-intake';
 import { resolveUploadNetworkId, uploadUrlFor, type UploadOptions } from './upload-url';
-import { getHubStorageSnapshot } from './hub-storage';
-import { computeSha256Hex, computeUploadDeadlineMs, HUB_LOCAL_FALLBACK_MAX_BYTES, tryDirectUploadBytes, tryNativeDirectUpload } from './direct-storage';
+import { getHubStorageSnapshot, hubStorageScopeKey, refreshHubStorageConfig } from './hub-storage';
+import {
+  computeSha256Hex,
+  computeUploadDeadlineMs,
+  fetchWithTransientRetry,
+  HUB_LOCAL_FALLBACK_MAX_BYTES,
+  resolveHubStorageForUpload,
+  tryDirectUploadBytes,
+  tryNativeDirectUpload,
+  uploadHubWithRetry,
+} from './direct-storage';
 import { isTauriDesktop } from './desktop-download';
 import { isHarmonyShell } from './harmony-bridge';
 import { t } from './i18n';
@@ -316,10 +325,18 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
   const uploadUrl = uploadUrlFor(cfg.serverUrl, { ...opts, ...(networkId ? { networkId } : {}) });
 
   // External storage relay direct upload (ModelScope / Aliyun OSS / AWS S3 — 0 bytes through Hub).
-  // Triggered when Hub advertises external storage enabled, or when file size exceeds local 12 MiB Hub cap.
-  const hubStorage = getHubStorageSnapshot();
+  // #6676: when cold-starting before Hub storage config finishes loading, refresh once first so
+  // <12 MiB images go straight to S3/OSS instead of piling onto Hub /api/upload through frp.
   const knownSize = img.fileSize ?? img.webFile?.size ?? 0;
-  const shouldTryDirect = hubStorage.enabled || knownSize > 12 * 1024 * 1024;
+  const { hubStorage, shouldTryDirect } = await resolveHubStorageForUpload({
+    getSnapshot: getHubStorageSnapshot,
+    refresh: () => refreshHubStorageConfig(cfg, {
+      fetchImpl: (url, init) => fetchWithTransientRetry(appFetch, url, init),
+    }),
+    knownSize,
+    expectedScopeKey: hubStorageScopeKey(cfg),
+    refreshTimeoutMs: 10_000,
+  });
   if (shouldTryDirect) {
     if (Platform.OS === 'web') {
       const bytes = await (async (): Promise<Uint8Array | null> => {
@@ -395,9 +412,11 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
           size,
           sha256: sha256 || undefined,
           timeoutMessage: uploadTimeoutMessage(directDeadlineMs),
-          fetchImpl: (input, init) => withDeadline(appFetch(input, init), 30_000, () => {
-            throw new Error(uploadTimeoutMessage(30_000));
-          }),
+          fetchImpl: async (input, init) => {
+            const res = await withDeadline(appFetch(input, init), 30_000, () => null);
+            if (!res) throw new Error(uploadTimeoutMessage(30_000));
+            return res;
+          },
           putFile: (url, headers) => withDeadline(
             FileSystem.uploadAsync(url, img.uri, {
               httpMethod: 'PUT',
@@ -425,50 +444,55 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
   // RN's fetch streams FormData chunked on Android — Vincent's first
   // image send died on exactly that (tg 737) — so native goes through
   // FileSystem.uploadAsync, which does a proper native multipart upload.
-  let data: any;
-  let status: number;
-  if (Platform.OS === 'web') {
-    const form = new FormData();
-    if (img.webFile) form.append('file', img.webFile, img.fileName);
-    else form.append('file', { uri: img.uri, name: img.fileName, type: img.mimeType } as any);
-    const ctrl = new AbortController();
-    const got = await withDeadline(
-      (async () => {
-        const res = await appFetch(uploadUrl, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${cfg.token}` },
-          body: form,
-          signal: ctrl.signal,
-        });
-        return { status: res.status, data: await res.json().catch(() => null) };
-      })(),
-      uploadDeadlineMs,
-      () => null,
-    );
-    if (!got) {
-      ctrl.abort();
-      throw new Error(uploadTimeoutMessage());
-    }
-    status = got.status;
-    data = got.data;
-  } else {
-    // uploadAsync 不能中途取消;到点不再等它(结果丢弃),气泡转「未送达 · 重试」。
-    const res = await withDeadline(FileSystem.uploadAsync(uploadUrl, img.uri, {
-      httpMethod: 'POST',
-      uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-      fieldName: 'file',
-      mimeType: img.mimeType,
-      parameters: {},
-      headers: { Authorization: `Bearer ${cfg.token}` },
-    }), uploadDeadlineMs, () => null);
-    if (!res) throw new Error(uploadTimeoutMessage());
-    status = res.status;
-    try {
-      data = JSON.parse(res.body);
-    } catch {
-      data = null;
-    }
-  }
+  // #6676: retry transient 502/503/504/408/network resets (up to 3 attempts total)
+  // so intermittent tunnel blips recover invisibly instead of failing red immediately.
+  const timeoutMsg = uploadTimeoutMessage();
+  const { status, data } = await uploadHubWithRetry({
+    timeoutMessage: timeoutMsg,
+    attemptUpload: async () => {
+      if (Platform.OS === 'web') {
+        const form = new FormData();
+        if (img.webFile) form.append('file', img.webFile, img.fileName);
+        else form.append('file', { uri: img.uri, name: img.fileName, type: img.mimeType } as any);
+        const ctrl = new AbortController();
+        const got = await withDeadline(
+          (async () => {
+            const res = await appFetch(uploadUrl, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${cfg.token}` },
+              body: form,
+              signal: ctrl.signal,
+            });
+            return { status: res.status, data: await res.json().catch(() => null) };
+          })(),
+          uploadDeadlineMs,
+          () => null,
+        );
+        if (!got) {
+          ctrl.abort();
+          return null;
+        }
+        return got;
+      }
+      // uploadAsync 不能中途取消;到点不再等它(结果丢弃),气泡转「未送达 · 重试」。
+      const res = await withDeadline(FileSystem.uploadAsync(uploadUrl, img.uri, {
+        httpMethod: 'POST',
+        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType: img.mimeType,
+        parameters: {},
+        headers: { Authorization: `Bearer ${cfg.token}` },
+      }), uploadDeadlineMs, () => null);
+      if (!res) return null;
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(res.body);
+      } catch {
+        parsed = null;
+      }
+      return { status: res.status, data: parsed };
+    },
+  });
   if (!data?.ok) {
     const code = String(data?.error ?? `HTTP ${status}`);
     throw new Error(UPLOAD_ERROR_HINTS[code] ?? code);
