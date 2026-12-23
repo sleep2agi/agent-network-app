@@ -1,8 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { callCommand } from './agent-call';
-import { CallSession, type LiveView } from './call-session';
+import { CallSession, callAsrErrorCaption, type LiveView } from './call-session';
 import type { CallSpeech } from './call-media';
 import type { CallTarget, CallTransport } from './call-tasks';
+import { AsrError, DOUBAO_RESOURCE_ID } from './doubao-asr';
 import { t, setLanguagePreference } from './i18n';
 import './i18n-call';
 import { VoiceRealtimeError, type VoiceRealtimeTurn } from './voice-realtime-client';
@@ -1313,4 +1314,73 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   graceSess.close();
   assert.equal(graceSubmits, 0, 'close() clears grace timer without submitting');
   console.log('PASS call: #6652 transcribe timeout watchdog, wait-window stray heard cleanup and close() grace cleanup');
+}
+
+// #6678: Surface actionable, secret-free ASR error captions in voice call on AsrError failures.
+{
+  let errView!: LiveView;
+  let nextErr: unknown = null;
+  let errSubmits = 0;
+  const errSess = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => ({
+        push() {},
+        cancel() {},
+        finish: () => Promise.reject(nextErr),
+      }),
+    },
+    {
+      ...transport,
+      send: async () => { errSubmits++; return { ok: true, task_id: 'err-task' }; },
+    },
+    { end: () => errSess.close(), lost: () => assert.fail(), show: v => { errView = v; }, refresh: () => {} },
+    true,
+  );
+  errSess.feed(signal(1, 0), 16000, 1);
+
+  const triggerFailure = async (err: unknown) => {
+    nextErr = err;
+    errSess.feed(signal(12), 16000, 1);
+    errSess.feed(signal(25, 0), 16000, 1);
+    await new Promise(r => setTimeout(r, 10));
+  };
+
+  const cases: Array<[unknown, string, string]> = [
+    [new AsrError('not_enabled', '403'), 'call.asrNotEnabled', DOUBAO_RESOURCE_ID],
+    [new AsrError('auth_failed', '401'), 'call.asrAuthFailed', '401'],
+    [new AsrError('network'), 'call.asrNetwork', '网络'],
+    [new AsrError('timeout'), 'call.asrTimeout', '超时'],
+    [new AsrError('rate_limited', '429'), 'call.asrRateLimited', '频繁'],
+    [new AsrError('not_configured'), 'call.asrNotConfigured', '语音设置'],
+    [new AsrError('bad_endpoint'), 'call.asrBadEndpoint', '地址'],
+    [new AsrError('bad_audio', '45000151'), 'call.asrBadAudio', '音频'],
+    [new AsrError('upstream_error', '500'), 'call.asrError', '语音设置'],
+    [{ name: 'AsrError', code: 'not_enabled' }, 'call.asrNotEnabled', DOUBAO_RESOURCE_ID],
+    [new Error('raw-secret-ak-999 https://internal.invalid/asr'), 'call.asrError', '语音设置'],
+  ];
+
+  setLanguagePreference('zh');
+  for (const [err, expectedKey, mustContain] of cases) {
+    await triggerFailure(err);
+    assert.equal(errView.input, 'listening', `input resets to listening after ${expectedKey}`);
+    assert.equal(errView.caption, t(expectedKey), `zh caption matches ${expectedKey}`);
+    assert.ok(errView.caption.includes(mustContain), `zh caption for ${expectedKey} mentions ${mustContain}`);
+    assert.ok(!errView.caption.includes('raw-secret-ak-999'), 'never leaks raw error message');
+    assert.ok(!errView.caption.includes('https://'), 'never leaks URLs');
+  }
+  assert.equal(errSubmits, 0, 'failed ASR turns never submit tasks');
+
+  setLanguagePreference('en');
+  assert.ok(callAsrErrorCaption(new AsrError('not_enabled', '403')).includes(DOUBAO_RESOURCE_ID));
+  assert.ok(callAsrErrorCaption(new AsrError('auth_failed', '401')).includes('401'));
+  assert.equal(callAsrErrorCaption(new AsrError('network')), t('call.asrNetwork'));
+  assert.equal(callAsrErrorCaption(new AsrError('timeout')), t('call.asrTimeout'));
+  assert.equal(callAsrErrorCaption(new AsrError('rate_limited')), t('call.asrRateLimited'));
+  assert.equal(callAsrErrorCaption(new Error('opaque')), t('call.asrError'));
+  setLanguagePreference('zh');
+
+  errSess.close();
+  console.log('PASS call: #6678 actionable secret-free ASR error captions (401/403/timeout/network/rate_limited/fallback)');
 }

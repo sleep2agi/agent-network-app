@@ -4,6 +4,7 @@ import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
 import { prepareTurnVisionDelivery, type CallVisionBridge } from './call-vision-delivery';
+import { AsrError, type AsrErrorCode } from './doubao-asr';
 import { t } from './i18n';
 import { SentenceTtsQueue } from './sentence-tts-queue';
 import {
@@ -52,6 +53,37 @@ export const REALTIME_TRANSIENT_RETRY_DELAY_MS = 600;
 
 function meaningfulHeardLength(heard: string): number {
   return Array.from(heard.replace(/[\s\p{P}\p{S}]+/gu, '')).length;
+}
+
+const ASR_ERROR_I18N_KEY: Partial<Record<AsrErrorCode, string>> = {
+  not_configured: 'call.asrNotConfigured',
+  auth_failed: 'call.asrAuthFailed',
+  not_enabled: 'call.asrNotEnabled',
+  rate_limited: 'call.asrRateLimited',
+  timeout: 'call.asrTimeout',
+  network: 'call.asrNetwork',
+  bad_endpoint: 'call.asrBadEndpoint',
+  bad_audio: 'call.asrBadAudio',
+  too_long: 'call.tooLong',
+  too_short: 'call.unheard',
+};
+
+function readAsrErrorCode(err: unknown): AsrErrorCode | null {
+  if (err instanceof AsrError) return err.code;
+  if (err && typeof err === 'object') {
+    const rec = err as { name?: unknown; code?: unknown };
+    if (rec.name === 'AsrError' && typeof rec.code === 'string' && rec.code in ASR_ERROR_I18N_KEY) {
+      return rec.code as AsrErrorCode;
+    }
+  }
+  return null;
+}
+
+/** Map a caught ASR recognition error to an actionable, secret-free call caption (#6678). */
+export function callAsrErrorCaption(err: unknown): string {
+  const code = readAsrErrorCode(err);
+  const key = code ? ASR_ERROR_I18N_KEY[code] : undefined;
+  return t(key ?? 'call.asrError');
 }
 
 export const initialLive: LiveView = {
@@ -363,11 +395,11 @@ export class CallSession {
         else this.cancelRetake(true);
       } else if (text) this.onFinal(text, this.atStart);
       else this.patch({ caption: t('call.unheard') });
-    } catch {
+    } catch (err) {
       if (timedOut || this.closed || this.recognition !== turn) return;
       if (this.replacing) { this.cancelRetake(true); return; }
       this.resetInput();
-      this.patch({ caption: t('call.asrError') });
+      this.patch({ caption: callAsrErrorCaption(err) });
     } finally {
       clearTimeout(timer);
       if (this.transcribeTimer === timer) this.transcribeTimer = undefined;
