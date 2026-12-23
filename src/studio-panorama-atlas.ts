@@ -170,18 +170,18 @@ export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanora
     const base = d.domain.tint === 'ice' ? '43,115,239' : d.domain.tint === 'champagne' ? '91,103,218' : '40,149,203';
     const r = Math.max(45, d.atmoR * .97);
     const fill = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
-    fill.addColorStop(0, `rgba(${base},${day ? .095 : .16})`);
-    fill.addColorStop(.5, `rgba(${base},${day ? .038 : .068})`);
+    fill.addColorStop(0, `rgba(${base},${day ? .065 : .10})`);
+    fill.addColorStop(.5, `rgba(${base},${day ? .024 : .04})`);
     fill.addColorStop(1, `rgba(${base},0)`);
     ctx.fillStyle = fill;
     ctx.fillRect(d.atmoX - r, d.atmoY - r, r * 2, r * 2);
   }
   if (!moving && typeof Path2D !== 'undefined') {
     const surface = ctx.createLinearGradient(0, 0, frame.width, frame.height * .2);
-    surface.addColorStop(0, day ? '#FFFFFFAA' : '#2055AC26');
-    surface.addColorStop(.45, day ? '#F1F7FF88' : '#3879DF1E');
-    surface.addColorStop(.76, day ? '#FBFDFF9C' : '#4E74CC17');
-    surface.addColorStop(1, day ? '#FFFFFFA8' : '#485FD921');
+    surface.addColorStop(0, day ? '#FFFFFFAA' : '#2055AC14');
+    surface.addColorStop(.45, day ? '#F1F7FF88' : '#3879DF13');
+    surface.addColorStop(.76, day ? '#FBFDFF9C' : '#4E74CC0E');
+    surface.addColorStop(1, day ? '#FFFFFFA8' : '#485FD914');
     const rim = ctx.createLinearGradient(0, 0, 0, frame.height);
     rim.addColorStop(.15, day ? '#FFFFFFB3' : '#A1C5FF30');
     rim.addColorStop(.5, day ? '#FFFFFF95' : '#629EFF32');

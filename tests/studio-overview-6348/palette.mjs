@@ -157,6 +157,9 @@ try {
     return result.count;
   };
   assert.equal(await checkLayout(), 10);
+  assert((await item('board-zone').boundingBox()).height <= 170, 'keep the two-row board compact');
+  assert.equal(await item('board-zone').getByTestId('studio-board-status-dot').count(), 10);
+  assert((await item('req-r0').boundingBox()).height >= 44, 'keep the whole card touchable');
   const bg = () => item('req-r0').evaluate(el => getComputedStyle(el).backgroundColor);
   const rest = await bg();
   await item('req-r0').hover();

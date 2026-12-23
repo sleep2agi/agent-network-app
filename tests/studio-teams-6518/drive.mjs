@@ -207,10 +207,15 @@ try {
   await id('studio-refresh').click();
   await id('studio-event-hub-earlier-report').waitFor();
   const openPair = id('panorama-exchange');
+  const endpoints = page.locator('[data-testid="panorama-exchange-0"],[data-testid="panorama-exchange-1"]');
+  await openPair.waitFor();
+  assert.equal(await openPair.getByTestId('studio-portrait').or(endpoints.getByTestId('studio-portrait')).count(), 2,
+    'the map and headline share one pair of portraits');
   await openPair.click();
   const pair = id('panorama-pair-card');
   await pair.waitFor();
   assert.equal(await id('panorama-pair-title').getByTestId('studio-portrait').count(), 2);
+  assert.equal(await endpoints.count(), 0, 'the detail replaces the map portraits');
   assert.equal(await openPair.getByTestId('studio-portrait').count(), 0, 'do not repeat the portraits above the selected pair');
   assert.match(await id('panorama-route-forward').getAttribute('aria-label'), /MES-Check → MES-Display/);
   assert.match(await pair.innerText(), /Report ready/);
@@ -354,6 +359,10 @@ try {
   assert.equal(sent.length, 2);
   assert.match(sent[0], /avatar-12[.]/);
   assert.notEqual(sent[0], sent[1]);
+  const [sender, recipient] = await record.getByTestId('studio-portrait')
+    .evaluateAll(faces => faces.map(face => face.getBoundingClientRect().toJSON()));
+  assert(sender.width > 0 && recipient.width > 0 && sender.right <= recipient.left,
+    'the sender and recipient should be visible in reading order without overlapping');
   const tip = id('studio-transfer-task').locator('circle').last();
   await tip.waitFor({ state: 'attached' });
   await page.waitForFunction(point => {

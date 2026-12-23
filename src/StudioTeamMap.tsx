@@ -2,10 +2,10 @@ import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { StudioTopologyCanvasProps } from './StudioTopologyCanvas';
 import type { StudioCanvasNode } from './studio-canvas-model';
-import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
+import { StudioPortrait } from './StudioPersonMark';
 import { StudioTransferLights } from './StudioTransferLights';
 import { teamMapFocus, teamMapLayout } from './studio-team-map';
 import { FLOW_LABELS } from './studio-hud-board-model';
@@ -45,24 +45,31 @@ export default function StudioTeamMap({
   const mx = width / 2;
   const x1 = mx - arrow / 2, x2 = mx + arrow / 2;
   const y = center - 2;
-  const signal = handoff?.phase === 'delivery' ? P.amber : handoff?.phase === 'failed' ? P.rose : P.cyan;
-  const pathD = `M ${x1} ${y} C ${mx} ${y}, ${mx} ${y}, ${x2} ${y}`;
+  const roomy = width >= 980 && band >= 126;
+  const featured = (n: StudioCanvasNode) => handoff ? n === from || n === to : n === focus;
+  const signal = !handoff && focus ? ink(focus, P)
+    : handoff?.phase === 'delivery' ? P.amber : handoff?.phase === 'failed' ? P.rose : P.cyan;
+  const pathD = `M ${x1} ${y} C ${x1 + arrow * .3} ${y - 9}, ${x2 - arrow * .3} ${y - 9}, ${x2} ${y}`;
   const routes = useMemo(() => handoff && from && to ? [
     { fromNodeId: from.nodeId, toNodeId: to.nodeId, action: handoff.action, pathD },
   ] : [], [handoff, from, to, pathD]);
   const pick = useCallback((person: StudioCanvasNode) => selectedMemberId === person.nodeId
     ? onClearCanvasSelection?.() : onSelectMember(person.nodeId), [onClearCanvasSelection, onSelectMember, selectedMemberId]);
-  const name = (n: StudioCanvasNode) => (
-    <Pressable testID={`studio-team-focus-${n.nodeId}`} accessibilityRole="button" onPress={() => pick(n)}
+  const name = (n: StudioCanvasNode) => {
+    const team = n === lead ? t('studio.v4.commander') : positions.find(p => p.group.id === n.groupId)?.group.name;
+    return <Pressable testID={`studio-team-focus-${n.nodeId}`} accessibilityRole="button" onPress={() => pick(n)}
       style={({ pressed, hovered: over, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
         maxWidth: (width - arrow) / 2 - 20, padding: 6, borderRadius: radius.item,
         flexDirection: 'row', gap: 8, alignItems: 'center',
         backgroundColor: pressed || over || focused ? W.activeBg : 'transparent',
       })}>
-      {width >= 610 && <StudioPortrait alias={n.member.alias} avatarUrl={n.member.avatarUrl} size={width >= 980 ? 32 : 26} />}
-      <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, fontSize: width >= 980 ? 21 : 17, color: P.textBright, fontWeight: '600' }}>{n.displayName}</Text>
-    </Pressable>
-  );
+      {width >= 610 && <StudioPortrait alias={n.member.alias} avatarUrl={n.member.avatarUrl} size={roomy ? 42 : 32} />}
+      <View style={{ flexShrink: 1 }}>
+        <Text fixedSize numberOfLines={1} style={{ fontSize: roomy ? 20 : 16, lineHeight: roomy ? 25 : 20, color: P.textBright, fontWeight: '600' }}>{n.displayName}</Text>
+        {team && width >= 610 && <Text fixedSize numberOfLines={1} style={{ fontSize: roomy ? 12 : 11, lineHeight: 15, color: W.secondary }}>{team}</Text>}
+      </View>
+    </Pressable>;
+  };
   return (
     <View ref={zoom.surface} {...zoom.native} testID="studio-team-map" style={{ flex: 1, backgroundColor: P.canvasBg }}
       onLayout={e => {
@@ -80,12 +87,17 @@ export default function StudioTeamMap({
                 style={{ position: 'absolute', width, height }} />
               <Svg pointerEvents="none" width={width} height={height} style={{ position: 'absolute' }}>
                 <Defs>
+                  <RadialGradient id={id + 'focus'} cx="50%" cy="50%" rx="50%" ry="50%">
+                    <Stop offset="0" stopColor={W.accent} stopOpacity={P.mode === 'light' ? .08 : .12} />
+                    <Stop offset="1" stopColor={W.accent} stopOpacity={0} />
+                  </RadialGradient>
                   <LinearGradient id={id + 'edge'} x1="0%" x2="100%" y1="0%" y2="0%">
                     <Stop offset="0" stopColor={W.secondary} stopOpacity={0} />
                     <Stop offset=".5" stopColor={W.secondary} stopOpacity={.26} />
                     <Stop offset="1" stopColor={W.secondary} stopOpacity={0} />
                   </LinearGradient>
                 </Defs>
+                <Rect width={width} height={band * 2} y={center - band} fill={`url(#${id}focus)`} />
                 {[-1, 1].map(dir => (
                   <Path key={dir} d={`M 0 ${center + dir * band * .43} H ${width}`}
                     stroke={`url(#${id}edge)`} strokeWidth={1} fill="none" />
@@ -93,16 +105,17 @@ export default function StudioTeamMap({
                 {from && to && <>
                   {[from, to].map((n, i) => {
                     const star = locate(n);
-                    if (!star) return null;
+                    // Named rows already identify the two parties. Keep strokes off the labels.
+                    if (!star || star.nameWidth) return null;
                     const x = i ? x2 : x1;
                     const dy = Math.sign(star.y - y) * band;
-                    return <Path key={n.nodeId} d={`M ${star.x} ${star.y} Q ${star.x} ${y + dy * .27} ${x} ${y}`}
-                      stroke={signal} strokeOpacity={.29} strokeWidth={1} fill="none" />;
+                    return <Path key={n.nodeId} d={`M ${star.x} ${star.y} Q ${star.x} ${y + dy * .42} ${x} ${y + dy * .26}`}
+                      stroke={signal} strokeOpacity={.24} strokeWidth={1} fill="none" />;
                   })}
-                  <Path d={pathD} stroke={signal} strokeWidth={6} strokeOpacity={.09} />
-                  <Path d={pathD} stroke={signal} strokeWidth={1.4} strokeOpacity={.86} />
-                  <Path d={`M ${x2 - 8} ${y - 5} L ${x2} ${y} L ${x2 - 8} ${y + 5}`}
-                    stroke={signal} strokeWidth={1.8} fill="none" />
+                  <Path d={pathD} stroke={signal} strokeWidth={6} strokeOpacity={.1} fill="none" />
+                  <Path d={pathD} stroke={signal} strokeWidth={1.8} strokeOpacity={.96} fill="none" />
+                  <Path d={`M ${x2 - 7} ${y - 6} L ${x2} ${y} L ${x2 - 9} ${y + 3}`}
+                    stroke={signal} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" fill="none" />
                   <Circle cx={x1} cy={y} r={3.5} fill={signal} />
                 </>}
                 <StudioTransferLights routes={routes} events={liveFlowEvents} />
@@ -111,9 +124,15 @@ export default function StudioTeamMap({
                 const group = p.group;
                 const target = groupTargets?.get(group.id);
                 const active = group.nodes.some(n => n.isWorkingLive);
-                const hot = point?.groupId === group.id || boardHighlightedGroupId === group.id
+                const labeled = p.people.some(n => n.nameWidth > 0);
+                const onRoute = group.nodes.some(featured);
+                const hot = onRoute || point?.groupId === group.id || boardHighlightedGroupId === group.id
                   || group.nodes.some(n => n.nodeId === selected);
                 return <View key={group.id} pointerEvents="box-none" style={{ position: 'absolute', width, height }}>
+                  {labeled && <View pointerEvents="none" style={{
+                    position: 'absolute', top: p.y + 31, left: p.x - p.width / 2 + 6, width: p.width - 12,
+                    height: 1, backgroundColor: onRoute ? signal : W.line, opacity: onRoute ? .56 : .8,
+                  }} />}
                   <Pressable testID={target ? `studio-open-group-${target}` : undefined} accessibilityRole={target ? 'button' : 'text'}
                     disabled={!target} accessibilityLabel={target ? t('studio.enterGroup', { group: group.name }) : group.name}
                     onPress={() => target && onEnterGroup?.(target)}
@@ -123,7 +142,7 @@ export default function StudioTeamMap({
                       backgroundColor: pressed || over || focused ? W.activeBg : 'transparent',
                     })}>
                     <Text fixedSize testID={`studio-team-label-${group.id}`} numberOfLines={2}
-                      style={{ fontSize: width >= 1100 ? 14 : 12, lineHeight: 14, textAlign: 'center', color: hot ? P.textBright : active ? P.emerald : W.label, fontWeight: '600', flexShrink: 1 }}>
+                      style={{ fontSize: width >= 1100 ? 14 : 12, lineHeight: 14, textAlign: 'center', color: onRoute ? signal : hot || active ? P.textBright : W.label, fontWeight: '600', flexShrink: 1 }}>
                       {group.name}
                     </Text>
                     <Text fixedSize style={{ color: W.secondary, fontSize: 11 }}>{group.nodes.length}</Text>
@@ -132,22 +151,22 @@ export default function StudioTeamMap({
                   {p.people.map(({ node, x, y, size, nameWidth, nameHeight }, index) => (
                     <Mark key={node.nodeId} node={node} x={x} y={y} size={size} nameWidth={nameWidth} nameHeight={nameHeight}
                       active={node.nodeId === selected || node.nodeId === hovered}
-                      primary={index === 0} lit={node === from || node === to} onPoint={setHovered} onPick={pick} />
+                      primary={index === 0} lit={featured(node)} tone={signal} onPoint={setHovered} onPick={pick} />
                   ))}
                 </View>;
               })}
               <View testID="studio-team-story" pointerEvents="box-none"
-                style={{ position: 'absolute', top: center - 52, width, height: 100, alignItems: 'center', justifyContent: 'center' }}>
+                style={{ position: 'absolute', top: center - band / 2, width, height: band, gap: roomy ? 7 : 1, alignItems: 'center', justifyContent: 'center' }}>
                 {handoff && from && to ? <>
                   <Text fixedSize numberOfLines={1} style={{ color: signal, fontSize: 12, fontWeight: '600' }}>
                     {t(FLOW_LABELS[handoff.phase])} · {handoff.timeLabel}
                   </Text>
-                  <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', height: 46 }}>
+                  <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', height: 50 }}>
                     <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-end' }}>{name(from)}</View>
                     <View style={{ width: arrow + 16 }} pointerEvents="none" />
                     <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-start' }}>{name(to)}</View>
                   </View>
-                  <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: W.label, maxWidth: '76%' }}>{handoff.summary}</Text>
+                  <Text fixedSize numberOfLines={1} style={{ fontSize: roomy ? 20 : 14, fontWeight: '600', color: P.textBright, maxWidth: '85%' }}>{handoff.summary}</Text>
                 </> : focus ? <>
                   <Text fixedSize style={{ color: ink(focus, P), fontSize: 12 }}>{t(status(focus))}</Text>
                   {name(focus)}
@@ -156,11 +175,11 @@ export default function StudioTeamMap({
                   </Text>
                 </> : null}
               </View>
-              {point && pin && (!pin.nameWidth || point.displayName.length * 13 > pin.nameWidth - 15) && <View pointerEvents="none" style={{ position: 'absolute', width: 220, alignItems: 'center',
+              {point && pin && (!pin.nameWidth || point.displayName.length * 14 > pin.nameWidth - 15) && <View pointerEvents="none" style={{ position: 'absolute', width: 220, alignItems: 'center',
                 left: Math.max(0, Math.min(width - 220, pin.x - 110)), top: pin.y < 48 ? pin.y + 12 : pin.y - 45 }}>
                 <View testID="studio-team-hover" style={{ maxWidth: '100%', paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.item,
                   backgroundColor: P.cardBg, borderWidth: 1, borderColor: P.borderBright, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <StudioPortrait alias={point.member.alias} avatarUrl={point.member.avatarUrl} size={24} />
+                  {!featured(point) && <StudioPortrait alias={point.member.alias} avatarUrl={point.member.avatarUrl} size={24} />}
                   <Text fixedSize numberOfLines={1} style={{ fontSize: 12, color: P.textBright, flexShrink: 1 }}>
                     {point.displayName}
                   </Text>
@@ -174,7 +193,7 @@ export default function StudioTeamMap({
       <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 }}>
         {lead && <Pressable testID="studio-hub-card" accessibilityRole="button" onPress={() => pick(lead)}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, maxWidth: '34%' }}>
-          <StudioPortrait alias={lead.member.alias} avatarUrl={lead.member.avatarUrl} size={24} />
+          {!featured(lead) && <StudioPortrait alias={lead.member.alias} avatarUrl={lead.member.avatarUrl} size={22} />}
           <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 12, flexShrink: 1 }}>
             {t('studio.v4.commander')}  <Text style={{ color: P.text }}>{lead.displayName}</Text>
           </Text>
@@ -198,9 +217,9 @@ export default function StudioTeamMap({
   );
 }
 
-const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, active, lit, primary, onPoint, onPick }: {
+const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, active, lit, tone, primary, onPoint, onPick }: {
   node: StudioCanvasNode; x: number; y: number; size: number; nameWidth: number; nameHeight: number;
-  active: boolean; lit: boolean; primary: boolean;
+  active: boolean; lit: boolean; tone: string; primary: boolean;
   onPoint: (id: string | null) => void; onPick: (n: StudioCanvasNode) => void;
 }) {
   const P = useStudioPalette();
@@ -208,33 +227,34 @@ const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, activ
   const { t } = useTranslation();
   const color = ink(node, P);
   const named = nameWidth > 0;
-  const stacked = nameHeight >= 53;
   const r = Math.min(size * .7, active ? 10 : node.isWorkingLive ? 8 : primary ? 6 : 4.5);
-  const shine = (primary || active || node.isWorkingLive) && !node.isFaulted;
+  const shine = (lit || active) && !node.isFaulted;
   return (
     <Pressable testID={`studio-node-${node.nodeId}`} accessibilityRole="button" accessibilityLabel={node.displayName + ' · ' + t(status(node))}
       onPress={() => onPick(node)} onHoverIn={() => onPoint(node.nodeId)} onHoverOut={() => onPoint(null)}
       onFocus={() => onPoint(node.nodeId)} onBlur={() => onPoint(null)}
       style={named ? {
         position: 'absolute', left: x - nameWidth / 2, top: y - nameHeight / 2, width: nameWidth, height: nameHeight,
-        flexDirection: stacked ? 'column' : 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
         borderRadius: radius.item, backgroundColor: active ? W.activeBg : 'transparent',
       } : { position: 'absolute', left: x - size / 2, top: y - size / 2, width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
       {!named && shine && <View pointerEvents="none" style={{ position: 'absolute', justifyContent: 'center', alignItems: 'center' }}>
         <View style={{ position: 'absolute', width: r * 3.1, height: 1, backgroundColor: color, opacity: .52 }} />
         <View style={{ position: 'absolute', width: 1, height: r * 2.5, backgroundColor: color, opacity: .52 }} />
       </View>}
-      {stacked || (named && nameWidth >= 84 && nameHeight >= 28) ? <StudioPersonMark
-        alias={node.member.alias} avatarUrl={node.member.avatarUrl} working={node.isWorkingLive} offline={node.isFaulted}
-        highlighted={lit || active} size={stacked ? (nameHeight >= 64 ? 34 : 28) : 22} /> : (
+      {named ? (
+        <View style={{ width: lit ? 8 : 6, height: lit ? 8 : 6, borderRadius: radius.pill,
+          backgroundColor: lit ? tone : color,
+          opacity: lit || active || node.isWorkingLive ? 1 : .65 }} />
+      ) : (
         <View style={{ borderWidth: lit || active ? 1 : 0, borderColor: active ? P.textBright : W.attention, padding: lit || active ? 2 : 0, borderRadius: radius.pill }}>
           <View style={{ width: r, height: r, borderRadius: radius.pill, backgroundColor: shine && !node.isWorkingLive ? P.textBright : color, shadowColor: color,
-            shadowOpacity: node.isFaulted ? 0 : 1, shadowRadius: node.isWorkingLive ? 8 : shine ? 6 : 3, shadowOffset: { width: 0, height: 0 } }} />
+            shadowOpacity: shine ? .68 : 0, shadowRadius: shine ? 5 : 0, shadowOffset: { width: 0, height: 0 } }} />
         </View>
       )}
       {named && <Text fixedSize numberOfLines={1} style={{
-        fontSize: nameWidth > 104 ? 13 : 12, flexShrink: 1, fontWeight: node.isWorkingLive || active ? '600' : '500',
-        color: active ? P.textBright : node.isWorkingLive ? P.emerald : node.isFaulted ? W.secondary : W.label,
+        fontSize: nameWidth > 104 && nameHeight >= 40 ? 14 : nameWidth > 94 ? 13 : 12, flexShrink: 1, fontWeight: node.isWorkingLive || active || lit ? '600' : '500',
+        color: lit ? tone : active || node.isWorkingLive ? P.textBright : node.isFaulted ? W.secondary : W.label,
       }}>{node.displayName}</Text>}
     </Pressable>
   );

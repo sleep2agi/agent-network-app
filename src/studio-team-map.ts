@@ -109,7 +109,13 @@ function smallGroupMap(groups: TeamGroups, w: number, height: number) {
 // live handoff and spread the biggest groups out between the two halves.
 export function teamMapLayout(groups: StudioTopologyLayout['groups'], width: number, height: number) {
   const w = Math.max(280, width);
-  if (groups.length > 0 && groups.length < 6) return smallGroupMap(groups, w, height);
+  // A sixth group shouldn't turn 50 legible names into anonymous dots on a projector.
+  // Fall back to the constellation if even one team can't fit its full roster.
+  if (groups.length > 0 && groups.length <= 8) {
+    const grid = smallGroupMap(groups, w, height);
+    if (groups.length < 6 || (w >= 640 && height >= 410 && grid.positions.every(p =>
+      p.width >= 100 && p.people.every(n => n.nameWidth >= 84 && n.nameHeight >= 26)))) return grid;
+  }
   const capacity = Math.max(2, Math.floor((w - 12) / 98));
   const rows = 2 * Math.max(1, Math.ceil(groups.length / (capacity * 2)));
   const minRow = 74;

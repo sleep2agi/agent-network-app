@@ -198,28 +198,13 @@ function drawAnchors(ctx: CanvasRenderingContext2D, arc: ProjectedArc3D, rgb: st
   ctx.save();
   ctx.globalAlpha = strength;
   for (const p of [start, end]) {
-    const h = Math.min(72, span * .26, p.y);
-    if (h < 12) continue;
-    const r = h * (day ? .46 : .68);
+    const r = Math.min(day ? 14 : 20, span * .21);
     const pool = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
     pool.addColorStop(0, day ? '#FFFFFF' : '#FFF3D4');
-    pool.addColorStop(.23, `rgba(${rgb}, ${day ? .28 : .48})`);
+    pool.addColorStop(.28, `rgba(${rgb}, ${day ? .24 : .42})`);
     pool.addColorStop(1, `rgba(${rgb}, 0)`);
     ctx.fillStyle = pool;
     ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
-    const spire = ctx.createLinearGradient(0, p.y - h, 0, p.y);
-    spire.addColorStop(0, `rgba(${rgb}, 0)`);
-    spire.addColorStop(1, `rgba(${rgb}, .88)`);
-    ctx.fillStyle = spire;
-    ctx.fillRect(p.x - .65, p.y - h, 1.3, h);
-    ctx.beginPath();
-    ctx.moveTo(p.x - h * .21, p.y - h);
-    ctx.lineTo(p.x + h * .21, p.y - h);
-    ctx.lineTo(p.x + 3, p.y);
-    ctx.lineTo(p.x - 3, p.y);
-    ctx.globalAlpha = strength * (day ? .19 : .46);
-    ctx.fill();
-    ctx.globalAlpha = strength;
   }
   ctx.restore();
 }
@@ -383,15 +368,15 @@ function renderObservatoryCanvas2D(
 
     const featured = arc.id === opts.featuredEdgeId;
     const stopped = opts.stopped.has(arc.id);
-    const secondary = pairActive && opts.featuredEdgeId && !featured;
-    if (secondary) mult *= .46;
+    const secondary = opts.featuredEdgeId && !featured;
+    if (secondary) mult *= pairActive ? .38 : .76;
     const hot = featured || involvesFocus || involvesSel;
     const rgb = arc.kind === 'delivery' ? (day ? '227, 92, 17' : '255, 170, 82') : (day ? '19, 94, 237' : '93, 161, 255');
 
     if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
     ctx.strokeStyle = stopped ? P.rose : `rgba(${rgb}, ${((featured ? .85 : hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
-    ctx.lineWidth = featured ? 1.7 : hot ? 1.15 : 0.85;
+    ctx.lineWidth = featured ? 2 : hot ? 1.15 : 0.85;
     if (stopped) {
       ctx.globalAlpha = mult * (featured ? .8 : .45);
       ctx.setLineDash([5, 5]);
@@ -404,7 +389,7 @@ function renderObservatoryCanvas2D(
     if (featured && !stopped && !opts.moving) {
       ctx.save();
       ctx.lineCap = 'round';
-      for (const [width, opacity] of [[14, .08], [7, .16], [3.5, .48]]) {
+      for (const [width, opacity] of [[9, .08], [4, .24]]) {
         ctx.lineWidth = width;
         ctx.strokeStyle = `rgba(${rgb},${opacity * mult})`;
         ctx.stroke();
@@ -433,6 +418,7 @@ function renderObservatoryCanvas2D(
 
   // The star core radius and hit area encode grade, not animation.
   const sprites = getGlowSprites();
+  const route = opts.featuredEdgeId ? frame.arcs.find(a => a.id === opts.featuredEdgeId && !opts.stopped.has(a.id)) : null;
   for (const ps of frame.stars) {
     const s = ps.star;
     const tint = s.isUngrouped ? 'ice' : s.domainTint;
@@ -452,10 +438,11 @@ function renderObservatoryCanvas2D(
     const effAlpha = Math.max(0.05, Math.min(1, ps.alpha * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
     const drawR = ps.r; // Strictly grade-determined radius — ZERO random size variance!
 
-    // Optical star glow halo
+    // Reserve the brighter glow for the handoff and explicit selection.
+    const endpoint = route?.fromNodeId === s.nodeId || route?.toNodeId === s.nodeId;
+    const focus = endpoint || isSelA || isSelB || isFocusedMember;
     const lead = s.gradeRank >= 3;
-    const active = s.visualStatus === 'working' || s.visualStatus === 'fault';
-    if (sprites && s.visualStatus !== 'offline' && ((!day && !opts.moving) || isHot || lead || active)) {
+    if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot)))) {
       const spriteKey: GlowSpriteKind =
         s.visualStatus === 'working'
           ? 'working'
@@ -464,20 +451,20 @@ function renderObservatoryCanvas2D(
             : s.visualStatus === 'fault'
               ? 'fault'
               : tint;
-      const glowMult = lead ? 4.2 : isHot || active ? 4.4 : s.isUngrouped ? 2.5 : 3.15;
+      const glowMult = focus ? 3.6 : 2.35;
       const gr = drawR * glowMult;
       if (!day) ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = effAlpha * (day ? .23 : lead || active || isHot ? .64 : .38);
+      ctx.globalAlpha = effAlpha * (focus ? day ? .25 : .58 : day ? .08 : .2);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
-      if (lead || isHot) {
-        ctx.globalAlpha = effAlpha * (day ? .46 : .74);
+      if (focus || s.gradeRank === 4) {
+        ctx.globalAlpha = effAlpha * (day ? .35 : .52);
         ctx.fillStyle = ink;
-        glint(ctx, ps.x, ps.y, Math.min(17, drawR * (s.gradeRank === 4 ? 3.2 : 2.7)));
+        glint(ctx, ps.x, ps.y, Math.min(13, drawR * 2));
       }
       if (!day) ctx.globalCompositeOperation = 'source-over';
       const phase = lightPhase(s.nodeId);
-      if (effAlpha > 0.30 && (phase < 0.08 || isHot || lead || active)) {
-        lights.push({ x: ps.x, y: ps.y, r: Math.min(17, drawR * (lead ? 3.1 : 3.4)), phase,
+      if (focus && effAlpha > 0.30) {
+        lights.push({ x: ps.x, y: ps.y, r: Math.min(12, drawR * 2.5), phase,
           color: ink, alpha: effAlpha });
       }
     }
@@ -493,11 +480,12 @@ function renderObservatoryCanvas2D(
       ctx.arc(ps.x, ps.y, drawR * 0.65, 0, 2 * Math.PI);
       ctx.fill();
     }
-    if (s.visualStatus === 'working') {
+    if (s.visualStatus === 'working' && !focus) {
       ctx.strokeStyle = day ? P.emerald : '#52E3B8';
-      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = effAlpha * (frame.zoomStage === 'out' ? .36 : .58);
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(ps.x, ps.y, drawR + (frame.zoomStage === 'out' ? 2.5 : 4), 0, Math.PI * 2);
+      ctx.arc(ps.x, ps.y, drawR + (frame.zoomStage === 'out' ? 1.5 : 2.5), 0, Math.PI * 2);
       ctx.stroke();
     }
     if (s.visualStatus === 'offline') {
@@ -508,8 +496,8 @@ function renderObservatoryCanvas2D(
     ctx.globalAlpha = 1;
 
     // Precision reticle ring ONLY on explicitly selected A/B star or clicked drawer member
-    if (isSelA || isSelB || isFocusedMember) {
-      ctx.strokeStyle = isSelB ? P.amber : P.cyan;
+    if (focus) {
+      ctx.strokeStyle = endpoint ? (route?.kind === 'delivery' ? P.amber : P.cyan) : isSelB ? P.amber : P.cyan;
       ctx.lineWidth = 1.45;
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR + 3.4, 0, Math.PI * 2);
@@ -942,6 +930,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const labels = useMemo(() => exchange && !preview ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
     [exchange, frame, headline, height, preview]);
   const featuredEdgeId = exchange?.edgeId;
+  const svgRoute = Platform.OS !== 'web' && featuredEdgeId
+    ? frame.arcs.find(a => a.id === featuredEdgeId && !stopped.has(a.id)) : undefined;
   const routeRef = useRef({ routes, featuredEdgeId });
   routeRef.current = { routes, featuredEdgeId };
   const openExchange = useCallback((nodeAId: string, nodeBId: string) => {
@@ -1645,13 +1635,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             {frame.arcs.map(arc => stopped.has(arc.id) ? (
               <Path key={arc.id} d={arc.pathD} stroke={P.rose} strokeDasharray="5 5" strokeWidth={1.5} opacity={.72} fill="none" />
             ) : (
-              <G key={arc.id}>
+              <G key={arc.id} opacity={featuredEdgeId && arc.id !== featuredEdgeId ? .38 : 1}>
                 <Path
                   d={arc.pathD}
                   fill="none"
                   stroke={arc.kind === 'delivery' ? P.amber : P.cyan}
-                  strokeWidth={1}
-                  opacity={0.38}
+                  strokeWidth={arc === svgRoute ? 2 : 1}
+                  opacity={arc === svgRoute ? .86 : .38}
                 />
                 <Path d={arc.tailPoints.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}
                   fill="none" stroke={arc.kind === 'delivery' ? P.amber : P.cyan} strokeWidth={1.6} opacity={0.85} />
@@ -1660,19 +1650,23 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               </G>
             ))}
             {frame.stars.filter(p => p.star.gradeRank >= 3 && p.star.visualStatus !== 'offline').map(p => (
-              <G key={`halo-${p.star.nodeId}`} opacity={p.alpha}>
-                <Circle cx={p.x} cy={p.y} r={p.r * 5} fill="url(#star-light)" />
+              <G key={`halo-${p.star.nodeId}`} opacity={p.alpha * .46}>
+                <Circle cx={p.x} cy={p.y} r={p.r * 2.6} fill="url(#star-light)" />
                 <Path d={`M${p.x - p.r * 3.6} ${p.y}h${p.r * 7.2} M${p.x} ${p.y - p.r * 2}v${p.r * 4}`}
                   stroke={starCoreColor(p.star.visualStatus, p.star.domainTint, P)} strokeWidth={0.9} opacity={0.78} />
               </G>
             ))}
             {frame.stars.map(ps => {
+              const endpoint = svgRoute?.fromNodeId === ps.star.nodeId || svgRoute?.toNodeId === ps.star.nodeId;
               const hot = !selOverlay.active && baseFocus.active && baseFocus.highlightedNodeIds.has(ps.star.nodeId);
               const dimMult = !selOverlay.active && baseFocus.isHoverOnly && !hot ? 0.92 : 1;
               return (
                 <G key={ps.star.nodeId}>
-                {ps.star.visualStatus === 'working' && (
-                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 4} stroke={P.emerald} strokeWidth={1.4} fill="none" opacity={ps.alpha * dimMult} />
+                {endpoint ? (
+                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 3.4} stroke={svgRoute?.kind === 'delivery' ? P.amber : P.cyan}
+                    strokeWidth={1.45} fill="none" />
+                ) : ps.star.visualStatus === 'working' && (
+                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 2} stroke={P.emerald} strokeWidth={1} fill="none" opacity={ps.alpha * dimMult * .45} />
                 )}
                 <Circle
                   cx={ps.x}
@@ -2123,9 +2117,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
-                {drawerSummary.commanderMember && <StudioPersonMark
-                  alias={drawerSummary.commanderMember.alias} avatarUrl={drawerSummary.commanderMember.avatarUrl}
-                  size={26} statusColor={statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P)} />}
+                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: drawerSummary.commanderMember
+                  ? statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P) : W.secondary }} />
                 <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.commander')}</Text>
                 <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
                   {drawerSummary.commanderName}

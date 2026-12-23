@@ -31,9 +31,9 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const fontSize = compact ? 12 : 14;
   const names = [from, to];
   const open = () => onOpen(from.nodeId, to.nodeId);
-  // In short windows, only keep portraits here if both seat labels can't fit.
+  // A pair gets one set of portraits: map endpoints, headline or open detail.
   const short = height < 44;
-  const showPortraits = !selected && (!short || (!labels.length && width >= 360));
+  const showPortraits = !selected && !labels.length && (!short || width >= 360);
   // The route already identifies both people on the map. Give the outcome
   // the largest type here, keeping the byline inside the empty strip above it.
   const scale = headline ? headlineScale(width, height, item.summary) : undefined;
@@ -42,7 +42,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const titleSize = scale?.size ?? (short ? 14 : width < 320 ? 15 : height < 50 ? 16 : width < 390 || allowTwoLines ? 17 : height < 62 ? 18 : 21);
   const arrowWidth = width < 360 ? 16 : 24;
   return <>
-    {labels.map(({ left, top, width: w, x, y, end, name, segments, iconOnly }, i) => {
+    {!selected && labels.map(({ left, top, width: w, x, y, end, name, segments, iconOnly }, i) => {
       const lineLeft = Math.min(x, end) - 2;
       const lineTop = Math.min(y, top + 14) - 2;
       const point = (f: number) => `${x - lineLeft + f * (end - x)} ${y - lineTop + f * (top + 14 - y)}`;
@@ -112,7 +112,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           {names.map((n, i) => (
             <View key={n.nodeId} style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: compact ? 4 : 7 }}>
               {i === 1 && <Ionicons name="arrow-forward" color={color} size={compact ? 14 : 19} />}
-              {!compact && <StudioPersonMark alias={n.alias} avatarUrl={n.avatarUrl} working={n.visualStatus === 'working'}
+              {!compact && showPortraits && <StudioPersonMark alias={n.alias} avatarUrl={n.avatarUrl} working={n.visualStatus === 'working'}
                 offline={n.visualStatus === 'offline' || n.visualStatus === 'fault'} size={32} />}
               <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontSize, fontWeight: '600' }}>{n.displayName}</Text>
             </View>
