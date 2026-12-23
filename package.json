@@ -2,6 +2,13 @@
   "name": "agent-network-app",
   "version": "0.2.781",
   "main": "index.ts",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-camera"]
+      }
+    }
+  },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
     "@tauri-apps/api": "^2.8.0",
