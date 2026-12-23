@@ -214,6 +214,32 @@ test('MES 8-group 21-node enhanced mode places Left Commander independently with
     for (const label of scene.callouts) assert(!scene.allNodes.some(n => boxesOverlap(n, label)));
   }
 
+  // A folded cover screen has room to stack these three teams. Two columns
+  // used to leave just 68px for the name, the open button and the count.
+  const coverGroups = layout.groups.slice(0, 3).map((g, i) => ({ ...g, nodes: g.nodes.slice(0, i ? 1 : 3) }));
+  const coverNodes = [layout.hub.node, ...coverGroups.flatMap(g => g.nodes)];
+  const coverIds = new Set(coverNodes.map(n => n.nodeId));
+  const cover = { ...layout, groups: coverGroups, allNodes: coverNodes,
+    links: layout.links.filter(l => coverIds.has(l.fromNodeId) && coverIds.has(l.toNodeId)) };
+  assert(cover.links.length > 0);
+  for (const [width, height] of [[325, 438], [345, 502], [370, 502], [408, 590]]) {
+    const scene = studioStage(cover, width, height);
+    assert(scene.canvasWidth <= width && scene.canvasHeight <= height);
+    assert.equal(scene.allNodes.length, 6);
+    assert.equal(scene.links.length, cover.links.length);
+    assert(scene.links.some(l => !l.secondary), 'first handoff is visible before selection');
+    assert(scene.callouts.some(c => c.kind === 'toast' && c.y > scene.hub!.y + scene.hub!.height));
+    for (const group of scene.groups) {
+      assert(group.width >= 156 && group.nodes.every(n => n.width >= 70));
+      assert(!scene.groups.some(g => g !== group && boxesOverlap(g, group)));
+      assert(!boxesOverlap(scene.hub!, group));
+    }
+    for (const label of scene.callouts) assert(!scene.allNodes.some(n => boxesOverlap(n, label)));
+  }
+  for (const [width, height] of [[754, 486], [370, 300]]) {
+    assert.equal(new Set(studioStage(cover, width, height).groups.map(g => g.x)).size, 2);
+  }
+
   // Zero AABB overlap between Left Hub and any specialist group, and between any pair of groups
   for (const g of layout.groups) {
     assert.equal(boxesOverlap(layout.hub, g), false, `hub overlaps group ${g.id}`);
