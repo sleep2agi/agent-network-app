@@ -1,4 +1,5 @@
-// The 2 x 5 board scales down by column, never by clipping a card.
+// The panorama previews one row. Its expanded grid shares the same task selection.
+import { studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { memo, useMemo, useState } from 'react';
@@ -62,7 +63,7 @@ const BoardCard = memo(function BoardCard({
   owner,
   selected,
   shelf,
-  divider,
+  preview,
   compact,
   width,
   height,
@@ -72,7 +73,7 @@ const BoardCard = memo(function BoardCard({
   owner?: StudioMember;
   selected: boolean;
   shelf: boolean;
-  divider: boolean;
+  preview: boolean;
   compact: boolean;
   width: number;
   height: number;
@@ -85,10 +86,9 @@ const BoardCard = memo(function BoardCard({
   const detail = height >= 158 ? item.groupName || (item.ownerLabel ? item.evidence : null) : null;
   const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item, W);
   const summary = compact && shelf;
-  const cardBg = selected ? W.activeBg : summary ? 'transparent' : P.cardBg;
-  const borderColor = selected ? W.activeBorder : compact ? 'transparent' : P.borderSubtle;
+  const cardBg = selected ? W.activeBg : summary && !preview ? P.panelBg : P.cardBg;
+  const borderColor = selected ? W.activeBorder : compact && !preview ? 'transparent' : P.borderSubtle;
   const ownerText = owner?.displayName || item.ownerLabel;
-  const portraitLeft = width >= 214;
   const measured = !isDone && item.progressMeasured;
   const metaSize = width < 180 ? 11 : 12;
 
@@ -112,26 +112,31 @@ const BoardCard = memo(function BoardCard({
       })}
     >
       {summary ? (
-        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 7, paddingRight: 3 }}>
-          {divider && !selected && <View style={{ position: 'absolute', left: 0, height: 34, width: 1, backgroundColor: P.borderSubtle }} />}
-          {portraitLeft && !!ownerText && <StudioMiniPortrait member={owner} label={ownerText} size={32} />}
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: width >= 238 ? 14 : 13, lineHeight: 18, fontWeight: '600' }}>
-              {item.title}
+        <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', paddingHorizontal: preview ? 13 : 8,
+          paddingVertical: preview ? 10 : 5 }}>
+          <Text fixedSize numberOfLines={preview ? 2 : 1}
+            style={{ ...studioReadingFont, color: P.textBright, fontSize: preview && width >= 265 ? 15 : preview ? 14 : 13, lineHeight: preview ? 20 : 18, fontWeight: '400',
+              ...(preview && studioReadingFont ? { textWrap: 'balance' } : {}) }}>
+            {item.title}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: preview ? 21 : 18 }}>
+            {!!ownerText && <StudioMiniPortrait member={owner} label={ownerText} size={preview ? 21 : 18} />}
+            <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, flex: 1, minWidth: 0, color: W.secondary,
+              fontSize: metaSize, lineHeight: 17 }}>
+              {ownerText || item.evidence || t('studio.boardEvidencePending')}
             </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 18 }}>
-              {!portraitLeft && !!ownerText && <StudioMiniPortrait member={owner} label={ownerText} size={18} />}
-              <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: metaSize, lineHeight: 17, minWidth: 0, flexShrink: 1 }}>
-                {ownerText || item.evidence || t('studio.boardEvidencePending')}
+            <View testID="studio-board-status-dot" style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {preview && measured ? (
+                <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+                  <View style={{ height: '100%', width: `${item.progressPct}%`, backgroundColor: statusColor }} />
+                </View>
+              ) : (preview || width >= 180) ? (
+                <Ionicons name={isDone ? 'checkmark-circle-outline' : isDoing ? 'time-outline' : 'ellipse-outline'} size={13} color={statusColor} />
+              ) : null}
+              <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color: statusColor, fontSize: metaSize,
+                lineHeight: 17, fontVariant: ['tabular-nums'] }}>
+                {measured ? `${item.progressPct}%` : t(statusKey)}
               </Text>
-              <View testID="studio-board-status-dot" style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                {(width >= 180 || measured) && (
-                  <Ionicons name={isDone ? 'checkmark-circle-outline' : isDoing ? 'time-outline' : 'ellipse-outline'} size={13} color={statusColor} />
-                )}
-                <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: metaSize, lineHeight: 17, fontVariant: ['tabular-nums'] }}>
-                  {measured ? `${item.progressPct}%` : t(statusKey)}
-                </Text>
-              </View>
             </View>
           </View>
         </View>
@@ -253,15 +258,16 @@ export default function StudioProjectBoard({
   const count = expanded
     ? Math.min(5, Math.max(gridHeight >= 160 ? 2 : 1, Math.floor((gridHeight + 8) / 160)))
     : dock?.rows ?? rows;
-  const { columns, current, pages, perPage, cardWidth } = studioBoardPage(
-    width, count, filtered.length, anchor, dock ? items.length : undefined,
+  const preview = !!overview && count === 1 && !expanded;
+  const { current, pages, perPage, cardWidth } = studioBoardPage(
+    width, count, filtered.length, anchor, dock ? items.length : undefined, preview,
   );
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
   const docked = !!(overview || dock);
   const narrowFilters = docked && width < 800;
   const picked = docked ? visibleItems.find(item => item.id === selectedCardId) : undefined;
   const pickedMeta = picked && boardMeta(picked, W);
-  const shelf = studioBoardShelf(count, !!picked);
+  const shelf = studioBoardShelf(count, !!picked, preview);
   const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8)) : shelf.card;
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
   const turnPage = (page: number) => {
@@ -344,7 +350,7 @@ export default function StudioProjectBoard({
         ...(expanded ? { flex: 1 } : { height: shelf.height }),
         borderTopWidth: 1,
         borderTopColor: P.border,
-        backgroundColor: docked ? P.railBg : W.surface,
+        backgroundColor: preview ? P.boardBg : docked ? P.railBg : W.surface,
         paddingHorizontal: 12,
         paddingVertical: expanded ? 9 : 6,
         gap: expanded ? 8 : 6,
@@ -386,7 +392,7 @@ export default function StudioProjectBoard({
               <Circle cx={10} cy={10} r={8} fill="none" stroke={P.emeraldStrong} strokeWidth={2.5}
                 strokeDasharray={[16 * Math.PI * overview.pct / 100, 16 * Math.PI]} transform="rotate(-90 10 10)" />
             </Svg>
-            {width >= 710 && <Text style={{ fontSize: 14, color: P.textBright, fontWeight: '600' }}>{t('studio.boardTab')}</Text>}
+            {width >= 710 && <Text style={{ ...studioReadingFont, fontSize: 14, color: P.textBright, fontWeight: '500' }}>{t('studio.boardTab')}</Text>}
             <Text testID="studio-progress-pct" style={{ fontVariant: ['tabular-nums'], fontSize: 13, color: P.emerald, fontWeight: '600' }}>
               {overview.pct}%
             </Text>
@@ -415,8 +421,8 @@ export default function StudioProjectBoard({
                   backgroundColor: active ? W.activeBg : pressed ? P.cardHoverBg : 'transparent',
                 })}
               >
-                <Text style={{ color: active ? W.accent : W.secondary, fontSize: expanded || (docked && width >= 930) ? 13 : docked ? 12 : 11,
-                  fontWeight: active ? '600' : '500', fontVariant: ['tabular-nums'] }}>
+                <Text numberOfLines={1} dense style={{ ...studioReadingFont, color: active ? W.accent : W.secondary, fontSize: expanded || (docked && width >= 930) ? 13 : docked ? 12 : 11,
+                  fontWeight: active ? '500' : '400', fontVariant: ['tabular-nums'] }}>
                   {f.label}
                 </Text>
               </Pressable>
@@ -459,7 +465,7 @@ export default function StudioProjectBoard({
         ) : null}
         {toggle}
         {onChangeRows && (
-          <Pressable testID="studio-board-rows" accessibilityRole="button" accessibilityState={{ expanded: rows === 2 }}
+          <Pressable testID="studio-board-rows" accessibilityRole="button" accessibilityState={{ expanded: rows === 2 }} aria-expanded={rows === 2}
             accessibilityLabel={t(rows === 1 ? 'studio.boardShowTwoRows' : 'studio.boardShowOneRow')}
             onPress={() => onChangeRows(rows === 1 ? 2 : 1)}
             style={({ pressed }) => ({
@@ -487,7 +493,7 @@ export default function StudioProjectBoard({
               height={cardHeight}
               selected={selectedCardId === item.id}
               shelf={docked}
-              divider={index % columns !== 0}
+              preview={preview}
               compact={!expanded}
               onPress={() => {
                 onPageChange(current * perPage + index);

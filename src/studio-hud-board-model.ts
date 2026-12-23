@@ -103,7 +103,7 @@ export interface StudioHandoffEntry {
 
 /** Keep adjacent, indistinguishable receipts together only in the short preview.
  * The full feed, timestamps, action counts and animation source remain untouched. */
-export function studioHandoffPreview<T extends StudioHandoffEntry>(events: readonly T[]) {
+export function studioHandoffPreview<T extends StudioHandoffEntry>(events: readonly T[], limit: 3 | 4 | 5 = 3) {
   const groups: Array<{ event: T; count: number }> = [];
   for (const event of events) {
     const last = groups[groups.length - 1];
@@ -118,7 +118,7 @@ export function studioHandoffPreview<T extends StudioHandoffEntry>(events: reado
         continue;
       }
     }
-    if (groups.length === 3) break;
+    if (groups.length === limit) break;
     groups.push({ event, count: 1 });
   }
   return groups;

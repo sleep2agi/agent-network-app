@@ -183,7 +183,16 @@ try {
   await page.getByTestId('studio-panorama-canvas').waitFor();
   await item('board-rows').waitFor();
   const firstPage = page.locator('[data-testid^="studio-req-"]');
-  assert.equal(await firstPage.count(), 5);
+  assert.equal(await firstPage.count(), 3);
+  const preview = await firstPage.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
+  assert.equal(new Set(preview.map(card => card.y)).size, 1);
+  assert(preview.every(card => card.width >= 246 && card.height >= 80 && card.bottom <= page.viewportSize().height));
+  await item('summary-toggle').click();
+  assert.equal(await item('summary-toggle').getAttribute('aria-expanded'), 'true');
+  assert(await item('summary-details').isVisible());
+  await item('summary-toggle').click();
+  assert.equal(await item('summary-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(await item('summary-details').count(), 0);
   assert.equal(await item('board-zone').getByTestId('studio-progress-pct').count(), 1);
   const heightBefore = (await item('canvas-zone').boundingBox()).height;
   await item('board-filter-doing').click();

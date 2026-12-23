@@ -4,18 +4,12 @@ import Svg, { Path } from 'react-native-svg';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
+import { studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
 import { compactHeadlineScale, headlineScale, type FeaturedExchange, type exchangePosition, type exchangeLabels } from './studio-exchange';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { Text } from './ui-text';
 import { radius } from './theme';
-
-// Use local UI faces for both scripts. On desktop, a missing semibold CJK
-// weight otherwise often resolves to bold beside much lighter Latin text.
-const headlineFont = Platform.OS === 'web' ? {
-  fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif',
-  fontSynthesis: 'none',
-} : undefined;
 
 export const StudioExchange = memo(function StudioExchange({ exchange: { item, from, to }, position, labels, selected, headline, reviewing, onOpen }: {
   exchange: FeaturedExchange;
@@ -93,13 +87,13 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
                 </Svg>
               )}
               {showPortraits && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={scale.portrait} />}
-              <Text fixedSize numberOfLines={1} style={{ ...headlineFont, flexShrink: 1, color: P.workspace.label, fontSize: scale.name,
+              <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, flexShrink: 1, color: P.workspace.label, fontSize: scale.name,
                 lineHeight: short ? 14 : scale.name + 4, fontWeight: '500' }}>
                 {n.displayName}
               </Text>
             </View>
           ))}
-          <Text fixedSize numberOfLines={1} style={{ ...headlineFont, color, maxWidth: '42%', fontSize: Math.max(12, scale.name - 1),
+          <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color, maxWidth: '42%', fontSize: Math.max(12, scale.name - 1),
             lineHeight: short ? 14 : scale.name + 3, fontWeight: '500' }}>
             {phase}
             {!!item.timeLabel && <Text fixedSize style={{ color: P.textMuted, fontWeight: '400', fontVariant: ['tabular-nums'] }}> · {item.timeLabel}</Text>}
@@ -107,7 +101,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           <Ionicons name={actionIcon} size={scale.name} color={P.textMuted} />
         </View>
         <Text fixedSize testID="panorama-exchange-outcome" numberOfLines={scale.wrap ? 2 : 1} textBreakStrategy="balanced"
-          style={{ ...headlineFont, width: '100%', textAlign: 'center', color: P.text, fontSize: scale.size,
+          style={{ ...studioReadingFont, width: '100%', textAlign: 'center', color: P.text, fontSize: scale.size,
             lineHeight: scale.size + scale.leading, fontWeight: scale.weight,
             ...(scale.wrap && Platform.OS === 'web' ? { textWrap: 'balance' } : {}) }}>
           {item.summary}
