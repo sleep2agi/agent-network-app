@@ -153,10 +153,12 @@ export const chatTranslations = {
   'chat.sender.return': ['回到聊天', 'Back to chat'],
   'chat.sender.role': ['角色', 'Role'],
   'chat.sender.department': ['所属部门', 'Department'],
-  'chat.sender.loading': ['正在读取身份信息…', 'Loading sender info…'],
+  'chat.sender.unknown': ['未知发送者', 'Unknown sender'],
+  'chat.sender.loading': ['正在核对身份…', 'Checking identity…'],
   'chat.sender.unavailable': ['暂时无法确认发送者身份', 'Unable to verify the sender right now.'],
   'chat.sender.message': ['发消息', 'Message'],
   'chat.sender.noDepartment': ['未归属部门', 'No department'],
+  'chat.sender.departmentPending': ['查询中…', 'Looking up…'],
   'chat.sender.unknownDepartment': ['部门信息暂不可用', 'Department info unavailable'],
   // #4130 follow-up —— 聊天页「选模型」命令面板（浮层搜索 + provider 分组）。
   'chat.modelPicker.search': ['搜索模型', 'Search models'],

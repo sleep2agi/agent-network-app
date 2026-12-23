@@ -294,6 +294,7 @@ import { extractOpencodeUsage, resolveSessionTokenUsage, type OpencodeUsageSnaps
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
 import MessageSenderInfo from './MessageSenderInfo';
 import { messageAvatarAuthor } from './message-avatar-target';
+import { extractAnchorRect, type ProfileCardAnchorRect } from './profile-card-bus';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
 import {
   canEditDepartments,
@@ -802,7 +803,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 避免消息头像身份卡 / 部门选择器直接拿空字符串报错「无法确认发送方身份」。
   const [fallbackNetworkId, setFallbackNetworkId] = useState<string | undefined>();
   const [starterAccess, setStarterAccess] = useState<StarterAccess>('pending');
-  const [senderProfile, setSenderProfile] = useState<{ nodeId?: string; userId?: string; label?: string } | null>(null);
+  const [senderProfile, setSenderProfile] = useState<{
+    author: ReturnType<typeof messageAvatarAuthor>;
+    previewAlias: string;
+    anchor: ProfileCardAnchorRect | null;
+  } | null>(null);
+  const openSenderProfile = useCallback((e: unknown, previewAlias: string, author: ReturnType<typeof messageAvatarAuthor>) => {
+    setSenderProfile({ author, previewAlias, anchor: extractAnchorRect(e) });
+  }, []);
   useEffect(() => { setSenderProfile(null); }, [alias, cfg.networkId, cfg.serverUrl, cfg.profileId, cfg.token]);
   useEffect(() => { setCurrentUserId(undefined); setFallbackNetworkId(undefined); }, [cfg.serverUrl, cfg.profileId, cfg.token]);
   const [loaded, setLoaded] = useState(false);
@@ -7037,7 +7045,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                         useCandidate={choice => { setDraft(('/' + choice.label + ' ' + draftRef.current)); mainComposerRef.current?.focus?.(); }} />
                     ) : null}
                   </View>
-                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-mine" onPress={() => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-mine" onPress={e => openSenderProfile(e, sender.alias, messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
                     <AliasAvatar alias={sender.alias} size={36} />
                   </Pressable>
                 </View>
@@ -7045,7 +7053,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 // 0.2.72 Vincent:别的节点派给这个 agent 的任务不是「我」说的 ——
                 // 放在收到侧,头像用发送方,作者行写「发送方 → 本 agent」。
                 <View style={[styles.messageRow, styles.foreignRow]}>
-                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-foreign" onPress={() => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-foreign" onPress={e => openSenderProfile(e, sender.alias, messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
                     <AliasAvatar alias={sender.alias} size={36} />
                   </Pressable>
                   <View style={[styles.messageContent, bubbleCap]}>
@@ -7089,7 +7097,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 )}
                 {item.result || item.reply ? (
                   <View style={[styles.messageRow, styles.replyRow]}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} testID="chat-sender-avatar-reply" onPress={() => setSenderProfile(messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }))}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} testID="chat-sender-avatar-reply" onPress={e => openSenderProfile(e, replyOutgoing ? outgoingReplyAuthor(item, alias) : alias, messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }))}>
                       <AliasAvatar alias={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} size={36} />
                     </Pressable>
                     <View style={[styles.messageContent, replyCap, item.late ? { borderLeftWidth: 3, borderLeftColor: colors.textMuted, paddingLeft: spacing.sm } : null]}>
@@ -8276,7 +8284,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         testID="chat-context-popover"
       />
       {senderProfile ? <MessageSenderInfo
-        cfg={cfg} networkId={cfg.networkId || controlSession?.network_id || fallbackNetworkId || ''} author={senderProfile} currentAlias={alias}
+        cfg={cfg} networkId={cfg.networkId || controlSession?.network_id || fallbackNetworkId || ''} author={senderProfile.author} currentAlias={alias}
+        previewAlias={senderProfile.previewAlias} anchor={senderProfile.anchor}
         presentation={chatInfoPresentation({ desktop, hideBack })} paneWidth={paneWidth} headerHeight={headerHeight}
         onClose={() => setSenderProfile(null)} onMessage={onOpenSenderChat}
       /> : null}

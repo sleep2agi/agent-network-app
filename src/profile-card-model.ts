@@ -406,24 +406,25 @@ export function computeProfilePopoverPosition(input: {
   viewportHeight: number;
   anchorRect?: ProfileCardAnchorRect | null;
   cardWidth?: number;
-  /** 基础名片使用实测高度，受管名片为展开区预留空间。 */
+  /** Measured compact / basic card height; full managed profile reserves expansion room instead. */
   cardHeight?: number;
   margin?: number;
   topSafe?: number;
   bottomSafe?: number;
 }): DesktopPopoverPosition {
-  const vw = Math.max(320, Math.round(input.viewportWidth || 1280));
-  const vh = Math.max(360, Math.round(input.viewportHeight || 800));
+  const measured = (input.cardHeight ?? 0) > 0 && (input.cardWidth ?? 0) > 0;
+  const vw = Math.max(measured ? 1 : 320, Math.round(input.viewportWidth || 1280));
+  const vh = Math.max(measured ? 1 : 360, Math.round(input.viewportHeight || 800));
   const margin = Math.max(8, input.margin ?? 12);
   const topFloor = Math.max(margin, input.topSafe ?? margin);
   const bottomFloor = Math.max(margin, input.bottomSafe ?? margin);
   const gap = 10;
 
   const desiredW = input.cardWidth ?? 416;
-  const width = Math.min(416, Math.max(320, Math.min(desiredW, vw - margin * 2)));
+  const width = measured ? desiredW : Math.min(416, Math.max(320, Math.min(desiredW, vw - margin * 2)));
   const availH = Math.max(260, vh - topFloor - bottomFloor);
   // 留出展开空间：卡片尽量能完整展示折叠态 (~480px) 及多区块展开态 (~680px)
-  const targetRoom = Math.min(availH, input.cardHeight || 680);
+  const targetRoom = measured ? Math.ceil(input.cardHeight!) : Math.min(availH, input.cardHeight || 680);
 
   const a = input.anchorRect;
   if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) {
