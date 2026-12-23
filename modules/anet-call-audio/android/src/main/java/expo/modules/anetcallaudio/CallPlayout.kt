@@ -87,13 +87,18 @@ internal class CallPlayout(
   }
 
   @Synchronized
-  fun clear(release: Boolean = false) {
+  fun clear(release: Boolean = false, ackPending: Boolean = false) {
     if (closed) return
     closed = release
-    handler.removeCallbacksAndMessages(null)
+    // Preserve FIFO enqueue callbacks until their sequence numbers are acknowledged.
+    if (release) handler.removeCallbacksAndMessages(null)
     handler.post {
       handler.removeCallbacks(ticker)
       pumping = false
+      if (ackPending) {
+        marks.forEach { played(it.seq) }
+        chunks.forEach { played(it.seq) }
+      }
       chunks.clear()
       marks.clear()
       written = 0
