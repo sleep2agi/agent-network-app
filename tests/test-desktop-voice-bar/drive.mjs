@@ -29,7 +29,14 @@ let pass = 0; const failures = [];
 const ck = (name, ok, extra = '') => { if (ok) pass++; else failures.push(name); console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}${extra ? ` (${extra})` : ''}`); };
 
 const asrScript = () => {
-  window.__asr = { calls: 0, next: '' };
+  window.__asr = { calls: 0, next: '', opens: 0 };
+  const mic = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async constraints => {
+    const stream = await mic(constraints);
+    window.__asr.opens++;
+    window.__dictationTrack = stream.getAudioTracks()[0];
+    return stream;
+  };
   const inner = window.__TAURI_INTERNALS__;
   const invoke = inner.invoke;
   const mine = new Map(); let rid = 1e6;
@@ -145,6 +152,46 @@ try {
   ck('done: 识别 1 次、工具栏回来了', (await calls()) - c0 === 1 && (await page.locator('[data-testid="composer-desktop-plus"]').count()) === 1);
   await shot('2-after-done');
 
+  // Expand and collapse the same take before inserting it at the frozen cursor.
+  const expand = page.getByTestId('voice-bar-expand');
+  const full = page.getByTestId('voice-fullscreen');
+  const opens = () => page.evaluate(() => window.__asr.opens);
+  const n = await opens();
+  await input.fill('明天开会，记得带电脑。');
+  await caretTo(2);
+  await say('上午十点');
+  c0 = await calls();
+  await mic.click();
+  await expand.click();
+  await full.waitFor({ timeout: 3500 });
+  await page.waitForFunction(() => !!window.__dictationTrack && window.__asr.opens > 1);
+  await page.evaluate(() => { window.__firstTrack = window.__dictationTrack; });
+  const box = await full.boundingBox();
+  ck('fullscreen: 覆盖整个工作区', box.width === 1200 && box.height === 800);
+  await page.waitForFunction(() => /00:0[1-9]/.test(document.querySelector('[data-testid="voice-fullscreen-elapsed"]')?.textContent));
+  await page.waitForFunction(() => /00:0[2-9]/.test(document.querySelector('[data-testid="voice-fullscreen-elapsed"]')?.textContent));
+  await shot('4-fullscreen');
+  await page.getByTestId('voice-fullscreen-shrink').click();
+  await full.waitFor({ state: 'detached' });
+  ck('fullscreen: 收起回到录音条，草稿原样保留', await bar.isVisible() && (await state()).value === '明天开会，记得带电脑。');
+  await expand.click();
+  await full.waitFor();
+  ck('fullscreen: 同一句只申请一次麦克风', (await opens()) === n + 1 && await page.evaluate(() =>
+    window.__dictationTrack === window.__firstTrack && window.__firstTrack.readyState === 'live'));
+  await page.getByTestId('voice-fullscreen-done').click();
+  await settle();
+  s = await state();
+  ck('fullscreen: 放入草稿不发送，光标留在插入内容之后', s.value === '明天上午十点开会，记得带电脑。' && s.start === 6 && s.focused && (await calls()) === c0 + 1, JSON.stringify(s));
+  ck('fullscreen: 完成后释放音轨', await page.evaluate(() => window.__firstTrack.readyState === 'ended'));
+  await shot('5-fullscreen-draft');
+  await mic.click();
+  await expand.click();
+  await full.waitFor();
+  await page.getByTestId('voice-fullscreen-cancel').focus();
+  await page.keyboard.press('Enter');
+  await settle();
+  ck('fullscreen: 取消不识别不改稿', (await calls()) === c0 + 1 && (await state()).value === s.value && !await full.count());
+
   // ── cancel ──
   await input.fill('明天去公司开会');
   await caretTo(2);
@@ -169,6 +216,8 @@ try {
   await mic.click();
   await bar.waitFor({ timeout: 5000 });
   await page.waitForTimeout(1200);
+  await expand.click();
+  await full.waitFor();
   await page.keyboard.press('Enter');
   await settle();
   s = await state();
@@ -179,10 +228,29 @@ try {
   await mic.click();
   await bar.waitFor({ timeout: 5000 });
   await page.waitForTimeout(1000);
+  await expand.click();
+  await full.waitFor();
   await page.keyboard.press('Escape');
   await settle();
   s = await state();
   ck('keys: Esc = 取消', s.value === '明天去公司开会' && (await calls()) === c0);
+
+  // Keep testing the original inline keyboard path as well.
+  await input.fill('草稿');
+  await caretTo(2);
+  await say('完成');
+  c0 = await calls();
+  await mic.click();
+  await bar.waitFor();
+  await page.waitForTimeout(1100);
+  await page.keyboard.press('Enter');
+  await settle();
+  ck('inline: Enter 插回原光标', (await state()).value === '草稿完成' && (await calls()) === c0 + 1);
+  await mic.click();
+  await bar.waitFor();
+  await page.keyboard.press('Escape');
+  await settle();
+  ck('inline: Esc 不改稿', (await state()).value === '草稿完成' && (await calls()) === c0 + 1);
 
   // ── short ──
   c0 = await calls();
@@ -196,6 +264,7 @@ try {
   ck('short: 没有识别请求', (await calls()) === c0);
   await shot('3-too-short');
 } catch (e) {
+  await shot('err');
   ck(`driver threw: ${String(e?.message ?? e).split('\n')[0]}`, false);
 }
 ck('no page errors', errors.length === 0, errors.join(' | '));

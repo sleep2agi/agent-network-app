@@ -196,7 +196,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.repeat || e.isComposing) return;
       if (voicePickerOpen) { p.voicePicker.stopPreview(); setVoicePickerOpen(false); return; }
       if (moreOpen) { setMoreOpen(false); return; }
       if (visionMenuOpen) { setVisionMenuOpen(false); return; }
@@ -239,7 +239,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
 
   return (
     <Modal visible presentationStyle="fullScreen" animationType={Platform.OS === 'web' ? 'none' : 'fade'}
-      onRequestClose={p.onMinimize} statusBarTranslucent>
+      onRequestClose={Platform.OS === 'web' ? undefined : p.onMinimize} statusBarTranslucent>
       <View testID="agent-call-fullscreen" accessibilityViewIsModal style={[st.screen, { backgroundColor: colors.bg }, withBasePadding(safe, 12)]}>
         {/* Top bar: Minimize (↙) · Center Timer + Live Status · Right More (⋯) */}
         <View style={st.topBar}>
