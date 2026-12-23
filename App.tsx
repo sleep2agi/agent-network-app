@@ -17,7 +17,7 @@ import { installLanguageRuntime } from './src/i18n-runtime';
 import './src/i18n-accounts';
 import { ActivityIndicator, AppState, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from './src/ui-text';
-import { clampPasswordSelection, passwordInputPlatformStyle, passwordRevealInputProps, type PasswordRevealSelection } from './src/password-input-props';
+import { clampPasswordSelection, measurePasswordWrapWidth, passwordInputPlatformStyle, passwordInputPointerEvents, passwordInputWidthStyle, passwordRevealInputProps, type PasswordRevealSelection } from './src/password-input-props';
 import { Ionicons } from './src/icons';
 import { BrandMark } from './src/brand-mark';
 import { SafeAreaInsetsContext, SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -2096,9 +2096,18 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [passwordWrapWidth, setPasswordWrapWidth] = useState(0);
+  const [passwordResetEpoch, setPasswordResetEpoch] = useState(0);
+  const wasBusyRef = useRef(false);
   const passwordSelectionRef = useRef<PasswordRevealSelection | null>(null);
   const restorePasswordFocusRef = useRef(false);
-  const passwordRevealProps = passwordRevealInputProps(Platform.OS, passwordVisible, 'login-password');
+  const passwordRevealProps = passwordRevealInputProps(Platform.OS, passwordVisible, 'login-password', passwordResetEpoch);
+  useEffect(() => {
+    if (Platform.OS === 'android' && wasBusyRef.current && !busy) {
+      setPasswordResetEpoch(epoch => epoch + 1);
+    }
+    wasBusyRef.current = busy;
+  }, [busy]);
   useEffect(() => {
     if (Platform.OS !== 'android' || !restorePasswordFocusRef.current) return;
     restorePasswordFocusRef.current = false;
@@ -2267,12 +2276,18 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
           </View>
           <View style={loginStyles.field}>
             <Text style={loginStyles.label}>{en ? 'Password' : '密码'}</Text>
-            <View style={[loginStyles.inputShell, focused === 'password' && loginStyles.focused]}>
+            <View style={[loginStyles.inputShell, focused === 'password' && loginStyles.focused]} pointerEvents={passwordInputPointerEvents(busy)}>
               <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
-              <View style={loginStyles.inputWrap}>
+              <View
+                style={loginStyles.inputWrap}
+                onLayout={event => {
+                  const next = measurePasswordWrapWidth(event.nativeEvent.layout.width);
+                  if (next > 0) setPasswordWrapWidth(prev => (prev === next ? prev : next));
+                }}
+              >
                 <TextInput
                   key={passwordRevealProps.inputKey}
-                  style={loginStyles.input}
+                  style={[loginStyles.passwordInput, passwordInputWidthStyle(passwordWrapWidth)]}
                   placeholder={registering ? t('users.passwordHint') : en ? 'Enter your password' : '输入密码'}
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize={passwordRevealProps.autoCapitalize}
@@ -2285,11 +2300,11 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
                   secureTextEntry={!passwordVisible}
                   value={password}
                   ref={passwordInput}
-                  editable={!busy}
+                  editable={passwordRevealProps.editable}
                   onFocus={() => setFocused('password')}
                   onBlur={() => { if (!restorePasswordFocusRef.current) setFocused(undefined); }}
                   onSelectionChange={event => { passwordSelectionRef.current = event.nativeEvent.selection; }}
-                  onChangeText={value => { resetFailure(); setPassword(value); }}
+                  onChangeText={value => { if (busy) return; resetFailure(); setPassword(value); }}
                   accessibilityLabel={en ? 'Password' : '密码'}
                 />
               </View>
@@ -2297,6 +2312,7 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
                 accessibilityRole="button"
                 accessibilityLabel={en ? (passwordVisible ? 'Hide password' : 'Show password') : (passwordVisible ? '隐藏密码' : '显示密码')}
                 hitSlop={8}
+                disabled={busy}
                 onPress={() => {
                   if (Platform.OS === 'android' && focused === 'password') {
                     restorePasswordFocusRef.current = true;
@@ -2399,8 +2415,9 @@ const makeLoginStyles = () => StyleSheet.create({
   label: { color: colors.textSecondary, fontSize: 12, fontWeight: '600', marginLeft: 2 },
   focused: { borderColor: colors.accent },
   inputShell: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: radius.control, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border },
-  inputWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
-  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'android' ? 8 : 10, ...passwordInputPlatformStyle(Platform.OS), ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}) },
+  inputWrap: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, overflow: 'hidden' },
+  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'android' ? 8 : 10, ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}) },
+  passwordInput: { minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'android' ? 8 : 10, ...passwordInputPlatformStyle(Platform.OS), ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}) },
   eyeButton: { width: 28, height: 34, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   inactive: { backgroundColor: colors.border },
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 11, borderRadius: radius.control, backgroundColor: themeMode() === 'light' ? '#fff1f2' : '#291417', borderWidth: 1, borderColor: themeMode() === 'light' ? '#fecdd3' : '#552329' },
