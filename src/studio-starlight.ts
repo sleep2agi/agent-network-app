@@ -45,25 +45,7 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, h
   const { x, y } = tracePoint(arc.points, phase);
   const a = arc.points[0], b = arc.points[arc.points.length - 1];
   const span = Math.hypot(b.x - a.x, b.y - a.y);
-  // Keep the two ends of the highlighted exchange legible when motion is off.
-  if (featured) {
-    ctx.strokeStyle = color;
-    for (const [i, end] of [a, b].entries()) {
-      const beat = i ? Math.max(0, phase - .72) / .28 : Math.min(1, phase / .28);
-      ctx.globalAlpha = alpha * .72;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.arc(end.x, end.y, Math.min(9, span * .38), 0, Math.PI * 2);
-      ctx.stroke();
-      if (span >= 36 && beat > 0 && beat < 1) {
-        ctx.globalAlpha = alpha * (1 - beat) * .8;
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(end.x, end.y, 10 + beat * 14, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-  }
+  // The static star layer owns the endpoint ring, including with reduced motion.
   // Fade before wrapping so a signal never appears to travel backwards.
   let strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);
   // Fade under a team name instead of crossing it with an opaque arrow.

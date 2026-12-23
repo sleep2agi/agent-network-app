@@ -8,7 +8,7 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { cubicsIntersectInterior, isStrictMidpointHorizontalSCurve, makeStudioRouter, type SingleSpanCubic } from './studio-routing';
 import { studioStage } from './studio-stage';
-import { studioLaneTitle, studioLayout, studioOverview, studioBoardPage, studioTeamBoard } from './studio-layout';
+import { studioLaneTitle, studioLayout, studioOverview, studioBoardPage, studioBoardShelf, studioTeamBoard } from './studio-layout';
 import {
   type StudioCanvasNode,
   STUDIO_DIM_OPACITY,
@@ -568,6 +568,15 @@ test('a large network keeps all members available without introducing fake activ
   assert.equal(studioOverview(graph, 'n406').visible[0].nodeId, 'n406');
   assert.equal(studioOverview(graph, 'removed').visible.length, 7);
   assert.equal(graph.allNodes.length, 495);
+});
+
+test('docked board reserves two touchable rows and adds detail only on selection', () => {
+  const one = studioBoardShelf(1, false);
+  const two = studioBoardShelf(2, false);
+  assert(one.card >= 44 && one.card === two.card);
+  assert.equal(two.height - one.height, one.card + 8);
+  assert(two.height <= 170);
+  assert.equal(studioBoardShelf(2, true).height - two.height, 58 + 6);
 });
 
 test('the board includes all matching cards and never wraps a partial column', () => {

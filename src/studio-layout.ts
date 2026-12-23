@@ -65,6 +65,13 @@ export function studioOverview(topology: StudioTopologyLayout, targetId?: string
   };
 }
 
+// Keep pagination and the stage stable even on the last, partially filled page.
+export function studioBoardShelf(rows: number, selected: boolean) {
+  const card = 54;
+  const header = 1 + 12 + 30 + 6; // divider, padding, toolbar and gap
+  return { card, height: header + rows * card + (rows - 1) * 8 + (selected ? 58 + 6 : 0) };
+}
+
 // Size a docked team board by its unfiltered contents. A filter or a search
 // must not move the map underneath the pointer while the user types.
 export function studioTeamBoard(width: number, rows: number, total: number) {

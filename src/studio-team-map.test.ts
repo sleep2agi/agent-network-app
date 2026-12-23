@@ -50,6 +50,11 @@ for (const [w, h] of [[1304, 786], [908, 570], [847, 434], [636, 566], [324, 418
 // A 59-person department used to open with 43 people beyond the viewport.
 // Test an uneven staff distribution and all-in-one team as well as narrow screens.
 const sample = layout.allNodes.filter(n => n !== layout.hub?.node).slice(0, 58);
+// Seven uneven groups and a commander. Keep all 48 labels clear of the handoff.
+const seven = [0, 8, 16, 17, 25, 33, 41].map((start, i, starts) => ({
+  ...groups[i], nodes: sample.slice(start, starts[i + 1] ?? 48),
+}));
+assert(teamMapLayout(seven, 330, 360).positions.every(p => p.people.every(n => !n.nameWidth)));
 const few = [0, 34, 46, 53].map((start, i, starts) => ({
   ...groups[i], nodes: sample.slice(start, starts[i + 1]),
 }));
@@ -62,17 +67,18 @@ assert(!prefersTeamMap(false, { ...department, allNodes: sample.slice(0, 12) }))
 assert(!prefersTeamMap(false, department, { ...empty, hasTeamFeed: true }));
 assert(!prefersTeamMap(false, department, { ...empty, liveNow: { displayScreenIds: ['line'] } }));
 
-for (const set of [few, [{ ...groups[0], nodes: sample }]]) {
-  for (const [w, h] of [[1392, 710], [980, 520], [680, 410], [330, 360]]) {
+for (const set of [seven, few, [{ ...groups[0], nodes: sample }]]) {
+  const sizes = set === seven ? [[1392, 771], [791, 591]] : [[1392, 710], [980, 520], [680, 410], [330, 360]];
+  for (const [w, h] of sizes) {
     const { positions, height, center, band } = teamMapLayout(set, w, h);
     assert.equal(height, h);
     const people = positions.flatMap(p => p.people);
-    assert.equal(new Set(people.map(p => p.node.nodeId)).size, 58);
+    assert.equal(new Set(people.map(p => p.node.nodeId)).size, set === seven ? 48 : 58);
     const rects = people.map(p => {
       const halfW = (p.nameWidth || p.size) / 2, halfH = (p.nameHeight || p.size) / 2;
       assert(p.x - halfW >= 0 && p.x + halfW <= w && p.y - halfH >= 0 && p.y + halfH <= h);
       assert(Math.abs(p.y - center) >= band / 2 + halfH);
-      if (w >= 980) assert(p.nameWidth >= 84, 'desktop labels fit at 100%');
+      if (set === seven || w >= 980) assert(p.nameWidth >= 84, 'desktop labels fit at 100%');
       return { x: p.x, y: p.y, halfW, halfH };
     });
     for (const a of rects) for (const b of rects) if (a !== b) {

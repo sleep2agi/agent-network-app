@@ -600,7 +600,7 @@ export default function StudioRightHud({
   const actionStyle = { color: W.accent, fontSize: 12 } as const;
   const titleStyle = { color: P.textBright, flexShrink: 1, fontSize: readingRail ? 15 : 13, fontWeight: '600' } as const;
   const compactCard = readingRail
-    ? { paddingVertical: 15, gap: 10, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
+    ? { paddingVertical: 14, gap: 8, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
     : { ...glassCardStyle, paddingVertical: 12, gap: 8 };
   const working = !externalSnapshot && active.length > 0 ? (
     <View testID="studio-working-now" style={compactCard}>
@@ -633,17 +633,20 @@ export default function StudioRightHud({
                   backgroundColor: P.amberSoft }}>
                   <Ionicons name="pulse" size={16} color={W.attention} />
                 </View>
-              ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={readingRail ? 37 : 32} working />}
+              ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={readingRail ? 34 : 30} working />}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text numberOfLines={1} style={{ color: P.textBright, fontSize: readingRail ? 14 : 12, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>
                   {group && !member.displayName.startsWith(group + '·') ? (
-                    <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 11, maxWidth: '42%' }}>{group}</Text>
+                    <View style={{ flexDirection: 'row', maxWidth: '46%', alignItems: 'center', gap: 7 }}>
+                      <View style={{ width: 1, height: 10, backgroundColor: W.line }} />
+                      <Text numberOfLines={1} style={{ flexShrink: 1, color: W.secondary, fontSize: 12 }}>{group}</Text>
+                    </View>
                   ) : null}
                 </View>
                 <Text numberOfLines={showRoster ? 2 : 1} style={{ color: W.secondary, fontSize: readingRail ? 13 : 12, lineHeight: readingRail ? 19 : 16 }}>{detail}</Text>
               </View>
-              <Ionicons name="locate-outline" size={15} color={P.textMuted} />
+              <Ionicons name="chevron-forward" size={13} color={P.textMuted} />
             </Pressable>
           );
         })}
@@ -692,20 +695,18 @@ export default function StudioRightHud({
                 style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
                   borderTopWidth: !readingRail && index ? 1 : 0, borderTopColor: P.borderSubtle,
                   backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
-                  paddingVertical: 7, paddingHorizontal: 4, minHeight: 56,
-                  flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: radius.item,
+                  paddingVertical: 8, paddingHorizontal: readingRail ? 0 : 4, minHeight: 60, borderRadius: radius.item,
                 })}>
-                <View pointerEvents="none" style={{ width: 38, height: 38 }}>
-                  <StudioMiniPortrait member={source} label={from} size={25} />
-                  <View style={{ position: 'absolute', right: -2, bottom: -2, borderRadius: radius.pill,
-                    padding: 2, backgroundColor: readingRail ? P.railBg : P.cardBg }}>
-                    <StudioMiniPortrait member={recipient} label={to} size={25} />
-                  </View>
-                </View>
-                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                <View style={{ gap: 5 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    <View pointerEvents="none" style={{ flexDirection: 'row', gap: 3 }}>
+                      <StudioMiniPortrait member={source} label={from} size={22} />
+                      {(!ev.sourceId || ev.sourceId !== ev.targetId) && (
+                        <StudioMiniPortrait member={recipient} label={to} size={22} />
+                      )}
+                    </View>
                     <Text style={{ color: P.textBright, fontSize: 13, lineHeight: 18, fontWeight: '600', flex: 1 }} numberOfLines={2}>
-                      {from}<Text style={{ color: P.textMuted, fontWeight: '400' }}> → </Text>{to}
+                      {from}<Text style={{ color: tint, fontWeight: '500' }}> → </Text>{to}
                     </Text>
                     {!!ev.timeLabel && <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>}
                   </View>
@@ -715,7 +716,7 @@ export default function StudioRightHud({
                         {phase}
                       </Text>
                     </View>
-                    {!!ev.summary && <Text style={{ color: W.secondary, fontSize: 12, flex: 1, lineHeight: 18 }} numberOfLines={externalSnapshot || showFeed ? 2 : 1}>
+                    {!!ev.summary && <Text style={{ color: W.label, fontSize: readingRail ? 13 : 12, flex: 1, lineHeight: 18 }} numberOfLines={externalSnapshot || showFeed ? 2 : 1}>
                       {ev.summary}
                     </Text>}
                   </View>

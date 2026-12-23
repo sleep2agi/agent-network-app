@@ -233,8 +233,8 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   const P = useStudioPalette();
   const gradId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'arc';
   const geom = useMemo(
-    () => computeOpenArc270(size, strokeWidth, progressMeasured ? progressPct : 100),
-    [size, strokeWidth, progressPct, progressMeasured],
+    () => computeOpenArc270(size, Math.min(strokeWidth, 1.8), progressPct),
+    [size, strokeWidth, progressPct],
   );
   const arcColor = toneToColor(tone, P);
   const [gradStart, gradEnd] = toneToGradientPair(tone, P);
@@ -244,7 +244,8 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   return (
     <View style={{ width: geom.size, height: geom.size + 8, alignItems: 'center', justifyContent: 'flex-start' }}>
       <View style={{ width: geom.size, height: geom.size, alignItems: 'center', justifyContent: 'center' }}>
-        <Svg
+        {/* Unknown progress should never look like a completed task. */}
+        {progressMeasured && <Svg
           width={geom.size}
           height={geom.size}
           viewBox={`0 0 ${geom.size} ${geom.size}`}
@@ -268,16 +269,15 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
               strokeDasharray={geom.trackDashArray}
               strokeLinecap="round"
             />
-            {/* Luminous ambient outer glow */}
-            {geom.progressLength > 0 ? (
+            {isSelected && geom.progressLength > 0 ? (
               <Circle
                 cx={geom.center}
                 cy={geom.center}
                 r={geom.radius}
                 fill="none"
                 stroke={arcColor}
-                strokeWidth={geom.strokeWidth + (isSelected ? 5.5 : 3.5)}
-                strokeOpacity={isSelected ? 0.44 : 0.24}
+                strokeWidth={geom.strokeWidth + 3}
+                strokeOpacity={0.16}
                 strokeDasharray={geom.progressDashArray}
                 strokeLinecap="round"
               />
@@ -296,7 +296,7 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
               />
             ) : null}
           </G>
-        </Svg>
+        </Svg>}
 
         <View style={{ opacity: isFaulted ? .42 : 1 }}>
           <StudioPortrait alias={alias} avatarUrl={avatarUrl} size={innerSize - 4} />
@@ -371,8 +371,8 @@ const LeftHubCard = memo(function LeftHubCard({
         ...(Platform.OS === 'web'
           ? ({
             boxShadow: isSelected
-              ? '0 0 28px rgba(34, 211, 238, 0.24), inset 0 1px 0 rgba(255,255,255,0.06)'
-              : '0 0 26px rgba(245, 158, 11, 0.18), inset 0 1px 0 rgba(251, 191, 36, 0.14)',
+              ? '0 0 16px rgba(34, 170, 238, 0.16)'
+              : '0 3px 12px rgba(8, 23, 43, 0.08)',
           } as any)
           : null),
       }}
@@ -696,14 +696,14 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
         width: group.width,
         height: group.height,
         borderRadius: radius.control,
-        borderWidth: highlighted ? 1.5 : 1,
-        borderColor: highlighted ? accent.stroke : accent.border,
+        borderWidth: 1,
+        borderColor: highlighted ? accent.stroke : P.borderSubtle,
         backgroundColor: P.groupGlassBg,
         opacity: dimmed ? 0.3 : 1,
         ...(Platform.OS === 'web'
           ? ({
             boxShadow: highlighted
-              ? `0 0 22px ${accent.glow}, inset 0 1px 0 rgba(255,255,255,0.06)`
+              ? `0 0 12px ${accent.glow}, inset 0 1px 0 rgba(255,255,255,0.06)`
               : P.mode === 'light' ? '0 4px 16px rgba(58, 92, 145, 0.09)' : '0 4px 18px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255,255,255,0.04)',
           } as any)
           : null),
@@ -1007,15 +1007,14 @@ export default function StudioTopologyCanvas({
                   if (link.secondary && !highlight.selectedNodeId) return null;
                   const isActive = highlight.activeLinkIds.has(link.id);
                   const strokeCol = linkToneToColor(link.tone, P);
-                  const coreOpacity = !isActive
-                    ? highlight.dimOpacity
-                    : (link.dashed ? 0.48 : 0.94);
-                  const glowOpacity = !isActive
-                    ? 0.03
-                    : (link.dashed ? 0.06 : 0.22);
-                  const strokeW = Math.min(2.8, Math.max(2.0, link.strokeWidth * 0.68)) + (isActive && highlight.selectedNodeId ? 0.6 : 0);
+                  const focused = isActive && !link.dashed && (highlight.selectedNodeId
+                    ? link.fromNodeId === highlight.selectedNodeId || link.toNodeId === highlight.selectedNodeId
+                    : link.id === corridor.toastLinkId || link.id === corridor.previewLinkId);
+                  const coreOpacity = !isActive ? highlight.dimOpacity : focused ? .96 : link.dashed ? .32 : .62;
+                  const glowOpacity = focused ? .14 : 0;
+                  const strokeW = focused ? 2 : Math.max(1, Math.min(1.5, link.strokeWidth * .36));
                   const dashArray = link.dashed ? '6,5' : (link.secondary ? '5,4' : undefined);
-                  const showBeads = !link.dashed && !link.secondary && isActive;
+                  const showBeads = focused && !link.secondary;
                   return (
                     <G key={link.id}>
                       {/* Ambient outer luminous glow beam */}
@@ -1024,7 +1023,7 @@ export default function StudioTopologyCanvas({
                           d={link.pathD}
                           fill="none"
                           stroke={strokeCol}
-                          strokeWidth={Math.min(9.5, Math.max(6.5, link.glowWidth + 2))}
+                          strokeWidth={5}
                           strokeOpacity={glowOpacity}
                           strokeLinecap="round"
                         />
@@ -1295,9 +1294,9 @@ export default function StudioTopologyCanvas({
         >
           <Ionicons name="add-outline" size={14} color={scale >= zoom.max ? P.textMuted : P.textSecondary} />
         </Pressable>
-        {viewport.width >= 600 && (
+        {viewport.width >= 600 && hasProgress && (
           <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, paddingLeft: 4 }}>
-            {t(hasProgress ? 'studio.canvasArcLegend' : 'studio.personStatus')}
+            {t('studio.canvasArcLegend')}
           </Text>
         )}
       </View>
