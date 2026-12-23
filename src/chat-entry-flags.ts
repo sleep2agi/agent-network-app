@@ -32,3 +32,7 @@ export const SHOW_CHAT_TOOL_RAIL = true;
 /** Top-right chat-header phone/call entry button (`testID="chat-header-call"`).
  *  Hidden per #6660 while the mobile bottom `+` panel (`composer-plus-call`) stays enabled. */
 export const SHOW_HEADER_CALL_ENTRY = false;
+
+export function showHeaderCallEntry(desktop: boolean): boolean {
+  return desktop ? true : SHOW_HEADER_CALL_ENTRY;
+}

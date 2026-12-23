@@ -101,7 +101,7 @@ const measure = () => {
     header: box(header),
     headerTestId: header?.getAttribute('data-testid') ?? null,
     headerDrag: header?.getAttribute('data-tauri-drag-region') ?? null,
-    more: box(more), avatar: box(avatar), avatarRing: box(avatarRing), title: box(title), back: box(back),
+    call: box(header?.querySelector('[data-testid="chat-header-call"]')), more: box(more), avatar: box(avatar), avatarRing: box(avatarRing), title: box(title), back: box(back),
   };
 };
 
@@ -146,7 +146,8 @@ try {
   ck('win-chat: 页头是 deep 拖动区', m.headerDrag === 'deep', String(m.headerDrag));
 
   // 真实鼠标:页头空白(名字列右边、控件左边,页头垂直中线)按下 = 拖动
-  const blankX = Math.round((m.title.r + Math.min(ctrlLeft, m.more.x)) / 2) - 40, midY = Math.round(m.header.y + m.header.h / 2);
+  ck('win-chat: 顶栏通话入口可见且不与窗口控件重叠', !!m.call && m.call.w > 0 && !m.controls.some(c => overlap(c, m.call)));
+  const blankX = Math.round((m.title.r + m.call.x) / 2), midY = Math.round(m.header.y + m.header.h / 2);
   await invoked(page);
   await page.mouse.move(blankX, midY); await page.mouse.down(); await page.mouse.up();
   ck('win-chat: 页头空白处按下 → start_dragging', (await invoked(page)).includes('plugin:window|start_dragging'));
@@ -203,7 +204,8 @@ try {
   ck('mac-chat: 红黄绿灯和头像行垂直居中对齐(差 ≤ 2px)', Math.abs(lightsMid - avatarMid) <= 2, `lights=${lightsMid} avatar=${avatarMid}`);
   ck('mac-chat: 页头是 deep 拖动区', m.headerDrag === 'deep', String(m.headerDrag));
   await invoked(page);
-  const blankX = Math.round((m.title.r + m.more.x) / 2) - 40, midY = Math.round(m.header.y + m.header.h / 2);
+  ck('mac-chat: 顶栏通话入口可见', !!m.call && m.call.w > 0);
+  const blankX = Math.round((m.title.r + m.call.x) / 2), midY = Math.round(m.header.y + m.header.h / 2);
   await page.mouse.move(blankX, midY); await page.mouse.down(); await page.mouse.up();
   ck('mac-chat: 页头空白处按下 → start_dragging', (await invoked(page)).includes('plugin:window|start_dragging'));
   ck('mac-chat: 没有页面错误', errors.length === 0, errors.slice(0, 2).join(' | '));

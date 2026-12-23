@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 
-const { SHOW_BTW_ENTRY, SHOW_BOLT_ENTRY, SHOW_HEADER_CALL_ENTRY } = await import('./chat-entry-flags');
+const { SHOW_BTW_ENTRY, SHOW_BOLT_ENTRY, showHeaderCallEntry } = await import('./chat-entry-flags');
 const { plusPanelItems } = await import('./composer-plus-panel');
 
 let ck = 0;
@@ -13,7 +13,8 @@ const check = (cond: boolean, msg: string) => { assert.ok(cond, msg); ck++; };
 
 check(SHOW_BTW_ENTRY === false, 'BTW entries hidden (SHOW_BTW_ENTRY = false)');
 check(SHOW_BOLT_ENTRY === false, '⚡ entry hidden (SHOW_BOLT_ENTRY = false)');
-check(SHOW_HEADER_CALL_ENTRY === false, 'top-right header call entry hidden (SHOW_HEADER_CALL_ENTRY = false)');
+check(showHeaderCallEntry(true), 'desktop header has a call entry');
+check(!showHeaderCallEntry(false), 'mobile header omits the call entry');
 
 for (const os of ['android', 'ios', 'web']) {
   check(
@@ -54,9 +55,9 @@ check(chat.includes("useState<'high' | 'normal'>('normal')"), 'send priority def
 check(chat.includes('sendTask(cfg, alias, outgoing, attachments, priority,'), 'priority still passed to sendTask');
 {
   const at = chat.indexOf('testID="chat-header-call"');
-  check(count('{SHOW_HEADER_CALL_ENTRY ? (') === 1, 'top-right chat-header-call button is gated by SHOW_HEADER_CALL_ENTRY');
-  check(at > 0 && chat.lastIndexOf('{SHOW_HEADER_CALL_ENTRY ? (', at) > chat.lastIndexOf(') : null}', at), 'chat-header-call sits inside SHOW_HEADER_CALL_ENTRY block');
-  check(chat.includes('callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), SHOW_HEADER_CALL_ENTRY)'), 'callEntryLayout reclaims header width when SHOW_HEADER_CALL_ENTRY is false');
+  check(chat.includes('const showHeaderCall = showHeaderCallEntry(desktop)'), 'visibility follows desktop mode');
+  check(at > 0 && chat.lastIndexOf('{showHeaderCall ? (', at) > chat.lastIndexOf(') : null}', at), 'header call uses platform visibility');
+  check(chat.includes('callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), showHeaderCall)'), 'layout reserves width exactly when rendered');
   check(chat.includes('callEntry.button > 0 && !moreInToolRail ? spacing.md : 0'), 'trailingWidth only adds inter-button gap when both call button and header more button are rendered');
 }
 
