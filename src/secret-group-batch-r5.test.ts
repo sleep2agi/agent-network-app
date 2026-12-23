@@ -365,8 +365,9 @@ await check('R5-3. Network correction on send path stops old-network batch chunk
   // Populate chat & org SWR memory caches BEFORE network correction
   rememberConversation(PROFILE, 'chat_agent_1', [{ task_id: 't_keep', text: 'do not flash empty' }]);
   rememberOrg(PROFILE, TEAM, { ok: true, departments: [{ id: 'd1', name: 'Ops', parent_id: null }], members: [] } as any);
-  // Let rememberConversation's async mirror settle
-  await new Promise(r => setTimeout(r, 20));
+  // Join the same cold load after rememberConversation has queued its update.
+  // This read can still see the old snapshot. The next read must see the write.
+  await recallConversation(PROFILE, 'chat_agent_1');
   const beforeChat = await recallConversation<{ task_id: string; text: string }>(PROFILE, 'chat_agent_1');
   assert.equal(beforeChat?.length, 1, 'precondition: chat SWR memory cache populated');
 
