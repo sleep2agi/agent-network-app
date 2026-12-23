@@ -687,6 +687,15 @@ try {
             dTok7d.includes('1.2') && dTok24h.includes('184'),
             `7d=${dTok7d} 24h=${dTok24h}`);
 
+          const copy = desk.page.getByTestId('node-fact-copy-id');
+          await copy.click();
+          await desk.page.waitForFunction(() => window.__nd6186.copiedTexts.at(-1) === 'n_sweep_a', null, { timeout: 3000 });
+          await desk.page.getByTestId('node-overview-tasks-link').click();
+          await desk.page.getByTestId('node-section-title').filter({ hasText: /^任务$/ }).first().waitFor({ timeout: 3000 });
+          ck('desktop copy ID writes the expected value and the task shortcut opens history',
+            await desk.page.getByTestId('node-section-rail-tasks').getAttribute('aria-selected') === 'true');
+          await desk.page.getByTestId('node-section-rail-overview').click();
+
           // Desktop rail top/bottom edge clicks
           await desk.page.mouse.click(railGeom.model.x + railGeom.model.w / 2, railGeom.model.y + 2);
           await desk.page.waitForTimeout(200);

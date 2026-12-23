@@ -258,8 +258,14 @@ for (const L of LAYOUTS) {
         const on = tabs.filter(t => /background-color/.test(t.getAttribute('style') || ''));
         return on.length === 1 ? on[0].getAttribute('aria-label') : `ambiguous(${on.length})`;
       });
-      const onInfo = (await page.getByText('节点信息', { exact: true }).count()) > 0;
-      const titleP = await paintedText(page, ':not(:has(*))', '节点信息'); // the title is painted, not only in textContent
+      // Desktop uses a single identity header. Check its accessible page label AND the actual painted node.
+      const desktop = L.name === 'desktop';
+      const onInfo = desktop
+        ? await page.getByTestId('screen-header').getAttribute('aria-label') === '节点信息'
+        : (await page.getByText('节点信息', { exact: true }).count()) > 0;
+      const titleP = desktop
+        ? await paintedText(page, `${tid('screen-header')} ${tid('node-header-alias')}`, ALIAS)
+        : await paintedText(page, ':not(:has(*))', '节点信息');
       if (key === 'section-rules' && scheme === 'light') await page.screenshot({ path: `${OUT}/${tag}-6-rules.png` });
       check(tag, `row ${key} → 节点信息 on 「${label}」`, onInfo && !!titleP?.painted && titleP.w >= 8 && active === label, `active=${active} title ${fmtP(titleP)}`);
       // Back to the chat: phone uses the page's ‹; desktop panes have no ‹ since #447 (pane-header.ts),

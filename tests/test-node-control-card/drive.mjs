@@ -116,9 +116,9 @@ const measure = (page) => page.evaluate(() => {
   // 文字真正开始的位置(按钮 / 链接有内边距时,量里面的文字节点)。
   const textLeft = (id) => { const e = document.querySelector(`[data-testid="${id}"]`); if (!e) return null; const range = document.createRange(); range.selectNodeContents(e); const rs = [...range.getClientRects()].filter(r => r.width > 0); return rs.length ? Math.min(...rs.map(r => r.left)) : null; };
   const card = box('node-control-card');
-  // 概览字段卡 = 内容列 → 概览块 → 第一段(标题 + 卡)里的第二个子元素。
-  const factsCard = (() => { const sib = document.querySelector('[data-testid="node-page-content"]')?.firstElementChild?.firstElementChild?.children?.[1]; if (!sib) return null; const r = sib.getBoundingClientRect(); return { l: r.left, r: r.right }; })();
-  return { card, factsCard, restart: box('node-control-restart'), stop: box('node-control-stop'), notice: box('node-control-notice'), adopt: box('node-control-adopt'), noDaemon: box('node-control-no-daemon'),
+  const factsCard = box('node-overview-facts-card');
+  const task = box('node-overview-tasks-link');
+  return { card, factsCard, task, restart: box('node-control-restart'), stop: box('node-control-stop'), notice: box('node-control-notice'), adopt: box('node-control-adopt'), noDaemon: box('node-control-no-daemon'),
     noticeL: textLeft('node-control-notice'), adoptTextL: (() => { const e = document.querySelector('[data-testid="node-control-adopt"] div, [data-testid="node-control-adopt"] span'); return e ? e.getBoundingClientRect().left : null; })(), noDaemonL: textLeft('node-control-no-daemon'),
     docW: document.documentElement.scrollWidth, vw: window.innerWidth };
 });
@@ -143,7 +143,9 @@ async function run(vp, viewport, ua, theme, phone) {
   let g = await measure(page);
   record(tag, '1 托管: 重启 / 停止 enabled, no reason line', {
     card: !!g.card, restartOn: g.restart?.disabled === false, stopOn: g.stop?.disabled === false, noNotice: g.notice === null && g.adopt === null && g.noDaemon === null,
-    cardAlignedWithFacts: near(g.card?.l, g.factsCard?.l), noOverflow: g.docW <= g.vw + 0.5, ...sizing(g),
+    cardAlignedWithFacts: near(g.card?.l, g.factsCard?.l) && near(g.card?.r, g.factsCard?.r),
+    taskAndControls: phone ? !g.task : g.task?.r < g.restart?.l && near(g.task.t + g.task.h / 2, g.restart.t + g.restart.h / 2),
+    noOverflow: g.docW <= g.vw + 0.5, ...sizing(g),
   }, { g });
   await shot('managed');
 
