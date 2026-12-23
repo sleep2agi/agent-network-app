@@ -12,7 +12,7 @@ import {
   vaultGrantsCapabilityNotice,
   type ReadonlyTargetGrantLike,
 } from './scoped-secrets-ui-model';
-import { extractRetryableBatchCells } from './secret-group-batch';
+import { batchCellOutcomeLabel, extractRetryableBatchCells } from './secret-group-batch';
 import { setLanguagePreference, t as translate } from './i18n';
 import './i18n-scoped-secrets';
 
@@ -194,6 +194,62 @@ const ck = (name: string, ok: boolean, extra?: unknown) => {
     && mixed.targets.length === 1
     && mixed.targets[0].target_id === 'n_ok',
     { unsupportedOnly, mixed });
+
+  // #5867 / comment #88306: deterministic permanent errors never show dead-end retry;
+  // missing capability wording clearly cites both node version and runtime mode, while known shared services stay explicit.
+  const deterministicPermanentErrors = [
+    'grant_target_unsupported',
+    'vault_key_missing',
+    'target_node_not_found',
+    'broker_scope_node_only',
+    'broker_key_not_allowed',
+    'broker_scope_requires_memory_only',
+    'invalid_usage_scope',
+    'grant_key_not_deliverable',
+    'secret_admin_required',
+    'user_token_required',
+    'invalid_secret_input',
+    'invalid_secret_key',
+  ];
+  const permanentOnly = extractRetryableBatchCells(
+    deterministicPermanentErrors.map((err, i) => ({
+      vault_key: `K_${i}`,
+      target_type: 'node' as const,
+      target_id: `n_${i}`,
+      ok: false,
+      created: false,
+      unchanged: false,
+      error: err,
+    })),
+  );
+  const labelMissingCap = batchCellOutcomeLabel({
+    vault_key: 'VERCEL_TOKEN', target_type: 'node', target_id: 'n_old', ok: false, created: false, unchanged: false,
+    error: 'grant_target_unsupported', reason: 'secret_grants_not_capable',
+  });
+  const labelNoReason = batchCellOutcomeLabel({
+    vault_key: 'VERCEL_TOKEN', target_type: 'node', target_id: 'n_old', ok: false, created: false, unchanged: false,
+    error: 'grant_target_unsupported',
+  });
+  const labelShared = batchCellOutcomeLabel({
+    vault_key: 'VERCEL_TOKEN', target_type: 'node', target_id: 'n_shared', ok: false, created: false, unchanged: false,
+    error: 'grant_target_unsupported', reason: 'external_secret_server_unsupported',
+  });
+  const labelBorrowedV1 = batchCellOutcomeLabel({
+    vault_key: 'VERCEL_TOKEN', target_type: 'node', target_id: 'n_v1', ok: false, created: false, unchanged: false,
+    error: 'grant_target_unsupported', reason: 'borrowed_v1_unsupported',
+  });
+  const labelExtCodex = batchCellOutcomeLabel({
+    vault_key: 'VERCEL_TOKEN', target_type: 'node', target_id: 'n_cx', ok: false, created: false, unchanged: false,
+    error: 'grant_target_unsupported', reason: 'external_codex_unsupported',
+  });
+  ck('#5867/#88306 excludes all deterministic non-retryable batch errors and distinguishes missing capability vs shared/external service',
+    permanentOnly.count === 0
+    && labelMissingCap === '失败：节点未声明支持自动下发，请检查节点版本或运行方式'
+    && labelNoReason === '失败：节点未声明支持自动下发，请检查节点版本或运行方式'
+    && labelShared.includes('外部或共享服务')
+    && labelBorrowedV1.includes('OpenCode V1')
+    && labelExtCodex.includes('外置 Codex'),
+    { permanentOnlyCount: permanentOnly.count, labelMissingCap, labelNoReason, labelShared, labelBorrowedV1, labelExtCodex });
 }
 
 // ── 5. Static wiring guards on ScopedSecretsSection, NodeDetailScreen, DaemonManagementScreen ──

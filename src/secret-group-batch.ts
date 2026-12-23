@@ -536,9 +536,16 @@ export function batchCellOutcomeLabel(cell: BatchSecretGrantCellResult): string 
     return '失败：目标节点已不存在';
   }
   if (cell.error === 'grant_target_unsupported') {
-    return cell.reason === 'external_secret_server_unsupported'
-      ? '失败：该节点连接外部或共享服务，暂不支持自动下发'
-      : '失败：该节点版本暂不支持自动下发';
+    if (cell.reason === 'external_secret_server_unsupported') {
+      return '失败：该节点连接外部或共享服务，暂不支持自动下发';
+    }
+    if (cell.reason === 'borrowed_v1_unsupported') {
+      return '失败：借用模式 OpenCode V1 暂不支持自动下发';
+    }
+    if (cell.reason === 'external_codex_unsupported') {
+      return '失败：外置 Codex 服务暂不支持自动下发';
+    }
+    return '失败：节点未声明支持自动下发，请检查节点版本或运行方式';
   }
   if (cell.error === 'broker_scope_node_only') {
     return '失败：仅部署命令授权只能按单个节点授予，不支持整台机器继承';
@@ -624,9 +631,29 @@ export function mergeBatchRetryResults(
   return merged;
 }
 
+/** 确定性不可重试错误（重试必再次失败，绝不暴露误导性的「重试」按钮；仅保留网络/5xx/未尝试/旧推送等临时错误可重试）。 */
+const NON_RETRYABLE_BATCH_CELL_ERRORS = new Set<string>([
+  'target_env_conflict',
+  'legacy_no_expiry',
+  'legacy_no_expiry_cleanup_failed',
+  'grant_target_unsupported',
+  'reconcile_uncertain',
+  'vault_key_missing',
+  'target_node_not_found',
+  'broker_scope_node_only',
+  'broker_key_not_allowed',
+  'broker_scope_requires_memory_only',
+  'invalid_usage_scope',
+  'grant_key_not_deliverable',
+  'secret_admin_required',
+  'user_token_required',
+  'invalid_secret_input',
+  'invalid_secret_key',
+]);
+
 /**
  * 按精确的 (vault_key, target) 组合提取可重试项：
- *  - 绝不笛卡尔积扩大范围，且排除「还不确定」项；
+ *  - 绝不笛卡尔积扩大范围，且排除「还不确定」与确定性不可重试项；
  *  - `legacy_push_failed` 项（服务端已授权、仅旧节点推送失败）拆到 legacyPushRetryCells，重试时只重做推送，不再重发授权。
  */
 export function extractRetryableBatchCells(
@@ -642,11 +669,7 @@ export function extractRetryableBatchCells(
 } {
   const retryCells = results.filter(
     r => !r.ok
-      && r.error !== 'target_env_conflict'
-      && r.error !== 'legacy_no_expiry'
-      && r.error !== 'legacy_no_expiry_cleanup_failed'
-      && r.error !== 'grant_target_unsupported'
-      && r.error !== 'reconcile_uncertain'
+      && !(r.error && NON_RETRYABLE_BATCH_CELL_ERRORS.has(r.error))
       && r.reconciled !== 'uncertain',
   );
   const legacyPushRetryCells = retryCells.filter(r => r.error === 'legacy_push_failed');
