@@ -4,6 +4,7 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
+import { isAndroidLike } from './wide-layout';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { headingToTeamCard, panoramaControls, teamCardPosition, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
@@ -870,6 +871,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const scene = useMemo(
     () =>
       buildPanorama3DScene({
+        touchLayout: isAndroidLike(Platform.OS, Platform.OS === 'web' ? globalThis.navigator?.userAgent : ''),
         members,
         orgData,
         liveFlowEvents: mapEvents,
@@ -1108,6 +1110,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     },
   }), [flyIntoDepartment, activeDrawerTeamId, flyToCamera, height, width, setSelection]);
 
+  const fitTouch = useRef<{ x: number; y: number } | null>(null);
   const resetToFullPanorama = useCallback(() => {
     onDismissInspector?.();
     setActiveDrawerTeamId(null);
@@ -2417,6 +2420,22 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             <Ionicons name="remove" size={16} color={camera.zoom <= PANORAMA_3D_ZOOM_MIN ? P.textMuted : P.text} />
           </Pressable>
           <Pressable testID="panorama-fit" accessibilityRole="button" accessibilityLabel={t('studio.canvasZoomFit')}
+            // Chrome can drop the synthetic click immediately after a pinch.
+            // Handle a stationary single touch once. Keep mouse, keyboard
+            // and the native Pressable on their regular activation path.
+            onTouchStart={Platform.OS !== 'web' ? undefined : e => {
+              const hits = e.nativeEvent.touches;
+              fitTouch.current = hits.length === 1 ? { x: hits[0].pageX, y: hits[0].pageY } : null;
+            }}
+            onTouchCancel={() => { fitTouch.current = null; }}
+            onTouchEnd={Platform.OS !== 'web' ? undefined : e => {
+              const origin = fitTouch.current;
+              fitTouch.current = null;
+              const tip = e.nativeEvent.changedTouches[0];
+              if (!origin || !tip || e.nativeEvent.touches.length) return;
+              e.preventDefault();
+              if (Math.hypot(tip.pageX - origin.x, tip.pageY - origin.y) <= 10) resetToFullPanorama();
+            }}
             onPress={resetToFullPanorama} style={{ minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
             <Text testID="panorama-zoom-stage" style={{ fontSize: 12, fontVariant: ['tabular-nums'], fontWeight: '600', color: P.text, paddingHorizontal: 5 }}>
               {located ? t('studio.v4.zoomInLabel', { zoom: zoomText }) : zoomStageLabel}
