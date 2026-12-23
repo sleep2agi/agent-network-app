@@ -1,8 +1,10 @@
 import type { HubNode, Session } from './api';
 import type { HubStorageConfigState } from './hub-storage';
+import { t } from './i18n';
 import { maskedHubHost } from './mask-hub-address';
 import { nodeDirectStorageStatus, type NodeDirectStorageTone } from './node-direct-storage';
 import { nodeLineageDetail } from './node-lineage';
+import { nodeTeamRulesStatus } from './node-team-rules';
 import { parseHubTime } from './time';
 
 export interface NodeInfoFact {
@@ -111,6 +113,7 @@ export function nodeInfoFacts(
 ): NodeInfoFact[] {
   const hubOrigin = safeServerUrl(serverUrl);
   const directStorage = nodeDirectStorageStatus({ session, node, hubStorage });
+  const teamRules = nodeTeamRulesStatus(session);
   const lineage = nodeLineageDetail(node);
   return [
     { label: '节点名称', value: node?.node_name ?? session.alias },
@@ -128,6 +131,8 @@ export function nodeInfoFacts(
     // Codex 节点才有这一行。值只来自会话上报的 codex_home，没有就写「未上报」。
     ...(isCodexNode(session, node) ? [{ label: 'codex_home', value: visibleCodexHome(session.codex_home) ?? '未上报' }] : []),
     { label: '文件直传', value: directStorage.label, tone: directStorage.tone, testID: 'node-direct-storage' },
+    // #4936 — team_rules 四列均为空时明确展示「未启用（团队规则自动注入默认关闭）」，不留白。
+    { label: t('nodeTeamRules.label'), value: teamRules.label, tone: teamRules.tone, testID: 'node-team-rules-status' },
     { label: '节点类型', value: node?.role ?? node?.config_snapshot?.role },
     // admin 2026-10-25：「OpenCodeV2 Runtime 看不出来」——代际就在 config_snapshot.flags 里，
     // 这里直接拼进 Runtime 值，头部小标签与「模型与运行时」摘要卡会一起显示。

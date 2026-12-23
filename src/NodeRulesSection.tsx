@@ -15,9 +15,11 @@ import { Text, TextInput } from './ui-text';
 import { useModalSafePadding } from './safe-area-runtime';
 
 import { readNodeRulesFile, waitForRulesFileResult, writeNodeRulesFile, type HubConfig, type RulesTarget, type Session } from './api';
+import { useTranslation } from './i18n-react';
 import { readLocalNodeRules } from './local-node-direct';
 import { localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 import { hasUnsavedChanges, isTerminal, nextPollDelayMs, predictedRulesFileName, requestIdToFollow, rulesErrorMessage, rulesMaxWaitMessage, rulesReadOutcome, rulesStatusMessage, rulesSupport, rulesUnsupportedMessage, RULES_MAX_WAIT_MS } from './node-rules';
+import { nodeTeamRulesStatus } from './node-team-rules';
 import { NODE_RULES_EDITOR_MIN_HEIGHT } from './node-page-model';
 import { colors, spacing, radius } from './theme';
 import MarkdownMessage, { type MarkdownBlockLayout } from './MarkdownMessage';
@@ -40,7 +42,9 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
   /** 草稿和节点上的不一样了 / 又一样了。节点页用它在切分区、返回之前先问一句(草稿只活在这个组件里)。 */
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const readKey = rulesReadKey(cfg, node);
+  const teamRules = nodeTeamRulesStatus(session);
   const initialCached = peekNodeRules(readKey);
   const [phase, setPhase] = useState<Phase>(() => (initialCached ? 'ready' : 'loading'));
   const [fileName, setFileName] = useState<string>(() => initialCached?.fileName ?? predictedRulesFileName(session, node));
@@ -387,10 +391,18 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
 
   // 编辑框/阅读区吃满节点页剩余高度(flex: 1,最矮 NODE_RULES_EDITOR_MIN_HEIGHT);按钮在内容**上方**
   // 的工具条里 —— 放下面的话矮窗(Vincent 的 2000×650)里要先滚页面才看得到「保存」。
+  const teamRulesColor = teamRules.tone === 'ok' ? colors.running : teamRules.tone === 'warn' ? colors.blocked : colors.textMuted;
   return (
     <View ref={sectionRef} style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.md, gap: spacing.sm }}>
         {toolbar(false)}
+        <Text
+          testID="node-rules-team-status"
+          numberOfLines={2}
+          style={{ color: teamRulesColor, fontSize: 12, lineHeight: 17 }}
+        >
+          {`${t('nodeTeamRules.label')}：${teamRules.label}`}
+        </Text>
         {hasContent && !full ? <RulesBody {...bodyProps} /> : null}
       </View>
       {full ? (

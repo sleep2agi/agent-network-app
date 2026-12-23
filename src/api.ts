@@ -69,6 +69,12 @@ export interface Session extends TurnCapabilityReport {
    *  doorbell (agent-node, or a claude-code session's channel server). Absent on
    *  older hubs / older nodes ⇒ treat as false. */
   rules_file_capable?: boolean;
+  /** #2211 / #4936 — hub `/api/status`: node's last team-rules injection outcome.
+   *  All four columns are null when `ANET_TEAM_RULES=1` is off (expected default). */
+  team_rules_revision?: number | null;
+  team_rules_status?: string | null;
+  team_rules_reason?: string | null;
+  team_rules_at?: string | null;
   /** agy（antigravity-acp）远程 `agy acp --login` 能力位与登录状态投影。 */
   agy_login_capable?: boolean | null;
   agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
