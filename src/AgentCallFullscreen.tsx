@@ -230,9 +230,19 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const closeQueueDrawer = () => p.session?.taskQueue.setQueueDrawerOpen(false);
   const hasConfirmOverlay = isLive && (p.pending || p.retaking || p.stopping);
 
+  // Reserve room for the caption, lock-screen hint and the complete current
+  // task above the dock. Keep the large portrait when there are no tasks.
+  const availableHeight = height - safe.paddingTop - safe.paddingBottom;
+  const showSummary = isLive && !p.desktop && !landscape && queueLayout === 'spotlight' &&
+    !hasConfirmOverlay && !!p.live.taskQueue?.items.length;
+  const tightSummary = showSummary && availableHeight < 715;
+  const summaryPill = showSummary && availableHeight < 542;
+  const stagePortraitSize = queueLayout === 'split_board' ? Math.min(portraitSize, 200)
+    : tightSummary ? Math.min(portraitSize, Math.max(82, availableHeight - (detail ? 506 : 480))) : portraitSize;
+
   const identity = (
     <View style={st.identity}>
-      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
+      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
       {!!detail && <Text testID="call-fs-detail" style={[st.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text>}
     </View>
   );
@@ -356,12 +366,22 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           <View testID={queueLayout === 'split_board' ? 'call-fs-split-board' : 'call-fs-main'} style={[st.mainWrap, queueLayout === 'split_board' && st.splitWrap]}>
             <ScrollView style={st.scroll} contentContainerStyle={[st.stage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {(!landscape || queueLayout === 'split_board') && identity}
-              <VoicePortrait alias={p.alias} size={queueLayout === 'split_board' ? Math.min(portraitSize, 200) : portraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
+              <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
               <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
                 {landscape && queueLayout !== 'split_board' && identity}
-                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || queueLayout === 'split_board') && st.smallWords]}>
+                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || queueLayout === 'split_board') && st.smallWords]}>
                   {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
                 </Text>
+                {isLive && p.live.androidBackground && (
+                  <View testID="call-android-background" style={st.backgroundInfo}>
+                    <Ionicons name={p.live.androidBackground === 'ready' ? 'lock-closed-outline' : 'information-circle-outline'}
+                      size={14} color={colors.textSecondary} />
+                    <Text style={[st.backgroundText, { color: colors.textSecondary }]}>
+                      {t(p.live.androidBackground === 'ready' ? 'call.backgroundReady' :
+                        p.live.androidBackground === 'notice' ? 'call.backgroundNotice' : 'call.backgroundLimited')}
+                    </Text>
+                  </View>
+                )}
                 {isLive && p.live.playbackFailed && (
                   <Text testID="call-fs-playback-error" style={[st.alert, { color: colors.failed }]}>{t('call.playbackError')}</Text>
                 )}
@@ -376,6 +396,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               {/* Active Task Spotlight (hidden when 0 tasks; yields to confirmation bar as 1-line pill when manual confirming) */}
               {isLive && queueLayout === 'spotlight' && !hasConfirmOverlay && (
                 <CallSpotlightCard
+                  compactPill={summaryPill}
                   snapshot={p.live.taskQueue}
                   onOpenQueue={() => p.session?.taskQueue.setQueueDrawerOpen(true)}
                   onStep={d => p.session?.taskQueue.stepSpotlight(d)}
@@ -563,6 +584,8 @@ const makeStyles = () => StyleSheet.create({
   detail: { fontSize: 14, marginTop: 4, maxWidth: '100%' },
   smallWave: { transform: [{ scale: 0.64 }] },
   wave: { position: 'absolute', height: 30, borderRadius: radius.pill, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 3 },
+  backgroundInfo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  backgroundText: { fontSize: 12, lineHeight: 17, flexShrink: 1 },
   captionBox: { minHeight: 72, alignItems: 'center', maxWidth: 420, gap: 6, paddingHorizontal: 8 },
   sideCaption: { flex: 1, gap: 5 },
   words: { fontSize: 19, lineHeight: 28, fontWeight: '500', textAlign: 'center' },

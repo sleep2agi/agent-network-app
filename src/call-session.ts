@@ -25,6 +25,7 @@ import type { GrokVoice, LiveInput } from './grok-realtime';
 type CallLink = CallSpeech | (Pick<CallSpeech, 'current' | 'canSend'> & { realtime: GrokVoice });
 
 export type LiveView = {
+  androidBackground?: 'ready' | 'notice' | 'foreground';
   since: number;
   muted: boolean;
   handsFree?: boolean;

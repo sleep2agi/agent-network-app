@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { mock } from 'bun:test';
+import { bindAndroidCallFocus, androidCallPlaybackMode } from './call-audio-lock';
 import { bytesToBase64 } from './voice-wav';
 
-type Listener = (event: { id: string; seq?: number; rate?: number; pcm?: string; echoCancellation?: boolean }) => void;
+type Listener = (event: { id: string; seq?: number; rate?: number; pcm?: string; echoCancellation?: boolean; hangup?: boolean }) => void;
 let owner = '', stops = 0, ended = 0, clears = 0;
 const audio: { seq: number; data: string }[] = [];
 const events = new Map<string, Listener>();
@@ -77,6 +78,35 @@ assert.equal(drained, 2);
 realtime.stop();
 assert.equal(events.size, 0);
 assert.equal(stops, 2);
+let hangups = 0;
+const oldOwner = owner;
+const active = openNativeCall(() => {}, () => ended++, false, { onHangup: () => hangups++ });
+await active.ready;
+const notify = events.get('onCallEnded')!;
+notify({ id: oldOwner, hangup: true });
+assert.equal(hangups, 0);
+notify({ id: owner, hangup: true });
+active.stop();
+notify({ id: owner, hangup: true });
+assert.equal(hangups, 1);
+assert.equal(ended, 1);
+assert.equal(events.size, 0);
+const lost = openNativeCall(() => {}, () => ended++, false, { onHangup: () => hangups++ });
+await lost.ready;
+events.get('onCallEnded')!({ id: owner, hangup: false });
+lost.stop();
+assert.equal(hangups, 1);
+assert.equal(ended, 2);
+const first = new AbortController(), second = new AbortController();
+assert.equal(androidCallPlaybackMode(), 'doNotMix');
+bindAndroidCallFocus(first.signal);
+assert.equal(androidCallPlaybackMode(), 'mixWithOthers');
+bindAndroidCallFocus(second.signal);
+first.abort();
+assert.equal(androidCallPlaybackMode(), 'mixWithOthers');
+second.abort();
+assert.equal(androidCallPlaybackMode(), 'doNotMix');
+console.log('PASS Android notification hangup, interruption, and native focus ownership');
 console.log('PASS Android call PCM, AEC, ownership, playout, interruption and stop');
 
 // #6627: Android standard call (!realtime) must never report echoCancellation=true,
@@ -96,7 +126,7 @@ console.log('PASS Android call PCM, AEC, ownership, playout, interruption and st
   const playbackSrc = readFileSync(new URL('./SpeechPlayback.tsx', import.meta.url), 'utf8');
   assert.ok(
     playbackSrc.includes("Platform.OS === 'android'") &&
-    /else\s+if\s*\(\s*Platform\.OS\s*===\s*'android'\s*\)[\s\S]*?setAudioModeAsync\(\{[^}]*playsInSilentMode:\s*true[^}]*shouldRouteThroughEarpiece:\s*false[^}]*interruptionMode:\s*'doNotMix'[^}]*\}\)/.test(playbackSrc),
+    /else\s+if\s*\(\s*Platform\.OS\s*===\s*'android'\s*\)[\s\S]*?setAudioModeAsync\(\{[^}]*playsInSilentMode:\s*true[^}]*shouldRouteThroughEarpiece:\s*false[^}]*interruptionMode:\s*androidCallPlaybackMode\(\)[^}]*\}\)/.test(playbackSrc),
     'SpeechPlayback.tsx sets Android speaker routing & audio focus during calls without changing iOS allowsRecording',
   );
   const androidBranch = playbackSrc.slice(playbackSrc.indexOf("Platform.OS === 'android'"));

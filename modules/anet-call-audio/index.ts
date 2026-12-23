@@ -5,19 +5,20 @@ import { callSpeaker } from '../../src/call-speaker';
 import { bytesToBase64, float32ToInt16 } from '../../src/voice-wav';
 
 export interface OpenNativeCallOptions {
+  onHangup?: () => void;
   onInterrupted?: (paused: boolean) => void;
   alias?: string;
 }
 
 interface CallAudio {
-  start(id: string): Promise<{ input: string; output: string; unsupported?: boolean }>;
+  start(id: string): Promise<{ input: string; output: string; unsupported?: boolean; background?: 'ready' | 'notice' }>;
   startRealtime(id: string): ReturnType<CallAudio['start']>;
   playPcm(id: string, seq: number, pcm: string): Promise<void>;
   clearPcm(id: string): Promise<void>;
   stop(id: string): Promise<void>;
   addListener(name: 'onCallPlayed', listener: (event: { id: string; seq: number }) => void): { remove(): void };
   addListener(name: 'onCallSamples', listener: (buf: { id: string; pcm: string; rate: number; echoCancellation?: boolean }) => void): { remove(): void };
-  addListener(name: 'onCallEnded', listener: (event: { id: string }) => void): { remove(): void };
+  addListener(name: 'onCallEnded', listener: (event: { id: string; hangup?: boolean }) => void): { remove(): void };
   addListener(name: 'onCallInterrupted', listener: (event: { id: string; paused?: boolean }) => void): { remove(): void };
 }
 
@@ -47,7 +48,9 @@ export function openNativeCall(
     onData(pcm, buf.rate, buf.echoCancellation === true);
   });
   const ended = stream.addListener('onCallEnded', e => {
-    if (e.id === id && !stopped) onEnded();
+    if (e.id !== id || stopped) return;
+    if (e.hangup && options?.onHangup) options.onHangup();
+    else onEnded();
   });
   let interruptedSub: { remove(): void } | null = null;
   if (typeof stream.addListener === 'function') {
