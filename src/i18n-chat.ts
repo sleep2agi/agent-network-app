@@ -759,6 +759,16 @@ export const chatTranslations = {
   'chat.waiting.subtitleQueued': ['排队中（前方有任务正在处理）', 'Queued (task running ahead)'],
   'chat.waiting.subtitleStarting': ['正在启动 {runtime}…', 'Starting {runtime}…'],
   'chat.waiting.subtitleStartingGeneric': ['正在启动 AI…', 'Starting AI…'],
+  // #5379 Phase 1 —— 排队气泡一键置顶（不承诺打断当前回合，不含任何内部术语）
+  'chat.queueFront.busyPrefix': ['对方正在忙', 'Busy right now'],
+  'chat.queueFront.action': ['让它先做这条', 'Do this next'],
+  'chat.queueFront.actionA11y': ['对方正在忙，让它先做这条', 'Busy right now, do this next'],
+  'chat.queueFront.bumping': ['正在排到最前…', 'Moving to front…'],
+  'chat.queueFront.movedToFront': ['已排到最前 · 对方做完手上这件就做这条', 'Moved to front · Next up after the current task'],
+  'chat.queueFront.alreadyStarted': ['对方已经开始做这条了', 'Already working on this'],
+  'chat.queueFront.notQueued': ['这条已经结束了', 'This task has already finished'],
+  'chat.queueFront.forbidden': ['当前账号无权调整这条消息的顺序', 'You do not have permission to reorder this message'],
+  'chat.queueFront.failed': ['没能排到最前，请稍后重试', 'Could not move to front — please try again'],
   // #6038 —— 聊天搜索多 Tab（消息 / 文件 / 图片视频 / 链接）与筛选文案
   'chat.search.tab.messages': ['消息', 'Messages'],
   'chat.search.tab.files': ['文件', 'Files'],

@@ -12,11 +12,19 @@ export interface TaskQueueReceipt {
   actions?: ('retry' | 'transfer')[];
   receipt_id?: string;
   reason?: 'queue_full' | 'sender_limit' | 'timeout';
+  /** #5379 Phase 1 — Hub read-only queue bumpability/position metadata (Hub >= 0.9.18). */
+  bumpable?: boolean;
+  position?: 'front' | 'queued';
 }
+
+export type HubTaskQueue = TaskQueueReceipt | (Partial<TaskQueueReceipt> & {
+  bumpable?: boolean;
+  position?: 'front' | 'queued';
+});
 
 export function readQueueReceipt(task: {
   status?: string | null;
-  queue?: TaskQueueReceipt | null;
+  queue?: HubTaskQueue | null;
   runtime_submitted_at?: string | null;
   consumed_at?: string | null;
   turn_id?: string | null;
@@ -26,22 +34,22 @@ export function readQueueReceipt(task: {
   reply?: string | null;
   result?: string | null;
 }): TaskQueueReceipt | undefined {
-  const q = task.queue;
+  const q = task.queue as Partial<TaskQueueReceipt> | null | undefined;
   if (!q || q.version !== 1 || task.runtime_submitted_at || task.consumed_at || task.turn_id
     || task.thread_id || task.late || ['thinking', 'tool', 'responding'].includes(task.stage ?? '')) return;
   const status = task.status?.toLowerCase() ?? '';
-  const waiting = ['waiting', 'delayed', 'attention'].includes(q.phase);
+  const waiting = typeof q.phase === 'string' && ['waiting', 'delayed', 'attention'].includes(q.phase);
   if (!waiting && q.phase !== 'not_started') return;
   if (!(q.phase === 'not_started' && status === 'failed')
     && (task.result || task.reply || !['created', 'delivered', 'acked', 'running', 'queued', 'pending'].includes(status))) return;
   if (![q.queued_at, q.reported_at, q.deadline_at].every(v => typeof v === 'string' && Number.isFinite(Date.parse(v)))
-      || Date.parse(q.reported_at) < Date.parse(q.queued_at)
-      || Date.parse(q.deadline_at) < Date.parse(q.queued_at)
+      || Date.parse(q.reported_at!) < Date.parse(q.queued_at!)
+      || Date.parse(q.deadline_at!) < Date.parse(q.queued_at!)
       || (q.waiting_ahead != null && (!Number.isSafeInteger(q.waiting_ahead) || q.waiting_ahead < 0))) return;
-  return q;
+  return q as TaskQueueReceipt;
 }
 
-export function confirmedQueueOutcome(q?: TaskQueueReceipt) {
+export function confirmedQueueOutcome(q?: Partial<TaskQueueReceipt>) {
   if (q?.phase !== 'not_started' || q.guarded !== true) return;
   if (q.outcome === 'transferred' || q.outcome === 'requeued') return q.outcome;
 }

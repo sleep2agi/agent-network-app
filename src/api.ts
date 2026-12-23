@@ -17,6 +17,7 @@ import { reportProfileAuthResponse } from './profile-auth-state';
 import type { NodePermissionReport } from './node-permission-model';
 import { withDeadline } from './deadline';
 import { extractInterruptPayloadError, INTERRUPT_MESSAGE } from './turn-interrupt';
+import { parseBumpTaskToFrontResponse, type QueueFrontRequestResult } from './task-queue-front';
 import { clockOffsetFrom, dreqCreatedAt, recordSendTiming, type SendTiming } from './send-timing';
 import { classifyRulesLongPollResponse, pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
 import { interpretCloneReply, isCloneToolMissing, type CloneNodeArgs } from './node-clone';
@@ -291,8 +292,8 @@ export interface HubTask {
   updated_at?: string;
   delivered_at?: string;
   started_at?: string;
-  /** Only present when this exact task has a node queue receipt. */
-  queue?: import('./task-queue-receipt').TaskQueueReceipt | null;
+  /** Node queue receipt (v1) and/or #5379 Phase 1 read-only queue metadata (`bumpable`, `position`). */
+  queue?: import('./task-queue-receipt').HubTaskQueue | null;
   /** #6025 — optional count of earlier tasks queued ahead on the target node (omitted by older Hubs). */
   queue_ahead?: number | null;
   runtime_submitted_at?: string;
@@ -3423,6 +3424,32 @@ export async function cancelQueuedDelivery(cfg: HubConfig, taskId: string, recei
     if (res.status === 401 || res.status === 403) return 'forbidden';
   } catch { /* A lost response does not prove that the request failed. */ }
   return 'unverified';
+}
+
+/** #5379 Phase 1 —— 将排队中的任务顶到该节点队列最前（POST /api/tasks/:task_id/front，人类令牌鉴权）。 */
+export async function bumpTaskToFront(
+  cfg: HubConfig,
+  taskId: string,
+  clientRequestId?: string,
+): Promise<QueueFrontRequestResult> {
+  const cleanId = taskId.trim();
+  if (!cleanId) return { ok: false, reason: 'task_not_found' };
+  const url = `${cfg.serverUrl.replace(/\/+$/, '')}/api/tasks/${encodeURIComponent(cleanId)}/front`;
+  try {
+    const res = await withTimeout(signal => appFetch(url, {
+      method: 'POST',
+      signal,
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(clientRequestId ? { client_request_id: clientRequestId } : {}),
+    }));
+    const body = await res.json().catch(() => null);
+    return parseBumpTaskToFrontResponse(res.status, body, cleanId);
+  } catch {
+    return { ok: false, reason: 'failed' };
+  }
 }
 
 /** #5502 —— 撤回一条自己发出的未回复任务（POST /api/tasks/:id/recall）。 */
