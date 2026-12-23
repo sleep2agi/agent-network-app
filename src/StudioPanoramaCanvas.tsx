@@ -436,11 +436,13 @@ function renderObservatoryCanvas2D(
       || (isFilterHighlight && baseFocus.highlightedNodeIds.has(s.nodeId));
     const isHot = isStrongHot || isHoverMember;
 
-    const effAlpha = Math.max(0.05, Math.min(1, ps.alpha * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
+    const endpoint = route?.fromNodeId === s.nodeId || route?.toNodeId === s.nodeId;
+    const effAlpha = s.isUngrouped && (isHot || endpoint)
+      ? 1
+      : Math.max(0.05, Math.min(1, ps.alpha * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
     const drawR = ps.r; // Strictly grade-determined radius — ZERO random size variance!
 
     // Reserve the brighter glow for the handoff and explicit selection.
-    const endpoint = route?.fromNodeId === s.nodeId || route?.toNodeId === s.nodeId;
     const focus = endpoint || isSelA || isSelB || isFocusedMember;
     const lead = s.gradeRank >= 3;
     if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot)))) {
