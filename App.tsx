@@ -17,6 +17,7 @@ import { installLanguageRuntime } from './src/i18n-runtime';
 import './src/i18n-accounts';
 import { ActivityIndicator, AppState, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from './src/ui-text';
+import { clampPasswordSelection, passwordInputPlatformStyle, passwordRevealInputProps, type PasswordRevealSelection } from './src/password-input-props';
 import { Ionicons } from './src/icons';
 import { BrandMark } from './src/brand-mark';
 import { SafeAreaInsetsContext, SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -2095,6 +2096,22 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const passwordSelectionRef = useRef<PasswordRevealSelection | null>(null);
+  const restorePasswordFocusRef = useRef(false);
+  const passwordRevealProps = passwordRevealInputProps(Platform.OS, passwordVisible, 'login-password');
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !restorePasswordFocusRef.current) return;
+    restorePasswordFocusRef.current = false;
+    const target = clampPasswordSelection(passwordSelectionRef.current, password.length);
+    const frame = requestAnimationFrame(() => {
+      const input = passwordInput.current;
+      if (!input) return;
+      input.focus();
+      setFocused('password');
+      input.setSelection?.(target.start, target.end);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [passwordVisible]);
   // hub 的登录闲置过期(401 token_expired):标题直接说「登录已过期，请重新登录」,而不是泛泛的「重新验证」。
   const expired = !!initialProfile && profileUnauthorizedReason(initialProfile.profileId) === 'token_expired';
   const clientLabel = clientLabelForLogin({ os: Platform.OS, shell: tauriShellPlatform(Platform.OS), version: APP_VERSION });
@@ -2252,25 +2269,40 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
             <Text style={loginStyles.label}>{en ? 'Password' : '密码'}</Text>
             <View style={[loginStyles.inputShell, focused === 'password' && loginStyles.focused]}>
               <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
-              <TextInput
-                style={loginStyles.input}
-                placeholder={registering ? t('users.passwordHint') : en ? 'Enter your password' : '输入密码'}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                secureTextEntry={!passwordVisible}
-                value={password}
-                ref={passwordInput}
-                editable={!busy}
-                onFocus={() => setFocused('password')}
-                onBlur={() => setFocused(undefined)}
-                onChangeText={value => { resetFailure(); setPassword(value); }}
-                accessibilityLabel={en ? 'Password' : '密码'}
-              />
+              <View style={loginStyles.inputWrap}>
+                <TextInput
+                  key={passwordRevealProps.inputKey}
+                  style={loginStyles.input}
+                  placeholder={registering ? t('users.passwordHint') : en ? 'Enter your password' : '输入密码'}
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize={passwordRevealProps.autoCapitalize}
+                  autoCorrect={passwordRevealProps.autoCorrect}
+                  spellCheck={passwordRevealProps.spellCheck}
+                  multiline={passwordRevealProps.multiline}
+                  scrollEnabled={passwordRevealProps.scrollEnabled}
+                  textAlign={passwordRevealProps.textAlign}
+                  keyboardType={passwordRevealProps.keyboardType}
+                  secureTextEntry={!passwordVisible}
+                  value={password}
+                  ref={passwordInput}
+                  editable={!busy}
+                  onFocus={() => setFocused('password')}
+                  onBlur={() => { if (!restorePasswordFocusRef.current) setFocused(undefined); }}
+                  onSelectionChange={event => { passwordSelectionRef.current = event.nativeEvent.selection; }}
+                  onChangeText={value => { resetFailure(); setPassword(value); }}
+                  accessibilityLabel={en ? 'Password' : '密码'}
+                />
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={en ? (passwordVisible ? 'Hide password' : 'Show password') : (passwordVisible ? '隐藏密码' : '显示密码')}
                 hitSlop={8}
-                onPress={() => setPasswordVisible(current => !current)}
+                onPress={() => {
+                  if (Platform.OS === 'android' && focused === 'password') {
+                    restorePasswordFocusRef.current = true;
+                  }
+                  setPasswordVisible(current => !current);
+                }}
                 style={loginStyles.eyeButton}
               >
                 <Ionicons name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={19} color={colors.textSecondary} />
@@ -2367,8 +2399,9 @@ const makeLoginStyles = () => StyleSheet.create({
   label: { color: colors.textSecondary, fontSize: 12, fontWeight: '600', marginLeft: 2 },
   focused: { borderColor: colors.accent },
   inputShell: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: radius.control, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border },
-  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 10, ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}) },
-  eyeButton: { width: 28, height: 34, alignItems: 'center', justifyContent: 'center' },
+  inputWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'android' ? 8 : 10, ...passwordInputPlatformStyle(Platform.OS), ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}) },
+  eyeButton: { width: 28, height: 34, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   inactive: { backgroundColor: colors.border },
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 11, borderRadius: radius.control, backgroundColor: themeMode() === 'light' ? '#fff1f2' : '#291417', borderWidth: 1, borderColor: themeMode() === 'light' ? '#fecdd3' : '#552329' },
   errorCopy: { flex: 1 },
