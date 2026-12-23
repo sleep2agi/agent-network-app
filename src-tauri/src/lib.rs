@@ -5,6 +5,7 @@ const SESSION_SERVICE: &str = "top.vansin.agentnetwork.desktop";
 const SESSION_ACCOUNT: &str = "active-hub-session";
 mod chat_notify;
 mod call_vision;
+mod doubao_sauc;
 mod hub_http;
 mod tray;
 mod local_credentials;
@@ -1407,6 +1408,7 @@ pub fn run() {
             save_voice_credentials,
             load_voice_credentials,
             clear_voice_credentials,
+            doubao_sauc::doubao_sauc_transcribe,
             start_network_event_stream,
             stop_network_event_stream,
             start_user_event_stream,

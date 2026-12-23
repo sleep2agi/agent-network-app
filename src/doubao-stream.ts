@@ -24,7 +24,36 @@ import {
   isStreamResourceId,
   PACKET_SAMPLES,
   STREAM_DEFAULT_RESOURCE_ID,
+  type StreamResourceId,
 } from './doubao-stream-protocol';
+
+/** #6679: Ordered 2.0 stream resource IDs tried automatically when default 1.0 hits 403 not_enabled. */
+export const STREAM_FALLBACK_RESOURCE_IDS: readonly StreamResourceId[] = [
+  'volc.seedasr.sauc.duration',
+  'volc.seedasr.sauc.concurrent',
+];
+
+/**
+ * Compute initial + fallback stream resource IDs (#6679).
+ * Only auto-falls back when the user has NOT manually pinned a non-default streamResourceId.
+ */
+export function streamFallbackCandidates(
+  creds: Pick<VoiceCredentials, 'streamResourceId'> | null,
+  cachedWorkingId?: StreamResourceId | null,
+): { initial: StreamResourceId; fallbacks: StreamResourceId[] } {
+  const explicit = isStreamResourceId(creds?.streamResourceId) ? creds!.streamResourceId : undefined;
+  if (explicit && explicit !== STREAM_DEFAULT_RESOURCE_ID) {
+    return { initial: explicit, fallbacks: [] };
+  }
+  const order: StreamResourceId[] = [];
+  const pushUnique = (id: StreamResourceId | null | undefined) => {
+    if (id && !order.includes(id)) order.push(id);
+  };
+  pushUnique(cachedWorkingId);
+  pushUnique(STREAM_DEFAULT_RESOURCE_ID);
+  for (const id of STREAM_FALLBACK_RESOURCE_IDS) pushUnique(id);
+  return { initial: order[0], fallbacks: order.slice(1) };
+}
 
 export const STREAM_CONNECT_TIMEOUT_MS = 5000;
 /** 松手后等终稿的上限;超过就回退极速版(拿全部录音重识别一次)。 */
@@ -84,6 +113,10 @@ export type StreamOptions = {
   stallTimeoutMs?: number;
   timers?: Timers;
   requestId?: string;
+  /** #6679: Ordered fallback resource IDs tried when handshake returns 403 not_enabled (or pre-ack 45000030). */
+  fallbackResourceIds?: readonly StreamResourceId[];
+  /** #6679: Notified on first server ack with the effective resource ID that succeeded. */
+  onResourceResolved?: (resourceId: StreamResourceId) => void;
 };
 
 const newUuid = (): string => {
@@ -156,37 +189,87 @@ export class StreamingAsrSession {
   private resolveFinish: ((o: StreamOutcome) => void) | null = null;
   private lastSent = false;
   private readonly timers: Timers;
+  private readonly creds: VoiceCredentials | null;
+  private activeResourceId: StreamResourceId = STREAM_DEFAULT_RESOURCE_ID;
+  private fallbackQueue: StreamResourceId[] = [];
 
   constructor(creds: VoiceCredentials | null, private readonly opts: StreamOptions) {
     this.timers = opts.timers ?? realTimers;
+    this.creds = creds;
     if (!creds || !creds.accessToken) { this.fail('not_configured'); return; }
+    const initialRid: StreamResourceId = isStreamResourceId(creds.streamResourceId)
+      ? creds.streamResourceId
+      : STREAM_DEFAULT_RESOURCE_ID;
+    this.activeResourceId = initialRid;
+    this.fallbackQueue = (opts.fallbackResourceIds ?? []).filter(
+      (id, idx, arr) => isStreamResourceId(id) && id !== initialRid && arr.indexOf(id) === idx,
+    );
+    this.openSocket(initialRid, opts.requestId ?? newUuid());
+  }
+
+  private openSocket(resourceId: StreamResourceId, requestId: string): void {
+    if (!this.creds) { this.fail('not_configured'); return; }
+    this.activeResourceId = resourceId;
     let req: StreamConnectRequest;
-    try { req = buildStreamConnect(creds, opts.requestId ?? newUuid()); } catch { this.fail('bad_endpoint'); return; }
-    this.connectTimer = this.timers.set(() => { this.connectTimer = null; if (!this.acked) this.fail('connect_timeout'); }, opts.connectTimeoutMs ?? STREAM_CONNECT_TIMEOUT_MS);
+    try {
+      req = buildStreamConnect({ ...this.creds, streamResourceId: resourceId }, requestId);
+    } catch {
+      this.fail('bad_endpoint');
+      return;
+    }
+    if (this.connectTimer !== null) {
+      this.timers.clear(this.connectTimer);
+      this.connectTimer = null;
+    }
+    this.connectTimer = this.timers.set(() => {
+      this.connectTimer = null;
+      if (!this.acked) this.fail('connect_timeout');
+    }, this.opts.connectTimeoutMs ?? STREAM_CONNECT_TIMEOUT_MS);
     let ws: WsLike;
-    try { ws = opts.wsFactory(req.url, req.headers); } catch { this.fail('connect_failed'); return; }
+    try { ws = this.opts.wsFactory(req.url, req.headers); } catch { this.fail('connect_failed'); return; }
     this.ws = ws;
     try { ws.binaryType = 'arraybuffer'; } catch { /* 只读实现 */ }
     ws.onopen = () => {
-      if (!this.live()) return;
+      if (!this.live() || this.ws !== ws) return;
       this.sendFrame(encodeFullClientRequest(buildStreamParams(), 1));
     };
-    ws.onmessage = ev => this.onFrame(ev.data);
+    ws.onmessage = ev => {
+      if (this.ws !== ws) return;
+      this.onFrame(ev.data);
+    };
     ws.onerror = () => {
-      if (!this.live()) return;
+      if (!this.live() || this.ws !== ws) return;
       // 握手前等待 onclose 带回 401/403 精确状态码;已进入活跃推流后一旦出错立即失败收口,
       // 避免锁屏切网或半开连接拖延 onclose 导致整句识别超时卡死。
       if (this.acked) this.fail('closed');
     };
     ws.onclose = ev => {
-      if (!this.live()) return;
+      if (!this.live() || this.ws !== ws) return;
       const c = classifyClose({ acked: this.acked, reason: ev?.reason });
+      if (c.failure === 'not_enabled' && !this.acked && this.tryNextFallbackResource()) return;
       this.fail(c.failure, c.upstream);
     };
   }
 
+  private tryNextFallbackResource(): boolean {
+    if (this.fallbackQueue.length === 0) return false;
+    const nextRid = this.fallbackQueue.shift()!;
+    const prev = this.ws;
+    this.ws = null;
+    if (prev) {
+      prev.onopen = null;
+      prev.onmessage = null;
+      prev.onerror = null;
+      prev.onclose = null;
+      try { prev.close(1000, ''); } catch { /* 已关 */ }
+    }
+    this.openSocket(nextRid, newUuid());
+    return true;
+  }
+
   get phase(): StreamPhase { return this._phase; }
   get interim(): string { return this._interim; }
+  get resourceId(): StreamResourceId { return this.activeResourceId; }
 
   /** 16 kHz 单声道 int16。 */
   push(pcm: Int16Array): void {
@@ -278,10 +361,15 @@ export class StreamingAsrSession {
     if (!bytes) { this.fail('protocol'); return; }
     const f = decodeServerFrame(bytes);
     if (f.kind === 'bad') { this.fail('protocol', f.reason); return; }
-    if (f.kind === 'error') { this.fail(this.acked ? 'server_error' : 'rejected', String(f.code)); return; }
+    if (f.kind === 'error') {
+      if (!this.acked && f.code === 45000030 && this.tryNextFallbackResource()) return;
+      this.fail(this.acked ? 'server_error' : 'rejected', String(f.code));
+      return;
+    }
     if (!this.acked) {
       this.acked = true;
       if (this.connectTimer !== null) { this.timers.clear(this.connectTimer); this.connectTimer = null; }
+      this.opts.onResourceResolved?.(this.activeResourceId);
       if (this._phase === 'connecting') this._phase = 'streaming';
       const q = this.queue; this.queue = [];
       for (const pkt of q) {

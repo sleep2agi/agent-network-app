@@ -10,7 +10,7 @@ import { currentPrimarySpeakerOnly, currentSpeakerProfile } from './voice-prefs'
 import { loadVoiceCredentials } from './voice-credentials';
 import type { VoiceCredentials } from './voice-credentials-model';
 import { currentRoute, nativeWsFactory, transcribeCaptured } from './useVoiceInput';
-import { StreamingAsrSession } from './doubao-stream';
+import { createAutoFallbackStreamSession } from './doubao-sauc-fallback';
 import { Utterance } from './voice-utterance';
 import { pcmChunksToWav, bytesToBase64 } from './voice-wav';
 import { playSpeech } from './SpeechPlayback';
@@ -81,7 +81,7 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
       const u = new Utterance({
         route: asr ? 'flash' : currentRoute(),
         loadCreds: async () => direct,
-        openSession: (creds, cb) => new StreamingAsrSession(creds, { wsFactory: nativeWsFactory, onInterim: cb }),
+        openSession: (creds, cb) => createAutoFallbackStreamSession(creds, { wsFactory: nativeWsFactory, onInterim: cb }),
         onInterim: interim,
         onCancel: () => stop.abort(),
       });

@@ -12,6 +12,7 @@ import { Platform } from 'react-native';
 import { parseMode, type VoiceMode, type VoicePlatform } from './voice-stream-policy';
 import { parseComposerInputMode, type ComposerInputMode } from './voice-input-model';
 import type { StreamFailure } from './doubao-stream';
+import { clearDoubaoSaucFallbackCaches } from './doubao-sauc-fallback';
 import { parseSpeakerProfile, type SpeakerProfile } from './speaker-profile';
 
 const MODE_KEY = 'voice_asr_mode_v1';
@@ -153,6 +154,7 @@ export function markStreamUnavailable(failure: StreamFailure, upstream?: string)
 }
 
 export function clearStreamUnavailable(): void {
+  clearDoubaoSaucFallbackCaches();
   if (!unavailable) return;
   unavailable = null;
   emit();
