@@ -19,13 +19,13 @@ import { canManageUsers, currentNetworkRow, pickDefaultNetworkId, type AuthMe } 
 import { mobileGlowActive } from './glow-mode';
 import { pointerUi } from './pointer-ui';
 
-type WorkspaceProps = { cfg: HubConfig; phone?: boolean; onChangePassword?: () => void; onOpenScheduled?: (request: ScheduleOpenRequest) => void; onOpenAgentChat?: (target: { alias: string; networkId?: string }) => void };
+type WorkspaceProps = { cfg: HubConfig; phone?: boolean; onOpenStudio?: () => void; onChangePassword?: () => void; onOpenScheduled?: (request: ScheduleOpenRequest) => void; onOpenAgentChat?: (target: { alias: string; networkId?: string }) => void };
 export default function OrgWorkspace(props: WorkspaceProps) {
   const { cfg } = props;
   return <OrgScope key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId])} {...props} />;
 }
 
-function OrgScope({ cfg, phone = false, onOpenScheduled, onOpenAgentChat, onChangePassword }: WorkspaceProps) {
+function OrgScope({ cfg, phone = false, onOpenStudio, onOpenScheduled, onOpenAgentChat, onChangePassword }: WorkspaceProps) {
   useTranslation();
   // 管理员 2026-11-15「点击 AGENT,设置不了权限什么鬼」:点 Agent 行 → 在这一页里打开它的节点页(落在「权限」),
   // 左上「← 组织」回来。组织页不卸载(只藏起来),回来时部门、搜索、滚动位置都还在。
@@ -57,7 +57,18 @@ function OrgScope({ cfg, phone = false, onOpenScheduled, onOpenAgentChat, onChan
           <ScrollView ref={phoneScroll} testID="org-workspace-phone" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
             {/* 和「任务」「定时任务」一样:左上一个大标题,卡片里不再重复「组织管理」。 */}
             <AgentOrgScreen cfg={cfg} networkId={networkId} phone canManageStructure={canManage} onOpenAgent={setOpenAlias} onOpenChat={openChat} onScrollTop={scrollPhoneTop} title={t('nav.org')}
-              phoneHeader={<Text testID="org-workspace-phone-title" style={styles.phoneTitle} accessibilityRole="header">{t('nav.org')}</Text>} />
+              phoneHeader={
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text testID="org-workspace-phone-title" style={styles.phoneTitle} accessibilityRole="header">{t('nav.org')}</Text>
+                  {onOpenStudio && <Pressable testID="org-open-studio" accessibilityRole="button"
+                    accessibilityLabel={t('nav.room')} onPress={onOpenStudio}
+                    style={({ pressed }) => [styles.openStudio, pressed && { opacity: 0.65 }]}>
+                    <Ionicons name="pulse-outline" color={colors.accent} size={18} />
+                    <Text style={styles.crumbBackText}>{t('nav.room')}</Text>
+                    <Ionicons name="chevron-forward" color={colors.accent} size={14} />
+                  </Pressable>}
+                </View>
+              } />
           </ScrollView>
         ) : (
         <AgentOrgScreen cfg={cfg} networkId={networkId} phone={false} canManageStructure={canManage} fullWidth onOpenAgent={setOpenAlias} onOpenChat={openChat}
@@ -96,6 +107,7 @@ const makeStyles = () => StyleSheet.create({
   crumbSep: { color: colors.textMuted, fontSize: 14 },
   crumbHere: { color: colors.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
   root: { flex: 1, minHeight: 0, backgroundColor: colors.bg },
+  openStudio: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 44, paddingHorizontal: spacing.lg },
   phoneTitle: { color: colors.text, fontSize: fontSize.heading, fontWeight: weight.strong, paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md },
 });
 let styles = makeStyles();
