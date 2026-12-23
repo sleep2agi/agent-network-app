@@ -173,16 +173,24 @@ try {
   assert.match(await item('board-detail').innerText(), /跟进桌面端新用户引导[\s\S]*#1000.*P0/);
   await item('board-close').click();
   await item('board-detail').waitFor({ state: 'detached' });
+  await item('req-r0').click();
+  await item('board-detail').waitFor();
   await item('next').click();
   await item('req-r0').waitFor({ state: 'detached' });
+  await item('previous').click();
+  await item('req-r0').waitFor();
+  assert.equal(await item('board-detail').count(), 0, 'paging back must not resurrect a task highlight');
   await item('board-filter-p0').click();
   await item('req-r0').waitFor();
   assert.equal(await item('req-r1').count(), 0);
+  await item('req-r0').click();
+  await item('board-detail').waitFor();
   await item('board-filter-done').click();
   await item('req-r6').waitFor();
   await item('board-filter-all').click();
   await item('req-r1').waitFor();
-  for (const [width, height, id] of [[1192, 917, 'desktop'], [1520, 920, 'wide'], [1024, 700, 'short'], [1024, 560, 'tabs'], [900, 680, 'narrow']]) {
+  assert.equal(await item('board-detail').count(), 0, 'changing filters clears the old selection');
+  for (const [width, height, id] of [[1192, 917, 'desktop'], [1520, 920, 'wide'], [1024, 700, 'short'], [976, 768, 'compact'], [1024, 560, 'tabs'], [900, 680, 'narrow']]) {
     await page.setViewportSize({ width, height });
     if (height < 636 || width < 912) {
       await item('tab-activity').click();
@@ -197,6 +205,11 @@ try {
     const count = await checkLayout();
     assert(count > 0);
     if (id === 'desktop') assert.equal(count, 10);
+    if (id === 'compact') {
+      const lastFilter = await item('board-filter-done').boundingBox();
+      const pager = await item('previous').boundingBox();
+      assert(lastFilter.x + lastFilter.width <= pager.x, 'the last status count fits before paging controls');
+    }
     await page.screenshot({ scale: 'css', path: out + '/' + id + '.png' });
     console.log(id, count, 'cards visible');
   }

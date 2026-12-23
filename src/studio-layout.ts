@@ -81,9 +81,10 @@ export function studioTeamBoard(width: number, rows: number, total: number) {
 
 // 12px insets and 8px gaps. Floor fractional widths so Windows display scaling
 // cannot push the last column onto an invisible third row.
-export function studioBoardPage(width: number, rows: number, length: number, anchor: number) {
+export function studioBoardPage(width: number, rows: number, length: number, anchor: number, teamCardCount?: number) {
   const content = Math.max(1, width - 24);
-  const columns = Math.max(1, Math.min(5, Math.floor((content + 8) / 157)));
+  // A small team can use the whole strip. Keep the unfiltered column count while searching.
+  const columns = Math.max(1, Math.min(5, teamCardCount ?? 5, Math.floor((content + 8) / 157)));
   const cardWidth = Math.floor((content - (columns - 1) * 8) / columns);
   const perPage = columns * rows;
   const pages = Math.max(1, Math.ceil(length / perPage));

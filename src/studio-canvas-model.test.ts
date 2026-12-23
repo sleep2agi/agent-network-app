@@ -593,6 +593,12 @@ test('the board includes all matching cards and never wraps a partial column', (
   assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 10);
   assert.equal(studioBoardPage(1678, 2, 10, 0).perPage, 10);
   assert.equal(studioBoardPage(770, 1, 0, 2).current, 0);
+  const smallTeam = studioBoardPage(1048, 1, 3, 0, 3);
+  assert.equal(smallTeam.columns, 3);
+  assert.equal(smallTeam.cardWidth, 336);
+  assert.equal(studioBoardPage(1048, 1, 1, 0, 3).cardWidth, smallTeam.cardWidth);
+  assert.equal(studioBoardPage(1048, 1, 0, 0, 0).columns, 1);
+  assert.equal(studioBoardPage(620, 2, 8, 6, 8).current, 1);
   assert.deepEqual(studioTeamBoard(1320, 2, 1), { rows: 1, inline: true });
   assert.deepEqual(studioTeamBoard(548, 2, 1), { rows: 1, inline: false });
   assert.deepEqual(studioTeamBoard(1320, 2, 5), { rows: 1, inline: false });

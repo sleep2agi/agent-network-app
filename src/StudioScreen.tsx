@@ -129,7 +129,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
 
   useEffect(() => {
     setBoardAnchor(0);
-  }, [data.selectedOrgId, boardFilter, topSearch]);
+    // A new result set must not leave an invisible task dimming the team map.
+    setSelectedCardId(null);
+  }, [data.selectedOrgId, boardFilter, topSearch, panoramaSearch]);
 
   const progressStages = useMemo(
     () => computeStudioProgressStages({
@@ -1060,9 +1062,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 <StudioProjectBoard
                   key={data.selectedOrgId}
                   teamDock={wide && !isAllOrg && !data.externalSnapshot}
-                  overview={desktopMap ? {
-                    pct, onLocate: boardOwner ? () => chooseNode(boardOwner) : undefined,
-                  } : undefined}
+                  overview={desktopMap ? { pct } : undefined}
+                  onLocate={boardOwner ? () => chooseNode(boardOwner) : undefined}
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
                   width={size.width - side}
