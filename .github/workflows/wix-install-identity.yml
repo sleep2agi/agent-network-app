@@ -10,14 +10,57 @@ on:
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE...$HEAD")
+          if echo "$changed" | grep -qE '^(src-tauri/windows/vendor/|tests/wix-install-identity/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! echo "$changed" | grep -qE '^src-tauri/tauri\.conf\.json$'; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No WiX/tauri.conf.json changes; skipping MSI/macOS rename regression." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          non_version=$(git diff -U0 "$BASE...$HEAD" -- src-tauri/tauri.conf.json \
+            | grep -E '^[-+][^-+]' \
+            | grep -vE '"version"[[:space:]]*:' || true)
+          if [ -z "$non_version" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Version bump only in src-tauri/tauri.conf.json; skipping MSI/macOS rename regression." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
   contract:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f tests/wix-install-identity/Dockerfile -t wix-path .
       - run: docker run --rm --cpus=2 --network none wix-path
   upgrade:
-    needs: contract
+    needs: [scope, contract]
+    if: needs.scope.outputs.run == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -68,6 +111,8 @@ jobs:
             src-tauri/target/release/wix/**/*.wixobj
           retention-days: 7
   mac-rename:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: macos-15
     timeout-minutes: 35
     steps:

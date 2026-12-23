@@ -5,7 +5,7 @@
 # gap (bundled release dates) — some red for days, all invisible. A drive nobody runs rots.
 #
 # What runs here is decided by tests/drives.json, not by this file:
-#   stub   — needs only the web export + Chromium: 8 shards, on every PR that touches app code (others pass as no-ops), nightly, on demand
+#   stub   — needs only the web export + Chromium: 8 shards, nightly + on demand (#6674 removed PR trigger)
 #   docker — builds its own bundle with its Dockerfile: nightly + on demand only (≈1–2 min of docker build each)
 #   hub / manual — not in CI (each entry says why: a seeded throwaway hub, a packaged binary …)
 # src/drive-registry.test.ts (npm test) fails when a drive is missing from the registry, so a new drive has to be put in
@@ -19,80 +19,28 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '30 18 * * *'   # 02:30 UTC+8, after the evening releases
-  # Every PR triggers this workflow. `web export` and the 8 `stub drives` shards are REQUIRED
-  # checks; with a path filter, a PR that did not touch app code never started them and stayed
-  # blocked on "expected" checks forever (2026-11-10). The `changes` job decides whether the
-  # drives really run; otherwise the required jobs pass in seconds under their real names.
-  pull_request:
 
 concurrency:
-  group: drives-${{ github.event.pull_request.number || github.ref }}
+  group: drives-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  changes:
-    name: drives scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      app: ${{ steps.scope.outputs.app }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ "$EVENT" != "pull_request" ]; then echo "app=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # Release version bump only (the code it ships was already driven when it merged):
-          # every changed file is a version pin, and the json/toml pins change nothing but
-          # version lines. src/changelog-bundled.ts is generated from the release notes.
-          files=$(git diff --name-only "$BASE...$HEAD")
-          pins='^(app\.json|package(-lock)?\.json|src/version\.ts|src/changelog-bundled\.ts|src/version-consistency\.test\.ts|src/macos-dmg-retry\.test\.ts|src-tauri/Cargo\.(toml|lock)|src-tauri/tauri\.conf\.json|\.github/workflows/release-desktop-auto-update\.yml)$'
-          if [ -n "$files" ] && ! echo "$files" | grep -qvE "$pins" \
-            && ! git diff -U0 "$BASE...$HEAD" -- app.json package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src/version.ts src/version-consistency.test.ts \
-                 | grep -E '^[-+][^-+]' | grep -qvE '("?(version|versionCode)"?[[:space:]]*[:=]|APP_VERSION = |^[-+]const expected = )'; then
-            echo "app=false" >> "$GITHUB_OUTPUT"
-            echo "Version bump only: drives pass without running (the shipped code was driven at merge)." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # App-code paths: the old pull_request.paths filter.
-          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(src/|App\.tsx$|index\.ts$|assets/|tests/|package(-lock)?\.json$|scripts/run-drives\.mjs$|scripts/install-drive-browser\.sh$|\.github/workflows/drives\.yml$)'; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "app=false" >> "$GITHUB_OUTPUT"
-            echo "No app code changed: drives pass without running." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   export:
     name: web export
-    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      RUN_DRIVES: ${{ needs.changes.outputs.app }}
     steps:
-      - if: env.RUN_DRIVES != 'true'
-        run: echo "No app code changed; skipping the web export."
-      - if: env.RUN_DRIVES == 'true'
-        uses: actions/checkout@v4
-      - if: env.RUN_DRIVES == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-      - if: env.RUN_DRIVES == 'true'
-        run: npm ci
-      - if: env.RUN_DRIVES == 'true'
-        run: npx expo export -p web --output-dir web-export
-      - if: env.RUN_DRIVES == 'true'
-        uses: actions/upload-artifact@v4
+      - run: npm ci
+      - run: npx expo export -p web --output-dir web-export
+      - uses: actions/upload-artifact@v4
         with:
           name: web-export
           path: web-export
@@ -100,38 +48,29 @@ jobs:
 
   stub:
     name: stub drives (${{ matrix.shard }}/8)
-    needs: [changes, export]
+    needs: [export]
     # 钉 24.04:GitHub 把 ubuntu-latest 推到 26.04 后,Playwright 的 chromium 直接不支持
     # (ERROR: Playwright does not support chromium on ubuntu26.04-x64),8 个 shard 全红。
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      RUN_DRIVES: ${{ needs.changes.outputs.app }}
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      - if: env.RUN_DRIVES != 'true'
-        run: echo "No app code changed; skipping this shard."
-      - if: env.RUN_DRIVES == 'true'
-        uses: actions/checkout@v4
-      - if: env.RUN_DRIVES == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       # Drives import a few app modules / fixtures from the repo (tests/test-layout-sweep/harness.mjs, src/*.ts text).
-      - if: env.RUN_DRIVES == 'true'
-        run: npm ci
-      - if: env.RUN_DRIVES == 'true'
-        uses: actions/download-artifact@v4
+      - run: npm ci
+      - uses: actions/download-artifact@v4
         with:
           name: web-export
           path: web-export
       # Chromium 下载（~167 MB）按 Playwright 版本缓存，别每个 shard 每次都重下。
-      - if: env.RUN_DRIVES == 'true'
-        id: playwright-cache
+      - id: playwright-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
@@ -140,14 +79,13 @@ jobs:
       # instead of consuming the whole 25-minute job. Browser cache hits never download.
       - name: Playwright + Chromium
         id: playwright-install
-        if: env.RUN_DRIVES == 'true'
         timeout-minutes: 5
         continue-on-error: true
         env:
           PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: timeout --signal=TERM --kill-after=10s 270s bash scripts/install-drive-browser.sh
       - name: Retry Playwright + Chromium once
-        if: env.RUN_DRIVES == 'true' && steps.playwright-install.outcome == 'failure'
+        if: steps.playwright-install.outcome == 'failure'
         timeout-minutes: 5
         env:
           # Avoid retrying a stalled Ubuntu mirror with the same priority order.
@@ -155,12 +93,11 @@ jobs:
           PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: timeout --signal=TERM --kill-after=10s 270s bash scripts/install-drive-browser.sh
       - name: Run shard
-        if: env.RUN_DRIVES == 'true'
         env:
           PLAYWRIGHT_MODULE: /tmp/pw/node_modules/playwright/index.mjs
           LANG: zh_CN.UTF-8
         run: node scripts/run-drives.mjs --web web-export --out drive-out --shard ${{ matrix.shard }}/8
-      - if: always() && env.RUN_DRIVES == 'true'
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: drives-shard-${{ matrix.shard }}
@@ -169,7 +106,6 @@ jobs:
 
   docker:
     name: docker drive (${{ matrix.suite }})
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:

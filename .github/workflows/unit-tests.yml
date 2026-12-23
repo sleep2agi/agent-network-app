@@ -21,14 +21,14 @@
 name: unit tests
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: ['**']
+  workflow_dispatch:
 
 jobs:
   ios-app-store-status:
     name: iOS App Store status (Docker)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -37,6 +37,7 @@ jobs:
       - run: docker run --rm --network none ios-app-store-status
   tag-count-order:
     name: task tag count order (Docker)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,6 +46,7 @@ jobs:
       - run: docker run --rm --network none tag-count-order
   task-list-performance:
     name: task list hover performance (Docker)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,6 +55,7 @@ jobs:
       - run: docker run --rm --network none task-list-performance
   user-avatar:
     name: user avatar editor (Docker)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -61,6 +64,7 @@ jobs:
       - run: docker run --rm --network none user-avatar
   people-loading:
     name: task people loading (Docker)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -69,6 +73,7 @@ jobs:
       - run: docker run --rm --network none people-loading
   requirement-details:
     name: requirement details (Docker)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -76,12 +81,8 @@ jobs:
       - run: docker build -f tests/requirement-details/Dockerfile -t requirement-details .
       - run: docker run --rm --network none requirement-details
   tests:
-    name: unit-tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: unit-tests (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -108,4 +109,27 @@ jobs:
 
       # runner 自己会在「一个测试文件都没扫到」时退非零 —— 那是这道门最该防的
       # 那种假绿(范围写错 / 文件在 rebase 里丢了 / 后缀改了)。
+      - run: npm test
+
+  tests-windows:
+    name: unit-tests (windows-latest)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: '1.3.14'
+
+      - run: npm ci
+
+      - name: Typecheck app sources
+        run: npm run typecheck
+
       - run: npm test

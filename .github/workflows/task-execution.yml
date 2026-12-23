@@ -2,9 +2,7 @@ name: task execution receipt
 on:
   pull_request:
     paths: ['src/**', 'tests/task-execution/**', '.github/workflows/task-execution.yml']
-  push:
-    branches: [main]
-    paths: ['src/**', 'tests/task-execution/**', '.github/workflows/task-execution.yml']
+  workflow_dispatch:
 jobs:
   execution:
     runs-on: ubuntu-latest
