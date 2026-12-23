@@ -16,6 +16,15 @@ check(SHOW_BOLT_ENTRY === false, '⚡ entry hidden (SHOW_BOLT_ENTRY = false)');
 check(showHeaderCallEntry(true), 'desktop header has a call entry');
 check(!showHeaderCallEntry(false), 'mobile header omits the call entry');
 
+const { callEntryLayout } = await import('./agent-call');
+for (const width of [420, 840, 859]) {
+  const narrow = callEntryLayout(false, false, width, 8, 100, showHeaderCallEntry(true));
+  check(!narrow.labeled && narrow.button >= 44 && narrow.remaining === width - narrow.button - 8,
+    `narrow desktop at ${width}px reserves one icon and its gap`);
+  const touch = callEntryLayout(false, false, width, 8, 100, showHeaderCallEntry(false));
+  check(touch.button === 0 && touch.remaining === width, `touch at ${width}px keeps the full header width`);
+}
+
 for (const os of ['android', 'ios', 'web']) {
   check(
     plusPanelItems({ os, desktop: false, attachEnabled: true, agentCall: true }).some(i => i.key === 'call'),
@@ -55,7 +64,8 @@ check(chat.includes("useState<'high' | 'normal'>('normal')"), 'send priority def
 check(chat.includes('sendTask(cfg, alias, outgoing, attachments, priority,'), 'priority still passed to sendTask');
 {
   const at = chat.indexOf('testID="chat-header-call"');
-  check(chat.includes('const showHeaderCall = showHeaderCallEntry(desktop)'), 'visibility follows desktop mode');
+  check(chat.includes('const pointer = pointerUi(desktop)') && chat.includes('const showHeaderCall = showHeaderCallEntry(pointer)'),
+    'a narrow Tauri main window keeps the call entry below the two-column breakpoint');
   check(at > 0 && chat.lastIndexOf('{showHeaderCall ? (', at) > chat.lastIndexOf(') : null}', at), 'header call uses platform visibility');
   check(chat.includes('callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), showHeaderCall)'), 'layout reserves width exactly when rendered');
   check(chat.includes('callEntry.button > 0 && !moreInToolRail ? spacing.md : 0'), 'trailingWidth only adds inter-button gap when both call button and header more button are rendered');
