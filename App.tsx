@@ -27,6 +27,7 @@ import { mainWindowTopPadding, rootDirectContentInsets, rootSafeAreaEdges } from
 import { purgeLegacyAttachmentCache } from './src/AuthedThumb';
 import { prefetchStatus, login, fetchHubNodes, fetchNetworkId, setNetworkIdPersister, HubConfig, type Session } from './src/api';
 import { fetchAuthMe, registerHubAccount } from './src/user-admin-api';
+import { loadModelDisplayPrefs, watchModelDisplayPrefs } from './src/model-display-prefs';
 import { clientLabelForLogin } from './src/login-sessions';
 import { isWindowsTauriShell, popoutChatChrome, tauriShellPlatform } from './src/window-shell';
 import DmChatScreen, { type GroupChatRef } from './src/DmChatScreen';
@@ -465,6 +466,7 @@ function SimulatedSafeArea({ children }: { children: React.ReactNode }) {
 function AppRoot() {
   const { t } = useTranslation();
   const [cfg, setCfg] = useState<HubConfig | null>(null);
+  useEffect(() => cfg ? watchModelDisplayPrefs(cfg) : undefined, [cfg?.serverUrl, cfg?.token, cfg?.profileId, cfg?.username]);
   // #552 —— 保存的网络过期了(登录时落的是个人网络,之后管理员把人拉进团队并授权 Agent):改内存里的 cfg、
   // 落到这个账号上(不切当前账号),并换一个新 cfg 对象让各页面按新网络重读。发送路径(api.ts sendTask)
   // 和下面的启动 / 切账号复核都走这里。
@@ -789,7 +791,7 @@ function AppRoot() {
 
   const hydrateProfileLocalState = async (profileCfg: HubConfig | null) => {
     const profileId = profileCfg?.profileId;
-    const [localAvatars, outbox, forwards] = await Promise.all([loadLocalAvatars(profileId), loadOutbox(profileId), loadForwardOperations(profileId)]);
+    const [localAvatars, outbox, forwards] = await Promise.all([loadLocalAvatars(profileId), loadOutbox(profileId), loadForwardOperations(profileId), loadModelDisplayPrefs()]);
     initLocalAvatars(localAvatars, (map) => { void saveLocalAvatars(map, profileId); });
     initOutbox(outbox, (all) => { void saveOutbox(all, profileId); });
     initForwardController(forwards, createForwardPersistence(saveForwardOperations, profileId));

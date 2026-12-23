@@ -144,6 +144,7 @@ registerTranslations({
   'users.access.allCard': ['能看见并联系这个网络里的全部 Agent，包括以后新建的。选「仅指定 Agent」再逐个勾选。', 'Can see and message every agent in this network, including new ones. Choose Selected agents to pick them one by one.'],
   'users.tasks.projectsPage': ['授权的项目', 'Granted projects'],
   'agents.restrictedEmpty': ['还没有被分配任何 Agent，请联系管理员', 'No agents have been assigned to you yet. Ask an admin.'],
+  'agents.searchWithoutModel': ['可按名称、部门、节点 ID、运行时或状态搜索。', 'Search by name, department, node ID, runtime or status.'],
   'agents.restrictedHint': ['管理员分配后，Agent 会出现在这里', 'Assigned agents will appear here'],
   'login.noAccount': ['没有账号？注册', 'No account? Register'],
   'login.haveAccount': ['已有账号？登录', 'Have an account? Sign in'],

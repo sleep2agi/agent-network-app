@@ -132,6 +132,7 @@ import {
 import { describeOpenCodeCreateError } from './opencode-create-options';
 import { checkNodeName, describeNodeNameRejection, normalizeNodeName } from './node-name';
 import { colors, onThemeChange, radius } from './theme';
+import { useShowModelInfo } from './model-display-prefs';
 
 /** Kept only in this window while the user considers signing in to another Hub. */
 export interface QuickCreateDraft {
@@ -269,6 +270,7 @@ export default function LocalQuickCreateScreen({
   const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const showModelInfo = useShowModelInfo();
   const [model, setModel] = useState<string>('');
   const [moreOpen, setMoreOpen] = useState(false);
   const [workdirEdited, setWorkdirEdited] = useState<string | null>(null);
@@ -1915,7 +1917,7 @@ export default function LocalQuickCreateScreen({
                         ) : null}
 
                         {/* 模型选择（Codex SDK 兼容模式支持留空或手填） */}
-                        {activeRuntime?.selectable && activeRuntime.def.id === 'codex-sdk' ? (
+                        {showModelInfo && activeRuntime?.selectable && activeRuntime.def.id === 'codex-sdk' ? (
                           <View style={styles.moreField}>
                             <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>
                               模型（可选，留空跟随账号默认）
@@ -1944,7 +1946,7 @@ export default function LocalQuickCreateScreen({
                           </View>
                         ) : null}
 
-                        {activeRuntime?.selectable && activeRuntime.def.models.length > 0 ? (
+                        {showModelInfo && activeRuntime?.selectable && activeRuntime.def.models.length > 0 ? (
                           <View style={styles.moreField}>
                             <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>模型</Text>
                             <View style={styles.chipRow} testID="quick-create-model-list" accessibilityRole="radiogroup">

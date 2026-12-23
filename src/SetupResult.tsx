@@ -6,6 +6,8 @@ import { Ionicons } from './icons';
 import { colors } from './theme';
 import DialogFrame from './DialogFrame';
 import { t } from './i18n';
+import ModelInfoHidden from './ModelInfoHidden';
+import { useShowModelInfo } from './model-display-prefs';
 import { createDashboardRequestId, type HostSupervisorDaemon } from './api';
 import { fetchAuthMe } from './user-admin-api';
 import { currentNetworkRow, firstAgentActions } from './user-admin';
@@ -44,6 +46,7 @@ function SavedSteps({ steps, expanded }: { steps: string[]; expanded: boolean })
 type Props = GuideProps & { row: Requirement; plan: Plan; model: SetupModel | null };
 
 export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose, onChat }: Props) {
+  const showModelInfo = useShowModelInfo();
   const [targets, setTargets] = useState<Target[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -175,7 +178,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
         {verified && <>
           <Note>{t('setup.start')}</Note>
           {model && <Panel>
-            <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text }}>{model.model}</Text>
+            {showModelInfo ? <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text }}>{model.model}</Text> : <ModelInfoHidden />}
             {results.map((answer, i) => <View key={i} style={{ gap: 6 }} testID={'setup-draft-' + i}>
               <Text style={{ fontWeight: '600', fontSize: 14, color: colors.accent }}>{i + 1}. {plan.steps[i]}</Text>
               <Text selectable style={{ fontSize: 15, lineHeight: 23, color: colors.text }}>{answer}</Text>
@@ -184,12 +187,12 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
               busy={busy === 'copy'} disabled={!!busy} onPress={() => copyDrafts()} />}
             {!!error && !sendError && error !== 'save' && <Note error>{t('setup.err.' + error)}</Note>}
             {results.length < plan.steps.length && <>
-              <Note>{t('setup.runHint', { host: new URL(model.baseUrl).host, n: plan.steps.length - results.length })}</Note>
+              <Note>{t('setup.runHint', { host: showModelInfo ? new URL(model.baseUrl).host : t('settings.modelDisplay.service'), n: plan.steps.length - results.length })}</Note>
               <Action id="run" icon="play-outline" disabled={!!busy} busy={busy === 'draft'} onPress={draft}
                 label={t(busy === 'draft' ? 'setup.progress' : results.length ? 'setup.resume' : 'setup.run', { n: results.length + 1 })} />
               {busy === 'draft' && <Action id="cancel" label={t('setup.cancel')} onPress={cancel} />}
             </>}
-            {canSave && (saved ? <Note>{t('setup.saved', { model: model.model })}</Note> : <>
+            {showModelInfo && canSave && (saved ? <Note>{t('setup.saved', { model: model.model })}</Note> : <>
               {showSave && <Note>{t('setup.saveHint', { hub: new URL(cfg.serverUrl).host })}</Note>}
               {error === 'save' && <Note error>{t('setup.err.save')}</Note>}
               <Action id="save" label={t(showSave ? 'setup.saveConfirm' : 'setup.save')} icon="cloud-upload-outline"

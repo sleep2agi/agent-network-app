@@ -1,6 +1,7 @@
 import { Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-provider';
 import {
   catalogIsVisible,
@@ -51,6 +52,7 @@ export default function DaemonRuntimeProviders({
   onSelectModel?: (model: string) => void;
 }) {
   const { t } = useTranslation();
+  if (!useShowModelInfo()) return null;
   const display = displayDaemonProviders({ daemon, rows, read, runtimeId, opencodeGeneration });
   if (!catalogIsVisible(display, runtimeId, opencodeGeneration)) return null;
   const muted = { color: colors.textSecondary, fontSize: 12, lineHeight: 18 };

@@ -107,6 +107,7 @@ export function nodeInfoFacts(
   node: HubNode | null,
   serverUrl: string,
   hubStorage?: Pick<HubStorageConfigState, 'supported' | 'configured' | 'enabled' | 'provider'> | null,
+  showModelInfo = true,
 ): NodeInfoFact[] {
   const hubOrigin = safeServerUrl(serverUrl);
   const directStorage = nodeDirectStorageStatus({ session, node, hubStorage });
@@ -135,7 +136,7 @@ export function nodeInfoFacts(
     // 目前节点还没上报 → 明写「端口未上报」，不猜、不编。
     { label: 'OpenCode Server', value: opencodeServerLabel(opencodeFlagsOf(node), node?.opencode_server ?? node?.config_snapshot?.opencode_server) },
     { label: 'Agent', value: session.agent },
-    { label: '模型', value: session.model ?? node?.model ?? node?.config_snapshot?.model },
+    ...(showModelInfo ? [{ label: '模型', value: session.model ?? node?.model ?? node?.config_snapshot?.model }] : []),
     { label: '版本', value: session.version },
     // Resume id sits in the cell beside 版本 on 「模型与运行时」. Always emit the row:
     // a missing / blank / non-string session_id is an empty value, and FactCell shows 「—」.

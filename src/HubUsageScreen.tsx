@@ -6,6 +6,7 @@ import { colors, mixHex, onThemeChange, radius, spacing, type, weight } from './
 import { Text, TextInput } from './ui-text';
 import { uiScale } from './ui-scale';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-hub-usage';
 import './i18n-chat';
 import { Ionicons } from './icons';
@@ -433,6 +434,7 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
   first: boolean; last: boolean; toggle: () => void;
 }) {
   const { t, language } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   const c = row.counts;
   const name = row.name || row.alias || row.id;
   const top = !!row.rank && row.rank <= 3 && !!c?.total;
@@ -482,7 +484,7 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
         <Text selectable style={s.muted}>{t('hubUsage.id')}　{row.id}</Text>
         {c && <>
           <ExactCounts counts={c} s={s} wide={wide} node />
-          <ModelDetail cfg={cfg} hours={hours} network={network} id={row.id} s={s} />
+          {showModelInfo ? <ModelDetail cfg={cfg} hours={hours} network={network} id={row.id} s={s} /> : null}
         </>}
       </View> : null}
     </View>

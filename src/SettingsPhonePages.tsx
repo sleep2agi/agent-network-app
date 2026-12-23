@@ -19,6 +19,7 @@ import { localizedThemeSummary, localizedScaleSummary } from './i18n-settings-pr
 //    不许从 react-native 拿 Switch —— 一律经 settings-kit。
 import type { ReactNode } from 'react';
 import LanguageSettings from './LanguageSettings';
+import ModelDisplaySetting from './ModelDisplaySetting';
 import ThemeStylePicker from './ThemeStylePicker';
 import UserAvatarEditor from './UserAvatarEditor';
 import './i18n-changelog';
@@ -413,6 +414,7 @@ function AppearancePage({ ctx }: { ctx: PhonePagesCtx }) {
         </SettingsGroup>
       ) : null}
       {ctx.show('appearance', 'language') ? <LanguageSettings /> : null}
+      {ctx.show('appearance', 'modelDisplay') ? <ModelDisplaySetting cfg={ctx.cfg} /> : null}
       {ctx.show('appearance', 'density') ? (
         <SettingsGroup title={tr('settings.copy.100')} footer={tr('settings.copy.192', { v0: summary.density })} testID="settings-density-row">
           {DENSITY_OPTIONS.map(o => (

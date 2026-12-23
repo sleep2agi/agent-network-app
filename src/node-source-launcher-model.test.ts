@@ -59,6 +59,7 @@ ck('B2 Windows 路径也行；没有 .anet 就是 null', nodeWorkdir('C:\\w\\pro
 const a = pick.sources.find(s => s.node.node_id === 'a')!;
 const c = pick.sources.find(s => s.node.node_id === 'c')!;
 ck('B3 第二行 = 文件夹 · 模型', sourceDetail(a) === 'client-5x · xai/grok-4.7', sourceDetail(a));
+ck('关闭模型显示时不留分隔符，仍能搜目录', sourceDetail(a, false) === 'client-5x' && !sourceMatches(a, 'GROK', false) && sourceMatches(a, 'client-5x', false));
 ck('B4 停止的节点标「已停止」', sourceDetail(c).includes('已停止') && !c.active);
 ck('B5 running / 缺失都算可用；start_failed 置灰；明确 running 排在缺失 lifecycle 前',
   pickSourceNodes([

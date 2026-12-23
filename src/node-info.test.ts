@@ -22,6 +22,12 @@ const facts = nodeInfoFacts({
   node_id: 'node-a', alias: 'agent-a', node_name: 'Agent A', role: 'worker',
 }, 'https://hub.example');
 
+const hidden = nodeInfoFacts({ alias: 'agent-a', status: 'working', runtime: 'codex', model: 'sample/session' },
+  { node_id: 'node-a', alias: 'agent-a', node_name: 'Agent A', model: 'sample/current', config_snapshot: { model: 'sample/config' } },
+  'https://hub.example', null, false);
+check('hidden models leave no fact row, even with three sources', !hidden.some(f => f.label === '模型') && !!value(hidden, 'Runtime'));
+check('cached facts can hide only the model chip', !headerChips(facts, false).includes('gpt-5') && headerChips(facts, false).length === headerChips(facts).length - 1);
+
 check('explicit OS user is displayed', value(facts, '系统用户') === 'runner');
 check('no stream state from a heartbeat alone', value(facts, '任务通道') === undefined);
 const streamTime = '2026-12-18T08:35:30.000Z';

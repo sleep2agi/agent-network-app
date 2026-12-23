@@ -71,6 +71,7 @@ import { HubStorageSettingsCard } from './HubStorageSettingsCard';
 import { getHubVoiceSnapshot, hasHubVoiceSettings, subscribeHubVoice } from './hub-voice';
 import UiScaleSettings from './UiScaleSettings';
 import LanguageSettings from './LanguageSettings';
+import ModelDisplaySetting from './ModelDisplaySetting';
 import ThemeStylePicker from './ThemeStylePicker';
 import ShortcutsSettings from './ShortcutsSettings';
 import { ds } from './ui-scale';
@@ -1228,6 +1229,7 @@ export default function SettingsScreen({
               </SettingsGroup>
               {/* 语言本身就是一组积木卡片(LanguageSettings):放在两张卡中间,不套进卡里。 */}
               {show('appearance', 'language') ? <LanguageSettings /> : null}
+              {show('appearance', 'modelDisplay') ? <ModelDisplaySetting cfg={cfg} /> : null}
               {/* 2026-11-15 管理员「设置里面可以设置一级是否显示和展示」:桌面主窗口左侧一级栏,每项一个开关。手机没有这条栏 ⇒ 不出现。 */}
               {!compact && Platform.OS === 'web' && show('appearance', 'rail') ? (
                 <SettingsGroup title={tr('settings.copy.299')} footer={tr('settings.copy.300')} testID="settings-rail-group">

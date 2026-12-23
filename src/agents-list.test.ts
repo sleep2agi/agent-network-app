@@ -144,6 +144,8 @@ const withModel = [
   { alias: '通信A', node_id: 'n_a', model: 'deepseek/deepseek-flash', status: 'working' },
   { alias: '通信B', node_id: 'n_b', model: 'opencode/x', status: 'idle' },
 ] as unknown as Parameters<typeof buildSections>[0];
+ck('隐藏时不通过模型搜索反查节点，仍能搜别名', ['deepseek', 'model=deepseek'].every(q => buildSections(withModel, q, { showModelInfo: false }).length === 0)
+  && buildSections(withModel, '通信A', { showModelInfo: false }).length === 1);
 ck('搜模型能定位节点', JSON.stringify(buildSections(withModel, 'deepseek').flatMap(s2 => s2.data.map(i => i.alias))) === JSON.stringify(['通信A']));
 ck('1-2 个字符不拿模型凑热闹', matchesModel({ model: 'deepseek/x' }, 'de', substringMatch) === false);
 ck('没有模型的会话不误命中', matchesModel({}, 'deepseek', substringMatch) === false);

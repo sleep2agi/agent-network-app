@@ -125,6 +125,19 @@ async function check(width, theme, language = 'zh') {
     await checkWidth();
     assert.equal(await usage('node-exact-total').innerText(), '9,719,000');
     await snap('models');
+    const displayModels = value => page.evaluate(show => {
+      localStorage.setItem('anet.showModelInfo.v1', String(show));
+      window.dispatchEvent(new Event('anet-model-display-changed'));
+    }, value);
+    await displayModels(false);
+    await usage('detail-alpha').getByText('model-a', { exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await usage('node-exact-total').innerText(), '9,719,000');
+    await usage('row-alpha').click();
+    await usage('row-alpha').click();
+    await usage('node-exact-total').waitFor();
+    assert.equal(await page.evaluate(() => window.usageReads.filter(r => r.node_id === 'alpha' && r.models === '1').length), 1);
+    await displayModels(true);
+    await usage('detail-alpha').getByText('model-a', { exact: true }).waitFor();
     if (phone) await usage('toggle-search').click();
     await usage('search').fill('beta');
     assert.equal(await usage('row-alpha').count(), 0);

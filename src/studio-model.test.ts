@@ -17,6 +17,7 @@ import {
   createHttpStudioAdapter,
   filterStudioOrgOptions,
   normalizeStudioMembers,
+  studioDisplayMembers,
   normalizeStudioRequirements,
   parseLiveNowPayload,
   parseStudioExternalPages,
@@ -141,6 +142,10 @@ test('switching org filters members and requirements by department subtree immed
 
   const allMembers = normalizeStudioMembers(sampleNodes, sampleSessions, sampleOrg, STUDIO_ALL_ORG_ID);
   assert.equal(allMembers.length, 4);
+  const source = [{ ...allMembers[0], model: 'private/model' }];
+  assert.equal(studioDisplayMembers(source, true), source);
+  assert.deepEqual(studioDisplayMembers(source, false), [{ ...source[0], model: null }]);
+  assert.equal(source[0].model, 'private/model');
   assert.equal(allMembers[0]?.nodeId, 'n_mes_1');
   assert.equal(allMembers[0]?.status, 'working');
 

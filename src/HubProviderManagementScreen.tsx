@@ -95,6 +95,8 @@ import {
 import { providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
 import { buttonStyle, buttonTextStyle, shadowOnly } from './elevation';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
+import ModelInfoHidden from './ModelInfoHidden';
 import { uiScale } from './ui-scale';
 import './i18n-hub-provider-management';
 import './i18n-provider-management';
@@ -145,6 +147,7 @@ const IDLE_SAVE_TEST: SaveTestState = {
 };
 
 export default function HubProviderManagementScreen({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void }) {
+  if (!useShowModelInfo()) return <ModelInfoHidden page onBack={onBack} />;
   // Remount on identity changes: no frame of another network's catalog or key.
   return <HubProviderPage key={JSON.stringify([cfg.serverUrl, cfg.networkId, cfg.token])} cfg={cfg} onBack={onBack} />;
 }

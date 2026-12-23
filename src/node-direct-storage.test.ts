@@ -96,7 +96,7 @@ console.log('# 5 NodeDetailScreen & nodeInfoFacts wiring');
   const detail = readFileSync(join(root, 'src/NodeDetailScreen.tsx'), 'utf8');
   ck('NodeDetailScreen subscribes to hubStorage and passes it to nodeInfoFacts',
     detail.includes('useSyncExternalStore(subscribeHubStorage, getHubStorageSnapshot, getHubStorageSnapshot)')
-    && detail.includes('nodeInfoFacts(s, node, cfg.serverUrl, hubStorage)'));
+    && detail.includes('nodeInfoFacts(s, node, cfg.serverUrl, hubStorage, showModelInfo)'));
   const mod = readFileSync(join(root, 'src/node-direct-storage.ts'), 'utf8');
   ck('Zero forbidden npm install command strings in UI source', !/npm\s+(i|install|add)\b/.test(mod));
 }

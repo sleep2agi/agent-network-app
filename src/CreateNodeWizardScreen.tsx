@@ -89,6 +89,8 @@ import {
 import { readListProviders } from './daemon-provider-read';
 import { displayDaemonProviders, type TaggedProvider } from './daemon-runtime-providers';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
+import ModelInfoHidden from './ModelInfoHidden';
 import './i18n-node-source';
 import {
   getSourceProbeState,
@@ -204,6 +206,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
   const { cfg, onBack, onExit, onOpenHubProviders, desktop = false } = props;
   // ── All hooks FIRST (no conditional-hook regressions) ──────────────
   const { t } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   // #6197 — 列表、选择、下一步与提交共用同一份最新 daemon 快照；外部 prop 切换主机时立刻同步清空旧覆写。
   const [liveDaemonOverride, setLiveDaemonOverride] = useState<HostSupervisorDaemon | null>(null);
   const daemon = liveDaemonOverride && liveDaemonOverride.daemon_node_id === props.daemon.daemon_node_id
@@ -1165,14 +1168,14 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           phase === 'error' && styles.statusErr,
         ]}>
           {phase === 'creating'
-            ? (msg || '正在下发创建请求…')
+            ? ((showModelInfo && msg) || '正在下发创建请求…')
             : phase === 'awaiting_register'
               ? `正在确认 ${normalizeNodeName(name)} 启动…（约 45s）${msg ? `\n${msg}` : ''}`
               : phase === 'done' && childUp
                 ? `✓ ${normalizeNodeName(name)} 已上线`
-                : msg}
+                : !showModelInfo && selectedHubProvider ? t('settings.modelDisplay.hidden') : msg}
         </Text>
-        {phase === 'done' && childUp && providerApplyNote ? (
+        {showModelInfo && phase === 'done' && childUp && providerApplyNote ? (
           <Text
             testID="wizard-hub-provider-apply-note"
             style={[
@@ -1439,7 +1442,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
               </View>
             ) : null}
             {providerResetHint ? <Text testID="provider-reset-hint" style={styles.hint}>{providerResetHint}</Text> : null}
-            {runtimeId !== 'opencode-cli' ? (
+            {showModelInfo && runtimeId !== 'opencode-cli' ? (
               <WizardHubProviderPicker
                 providers={wizardHubProviders}
                 loading={wizardHubProvidersLoading}
@@ -1470,7 +1473,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
                     <Text style={styles.hint}>关闭后创建节点不会下发 approvalPolicy / sandboxMode;行为接近 `anet node create --no-yolo`。</Text>
                   ) : null}
                 </View>
-                {runtimeId === 'codex-sdk' ? (
+                {showModelInfo && runtimeId === 'codex-sdk' ? (
                   <View style={styles.section}>
                     <Text style={styles.label}>模型（可选，留空跟随账号默认）</Text>
                     <TextInput
@@ -1485,11 +1488,11 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
                     />
                   </View>
                 ) : null}
-                {runtimeId === 'codex-app-server' ? <DaemonCreateProvider key={managedIdentity} cfg={cfg}
+                {showModelInfo && runtimeId === 'codex-app-server' ? <DaemonCreateProvider key={managedIdentity} cfg={cfg}
                   daemonId={daemon.daemon_node_id} identity={managedIdentity} enabled={managedMode}
                   onMode={enabled => { setManagedModeState(enabled ? managedIdentity : ''); setManagedSelectionState(null); setProviderForm(EMPTY_PROVIDER_FORM); if (enabled) setSelectedHubProviderId(null); }}
                   onSelection={value => setManagedSelectionState(value ? { identity: managedIdentity, value } : null)} /> : null}
-                {!managedMode ? <CodexProviderFields
+                {showModelInfo && !managedMode ? <CodexProviderFields
                   runtimeId={runtimeId}
                   value={providerForm}
                   issues={providerIssues}
@@ -1511,6 +1514,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
         )}
 
         {cur === 'model' && (
+          !showModelInfo ? <ModelInfoHidden /> :
           <View style={styles.section}>
             <WizardHubProviderPicker
               providers={wizardHubProviders}
@@ -1676,11 +1680,12 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
               {runtimeId === 'opencode-cli' ? (
                 <><Divider /><SummaryRow k="代际 / 模式" v={OPENCODE_GENERATION_LABELS[opencodeGeneration]} /></>
               ) : null}
-              <Divider />
-              <SummaryRow k="模型" v={managedSelection?.model || model.trim() || runtime.models[0] || '跟随宿主登录'} />
-              {managedSelection ? <><Divider /><SummaryRow k={t('providerManagement.create.summary')}
+              {showModelInfo ? <><Divider />
+                <SummaryRow k="模型" v={managedSelection?.model || model.trim() || runtime.models[0] || '跟随宿主登录'} />
+              </> : null}
+              {showModelInfo && managedSelection ? <><Divider /><SummaryRow k={t('providerManagement.create.summary')}
                 v={`${managedSelection.provider_id} · ${managedSelection.auth_id} · r${managedSelection.revision}`} /></> : null}
-              {selectedHubProvider ? (
+              {showModelInfo && selectedHubProvider ? (
                 <>
                   <Divider />
                   <SummaryRow
@@ -1691,7 +1696,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
                   />
                 </>
               ) : null}
-              {surface.kind === 'codex' && providerForm.choice !== 'none' ? (
+              {showModelInfo && surface.kind === 'codex' && providerForm.choice !== 'none' ? (
                 <>
                   <Divider />
                   <SummaryRow
@@ -1800,10 +1805,10 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
             {runtimeId === 'opencode-cli' && opencodeGeneration === 'v2' ? (
               <Text testID="opencode-v2-confirm-warning" style={styles.hint}>{OPENCODE_V2_WARNING} 已显式允许所有本地工具。</Text>
             ) : null}
-            {surface.kind === 'codex' && providerForm.choice !== 'none' && providerIssues.length === 0 ? (
+            {showModelInfo && surface.kind === 'codex' && providerForm.choice !== 'none' && providerIssues.length === 0 ? (
               <Text testID="codex-provider-confirm-banner" style={styles.hint}>{t('provider.err.hub_not_ready')}</Text>
             ) : null}
-            {surface.kind === 'codex' && providerForm.choice !== 'none' ? (
+            {showModelInfo && surface.kind === 'codex' && providerForm.choice !== 'none' ? (
               <ProviderConfigDemo
                 key={providerForm.choice}
                 runtimeId={runtimeId}

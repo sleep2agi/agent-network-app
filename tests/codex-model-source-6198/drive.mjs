@@ -1664,6 +1664,40 @@ try {
     }
   }
 
+  // #6654: a real Appearance switch in another window has to dismiss an open
+  // source picker, update a live conversation and leave the unsent draft intact.
+  for (const width of [375, 1280]) {
+    const { ctx, page, errors } = await openChatPage({ width, sourceMode: 'deepseek', quotaMode: 'healthy' });
+    const settings = await ctx.newPage();
+    settings.on('pageerror', error => errors.push(String(error)));
+    await settings.goto(web.url + '?safeAreaSim=0,0,0,0' + (width < 640 ? '' : '&settings=1&category=appearance'));
+    if (width < 640) {
+      await settings.waitForFunction(() => !!window.__anetLayoutSweep);
+      await settings.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'settings' }));
+      await settings.getByTestId('settings-row-appearance').click();
+    }
+    const toggle = settings.getByTestId('settings-model-display-row-switch');
+    const entry = page.getByTestId('composer-model-entry');
+    const draft = page.locator('textarea').first();
+    ck('default on ' + width, await toggle.locator('input').isChecked() && /deepseek/i.test(await entry.innerText()));
+    await draft.fill('Keep this draft');
+    await entry.click();
+    await page.getByTestId('codex-source-picker').waitFor();
+    await toggle.click();
+    await entry.waitFor({ state: 'detached' });
+    await page.getByTestId('codex-source-picker').waitFor({ state: 'detached' });
+    ck('draft survives hiding ' + width, await draft.inputValue() === 'Keep this draft');
+    await page.getByTestId('chat-header-more').click();
+    await page.getByTestId('chat-info-row-section-model').waitFor();
+    ck('no model summary or source in chat info ' + width,
+      await page.getByTestId('chat-info-row-codexModelSource').count() === 0
+      && !/deepseek/i.test(await page.getByTestId('chat-info-panel').innerText()));
+    await toggle.click();
+    await page.getByTestId('chat-info-row-codexModelSource').waitFor();
+    ck('source restored in place ' + width, /deepseek/i.test(await page.getByTestId('chat-info-panel').innerText()) && !errors.length);
+    await ctx.close();
+  }
+
   ck('minimum 18 steady-state same-HEAD PNG screenshots captured', shotCount >= 18, `shotCount=${shotCount}`);
   console.log(`\nALL CHECKS PASSED: ${checks}/${checks} checks, ${shotCount} PNGs`);
 } finally {

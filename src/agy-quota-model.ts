@@ -552,7 +552,7 @@ export function formatAgyQuotaObservedAge(
  */
 export function formatAgyQuotaBadge(
   snapshot: AgyQuotaSnapshot | null | undefined,
-  opts?: { compact?: boolean; lang?: AgyQuotaLang; nowMs?: number },
+  opts?: { compact?: boolean; lang?: AgyQuotaLang; nowMs?: number; showModelInfo?: boolean },
 ): AgyQuotaBadgeModel | null {
   const parsed = parseAgyQuotaSnapshot(snapshot);
   if (!parsed || parsed.status !== 'ok' || parsed.weekly_remaining_pct === null) return null;
@@ -575,7 +575,7 @@ export function formatAgyQuotaBadge(
       const fiveReset = formatAgyQuotaReset(parsed.five_hour_reset_at, nowMs, lang);
       parts.push(`5h ${fivePct}% (${fiveReset.started ? `resets ${fiveReset.text}` : fiveReset.text})`);
     }
-    if (parsed.active_group) parts.push(`Active: ${parsed.active_group}`);
+    if (opts?.showModelInfo !== false && parsed.active_group) parts.push(`Active: ${parsed.active_group}`);
   } else {
     parts.push(`Antigravity 额度`);
     parts.push(`周余 ${weeklyPct}%（${weeklyReset.started ? `${weeklyReset.text} 重置` : weeklyReset.text}）`);
@@ -584,7 +584,7 @@ export function formatAgyQuotaBadge(
       const fiveReset = formatAgyQuotaReset(parsed.five_hour_reset_at, nowMs, lang);
       parts.push(`5 小时余 ${fivePct}%（${fiveReset.started ? `${fiveReset.text} 重置` : fiveReset.text}）`);
     }
-    if (parsed.active_group) parts.push(`当前组：${parsed.active_group}`);
+    if (opts?.showModelInfo !== false && parsed.active_group) parts.push(`当前组：${parsed.active_group}`);
   }
 
   return {
@@ -601,9 +601,9 @@ export function formatAgyQuotaBadge(
  */
 export function formatAgyQuotaHeaderSummary(
   snapshot: AgyQuotaSnapshot | null | undefined,
-  opts?: { lang?: AgyQuotaLang; nowMs?: number },
+  opts?: { lang?: AgyQuotaLang; nowMs?: number; showModelInfo?: boolean },
 ): AgyQuotaBadgeModel | null {
-  const base = formatAgyQuotaBadge(snapshot, { compact: true, lang: opts?.lang, nowMs: opts?.nowMs });
+  const base = formatAgyQuotaBadge(snapshot, { ...opts, compact: true });
   const parsed = parseAgyQuotaSnapshot(snapshot);
   if (!base || !parsed || parsed.status !== 'ok' || parsed.weekly_remaining_pct === null) return null;
 

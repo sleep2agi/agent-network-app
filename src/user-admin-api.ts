@@ -56,6 +56,11 @@ export const forgetAuthMe = (): void => { authMeCache.clear(); };
 /** #552 —— 只丢这一个 hub + 令牌的「我是谁」(发送回 404/400/403 网络类错误后要重新判网络,不能读 60 s 内的旧答案)。 */
 export const forgetAuthMeFor = (cfg: Pick<HubConfig, 'serverUrl' | 'token'>): void => { authMeCache.delete(`${cfg.serverUrl}\u0000${cfg.token}`); };
 
+export async function putModelDisplayPreference(cfg: HubConfig, showModelInfo: boolean): Promise<void> {
+  await call(cfg.serverUrl, cfg.token, '/api/auth/preferences', { method: 'PUT', body: { show_model_info: showModelInfo } });
+  forgetAuthMeFor(cfg);
+}
+
 /** Human profile only: never use the node/alias avatar store. Verify the receipt
  * before displaying success, including old Hubs that answer unrelated routes. */
 export async function putUserAvatar(cfg: HubConfig, userId: string, avatarUrl: string | null): Promise<string | null> {
