@@ -118,18 +118,38 @@ export function exchangeHeadline(frame: ProjectedPanorama3DFrame) {
   return { left, width, bottom: h - top - height, height };
 }
 
-// Use the space above the first row of people. Reserving two lines for every
-// result made a short outcome shrink as soon as the display got taller.
+// Short results can read like titles. Long instructions need a steady body size
+// and more space between lines, even when the panorama has room to grow.
 export function headlineScale(width: number, height: number, summary: string) {
   if (width < 620 || height < 51) return;
-  const face = Math.min(32, Math.floor(height * .41));
-  const single = Math.min(30, height - face - 11);
+  const face = Math.min(30, Math.floor(height * .41));
+  const single = Math.min(28, height - face - 12);
   const em = Array.from(summary).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .66), 0);
-  const wrap = height >= 65 && (em * single > width - 26 || /[\n\r]/.test(summary));
-  const portrait = wrap ? Math.floor(height * .31) : face;
-  const leading = wrap && height < 74 ? 3 : 5;
-  const size = wrap ? Math.min(26, Math.floor((height - portrait - 6) / 2) - leading) : single;
-  return { portrait, size, wrap, leading, name: Math.round(portrait * .25 + 8) };
+  const long = em * single > width - 26 || /[\n\r]/.test(summary);
+  const wrap = long && height >= 65;
+  const portrait = wrap ? Math.min(24, Math.floor(height * .28)) : face;
+  const gap = height >= 80 ? 6 : 4;
+  // Subtract the two 1px borders as well as the byline before dividing the space.
+  const lineBudget = Math.floor((height - portrait - gap - 2) / (wrap ? 2 : 1));
+  const size = long ? Math.min(20, Math.max(16, Math.round(lineBudget * .7))) : single;
+  const leading = Math.min(lineBudget - size, long ? Math.ceil(size * .43) : 6);
+  return {
+    portrait, size, wrap, leading, gap,
+    weight: long ? '400' : '500',
+    name: Math.round(portrait * .25 + 8),
+  } as const;
+}
+
+// On laptops the byline can fit in 18px. At 65px we can already show two
+// 20px lines without borrowing space from the first row of people.
+export function compactHeadlineScale(width: number, height: number) {
+  const short = height < 44;
+  const wrap = height >= 65;
+  const portrait = short ? 14 : wrap ? 18 : height < 51 ? 19 : 22;
+  const gap = short ? Math.max(0, Math.min(3, height - 34)) : height < 51 ? 1 : 4;
+  const size = short ? 14 : width < 320 ? 15 : 16;
+  const line = wrap ? Math.min(23, Math.floor((height - portrait - gap - 2) / 2)) : size + (short ? 4 : 5);
+  return { portrait, size, gap, wrap, leading: line - size, weight: '400', name: short || width < 360 ? 12 : 13 } as const;
 }
 
 // Keep the zoom buttons stationary when a handoff arrives or the user zooms.
