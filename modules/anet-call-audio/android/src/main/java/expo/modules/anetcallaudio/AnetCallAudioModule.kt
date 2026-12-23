@@ -31,6 +31,7 @@ class AnetCallAudioModule : Module() {
     val agc: AutomaticGainControl?,
     val realtime: Boolean
   ) {
+    var pendingStart: Promise? = null
     var output: CallPlayout? = null
     var lease: AnetCallForegroundService.Lease? = null
     var abandonFocus: (() -> Unit)? = null
@@ -38,6 +39,8 @@ class AnetCallAudioModule : Module() {
     @Volatile var paused = false
 
     fun release() {
+      runCatching { pendingStart?.reject("E_CALL_CLOSED", "call_ended_before_ready", null) }
+      pendingStart = null
       runCatching { lease?.let { AnetCallForegroundService.stop(it) } }
       runCatching { abandonFocus?.invoke() }
       waiters.forEach { runCatching { it.resolve(null) } }; waiters.clear()
@@ -62,8 +65,8 @@ class AnetCallAudioModule : Module() {
         Unit
       }
     }
-    AsyncFunction("start") { id: String -> start(id, false) }
-    AsyncFunction("startRealtime") { id: String -> start(id, true) }
+    AsyncFunction("start") { id: String, promise: Promise -> start(id, false, promise) }
+    AsyncFunction("startRealtime") { id: String, promise: Promise -> start(id, true, promise) }
     AsyncFunction("playPcm") { id: String, seq: Int, data: String ->
       val call = active?.takeIf { it.id == id } ?: error("call_output_unavailable")
       if (call.paused) {
@@ -81,27 +84,44 @@ class AnetCallAudioModule : Module() {
     OnDestroy { stop(null) }
   }
 
-  // JS has just obtained RECORD_AUDIO. A revoked permission still fails
-  // closed. If the device rejects this source, let JS use its Expo recorder.
+  // A few devices reject VOICE_COMMUNICATION but accept plain MIC. Keep
+  // both on the native call path so they can use the same foreground service.
   @SuppressLint("MissingPermission")
-  @Synchronized
-  private fun start(id: String, realtime: Boolean): Map<String, Any> {
-    check(active == null && id.isNotEmpty())
-    val fallback = mapOf("unsupported" to true)
+  private fun openRecorder(): AudioRecord? {
     val rate = 16000
     val channel = AudioFormat.CHANNEL_IN_MONO
     val format = AudioFormat.ENCODING_PCM_16BIT
     val min = AudioRecord.getMinBufferSize(rate, channel, format)
-    if (min <= 0) return fallback
-    val mic = try {
-      AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, channel, format, maxOf(min, 5120))
-    } catch (_: IllegalArgumentException) {
-      return fallback
+    if (min <= 0) return null
+    for (source in listOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)) {
+      val recorder = try {
+        AudioRecord(source, rate, channel, format, maxOf(min, 5120))
+      } catch (_: IllegalArgumentException) { continue }
+      var started = false
+      try {
+        if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+          recorder.startRecording()
+          started = recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+          if (started) return recorder
+        }
+      } catch (_: IllegalStateException) {
+        // Unsupported recorder. Never swallow a revoked microphone permission.
+      } finally {
+        if (!started) recorder.release()
+      }
     }
-    if (mic.state != AudioRecord.STATE_INITIALIZED) {
-      mic.release()
-      return fallback
-    }
+    return null
+  }
+
+  @Synchronized
+  private fun start(id: String, realtime: Boolean, promise: Promise) {
+    check(active == null && id.isNotEmpty())
+    val ctx = checkNotNull(appContext.reactContext as? com.facebook.react.bridge.ReactContext)
+    val activity = checkNotNull(appContext.currentActivity) { "call_requires_foreground" }
+    val proc = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+    check(!activity.isFinishing && !activity.isDestroyed &&
+      proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) { "call_requires_foreground" }
+    val mic = openRecorder() ?: return promise.resolve(mapOf("unsupported" to true))
     val aec = runCatching {
       if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(mic.audioSessionId) else null
     }.getOrNull()
@@ -116,31 +136,36 @@ class AnetCallAudioModule : Module() {
     runCatching { ns?.setEnabled(true) }
     runCatching { agc?.setEnabled(true) }
     try {
-      val ctx = checkNotNull(appContext.reactContext as? com.facebook.react.bridge.ReactContext)
-      val activity = checkNotNull(appContext.currentActivity) { "call_requires_foreground" }
-      val proc = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-      check(!activity.isFinishing && !activity.isDestroyed &&
-        proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) { "call_requires_foreground" }
       if (realtime) {
         call.output = CallPlayout(
           { seq -> if (active === call) sendEvent("onCallPlayed", mapOf("id" to id, "seq" to seq)) },
           { finish(call, true) }
         )
       }
-      mic.startRecording()
-      check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
       active = call
       requestFocus(call, checkNotNull(ctx.getSystemService(AudioManager::class.java)))
-      call.lease = AnetCallForegroundService.Lease(id, ctx) { finish(call, true) }
-      AnetCallForegroundService.start(checkNotNull(call.lease))
-      thread(name = "ANetCallMic") { read(call, enabled) }
-      return mapOf("input" to (mic.routedDevice?.productName?.toString() ?: ""), "output" to "")
+      call.pendingStart = promise
+      val lease = AnetCallForegroundService.Lease(id, ctx,
+        { visible -> beginCapture(call, enabled, if (visible) "ready" else "notice") },
+        { hangup -> finish(call, true, hangup) })
+      call.lease = lease
+      AnetCallForegroundService.start(lease)
     } catch (error: Exception) {
       active = null
+      call.pendingStart = null // Expo propagates the exception to this start promise.
       call.release()
-      if (error is IllegalStateException) return fallback
       throw error
     }
+  }
+
+  @Synchronized
+  private fun beginCapture(call: Capture, enabled: Boolean, background: String) {
+    if (active !== call) return
+    val promise = call.pendingStart ?: return
+    val input = call.mic.routedDevice?.productName?.toString() ?: ""
+    thread(name = "ANetCallMic") { read(call, enabled) }
+    call.pendingStart = null
+    promise.resolve(mapOf("input" to input, "output" to "", "background" to background))
   }
 
   private fun read(call: Capture, enabled: Boolean) {
@@ -212,10 +237,10 @@ class AnetCallAudioModule : Module() {
   }
 
   @Synchronized
-  private fun finish(call: Capture, notify: Boolean) {
+  private fun finish(call: Capture, notify: Boolean, hangup: Boolean = false) {
     if (active !== call) return
     active = null
     call.release()
-    if (notify) sendEvent("onCallEnded", mapOf("id" to call.id))
+    if (notify) sendEvent("onCallEnded", mapOf("id" to call.id, "hangup" to hangup))
   }
 }

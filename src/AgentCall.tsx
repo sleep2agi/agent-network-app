@@ -499,6 +499,9 @@ export default function AgentCall(props: CallProps & {
                 <Timer since={live.since} />
                 {live.input === 'capturing' && <Level value={level} />}
               </View>}
+              {live.androidBackground && <Text testID="call-android-background-brief" numberOfLines={1} style={[s.meta, secondary]}>
+                {t(live.androidBackground === 'foreground' ? 'call.foregroundShort' : 'call.backgroundShort')}
+              </Text>}
             </View> : <>
               {wide && <Level value={level} />}
               <View style={s.fill}>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, View } from 'react-native';
+import { androidCallPlaybackMode } from './call-audio-lock';
 import { claimAudioPlayback, releaseAudioPlayback } from './attachment-audio-model';
 import type { HubConfig } from './api';
 import {
@@ -130,7 +131,7 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
         playsInSilentMode: true,
         shouldPlayInBackground: true,
         shouldRouteThroughEarpiece: false,
-        interruptionMode: 'doNotMix',
+        interruptionMode: androidCallPlaybackMode(),
       }).catch(() => {});
     }
     if (signal.aborted) { stop(); return null; }

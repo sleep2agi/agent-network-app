@@ -15,7 +15,7 @@ import type { CallTarget, CallTransport } from './call-tasks';
 import { layoutGeneration } from './layout-handoff';
 import { micApiAvailable, openMicStream, stopStream } from './mic-device';
 import { stopAllAudioPlayback } from './attachment-audio-model';
-import { acquireCallAudioLock } from './call-audio-lock';
+import { acquireCallAudioLock, bindAndroidCallFocus } from './call-audio-lock';
 import { unlockWebSpeechAudio } from './SpeechPlayback';
 import { streamVoiceRealtime } from './voice-realtime-client';
 import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
@@ -66,17 +66,6 @@ export function canResumeCall(cfg: HubConfig, alias: string, desktop: boolean, n
     target.cfg.username === cfg.username && target.cfg.networkId === cfg.networkId && target.cfg.token === cfg.token;
 }
 
-type NativeCallOptions = {
-  onInterrupted?: (paused: boolean) => void;
-  alias?: string;
-};
-type OpenNativeCallCompat = (
-  onData: (samples: Int16Array, rate: number, echoCancellation: boolean) => void,
-  onEnded: () => void,
-  realtime?: boolean,
-  options?: NativeCallOptions,
-) => ReturnType<typeof openNativeCall>;
-
 function notifyDesktopCallActive(active: boolean, alias?: string) {
   if (Platform.OS !== 'web' || typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
   void import('@tauri-apps/api/core')
@@ -113,21 +102,23 @@ async function connectAudio(call: Connection) {
   const interrupted = () => { if (!signal.aborted) call.owner.pause(); };
   stopAllAudioPlayback();
   const { speech } = call.ready;
+  let androidBackground: LiveView['androidBackground'] = Platform.OS === 'android' ? 'foreground' : undefined;
   let mic: string | undefined, output: string | undefined;
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
     let permission = await getRecordingPermissionsAsync();
     if (signal.aborted) return;
     if (!permission.granted && permission.canAskAgain) permission = await requestRecordingPermissionsAsync();
     if (signal.aborted || !permission.granted) return;
+    if (Platform.OS === 'android' && !chatForeground()) return interrupted();
     let useExpo = Platform.OS === 'android' && !androidCallAvailable;
     if (!useExpo) {
-      const openCall = openNativeCall as unknown as OpenNativeCallCompat;
-      const device = openCall(
+      const device = openNativeCall(
         (pcm, rate, aec) => feed(pcm, rate, 1, aec),
         interrupted,
         false,
         {
           onInterrupted: (paused: boolean) => { call.session?.setAudioInterrupted(paused); },
+          onHangup: () => { if (!signal.aborted) call.owner.end(); },
           alias: call.target.alias,
         },
       );
@@ -140,7 +131,18 @@ async function connectAudio(call: Connection) {
       } else {
         mic = route.input;
         output = route.output;
+        if (Platform.OS === 'android') {
+          androidBackground = route.background ?? 'foreground';
+          if (route.background) bindAndroidCallFocus(signal);
+        }
       }
+    }
+    // Only a confirmed native microphone service may keep recording off-screen.
+    // Subscribe before starting Expo and check again in case permission UI or
+    // a slow native start overlapped the transition to the background.
+    if (androidBackground === 'foreground') {
+      onStop(subscribeChatForeground(() => { if (!chatForeground()) interrupted(); }));
+      if (!chatForeground()) return interrupted();
     }
     if (useExpo) {
       const stream = new AudioModule.AudioStream({ sampleRate: TARGET_SAMPLE_RATE, channels: 1, encoding: 'int16' });
@@ -196,7 +198,11 @@ async function connectAudio(call: Connection) {
   const current = () => !signal.aborted && speech.current();
   if (!current()) return;
   call.session = new CallSession(call.target, speech, call.ready.net, {
-    show: view => { const previous = call.view; call.view = view; call.owner.show(view, previous); },
+    show: view => {
+      const previous = call.view;
+      call.view = androidBackground ? { ...view, androidBackground } : view;
+      call.owner.show(call.view, previous);
+    },
     end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
   }, false, mic, output, { isForeground: chatForeground, taskQueueSources: createCallQueueSources(call.target) });
 }

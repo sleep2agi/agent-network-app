@@ -152,6 +152,42 @@ async function run() {
     sessRevoke.close();
   }
 
+  // An Android call can stay audible while only the visual task list sleeps.
+  {
+    let foreground = true;
+    const spoken: string[] = [];
+    let heard = 0, dispatched = 0;
+    const call = new CallSession(target, {
+      current: () => true, input: 'mic', output: 'speaker', canSend: true,
+      listen: () => ({ push() {}, cancel() {}, finish: async () => { heard++; return '现在做到哪一步了'; } }),
+      speak: async (text, _sig, playing) => { playing(); spoken.push(text); },
+    }, {
+      ...baseTransport,
+      canRealtime: () => true,
+      realtime: async (_req, handlers) => {
+        dispatched++;
+        handlers.onSentence?.({ index: 0, text: '第一步已完成。' });
+        return { model: 'fast', provider: 'hub', sentences: 1, dispatched: false };
+      },
+    }, { end: () => {}, lost: () => {}, show: () => {}, refresh: () => {} },
+    false, undefined, undefined, { isForeground: () => foreground });
+    call.feed(signal(1, 0), 16000, 1);
+    foreground = false;
+    call.setForeground(false);
+    const utterance = () => {
+      call.feed(signal(12), 16000, 1);
+      call.feed(signal(25, 0), 16000, 1);
+    };
+    utterance();
+    await new Promise(r => setTimeout(r, 80));
+    ck('退到后台仍可完成一次语音识别、对话和播报', heard === 1 && dispatched === 1 && spoken.join('') === '第一步已完成。');
+    foreground = true;
+    call.setForeground(true);
+    call.close();
+    utterance();
+    ck('挂断后旧音频帧不再进入识别和对话', heard === 1 && dispatched === 1);
+  }
+
   console.log('# 2 CallSession runRealtime transient network 600ms retry (1x) vs non-retryable auth/abort/503');
   {
     // (a) Transient network failure before first sentence retries once and speaks cleanly.
