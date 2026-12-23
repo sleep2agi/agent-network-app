@@ -6,6 +6,7 @@ import { useStudioPalette } from './studio-appearance';
 import type { StudioHandoffEntry } from './studio-hud-board-model';
 import type { StudioMember } from './studio-model';
 import { Text } from './ui-text';
+import { radius } from './theme';
 
 // Both rails receive the normalized endpoints of a handoff, including reversed replies.
 export const StudioHandoffLine = memo(function StudioHandoffLine({
@@ -54,7 +55,7 @@ export const StudioHandoffLine = memo(function StudioHandoffLine({
           </View>
           <View pointerEvents="none" style={{ width: 8, alignItems: 'center' }}>
             <View style={{ height: center - 4, width: 1, backgroundColor: first ? 'transparent' : W.line }} />
-            <View style={{ width: 8, height: 8, borderRadius: 4, borderWidth: 2, borderColor: P.railBg,
+            <View style={{ width: 8, height: 8, borderRadius: radius.mark, borderWidth: 2, borderColor: P.railBg,
               backgroundColor: first ? W.accent : P.textMuted }} />
             {!last && <View style={{ flex: 1, width: 1, backgroundColor: W.line }} />}
           </View>

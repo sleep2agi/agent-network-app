@@ -127,7 +127,7 @@ const BoardCard = memo(function BoardCard({
             </Text>
             <View testID="studio-board-status-dot" style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               {preview && measured ? (
-                <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+                <View style={{ width: 38, height: 4, borderRadius: radius.inline, backgroundColor: P.trackBg, overflow: 'hidden' }}>
                   <View style={{ height: '100%', width: `${item.progressPct}%`, backgroundColor: statusColor }} />
                 </View>
               ) : (preview || width >= 180) ? (
