@@ -3,15 +3,15 @@
   "drives": {
     "desktop-zoom/drive.mjs": {
       "kind": "stub",
-      "secs": 8
+      "secs": 4
     },
     "first-use/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 12
     },
     "guided-setup/drive.mjs": {
       "kind": "stub",
-      "secs": 14
+      "secs": 8
     },
     "test-report-readability/drive.mjs": {
       "kind": "manual",
@@ -19,31 +19,31 @@
     },
     "chat-provider-notice/drive.mjs": {
       "kind": "stub",
-      "secs": 16
+      "secs": 8
     },
     "test-chat-secret-card/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 5
     },
     "composer-agent/drive.mjs": {
       "kind": "stub",
-      "secs": 55
+      "secs": 23
     },
     "chat-fork-entry/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 14
     },
     "node-source-palette/drive.mjs": {
       "kind": "stub",
-      "secs": 65
+      "secs": 43
     },
     "composer-variant/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 42
     },
     "test-session-control/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 7
     },
     "ios-app-store-status/run.mjs": {
       "kind": "manual",
@@ -55,7 +55,7 @@
     },
     "node-confirm-contrast/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 12
     },
     "scoped-secrets/drive.mjs": {
       "kind": "manual",
@@ -63,7 +63,7 @@
     },
     "daemon-settings-window/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 3
     },
     "test1020-hub-tokens/drive.mjs": {
       "kind": "manual",
@@ -83,7 +83,7 @@
     },
     "hub-provider-first-paint-6368/drive.mjs": {
       "kind": "stub",
-      "secs": 12
+      "secs": 2
     },
     "hub-provider-management/drive.mjs": {
       "kind": "manual",
@@ -91,15 +91,15 @@
     },
     "daemon-provider-login/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 2
     },
     "daemon-provider-management/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 23
     },
     "daemon-provider-scope/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 4
     },
     "user-avatar/drive.mjs": {
       "kind": "manual",
@@ -111,19 +111,19 @@
     },
     "model-change-deadline/drive.mjs": {
       "kind": "stub",
-      "secs": 115
+      "secs": 105
     },
     "codex-persistent/drive.mjs": {
       "kind": "stub",
-      "secs": 65
+      "secs": 12
     },
     "codex-reasoning-effort/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 5
     },
     "opencode-v2-create/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 92
     },
     "msi-upgrade-identity/run.mjs": {
       "kind": "manual",
@@ -139,11 +139,11 @@
     },
     "test-account-copy-edit/drive.mjs": {
       "kind": "stub",
-      "secs": 25
+      "secs": 18
     },
     "test-account-switch/drive.mjs": {
       "kind": "stub",
-      "secs": 70
+      "secs": 61
     },
     "test-agent-row-menu-visual/drive.mjs": {
       "kind": "hub",
@@ -151,84 +151,84 @@
     },
     "test-agent-teams/drive.mjs": {
       "kind": "stub",
-      "secs": 70
+      "secs": 28
     },
     "test-board-assign/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 54
     },
     "test-card-menu-priority/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 32
     },
     "test-card-progress-activity/drive.mjs": {
       "kind": "stub",
-      "secs": 60,
+      "secs": 24,
       "timeoutSecs": 1800
     },
     "test-change-password/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 46
     },
     "test-changelog/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 38
     },
     "test-chat-bubble-geometry/drive.mjs": {
       "kind": "stub",
-      "secs": 21
+      "secs": 18
     },
     "test-chat-info-panel/drive.mjs": {
       "kind": "stub",
-      "secs": 101
+      "secs": 99
     },
     "studio-teams-6518/drive.mjs": {
       "kind": "stub",
-      "secs": 7
+      "secs": 14
     },
     "studio-overview-6348/drive.mjs": {
       "kind": "stub",
-      "secs": 5
+      "secs": 15
     },
     "chat-info-panel-6165/drive.mjs": {
       "kind": "stub",
-      "secs": 65
+      "secs": 82
     },
     "test-header-chevron/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 32
     },
     "test-turn-capabilities/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 9
     },
     "hub-usage-6372/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 10
     },
     "test-message-sender-info/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 22
     },
     "test-chat-older-batches/drive.mjs": {
       "kind": "stub",
-      "secs": 70
+      "secs": 61
     },
     "chat-my-tasks-6513/drive.mjs": {
       "kind": "stub",
-      "secs": 14
+      "secs": 6
     },
     "test-chat-first-paint/drive.mjs": {
       "kind": "stub",
-      "secs": 75
+      "secs": 71
     },
     "test-chat-time-visible/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 26
     },
     "test-composer-drafts/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 38
     },
     "test-composer-drag-browser/drive.mjs": {
       "kind": "manual",
@@ -236,15 +236,15 @@
     },
     "test-composer-input-size/drive.mjs": {
       "kind": "stub",
-      "secs": 43
+      "secs": 38
     },
     "test-composer-keyboard-inset/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 18
     },
     "test-composer-plus-send/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 16
     },
     "test-composer-wechat-visual/drive.mjs": {
       "kind": "hub",
@@ -252,79 +252,79 @@
     },
     "test-connectivity-banner/run.mjs": {
       "kind": "stub",
-      "secs": 145
+      "secs": 171
     },
     "test-connectivity-indicator/drive.mjs": {
       "kind": "stub",
-      "secs": 304
+      "secs": 301
     },
     "test-conversation-unread-tab/run.mjs": {
       "kind": "stub",
-      "secs": 50
+      "secs": 51
     },
     "test-create-node-codex-copresence/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 8
     },
     "test-create-node-runtime-readiness/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 31
     },
     "test-create-node-name/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 4
     },
     "test-create-node-runtime-params/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 9
     },
     "test-create-node-wizard-layout/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 20
     },
     "test-create-node-workdir/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 3
     },
     "test-dept-groups/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 34
     },
     "org-accounts/drive.mjs": {
       "kind": "stub",
-      "secs": 16
+      "secs": 9
     },
     "test-desktop-image-window/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 10
     },
     "test-desktop-phone-leak/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 37
     },
     "desktop-call/drive.mjs": {
       "kind": "stub",
-      "secs": 47
+      "secs": 98
     },
     "system-voice-6555/drive.mjs": {
       "kind": "stub",
-      "secs": 18
+      "secs": 12
     },
     "test-desktop-voice-bar/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 10
     },
     "test-detail-autosave/drive.mjs": {
       "kind": "stub",
-      "secs": 23
+      "secs": 20
     },
     "test-detail-flush/drive.mjs": {
       "kind": "stub",
-      "secs": 25
+      "secs": 19
     },
     "test-due-reminder-link/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 11
     },
     "test-dm-attachments/drive.mjs": {
       "kind": "hub",
@@ -332,15 +332,15 @@
     },
     "test-editor-header/drive.mjs": {
       "kind": "stub",
-      "secs": 190
+      "secs": 64
     },
     "test-fatal-recorder/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 18
     },
     "test-goto-message/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 56
     },
     "test-grant-mode-switch/drive.mjs": {
       "kind": "hub",
@@ -348,79 +348,79 @@
     },
     "test-language-switch/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 8
     },
     "test-layout-sweep/run.mjs": {
       "kind": "stub",
-      "secs": 86
+      "secs": 66
     },
     "test-list-inline-edit/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 68
     },
     "test-login-devices/drive.mjs": {
       "kind": "stub",
-      "secs": 59
+      "secs": 52
     },
     "test-manage-department/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 21
     },
     "test-log-panel/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 23
     },
     "test-member-editor/drive.mjs": {
       "kind": "stub",
-      "secs": 33
+      "secs": 24
     },
     "test-member-presence/run.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 11
     },
     "test-message-select/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 26
     },
     "test-mic-device-settings/drive.mjs": {
       "kind": "stub",
-      "secs": 23
+      "secs": 18
     },
     "test-modal-footer-guard/run.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 6
     },
     "test-node-danger-restart/drive.mjs": {
       "kind": "stub",
-      "secs": 75
+      "secs": 73
     },
     "test-node-control-card/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 50
     },
     "test-node-danger-start/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 80
     },
     "test-node-degraded-badge/run.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 24
     },
     "test-node-permission-mode/drive.mjs": {
       "kind": "stub",
-      "secs": 70
+      "secs": 101
     },
     "test-org-chart/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 16
     },
     "test-participant-edit/drive.mjs": {
       "kind": "stub",
-      "secs": 53
+      "secs": 43
     },
     "test-people-on-top/run.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 74
     },
     "test-pending-integrations-screenshots/drive.mjs": {
       "kind": "manual",
@@ -428,7 +428,7 @@
     },
     "test-people-picker/drive.mjs": {
       "kind": "stub",
-      "secs": 192
+      "secs": 119
     },
     "test-phone-board/drive.mjs": {
       "kind": "docker",
@@ -437,23 +437,23 @@
     },
     "test-phone-quick-status/drive.mjs": {
       "kind": "stub",
-      "secs": 28
+      "secs": 23
     },
     "mobile-hub-shortcuts/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 15
     },
     "idle-queue-return-6512/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 8
     },
     "task-queue-6501/drive.mjs": {
       "kind": "stub",
-      "secs": 27
+      "secs": 18
     },
     "opencode-queue-6297/drive.mjs": {
       "kind": "stub",
-      "secs": 12
+      "secs": 8
     },
     "test-phone-tab-tasks/drive.mjs": {
       "kind": "hub",
@@ -461,83 +461,83 @@
     },
     "test-popout-titlebar/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 8
     },
     "test-requirement-priority/drive.mjs": {
       "kind": "stub",
-      "secs": 32
+      "secs": 25
     },
     "test-resend-image/drive.mjs": {
       "kind": "stub",
-      "secs": 57
+      "secs": 56
     },
     "test-rules-split-editor/drive.mjs": {
       "kind": "stub",
-      "secs": 39
+      "secs": 33
     },
     "test-schedule-content-fullscreen/drive.mjs": {
       "kind": "stub",
-      "secs": 27
+      "secs": 20
     },
     "test-schedule-copy/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 14
     },
     "test-schedule-edit-conflict/drive.mjs": {
       "kind": "stub",
-      "secs": 24
+      "secs": 20
     },
     "test-node-schedule-editor/drive.mjs": {
       "kind": "stub",
-      "secs": 70
+      "secs": 20
     },
     "test-select-menu-esc/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 32
     },
     "test-send-dispatch/drive.mjs": {
       "kind": "stub",
-      "secs": 240
+      "secs": 172
     },
     "test-server-address-mask/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 20
     },
     "test-server-host-levels/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 16
     },
     "test-settings-redesign/drive.mjs": {
       "kind": "stub",
-      "secs": 27
+      "secs": 24
     },
     "test-settings-subpages/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 32
     },
     "test-settings-window-update/drive.mjs": {
       "kind": "stub",
-      "secs": 32
+      "secs": 28
     },
     "test-shortcuts-settings/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 14
     },
     "test-slow-read-suspend/drive.mjs": {
       "kind": "stub",
-      "secs": 133
+      "secs": 130
     },
     "test-status-etag/drive.mjs": {
       "kind": "stub",
-      "secs": 70
+      "secs": 65
     },
     "test-side-rename/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 22
     },
     "test-tag-manager/drive.mjs": {
       "kind": "stub",
-      "secs": 31
+      "secs": 28
     },
     "test-task-access-ui/drive.mjs": {
       "kind": "hub",
@@ -545,27 +545,27 @@
     },
     "test-task-activity/drive.mjs": {
       "kind": "stub",
-      "secs": 23
+      "secs": 20
     },
     "test-task-comments/drive.mjs": {
       "kind": "stub",
-      "secs": 25
+      "secs": 21
     },
     "test-task-archive/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 30
     },
     "test-task-audit-lows/drive.mjs": {
       "kind": "stub",
-      "secs": 55
+      "secs": 49
     },
     "test-task-calendar/drive.mjs": {
       "kind": "stub",
-      "secs": 49
+      "secs": 41
     },
     "test-task-dashboard/drive.mjs": {
       "kind": "stub",
-      "secs": 100
+      "secs": 92
     },
     "test-task-description-fullscreen/drive.mjs": {
       "kind": "hub",
@@ -573,11 +573,11 @@
     },
     "test-task-description-wysiwyg/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 28
     },
     "test-task-gantt/drive.mjs": {
       "kind": "stub",
-      "secs": 120
+      "secs": 57
     },
     "test-task-issues/drive.mjs": {
       "kind": "docker",
@@ -596,7 +596,7 @@
     },
     "test-task-list-tablet/drive.mjs": {
       "kind": "stub",
-      "secs": 39
+      "secs": 28
     },
     "test-task-list-widths/drive.mjs": {
       "kind": "docker",
@@ -609,11 +609,11 @@
     },
     "test-task-participants/drive.mjs": {
       "kind": "stub",
-      "secs": 25
+      "secs": 16
     },
     "test-task-search/drive.mjs": {
       "kind": "stub",
-      "secs": 112
+      "secs": 114
     },
     "test-task-short-id/drive.mjs": {
       "kind": "hub",
@@ -621,7 +621,7 @@
     },
     "test-task-due-markers/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 26
     },
     "test-task-status-filter/drive.mjs": {
       "kind": "docker",
@@ -635,15 +635,15 @@
     },
     "test-task-title-visible/drive.mjs": {
       "kind": "stub",
-      "secs": 37
+      "secs": 28
     },
     "test-task-unread-badge/drive.mjs": {
       "kind": "stub",
-      "secs": 195
+      "secs": 193
     },
     "test-update-screen/drive.mjs": {
       "kind": "stub",
-      "secs": 50
+      "secs": 38
     },
     "test-voice-composer-visual/drive.mjs": {
       "kind": "hub",
@@ -655,7 +655,7 @@
     },
     "test-voice-hold-overlay/drive.mjs": {
       "kind": "stub",
-      "secs": 46
+      "secs": 18
     },
     "test-voice-insert-at-cursor/drive.mjs": {
       "kind": "hub",
@@ -663,15 +663,15 @@
     },
     "test-two-network-chat/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 5
     },
     "test-voice-shortcuts/drive.mjs": {
       "kind": "stub",
-      "secs": 27
+      "secs": 24
     },
     "test-window-controls/drive.mjs": {
       "kind": "stub",
-      "secs": 20
+      "secs": 8
     },
     "task-list-pagination/drive.mjs": {
       "kind": "manual",
@@ -679,19 +679,19 @@
     },
     "task-tag-status/drive.mjs": {
       "kind": "stub",
-      "secs": 14
+      "secs": 34
     },
     "node-model-race/drive.mjs": {
       "kind": "stub",
-      "secs": 130
+      "secs": 10
     },
     "legion3d-nonempty/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 4
     },
     "org-dept-context-menu/drive.mjs": {
       "kind": "stub",
-      "secs": 60
+      "secs": 8
     },
     "composer-model-palette/drive.mjs": {
       "kind": "stub",
@@ -699,119 +699,119 @@
     },
     "sidebar-dept-tree/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 3
     },
     "org-workspace-ux/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 26
     },
     "node-description/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 9
     },
     "mobile-org-map/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 7
     },
     "phone-org-tab/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 18
     },
     "profile-card-feishu-6140/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 14
     },
     "node-permission-simple/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 10
     },
     "rail-org-visibility/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 4
     },
     "task-tag-paths/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 4
     },
     "task-tag-collapse/drive.mjs": {
       "kind": "stub",
-      "secs": 30
+      "secs": 3
     },
     "test-dark-contrast/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 7
     },
     "needs-you-bar/drive.mjs": {
       "kind": "stub",
-      "secs": 50
+      "secs": 25
     },
     "agent-list-seam/drive.mjs": {
       "kind": "stub",
-      "secs": 50
+      "secs": 36
     },
     "test-host-supervisor-picker-6160/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 16
     },
     "chat-context-popover/drive.mjs": {
       "kind": "stub",
-      "secs": 55
+      "secs": 38
     },
     "runtime-guide/drive.mjs": {
       "kind": "stub",
-      "secs": 15
+      "secs": 8
     },
     "test-local-quick-create-6166/drive.mjs": {
       "kind": "stub",
-      "secs": 55
+      "secs": 40
     },
     "agy-login-focus/drive.mjs": {
       "kind": "stub",
-      "secs": 12
+      "secs": 14
     },
     "codex-chat-login/drive.mjs": {
       "kind": "stub",
-      "secs": 40
+      "secs": 12
     },
     "codex-quota/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 13
     },
     "markdown-table-6181/drive.mjs": {
       "kind": "stub",
-      "secs": 45
+      "secs": 36
     },
     "scoped-secrets-vault-6178/drive.mjs": {
       "kind": "stub",
-      "secs": 35
+      "secs": 14
     },
     "upgrade-prompt-6180/drive.mjs": {
       "kind": "stub",
-      "secs": 50
+      "secs": 48
     },
     "grok-ui/drive.mjs": {
       "kind": "stub",
-      "secs": 75
+      "secs": 59
     },
     "node-detail-6186/drive.mjs": {
       "kind": "stub",
-      "secs": 75
+      "secs": 45
     },
     "codex-oneclick-install-6197/drive.mjs": {
       "kind": "stub",
-      "secs": 95
+      "secs": 42
     },
     "codex-model-source-6198/drive.mjs": {
       "kind": "stub",
-      "secs": 110
+      "secs": 92
     },
     "hub-provider-preset-minimal-6207/drive.mjs": {
       "kind": "stub",
-      "secs": 90
+      "secs": 78
     },
     "secret-request-card-6230/drive.mjs": {
       "kind": "stub",
-      "secs": 95
+      "secs": 82
     }
   }
 }
