@@ -3,6 +3,12 @@ import { callCommand, callWelcomeKey, spokenSummary, voiceConfirmationAllowed, t
 import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
+import {
+  CallTaskQueue,
+  type CallQueueViewMode,
+  type CallTaskQueueSnapshot,
+  type CallTaskQueueSources,
+} from './call-task-queue';
 import { prepareTurnVisionDelivery, type CallVisionBridge } from './call-vision-delivery';
 import { AsrError, type AsrErrorCode } from './doubao-asr';
 import { t } from './i18n';
@@ -34,6 +40,7 @@ export type LiveView = {
   playbackFailed: boolean;
   task?: CallReceipt;
   taskTitle?: string;
+  taskQueue?: CallTaskQueueSnapshot;
   thinking?: boolean;
   lastHeard?: string;
   manual: boolean;
@@ -134,6 +141,7 @@ export class CallSession {
   private vision?: CallVisionBridge;
   private localVisionUnsubs = new Set<() => void>();
   readonly tasks: CallTasks;
+  readonly taskQueue: CallTaskQueue;
   private exit?: CallExit;
 
   get outcome() { return this.exit; }
@@ -141,6 +149,11 @@ export class CallSession {
 
   setVision(bridge?: CallVisionBridge) {
     this.vision = bridge;
+  }
+
+  setForeground(foreground: boolean) {
+    if (this.closed) return;
+    this.taskQueue.setSyncPaused(this.view.muted || !foreground);
   }
 
   /**
@@ -170,6 +183,8 @@ export class CallSession {
       foregroundLostMs?: number;
       backgroundLostMs?: number;
       realtimeRetryDelayMs?: number;
+      taskQueueSources?: CallTaskQueueSources;
+      defaultViewMode?: CallQueueViewMode;
     }) {
     this.asrFinishTimeoutMs = Math.max(1, opts?.asrFinishTimeoutMs ?? ASR_FINISH_TIMEOUT_MS);
     this.isForeground = opts?.isForeground ?? (() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
@@ -206,8 +221,10 @@ export class CallSession {
     this.guard = setInterval(() => {
       if (this.closed) return;
       if (!this.speech.current()) { this.events.lost(); return; }
+      const fg = this.isForeground();
+      this.taskQueue.setSyncPaused(this.view.muted || !fg);
       if (this.audioInterrupted) return;
-      const maxGap = this.isForeground() ? this.foregroundLostMs : this.backgroundLostMs;
+      const maxGap = fg ? this.foregroundLostMs : this.backgroundLostMs;
       if (Date.now() - this.lastFrame > maxGap) this.events.lost();
     }, guardIntervalMs);
     this.gate = new CallAudioGate({
@@ -233,7 +250,27 @@ export class CallSession {
         this.tell(t('call.tooLong'));
       },
     });
-    this.tasks = new CallTasks(target, net, {
+    this.taskQueue = new CallTaskQueue({
+      target,
+      defaultViewMode: opts?.defaultViewMode,
+      sources: opts?.taskQueueSources,
+      onChange: snap => { if (!this.closed) this.patch({ taskQueue: snap }); },
+    });
+    this.view.taskQueue = this.taskQueue.getSnapshot();
+    const taskNet: CallTransport = {
+      ...net,
+      send: async (text, requestId, nodeId, attachments) => {
+        const ack = await net.send(text, requestId, nodeId, attachments);
+        if (ack.ok && ack.task_id) this.taskQueue.ingestLocalSubmit(ack.task_id, text, !!ack.queued);
+        return ack;
+      },
+      inspect: async id => {
+        const res = await net.inspect(id);
+        if (res.task) this.taskQueue.ingestLocalTask(res.task, res.diagnostic);
+        return res;
+      },
+    };
+    this.tasks = new CallTasks(target, taskNet, {
       posting: () => { this.exit = { state: 'unverified' }; },
       earlierReply: text => this.queueReply(this.view.realtime ? t('call.task.finished') : text),
       refresh: events.refresh,
@@ -292,6 +329,8 @@ export class CallSession {
     if (this.first) {
       this.first = false;
       this.patch({ since: this.lastFrame });
+      this.taskQueue.start(this.lastFrame);
+      this.taskQueue.setSyncPaused(this.view.muted || !this.isForeground());
       if (this.view.realtime) this.tell(t('call.grokWelcome'), true);
       else this.tell(this.welcomeCaption());
     }
@@ -789,6 +828,7 @@ export class CallSession {
               this.patch({ thinking: false, ...(nextTitle && nextTitle !== this.view.taskTitle ? { taskTitle: nextTitle } : {}) });
             }
             this.tasks.trackDispatched(ev, requestId);
+            this.taskQueue.ingestDispatched(ev, fallbackTitle);
           },
           onDispatchBlocked: () => {
             if (this.closed || this.realtimeCtrl !== ctrl) return;
@@ -952,7 +992,9 @@ export class CallSession {
   mute() {
     if (this.replacing) this.cancelRetake();
     else if (!this.view.muted) this.resetInput();
-    this.patch({ muted: !this.view.muted });
+    const nextMuted = !this.view.muted;
+    this.patch({ muted: nextMuted });
+    this.taskQueue.setSyncPaused(nextMuted || !this.isForeground());
   }
 
   private resetInput(drain = false) {
@@ -984,6 +1026,7 @@ export class CallSession {
     }
     this.localVisionUnsubs.clear();
     this.vision = undefined;
+    this.taskQueue.close();
     this.tasks.close();
     if ('realtime' in this.speech) this.speech.realtime.close();
     this.resetInput();
