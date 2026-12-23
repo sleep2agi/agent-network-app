@@ -27,6 +27,11 @@ assert.match(audio, /if \(call\.paused\)\s*\{\s*sendEvent\("onCallPlayed"[^\n]*\
 assert.match(audio, /clear\(ackPending = true\)/);
 for (const queue of ['marks', 'chunks']) assert.ok(output.indexOf(`${queue}.forEach { played(it.seq) }`) >= 0 && output.indexOf(`${queue}.forEach { played(it.seq) }`) < output.indexOf(`${queue}.clear()`));
 assert.doesNotMatch(audio, /hasWindowFocus/);
-assert.match(audio, /currentState\.isAtLeast\(androidx\.lifecycle\.Lifecycle\.State\.STARTED\)/);
+const gradle = readFileSync(new URL('../modules/anet-call-audio/android/build.gradle', import.meta.url), 'utf8');
+assert.match(gradle, /^\s*implementation 'com\.facebook\.react:react-android'$/m);
+assert.match(gradle, /^\s*implementation 'androidx\.core:core-ktx:1\.17\.0'$/m);
+assert.match(audio, /ActivityManager\.getMyMemoryState\(it\)/);
+assert.match(audio, /proc\.importance <= ActivityManager\.RunningAppProcessInfo\.IMPORTANCE_VISIBLE/);
+assert.doesNotMatch(audio, /androidx\.lifecycle/);
 assert.match(audio, /setWillPauseWhenDucked\(false\)/);
 assert.doesNotMatch(audio, /AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK\s*->\s*true/);

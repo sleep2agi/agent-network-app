@@ -1,6 +1,7 @@
 package expo.modules.anetcallaudio
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -117,8 +118,9 @@ class AnetCallAudioModule : Module() {
     try {
       val ctx = checkNotNull(appContext.reactContext as? com.facebook.react.bridge.ReactContext)
       val activity = checkNotNull(appContext.currentActivity) { "call_requires_foreground" }
-      check(!activity.isFinishing && !activity.isDestroyed && (activity !is androidx.lifecycle.LifecycleOwner ||
-        activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))) { "call_requires_foreground" }
+      val proc = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+      check(!activity.isFinishing && !activity.isDestroyed &&
+        proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) { "call_requires_foreground" }
       if (realtime) {
         call.output = CallPlayout(
           { seq -> if (active === call) sendEvent("onCallPlayed", mapOf("id" to id, "seq" to seq)) },
