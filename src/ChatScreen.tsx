@@ -1012,6 +1012,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [sendPriority, setSendPriority] = useState<'high' | 'normal'>('normal');
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
+  const [videoRequested, setVideoRequested] = useState(false);
   const [callExit, setCallExit] = useState<CallExit>();
   const endCall = useRef<(() => void) | null>(null);
   const [btwLaunch, setBtwLaunch] = useState<SideThreadLaunch>();
@@ -1109,6 +1110,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // never inherit its microphone.
   useLayoutEffect(() => {
     setCallOpen(canResumeCall(cfg, alias, desktop));
+    setVideoRequested(false);
     setCallExit(undefined);
   }, [alias, localChatScope, desktop]);
   useEffect(() => {
@@ -2566,6 +2568,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const goToMessage = (key: string) => setFocusTarget(key);
   const finishCall = (exit?: CallExit) => {
     setCallOpen(false);
+    setVideoRequested(false);
     if (!exit || exit.state === 'unverified') { setCallExit(exit); return; }
     const { taskId, nodeId } = exit;
     const row = messages.find(m => ownTask(m, { cfg, alias, nodeId }, taskId));
@@ -5584,9 +5587,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     else if (key === 'file') pickInto(pickDocument);
     else if (key === 'camera') pickInto(pickCameraPhoto);
     else if (key === 'call') showAgentCall();
+    else if (key === 'videoCall') {
+      if (voiceBusy && !callOpen) return;
+      setVideoRequested(true);
+      showAgentCall();
+    }
     else setBtwLaunch(current => ({ id: (current?.id ?? 0) + 1 }));
   };
   const plusItems = plusPanelItems({ os: Platform.OS, desktop, attachEnabled: ATTACH_ENABLED, agentCall: true });
+  const pairedCalls = plusItems.some(item => item.key === 'videoCall');
+  const compactMediaRow = plusItems.some(item => item.key === 'btw');
+  const tightPlus = plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) < 182;
   // 桌面「＋」= 系统文件选择器(多选、任意类型),没有中间面板;手机 = 微信式 相册 / 文件 面板。
   const onPlusPress = () => {
     if (plusPressAction({ desktop, attachEnabled: ATTACH_ENABLED }) === 'panel') { plusEvent('toggle'); return; }
@@ -6715,6 +6726,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       {callOpen && (
         <AgentCall cfg={cfg} desktop={desktop} alias={alias} nodeId={chatNodeId}
           runtime={friendlyChatRuntimeName(resolvedRuntime)} model={footerShortModel}
+          videoRequested={videoRequested} onVideoHandled={() => setVideoRequested(false)}
           endRef={endCall} collapsed={collapsed} onCollapse={setCollapsed}
           onEnd={finishCall} onRefresh={() => void load(limitRef.current)}
           onSettings={onOpenVoiceSettings}
@@ -8187,22 +8199,28 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           accessibilityLabel={t('chat.moreSend')}
           style={[styles.plusPanel, { height: plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) + composerInset, paddingBottom: composerInset }]}
         >
-          <View style={styles.plusGrid}>
-            {plusItems.map(item => (
-              <Pressable
-                key={item.key}
-                accessibilityRole="button"
-                accessibilityLabel={t(`chat.plusHint.${item.key}`)}
-                testID={`composer-plus-${item.key}`}
-                style={({ pressed }) => [styles.plusCell, pressed && { opacity: 0.6 }]}
-                onPress={() => runPlusItem(item.key)}
-              >
-                <View style={styles.plusCellIcon}>
-                  {item.icon ? <Ionicons name={item.icon as any} size={28} color={colors.text} /> : <Text style={styles.plusCellBtw}>BTW</Text>}
-                </View>
-                <Text style={styles.plusCellLabel} numberOfLines={1}>{t(`chat.plus.${item.key}`)}</Text>
-              </Pressable>
-            ))}
+          <View style={[styles.plusGrid, pairedCalls && styles.plusPairGrid]}>
+            {plusItems.map(item => {
+              const row = pairedCalls && (item.key === 'call' || item.key === 'videoCall');
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(`chat.plusHint.${item.key}`)}
+                  testID={`composer-plus-${item.key}`}
+                  style={({ pressed }) => [styles.plusCell, pairedCalls && styles.plusPairCell,
+                    pairedCalls && compactMediaRow && { width: '25%' }, row && styles.plusActionCell,
+                    pressed && { opacity: 0.6 }]}
+                  onPress={() => runPlusItem(item.key)}
+                >
+                  <View style={[styles.plusCellIcon, row ? styles.plusAction : pairedCalls && tightPlus && styles.plusMini]}>
+                    {item.icon ? <Ionicons name={item.icon as any} size={row || tightPlus ? 23 : 28} color={row ? colors.accent : colors.text} /> : <Text style={styles.plusCellBtw}>BTW</Text>}
+                    {row && <Text style={styles.plusActionLabel} numberOfLines={1}>{t(`chat.plus.${item.key}`)}</Text>}
+                  </View>
+                  {!row && <Text style={[styles.plusCellLabel, pairedCalls && tightPlus && { marginTop: 0 }]} numberOfLines={1}>{t(`chat.plus.${item.key}`)}</Text>}
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       ) : null}
@@ -8736,6 +8754,12 @@ const makeStyles = (B = bubbleLayout()) =>
   selectionHint: { color: colors.textMuted, fontSize: 12 },
   plusPanel: { backgroundColor: colors.inputBg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   plusGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.md, paddingTop: spacing.lg },
+  plusPairGrid: { width: '100%', maxWidth: 490, alignSelf: 'center', paddingTop: 0, height: '100%', alignContent: 'center', rowGap: 12, justifyContent: 'center' },
+  plusPairCell: { width: '33.33%', maxWidth: '100%', marginBottom: 0 },
+  plusMini: { width: 38, height: 38, backgroundColor: 'transparent', borderWidth: 0 },
+  plusActionCell: { width: '50%', paddingHorizontal: 5 },
+  plusAction: { width: '100%', height: 50, flexDirection: 'row', gap: 8, paddingHorizontal: 6 },
+  plusActionLabel: { flexShrink: 1, color: colors.text, fontWeight: '500', fontSize: 15 },
   plusCell: { width: '25%', maxWidth: 104, alignItems: 'center', marginBottom: spacing.lg },
   plusCellIcon: { width: 60, height: 60, borderRadius: radius.surface, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   plusCellBtw: { color: colors.accent, fontSize: 13, fontWeight: '600' },

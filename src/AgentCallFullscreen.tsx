@@ -42,6 +42,8 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 export interface AgentCallFullscreenProps {
   cfg: HubConfig;
   mobileVideoBlocked?: string;
+  videoRequested?: boolean;
+  onVideoHandled?(): void;
   desktop: boolean;
   alias: string;
   runtime?: string | null;
@@ -189,6 +191,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const safe = useModalSafePadding('fullScreen');
   const foreground = useChatForeground();
   const [videoSession, setVideoSession] = useState<CallSession | null>(null);
+  const consented = useRef(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [visionMenuOpen, setVisionMenuOpen] = useState(false);
@@ -217,6 +220,15 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const withVideo = mobileCamera && isLive && !!p.session && videoSession === p.session;
   useEffect(() => { if (!isLive) setVideoSession(null); }, [isLive]);
   const ready = p.stage === 'ready';
+  const wantsVideo = mobileCamera && p.videoRequested;
+  const videoReady = ready && wantsVideo && !p.mobileVideoBlocked;
+  useEffect(() => {
+    // Opening from an existing, minimized call only shows the consent panel.
+    // On a new call permission follows the explicit Start video call tap.
+    if (!wantsVideo || !isLive || !p.session) return;
+    setVideoSession(p.session);
+    p.onVideoHandled?.();
+  }, [wantsVideo, isLive, p.session]);
   const waiting = p.stage === 'checking' || p.stage === 'connecting';
   const setup = p.stage === 'needAsr';
   const landscape = width >= 540 && height < 540 && width > height;
@@ -234,7 +246,11 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const compactSplitRight = queueLayout === 'split_board' && hasVisionOverlay && height < 640;
   const compactPortraitSize = Math.max(72, Math.min(124, Math.round(height * 0.14)));
   const quietPortrait = !foreground || !isLive || p.live.muted;
-  const primaryHandler = ready ? p.onStart : setup && p.hasSettings ? p.onSettings : p.onRetry;
+  const primaryHandler = ready ? () => {
+    consented.current = !!videoReady;
+    if (wantsVideo && !videoReady) p.onVideoHandled?.();
+    p.onStart();
+  } : setup && p.hasSettings ? p.onSettings : p.onRetry;
   const closeQueueDrawer = () => p.session?.taskQueue.setQueueDrawerOpen(false);
   const hasConfirmOverlay = isLive && (p.pending || p.retaking || p.stopping);
 
@@ -246,11 +262,12 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const tightSummary = showSummary && availableHeight < 715;
   const summaryPill = showSummary && availableHeight < 542;
   const stagePortraitSize = queueLayout === 'split_board' ? Math.min(portraitSize, 200)
+    : ready && wantsVideo ? Math.max(88, Math.min(176, availableHeight - 450))
     : tightSummary ? Math.min(portraitSize, Math.max(82, availableHeight - (detail ? 506 : 480))) : portraitSize;
 
   const identity = (
     <View style={st.identity}>
-      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
+      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary || (ready && wantsVideo)) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
       {!!detail && <Text testID="call-fs-detail" style={[st.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text>}
     </View>
   );
@@ -269,14 +286,14 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           <View style={st.topCenter}>
             <LiveTimer since={p.live.since} live={isLive} />
             <Text testID="call-fs-status" numberOfLines={1} style={[st.topStatus, { color: colors.accent }]}>
-              {isLive ? t(p.statusKey) : t(p.titleKey)}
+              {isLive ? t(p.statusKey) : videoReady ? t('chat.plus.videoCall') : t(p.titleKey)}
             </Text>
           </View>
           {mobileCamera && isLive && (
             <Pressable testID="call-fs-camera" accessibilityRole="button"
               accessibilityLabel={t(withVideo ? 'call.video.close' : 'call.video.open')}
               accessibilityState={{ selected: withVideo }} hitSlop={3}
-              onPress={() => { setMoreOpen(false); setVoicePickerOpen(false); setVideoSession(withVideo ? null : p.session ?? null); }}
+              onPress={() => { setMoreOpen(false); setVoicePickerOpen(false); consented.current = false; setVideoSession(withVideo ? null : p.session ?? null); }}
               style={[st.iconBtn, { backgroundColor: withVideo ? colors.solidBrand : colors.subtleFill }]}>
               <Ionicons name={withVideo ? 'videocam-off-outline' : 'videocam-outline'} size={20}
                 color={withVideo ? colors.onSolid : colors.text} />
@@ -354,8 +371,8 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           <MobileCallVideo key={p.mobileVideoBlocked ? 'blocked' : 'enabled'} cfg={p.cfg} session={p.session}
             maxHeight={Math.max(96, Math.min(queueDrawerOpen || hasConfirmOverlay ? 158 : 460,
               availableHeight - (queueDrawerOpen || hasConfirmOverlay ? 480 : 335)))}
-            notice={p.visionNotice || undefined} blocked={p.mobileVideoBlocked}
-            onClose={() => setVideoSession(null)} />
+            notice={p.visionNotice || undefined} blocked={p.mobileVideoBlocked} requestOnOpen={consented.current}
+            onClose={() => { consented.current = false; setVideoSession(null); }} />
         )}
 
         {queueLayout === 'phone_drawer' ? (
@@ -395,7 +412,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               {!withVideo && <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
                 {landscape && queueLayout !== 'split_board' && identity}
-                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || queueLayout === 'split_board') && st.smallWords]}>
+                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>
                   {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
                 </Text>
                 {isLive && !withVideo && p.live.androidBackground && (
@@ -432,7 +449,8 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               {/* Pre-call ready / error / connecting action card */}
               {!isLive && !waiting && (
                 <View testID="call-fs-precall" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  {ready && !!p.speechInput && (
+                  {ready && wantsVideo && <Text style={[st.meta, { color: colors.text }]}>{p.mobileVideoBlocked || t('call.video.info')}</Text>}
+                  {ready && !wantsVideo && !!p.speechInput && (
                     <Text numberOfLines={1} style={[st.meta, { color: colors.textSecondary }]}>
                       {t('call.input')} · {p.speechInput} · {t('call.output')} · {p.speechOutput}
                     </Text>
@@ -446,8 +464,8 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
                     )}
                     <Pressable testID={ready ? 'call-fs-start' : 'call-fs-primary'} accessibilityRole="button" onPress={primaryHandler}
                       style={[st.pill, { backgroundColor: colors.solidBrand }]}>
-                      <Ionicons name={ready ? 'call' : setup && p.hasSettings ? 'options-outline' : 'refresh'} size={16} color={colors.onSolid} />
-                      <Text style={[st.pillText, { color: colors.onSolid }]}>{t(p.primaryKey)}</Text>
+                      <Ionicons name={videoReady ? 'videocam' : ready ? 'call' : setup && p.hasSettings ? 'options-outline' : 'refresh'} size={16} color={colors.onSolid} />
+                      <Text style={[st.pillText, { color: colors.onSolid }]}>{t(videoReady ? 'call.video.start' : wantsVideo && ready ? 'call.video.voiceOnly' : p.primaryKey)}</Text>
                     </Pressable>
                   </View>
                 </View>
