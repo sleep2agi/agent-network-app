@@ -45,6 +45,11 @@ export type LiveView = {
 };
 
 const HALF_DUPLEX_BUFFERING_GUARD_MS = 4000;
+const ASR_FINISH_TIMEOUT_MS = 12_000;
+
+function meaningfulHeardLength(heard: string): number {
+  return Array.from(heard.replace(/[\s\p{P}\p{S}]+/gu, '')).length;
+}
 
 export const initialLive: LiveView = {
   since: 0, muted: false, quiet: false, input: 'listening', output: 'idle',
@@ -75,6 +80,8 @@ export class CallSession {
   private replies: string[] = [];
   private resumeReplies?: ReturnType<typeof setTimeout>;
   private grace?: ReturnType<typeof setTimeout>;
+  private transcribeTimer?: ReturnType<typeof setTimeout>;
+  private readonly asrFinishTimeoutMs: number;
   private dispatch = 0;
   private atStart?: CallReceipt | null;
   private closed = false;
@@ -96,7 +103,9 @@ export class CallSession {
   }
 
   constructor(private target: CallTarget, private speech: CallLink, private net: CallTransport, private events: Events,
-    private echoCancellation: boolean, mic?: string, device?: string) {
+    private echoCancellation: boolean, mic?: string, device?: string,
+    opts?: { asrFinishTimeoutMs?: number; prefetchTimeoutMs?: number }) {
+    this.asrFinishTimeoutMs = Math.max(1, opts?.asrFinishTimeoutMs ?? ASR_FINISH_TIMEOUT_MS);
     if ('realtime' in speech) {
       this.view.manual = true;
       this.view.realtime = true;
@@ -122,7 +131,7 @@ export class CallSession {
       onError: () => {
         if (!this.closed) this.patch({ playbackFailed: true });
       },
-    });
+    }, opts?.prefetchTimeoutMs !== undefined ? { prefetchTimeoutMs: opts.prefetchTimeoutMs } : {});
     this.guard = setInterval(() => {
       if (Date.now() - this.lastFrame > 5000 || !this.speech.current()) this.events.lost();
     }, 1000);
@@ -286,9 +295,20 @@ export class CallSession {
     const turn = this.recognition;
     if (!turn) return;
     this.patch({ input: 'recognizing' });
+    clearTimeout(this.transcribeTimer);
+    let timedOut = false;
+    const timer = this.transcribeTimer = setTimeout(() => {
+      if (this.closed || this.recognition !== turn) return;
+      timedOut = true;
+      if (this.transcribeTimer === timer) this.transcribeTimer = undefined;
+      turn.cancel();
+      if (this.replacing) { this.cancelRetake(true); return; }
+      this.resetInput();
+      this.patch({ caption: t('call.asrError') });
+    }, this.asrFinishTimeoutMs);
     try {
       const text = (await turn.finish()).trim();
-      if (this.closed || this.recognition !== turn) return;
+      if (timedOut || this.closed || this.recognition !== turn) return;
       this.recognition = undefined;
       this.patch({ input: 'listening', heard: '' });
       if (!this.speech.current()) { this.events.lost(); return; }
@@ -301,10 +321,13 @@ export class CallSession {
       } else if (text) this.onFinal(text, this.atStart);
       else this.patch({ caption: t('call.unheard') });
     } catch {
-      if (this.closed || this.recognition !== turn) return;
+      if (timedOut || this.closed || this.recognition !== turn) return;
       if (this.replacing) { this.cancelRetake(true); return; }
       this.resetInput();
       this.patch({ caption: t('call.asrError') });
+    } finally {
+      clearTimeout(timer);
+      if (this.transcribeTimer === timer) this.transcribeTimer = undefined;
     }
   }
 
@@ -635,8 +658,9 @@ export class CallSession {
             if (this.view.quiet || !this.speech.current()) {
               this.patch({ thinking: false, caption: text });
             } else {
-              // Do not swallow sentence playback when an unconfirmed wait-window noise capture opened.
-              if (this.recognition && !this.view.heard.trim()) {
+              // Do not swallow sentence playback when an unconfirmed wait-window noise capture
+              // opened (empty interim or <= 1 meaningful non-punctuation char without barge-in).
+              if (this.recognition && (!this.view.heard.trim() || (!this.interrupted && meaningfulHeardLength(this.view.heard) <= 1))) {
                 this.resetInput();
               }
               if (this.view.thinking) this.patch({ thinking: false });
@@ -799,6 +823,8 @@ export class CallSession {
 
   private resetInput(drain = false) {
     this.pauseSend();
+    clearTimeout(this.transcribeTimer);
+    this.transcribeTimer = undefined;
     if (!drain) this.gate.reset();
     if (this.liveInput) {
       if (this.playback) this.cut();
@@ -815,6 +841,9 @@ export class CallSession {
     this.closed = true;
     clearInterval(this.guard);
     clearTimeout(this.resumeReplies);
+    clearTimeout(this.grace);
+    clearTimeout(this.transcribeTimer);
+    this.transcribeTimer = undefined;
     for (const unsub of this.localVisionUnsubs) {
       try { unsub(); } catch { /* ignore */ }
     }

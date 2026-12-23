@@ -29,8 +29,11 @@ type QueuedSentence = {
   prefetchState: 'pending' | 'running' | 'done';
 };
 
+const DEFAULT_PREFETCH_TIMEOUT_MS = 6_000;
+
 export class SentenceTtsQueue {
   private readonly maxPrefetch: number;
+  private readonly prefetchTimeoutMs: number;
   private queue: QueuedSentence[] = [];
   private generation = 0;
   private nextIndex = 0;
@@ -44,9 +47,10 @@ export class SentenceTtsQueue {
   constructor(
     private readonly driver: SentenceTtsDriver,
     private readonly events: SentenceTtsEvents = {},
-    opts: { maxPrefetch?: number } = {},
+    opts: { maxPrefetch?: number; prefetchTimeoutMs?: number } = {},
   ) {
     this.maxPrefetch = Math.max(1, opts.maxPrefetch ?? 2);
+    this.prefetchTimeoutMs = Math.max(1, opts.prefetchTimeoutMs ?? DEFAULT_PREFETCH_TIMEOUT_MS);
   }
 
   get isActive(): boolean { return this.active; }
@@ -132,6 +136,37 @@ export class SentenceTtsQueue {
     }
   }
 
+  private awaitPrefetchWithTimeout(
+    promise: Promise<PlayableClip | null>,
+    ctrl: AbortController | undefined,
+    playSignal: AbortSignal,
+  ): Promise<PlayableClip | null> {
+    if (playSignal.aborted) {
+      ctrl?.abort();
+      return Promise.resolve(null);
+    }
+    return new Promise<PlayableClip | null>(resolve => {
+      let settled = false;
+      const finish = (clip: PlayableClip | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        playSignal.removeEventListener('abort', onAbort);
+        resolve(clip);
+      };
+      const onAbort = () => {
+        ctrl?.abort();
+        finish(null);
+      };
+      const timer = setTimeout(() => {
+        ctrl?.abort();
+        finish(null);
+      }, this.prefetchTimeoutMs);
+      playSignal.addEventListener('abort', onAbort, { once: true });
+      promise.then(clip => finish(clip), () => finish(null));
+    });
+  }
+
   private async pumpPlayback(): Promise<void> {
     if (this.running) return;
     this.running = true;
@@ -156,9 +191,16 @@ export class SentenceTtsQueue {
         this.events.onSentenceStart?.(item.index, item.text);
         try {
           if (this.supportsPrefetch()) {
-            const clip = item.prefetchPromise
-              ? await item.prefetchPromise
-              : await this.driver.prefetch!(item.text, playCtrl.signal).catch(() => null);
+            let prefetchCtrl = item.prefetchCtrl;
+            let prefetchPromise = item.prefetchPromise;
+            if (!prefetchPromise) {
+              prefetchCtrl = new AbortController();
+              this.activePrefetchCtrl = prefetchCtrl;
+              prefetchPromise = Promise.resolve()
+                .then(() => this.driver.prefetch!(item.text, prefetchCtrl!.signal))
+                .catch(() => null);
+            }
+            const clip = await this.awaitPrefetchWithTimeout(prefetchPromise, prefetchCtrl, playCtrl.signal);
             if (gen !== this.generation || playCtrl.signal.aborted) break;
             if (clip) await this.driver.playClip!(clip, playCtrl.signal, onPlaying);
             else await this.driver.speak(item.text, playCtrl.signal, onPlaying);
@@ -171,6 +213,10 @@ export class SentenceTtsQueue {
         } finally {
           if (this.activePlayCtrl === playCtrl) this.activePlayCtrl = null;
           if (this.activePrefetchCtrl === (item.prefetchCtrl ?? null)) this.activePrefetchCtrl = null;
+          else if (this.activePrefetchCtrl) {
+            this.activePrefetchCtrl.abort();
+            this.activePrefetchCtrl = null;
+          }
           item.prefetchCtrl?.abort();
         }
       }

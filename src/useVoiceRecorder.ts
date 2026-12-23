@@ -18,6 +18,7 @@ import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
 import { iosCallAvailable, openIOSCall } from '../modules/anet-call-audio';
 import { micApiAvailable, openMicStream, stopStream } from './mic-device';
 import { stopAllAudioPlayback } from './attachment-audio-model';
+import { isCallAudioLocked } from './call-audio-lock';
 
 export type Captured = { chunks: Int16Array[]; sampleRate: number; channels: number };
 
@@ -113,7 +114,7 @@ export function useVoiceRecorder(streamOnly = false, onInterrupted?: () => void)
       iosCall.current = null;
     } else if (isNative) {
       try { nativeStream?.stop(); } catch { /* not started */ }
-      if (Platform.OS === 'ios') void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+      if (Platform.OS === 'ios' && !isCallAudioLocked()) void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
     } else {
       teardownWeb();
     }
@@ -157,7 +158,9 @@ export function useVoiceRecorder(streamOnly = false, onInterrupted?: () => void)
         }
         if (Platform.OS === 'ios') await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         if (stale()) {
-          if (!activeRef.current && Platform.OS === 'ios') void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+          if (!activeRef.current && Platform.OS === 'ios' && !isCallAudioLocked()) {
+            void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+          }
           return cancelled;
         }
         rateRef.current = TARGET_SAMPLE_RATE;
