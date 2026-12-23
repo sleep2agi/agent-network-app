@@ -9,6 +9,7 @@ import { loadPrimarySpeakerOnly, loadSpeakerProfile } from './voice-prefs';
 import { chatForeground, subscribeChatForeground, useChatForeground } from './chat-foreground';
 import { getCallSpeech, type CallSpeech } from './call-media';
 import { CallSession, initialLive, type LiveView } from './call-session';
+import { createCallQueueSources } from './call-task-queue';
 import type { CallExit } from './agent-call';
 import type { CallTarget, CallTransport } from './call-tasks';
 import { layoutGeneration } from './layout-handoff';
@@ -197,7 +198,7 @@ async function connectAudio(call: Connection) {
   call.session = new CallSession(call.target, speech, call.ready.net, {
     show: view => { const previous = call.view; call.view = view; call.owner.show(view, previous); },
     end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
-  }, false, mic, output, { isForeground: chatForeground });
+  }, false, mic, output, { isForeground: chatForeground, taskQueueSources: createCallQueueSources(call.target) });
 }
 
 let inUse = false;
@@ -362,6 +363,10 @@ export function useAgentCall(props: CallProps) {
   useEffect(() => {
     if (nodeId && ready.current && ready.current.nodeId !== nodeId) end();
   }, [nodeId, stage]);
+
+  useEffect(() => {
+    active.current?.session?.setForeground(foreground);
+  }, [foreground]);
 
   async function start(manual = false) {
     const data = ready.current;
