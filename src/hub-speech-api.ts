@@ -55,9 +55,49 @@ export function sanitizeSpeechAsrOptions(raw?: SpeechAsrOptions): SpeechAsrOptio
   return Object.keys(out).length ? out : undefined;
 }
 
-type SpeechHttpError = Error & { status?: number };
+export type SpeechHttpError = Error & { status?: number; errorCode?: string };
 function httpError(code: string, status: number): SpeechHttpError {
-  return Object.assign(Error(code), { status });
+  return Object.assign(Error(code), { status, errorCode: code });
+}
+
+export type SpeechPlaybackErrorCode =
+  | 'provider_not_enabled'
+  | 'provider_auth'
+  | 'rate_limited'
+  | 'timed_out'
+  | 'permission_denied'
+  | 'voice_changed'
+  | 'unsupported';
+
+const KNOWN_SPEECH_ERROR_CODES = new Set<SpeechPlaybackErrorCode>([
+  'provider_not_enabled',
+  'provider_auth',
+  'rate_limited',
+  'timed_out',
+  'permission_denied',
+  'voice_changed',
+  'unsupported',
+]);
+
+export function readSpeechErrorCode(error: unknown): SpeechPlaybackErrorCode | null {
+  if (!error || typeof error !== 'object') return null;
+  const candidate =
+    typeof (error as { errorCode?: unknown }).errorCode === 'string'
+      ? (error as { errorCode: string }).errorCode
+      : error instanceof Error
+        ? error.message
+        : typeof (error as { message?: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : '';
+  const trimmed = candidate.trim() as SpeechPlaybackErrorCode;
+  return KNOWN_SPEECH_ERROR_CODES.has(trimmed) ? trimmed : null;
+}
+
+export function speechPlaybackErrorKey(code: SpeechPlaybackErrorCode | string | null | undefined): string {
+  if (typeof code === 'string' && KNOWN_SPEECH_ERROR_CODES.has(code as SpeechPlaybackErrorCode)) {
+    return `speech.${code}`;
+  }
+  return 'speech.failed';
 }
 
 async function request(cfg: HubConfig, method: 'GET' | 'PUT' | 'POST', payload?: object, signal?: AbortSignal) {
@@ -77,7 +117,12 @@ async function request(cfg: HubConfig, method: 'GET' | 'PUT' | 'POST', payload?:
     if (abort.signal.aborted) throw Error('timed_out');
     if ([404, 405, 501].includes(response.status) || (response.ok && !data)) throw httpError('unsupported', response.status);
     if (response.status === 401 || response.status === 403) throw httpError('permission_denied', response.status);
-    if (!response.ok || data?.ok !== true) throw httpError(typeof data?.error === 'string' ? data.error : 'voice_unavailable', response.status);
+    if (response.status === 429) {
+      throw httpError(typeof data?.error === 'string' && data.error.trim() ? data.error.trim() : 'rate_limited', response.status);
+    }
+    if (!response.ok || data?.ok !== true) {
+      throw httpError(typeof data?.error === 'string' && data.error.trim() ? data.error.trim() : 'voice_unavailable', response.status);
+    }
     if (data.network_id !== cfg.networkId) throw httpError('voice_changed', response.status);
     return data;
   } catch (error) {
