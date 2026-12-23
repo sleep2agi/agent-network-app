@@ -44,7 +44,7 @@ try {
         return { __status: 403, ok: false };
       }
       if (url.pathname.endsWith('/departments')) return { ok: true, departments, members: [] };
-      if (url.pathname.endsWith('/requirements')) return { ok: true, requirements: [] };
+      if (url.pathname.endsWith('/requirements')) return { ok: true, requirements: window.drawerTasks ?? [] };
       if (url.pathname.includes('/departments/') && url.pathname.endsWith('/nodes')) {
         return { ok: true, nodes: nodes.filter(n => url.pathname.includes('/' + n.department_id + '/')) };
       }
@@ -282,6 +282,8 @@ try {
     'the handoff result stays visible on a short laptop screen');
   await page.evaluate(() => {
     const head = window.liveTransfers[0];
+    window.drawerTasks = [{ id: 'display', name: 'Verify status display', seq: 112,
+      column: 'doing', agent_owner: { kind: 'node', id: 'n1' } }];
     window.liveTransfers = [head, ...[1, 2].map(i => ({
       ...head, task_id: 'earlier-' + i, completed_at: new Date(Date.now() - 60000 * i).toISOString(),
     }))];
@@ -296,7 +298,20 @@ try {
   const teamBox = await teamDetail.boundingBox();
   assert(teamBox.x >= mapBox.x + mapBox.width - 1, 'team detail must not cover the map');
   assert.equal(await id('studio-hud-ledger').isVisible(), false);
-  assert.match(await id('panorama-handoff-hub-live').innerText(), /MES-UI → MES-Display/);
+  const handoff = id('panorama-handoff-hub-live');
+  const task = id('panorama-task-display');
+  assert.match((await handoff.innerText()).replace(/\s+/g, ' '), /MES-UI → MES-Display/);
+  assert.equal(await handoff.getByTestId('studio-flow-sender').innerText(), 'MES-UI');
+  assert.equal(await handoff.getByTestId('studio-flow-recipient').innerText(), 'MES-Display');
+  const photos = handoff.getByTestId('studio-portrait').locator('img');
+  assert.equal(await photos.count(), 2);
+  assert.match(await photos.nth(1).getAttribute('src'), /avatar-12[.]/);
+  assert.match(await task.getByTestId('studio-portrait').locator('img').getAttribute('src'), /avatar-12[.]/);
+  await task.press('Enter');
+  await id('studio-inspector-drawer').waitFor();
+  assert.match(await id('studio-inspector-drawer').innerText(), /MES-Display/);
+  await id('studio-inspector-back').click();
+  await teamDetail.waitFor();
   await id('panorama-handoffs-next').click();
   await id('panorama-handoff-hub-earlier-2').waitFor();
   assert.equal(await id('panorama-handoffs-next').isDisabled(), true);
@@ -316,7 +331,7 @@ try {
   await id('studio-tab-map').waitFor({ state: 'detached' });
   await teamDetail.waitFor();
   assert.equal(await id('studio-canvas-zone').getByTestId('panorama-dept-drawer').count(), 0);
-  await page.evaluate(() => { window.liveTransfers = []; });
+  await page.evaluate(() => { window.liveTransfers = []; window.drawerTasks = []; });
   await id('panorama-enter-topology').click();
   await id('studio-hud-screens-unauthorized').waitFor();
   await id('studio-zoom-out').click();

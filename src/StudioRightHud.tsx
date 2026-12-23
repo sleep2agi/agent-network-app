@@ -1,5 +1,6 @@
 // Studio activity, live screens and the selected member's work share one rail.
-import { StudioMiniPortrait, StudioPersonMark } from './StudioPersonMark';
+import { StudioHandoffLine } from './StudioHandoffLine';
+import { StudioPersonMark } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useId, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -691,10 +692,6 @@ export default function StudioRightHud({
             const from = label(ev.sourceId, ev.fromLabel);
             const to = label(ev.targetId, ev.toLabel);
             const phase = t(FLOW_LABELS[ev.phase]) + (count > 1 ? ' ×' + count : '');
-            const tint = ev.phase === 'delivery' ? W.attention : ev.phase === 'failed' ? P.rose
-              : ev.phase === 'reply' ? W.success : ev.phase === 'other' ? W.secondary : W.accent;
-            const portraitSize = roomy ? 25 : 21;
-            const nameStyle = { color: P.textBright, fontSize: roomy ? 14 : 13, lineHeight: 18, fontWeight: '600', flexShrink: 1 } as const;
             return (
               <Pressable key={ev.id} testID={`studio-event-${ev.id}`}
                 accessibilityRole={target ? 'button' : undefined} disabled={!target}
@@ -705,27 +702,8 @@ export default function StudioRightHud({
                   backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
                   paddingVertical: roomy ? 11 : 8, paddingHorizontal: readingRail ? 7 : 4, minHeight: 60, borderRadius: radius.item,
                 })}>
-                <View style={{ gap: 6 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: roomy ? 7 : 5 }}>
-                    <StudioMiniPortrait member={source} label={from} size={portraitSize} />
-                    <Text testID="studio-flow-sender" style={nameStyle} numberOfLines={2}>{from}</Text>
-                    <Text style={{ color: P.textMuted, fontSize: 14 }}> → </Text>
-                    {(!ev.sourceId || ev.sourceId !== ev.targetId) && (
-                      <StudioMiniPortrait member={recipient} label={to} size={portraitSize} />
-                    )}
-                    <Text testID="studio-flow-recipient" style={nameStyle} numberOfLines={2}>{to}</Text>
-                    <View style={{ flex: 1 }} />
-                    {!!ev.timeLabel && <Text dense style={{ color: P.textMuted, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>}
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                    <Text testID={`studio-flow-${ev.phase}`} dense style={{ color: tint, fontSize: 12, lineHeight: 19, fontWeight: '600' }}>
-                      {phase}
-                    </Text>
-                    {!!ev.summary && <Text style={{ color: W.secondary, fontSize: readingRail ? 13 : 12, flex: 1, lineHeight: 19 }} numberOfLines={showFeed ? 3 : 2}>
-                      {ev.summary}
-                    </Text>}
-                  </View>
-                </View>
+                <StudioHandoffLine event={ev} phase={phase} source={source} recipient={recipient}
+                  from={from} to={to} roomy={roomy} compact={!readingRail} expanded={showFeed} />
               </Pressable>
             );
           })}

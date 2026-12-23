@@ -11,7 +11,8 @@ import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
-import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
+import { StudioMiniPortrait, StudioPersonMark, StudioPortrait } from './StudioPersonMark';
+import { StudioHandoffLine } from './StudioHandoffLine';
 import { useTranslation } from './i18n-react';
 import { buildStudioHandoffFeed, FLOW_LABELS } from './studio-hud-board-model';
 import { studioStreamLabel } from './i18n-studio';
@@ -653,6 +654,8 @@ function renderObservatoryCanvas2D(
   return { lights, traces };
 }
 
+type RowState = { pressed: boolean; hovered?: boolean; focused?: boolean };
+
 // Keep short team previews readable without hiding the rest of the roster.
 // Page locally so a large department never renders hundreds of rows at once.
 function TeamPreview<T>({ title, testID, items, size, children }: {
@@ -665,18 +668,18 @@ function TeamPreview<T>({ title, testID, items, size, children }: {
   const total = Math.ceil(items.length / size);
   const page = Math.max(0, Math.min(index, total - 1));
   return (
-    <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 12, fontWeight: '600', color: W.label }}>{title}</Text>
+    <View style={{ gap: 3 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 30 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>{title}</Text>
         {total > 1 && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Pressable testID={testID + '-prev'} accessibilityRole="button" accessibilityLabel={t('studio.previous')}
-              disabled={!page} onPress={() => setIndex(page - 1)} hitSlop={4} style={{ padding: 4 }}>
+              disabled={!page} onPress={() => setIndex(page - 1)} hitSlop={4} style={{ padding: 8 }}>
               <Ionicons name="chevron-back" size={15} color={page ? W.accent : P.textMuted} />
             </Pressable>
             <Text style={{ fontSize: 11, fontVariant: ['tabular-nums'], color: W.secondary }}>{page + 1} / {total}</Text>
             <Pressable testID={testID + '-next'} accessibilityRole="button" accessibilityLabel={t('studio.next')}
-              disabled={page + 1 >= total} onPress={() => setIndex(page + 1)} hitSlop={4} style={{ padding: 4 }}>
+              disabled={page + 1 >= total} onPress={() => setIndex(page + 1)} hitSlop={4} style={{ padding: 8 }}>
               <Ionicons name="chevron-forward" size={15} color={page + 1 < total ? W.accent : P.textMuted} />
             </Pressable>
           </View>
@@ -975,6 +978,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const handoffs = useMemo(() => drawerSummary ? buildStudioHandoffFeed({
     liveFlowEvents: drawerSummary.liveFlows, limit: drawerSummary.liveFlows.length,
   }) : [], [drawerSummary]);
+  // Cross-team handoffs can include people outside the current department.
+  const drawerPeople = useMemo(() => activeDrawerTeamId
+    ? new Map(members.map(member => [member.nodeId, member])) : null, [activeDrawerTeamId, members]);
+  const inspectEmployee = (member: StudioMember) => {
+    setFocusedMemberId(member.nodeId);
+    onInspectMember?.(member.nodeId);
+  };
+  const drawerInset = docked ? 20 : 12;
 
   // Smooth 450ms Cubic Ease-Out Camera Fly-In Animator (zero idle CPU drain when stationary!)
   const cameraRef = useRef(camera);
@@ -1998,7 +2009,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           testID="panorama-dept-drawer"
           style={
             docked ? {
-              flex: 1, minHeight: 0, backgroundColor: W.surface,
+              flex: 1, minHeight: 0, backgroundColor: P.railBg,
               borderLeftWidth: 1, borderLeftColor: P.border, overflow: 'hidden',
             } : wideDrawer
               ? {
@@ -2036,7 +2047,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           {/* Drawer Header */}
           <View
             style={{
-              paddingHorizontal: 13,
+              paddingHorizontal: drawerInset,
               paddingTop: short && !docked ? 3 : 10,
               paddingBottom: short && !docked ? 3 : 8,
               borderBottomWidth: 1,
@@ -2072,12 +2083,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 accessibilityLabel={t('studio.pairClose')}
                 onPress={resetToFullPanorama}
                 style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: radius.pill,
+                  width: docked ? 32 : 24,
+                  height: docked ? 32 : 24,
+                  borderRadius: radius.item,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: P.border,
+                  backgroundColor: W.surface,
                 }}
               >
                 <Ionicons name="close" size={14} color={P.text} />
@@ -2085,10 +2096,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-              <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
+              <Text numberOfLines={1} style={{ fontSize: docked ? 21 : 18, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
                 {drawerSummary.displayName}
               </Text>
-              <Text style={{ fontSize: 12, fontWeight: '600', color: W.accent }}>
+              <Text style={{ fontSize: 12, color: W.secondary, fontVariant: ['tabular-nums'] }}>
                 {t('studio.v4.onlineBusy', { online: drawerSummary.onlineCount, working: drawerSummary.workingCount })}
               </Text>
             </View>
@@ -2097,55 +2108,27 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             {drawerSummary.commanderMember && <Pressable
               testID="panorama-drawer-commander"
               accessibilityRole="button"
-              onPress={() => {
-                if (drawerSummary.commanderMember) {
-                  setFocusedMemberId(drawerSummary.commanderMember.nodeId);
-                  onInspectMember?.(drawerSummary.commanderMember.nodeId);
-                }
-              }}
-              style={{
+              onPress={() => drawerSummary.commanderMember && inspectEmployee(drawerSummary.commanderMember)}
+              style={({ pressed, hovered, focused }: RowState) => ({
                 display: short && !docked ? 'none' : 'flex',
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                paddingHorizontal: 10,
-                paddingVertical: 7,
-                borderRadius: radius.item,
-                backgroundColor: P.cardBg,
-                borderWidth: 1,
-                borderColor: P.border,
-              }}
+                flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: docked ? 44 : 36,
+                borderRadius: radius.item, backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
+              })}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
-                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: drawerSummary.commanderMember
-                  ? statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P) : W.secondary }} />
-                <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.commander')}</Text>
-                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
-                  {drawerSummary.commanderName}
-                </Text>
-              </View>
-              {(() => {
-                const gp = gradePillPalette(parseStudioGradeRank(drawerSummary.commanderGrade), P);
-                return (
-                  <View
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 1.5,
-                      borderRadius: radius.mark,
-                      backgroundColor: gp.bg,
-                      borderWidth: 1,
-                      borderColor: gp.border,
-                    }}
-                  >
-                    <Text style={{ fontSize: 10, fontWeight: '600', color: gp.text }}>{drawerSummary.commanderGrade}</Text>
-                  </View>
-                );
-              })()}
+              <StudioPersonMark alias={drawerSummary.commanderMember.alias} avatarUrl={drawerSummary.commanderMember.avatarUrl}
+                size={docked ? 30 : 24} statusColor={statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P)} />
+              <Text style={{ fontSize: 12, color: W.secondary }}>{t('studio.v4.commander')}</Text>
+              <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
+                {drawerSummary.commanderName}
+              </Text>
+              <Text style={{ fontSize: 11, color: P.textMuted }}>{drawerSummary.commanderGrade}</Text>
+              <View style={{ flex: 1 }} />
+              <Ionicons name="chevron-forward" size={14} color={P.textMuted} />
             </Pressable>}
           </View>
 
           {/* Scrollable Body: Sub-squads, Active Tasks, Live Flows, Member Roster */}
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 12, gap: docked ? 16 : 10 }}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: drawerInset, paddingVertical: 10, gap: docked ? 14 : 8 }}>
             {/* Sub-Systems / L3 Squads */}
             {drawerSummary.subTeams.length > 0 && (
               <View style={{ gap: 6 }}>
@@ -2189,32 +2172,30 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
             <TeamPreview testID="panorama-tasks" items={drawerSummary.activeTasks} size={2}
               title={t('studio.v4.drawerTasks', { count: drawerSummary.activeTasks.length })}>
-              {req => (
-                  <View
-                    key={req.id}
-                    style={{
-                      paddingHorizontal: 9,
-                      paddingVertical: 7,
-                      borderRadius: radius.item,
-                      backgroundColor: P.cardBg,
-                      borderWidth: 1,
-                      borderColor: P.cyanSoft,
-                      gap: 1.5,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: P.text, flex: 1 }}>
-                        {req.code ? `${req.code} · ${req.title}` : req.title}
+              {req => {
+                const owner = !req.ownerIsHuman && req.ownerNodeId ? drawerPeople?.get(req.ownerNodeId) : undefined;
+                return (
+                  <Pressable key={req.id} testID={`panorama-task-${req.id}`}
+                    disabled={!owner} accessibilityRole={owner ? 'button' : undefined}
+                    onPress={() => owner && inspectEmployee(owner)}
+                    style={({ pressed, focused, hovered }: RowState) => ({
+                      flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderRadius: radius.item,
+                      backgroundColor: owner && (pressed || focused || hovered) ? P.cardHoverBg : 'transparent',
+                    })}>
+                    <StudioMiniPortrait member={owner} label={req.ownerLabel} size={docked ? 30 : 24} />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text numberOfLines={2} style={{ fontSize: 13, fontWeight: '500', lineHeight: 18, color: P.textBright }}>
+                        {req.title}
                       </Text>
-                      {req.progressMeasured ? <Text style={{ fontSize: 11, fontWeight: '600', color: P.cyan }}>{`${req.progressPct}%`}</Text> : null}
+                      <Text numberOfLines={1} style={{ fontSize: 12, color: W.secondary }}>
+                        {[req.ownerLabel, req.code].filter(Boolean).join(' · ')}
+                      </Text>
                     </View>
-                    {req.ownerLabel ? (
-                      <Text numberOfLines={1} style={{ fontSize: 10, color: W.secondary }}>
-                        {req.ownerLabel}
-                      </Text>
-                    ) : null}
-                  </View>
-              )}
+                    {req.progressMeasured && <Text style={{ fontSize: 12, fontWeight: '600', color: W.accent }}>{req.progressPct}%</Text>}
+                    {owner && <Ionicons name="chevron-forward" size={14} color={P.textMuted} />}
+                  </Pressable>
+                );
+              }}
             </TeamPreview>
             {!drawerSummary.activeTasks.length && (
               <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.drawerTasksEmpty')}</Text>
@@ -2223,20 +2204,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             <TeamPreview testID="panorama-handoffs" items={handoffs} size={2}
               title={t('studio.v4.drawerFlows', { count: handoffs.length })}>
               {ev => {
-                  const tint = ev.phase === 'delivery' ? W.attention : ev.phase === 'failed' ? P.rose
-                    : ev.phase === 'reply' ? W.success : W.accent;
-                  return (
-                    <View key={ev.id} testID={`panorama-handoff-${ev.id}`} style={{ gap: 3, paddingVertical: 3 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: tint }}>{t(FLOW_LABELS[ev.phase])}</Text>
-                        <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text, flex: 1 }}>
-                          {ev.fromLabel} → {ev.toLabel}
-                        </Text>
-                        <Text style={{ fontSize: 11, fontVariant: ['tabular-nums'], color: W.secondary }}>{ev.timeLabel}</Text>
-                      </View>
-                      {!!ev.summary && <Text numberOfLines={1} style={{ fontSize: 12, color: W.secondary }}>{ev.summary}</Text>}
-                    </View>
-                  );
+                const source = ev.sourceId ? drawerPeople?.get(ev.sourceId) : undefined;
+                const recipient = ev.targetId ? drawerPeople?.get(ev.targetId) : undefined;
+                return (
+                  <View key={ev.id} testID={`panorama-handoff-${ev.id}`} style={{ paddingVertical: 6 }}>
+                    <StudioHandoffLine event={ev} phase={t(FLOW_LABELS[ev.phase])} source={source} recipient={recipient}
+                      from={source?.displayName || ev.fromLabel} to={recipient?.displayName || ev.toLabel} compact={!docked} />
+                  </View>
+                );
               }}
             </TeamPreview>
             {!handoffs.length && (
@@ -2249,48 +2224,27 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 const st = classifyPanoramaStatus(m);
                 const gr = parseStudioGradeRank(m.grade) || (m.isCommander ? 4 : 1);
                 const gLabel = `D${Math.max(1, Math.min(4, gr))}`;
-                const gp = gradePillPalette(gr, P);
                 const activeRow = focusedMemberId === m.nodeId;
                 return (
                   <Pressable
                     key={m.nodeId}
                     testID={`panorama-drawer-member-${m.nodeId}`}
                     accessibilityRole="button"
-                    onPress={() => {
-                      setFocusedMemberId(m.nodeId);
-                      onInspectMember?.(m.nodeId);
-                    }}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingHorizontal: 8.5,
-                      paddingVertical: 7,
-                      borderRadius: radius.item,
-                      backgroundColor: activeRow ? P.cyanSoft : P.insetBg,
-                      borderWidth: 1,
-                      borderColor: activeRow ? P.cyanBorder : P.border,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                      <StudioPersonMark alias={m.alias} avatarUrl={m.avatarUrl} size={24} statusColor={statusDotColor(st, P)} />
-                      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text, flexShrink: 1 }}>
-                        {m.displayName || m.alias}
-                      </Text>
-                      <View
-                        style={{
-                          paddingHorizontal: 4.5,
-                          paddingVertical: 0.5,
-                          borderRadius: radius.mark,
-                          backgroundColor: gp.bg,
-                          borderWidth: 1,
-                          borderColor: gp.border,
-                        }}
-                      >
-                        <Text style={{ fontSize: 10, fontWeight: '600', color: gp.text }}>{gLabel}</Text>
-                      </View>
-                    </View>
-                    <Text numberOfLines={1} style={{ fontSize: 11, color: st === 'working' ? W.success : st === 'fault' ? P.rose : W.secondary }}>
+                    accessibilityState={{ selected: activeRow }}
+                    onPress={() => inspectEmployee(m)}
+                    style={({ pressed, hovered, focused }: RowState) => ({
+                      flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 44,
+                      paddingHorizontal: 4, borderRadius: radius.item,
+                      backgroundColor: activeRow ? W.activeBg : pressed || hovered || focused ? P.cardHoverBg : 'transparent',
+                    })}>
+                    <StudioPersonMark alias={m.alias} avatarUrl={m.avatarUrl} size={docked ? 30 : 26} statusColor={statusDotColor(st, P)} />
+                    <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '500', color: P.textBright, flexShrink: 1 }}>
+                      {m.displayName || m.alias}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: P.textMuted }}>{gLabel}</Text>
+                    <View style={{ flex: 1 }} />
+                    <Text numberOfLines={1} style={{ maxWidth: '40%', fontSize: 12,
+                      color: st === 'working' ? W.success : st === 'fault' ? P.rose : W.secondary }}>
                       {studioStreamLabel(m.faultReason) ?? memberStatusLabel(st)}
                     </Text>
                   </Pressable>
