@@ -3,7 +3,7 @@
 // 用户打开这一页要的是：哪个部门有谁、有多少在干活，点进去就能找到人。所以每一行给：
 //   头像叠 3 个（在跑的排前面）+ 部门名 + 「N 个 Agent · M 个运行中」+ 箭头，不再是文件夹图标 + 一个光秃的数字。
 // 纯逻辑，不 import react-native。
-import { orgTree, type AgentOrgData, type PlacedAgent } from './agent-org-model';
+import { matchesPlacedAgentQuery, orgTree, type AgentOrgData, type PlacedAgent } from './agent-org-model';
 import { isAgentLive } from './org-showcase-model';
 import { childrenOf, subtreeIds } from './org-model';
 
@@ -75,7 +75,7 @@ export function phoneSearch(
   const q = query.trim().toLowerCase();
   if (!q) return null;
   const departments = data.departments.filter(d => d.name.toLowerCase().includes(q)).slice(0, limit);
-  const agents = placed.filter(a => a.alias.toLowerCase().includes(q) || (a.ownerName ?? '').toLowerCase().includes(q))
+  const agents = placed.filter(a => matchesPlacedAgentQuery(a, q))
     .sort((a, b) => Number(isAgentLive(b, statusByAlias)) - Number(isAgentLive(a, statusByAlias)) || a.alias.localeCompare(b.alias, 'zh'))
     .slice(0, limit);
   return { departments, agents };
