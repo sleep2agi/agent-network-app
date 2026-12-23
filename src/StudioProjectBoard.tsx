@@ -61,6 +61,7 @@ const BoardCard = memo(function BoardCard({
   owner,
   selected,
   shelf,
+  divider,
   compact,
   width,
   height,
@@ -70,6 +71,7 @@ const BoardCard = memo(function BoardCard({
   owner?: StudioMember;
   selected: boolean;
   shelf: boolean;
+  divider: boolean;
   compact: boolean;
   width: number;
   height: number;
@@ -81,16 +83,20 @@ const BoardCard = memo(function BoardCard({
   const spacious = height >= 140;
   const detail = height >= 158 ? item.groupName || (item.ownerLabel ? item.evidence : null) : null;
   const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item, W);
-  const cardBg = selected ? W.activeBg : P.cardBg;
+  const summary = compact && shelf;
+  const cardBg = selected ? W.activeBg : summary ? 'transparent' : P.cardBg;
   const borderColor = selected ? W.activeBorder : compact ? 'transparent' : P.borderSubtle;
   const ownerText = owner?.displayName || item.ownerLabel;
+  const portraitLeft = width >= 214;
+  const measured = !isDone && item.progressMeasured;
+  const metaSize = width < 180 ? 11 : 12;
 
   return (
     <Pressable
       testID={`studio-req-${item.id}`}
       accessibilityRole="button"
       accessibilityLabel={[codeText, isP0 && t('studio.boardPriorityP0'), t(statusKey), item.title, ownerText,
-        item.evidence, !isDone && item.progressMeasured && `${item.progressPct}%`].filter(Boolean).join(' · ')}
+        item.evidence, measured && `${item.progressPct}%`].filter(Boolean).join(' · ')}
       accessibilityState={{ selected, expanded: shelf ? selected : undefined }} aria-pressed={selected}
       onPress={onPress}
       style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
@@ -104,7 +110,31 @@ const BoardCard = memo(function BoardCard({
         overflow: 'hidden',
       })}
     >
-      <View
+      {summary ? (
+        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 7, paddingRight: 3 }}>
+          {divider && !selected && <View style={{ position: 'absolute', left: 0, height: 34, width: 1, backgroundColor: P.borderSubtle }} />}
+          {portraitLeft && !!ownerText && <StudioMiniPortrait member={owner} label={ownerText} size={32} />}
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: width >= 238 ? 14 : 13, lineHeight: 18, fontWeight: '600' }}>
+              {item.title}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 18 }}>
+              {!portraitLeft && !!ownerText && <StudioMiniPortrait member={owner} label={ownerText} size={18} />}
+              <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: metaSize, lineHeight: 17, minWidth: 0, flexShrink: 1 }}>
+                {ownerText || item.evidence || t('studio.boardEvidencePending')}
+              </Text>
+              <View testID="studio-board-status-dot" style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                {(width >= 180 || measured) && (
+                  <Ionicons name={isDone ? 'checkmark-circle-outline' : isDoing ? 'time-outline' : 'ellipse-outline'} size={13} color={statusColor} />
+                )}
+                <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: metaSize, lineHeight: 17, fontVariant: ['tabular-nums'] }}>
+                  {measured ? `${item.progressPct}%` : t(statusKey)}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      ) : <View
         style={{
           flex: 1,
           minWidth: 0,
@@ -169,11 +199,11 @@ const BoardCard = memo(function BoardCard({
               {item.evidence}
             </Text>
           ) : null}
-          {!isDone && item.progressMeasured ? (
+          {measured ? (
             <Text fixedSize style={{ color: W.accent, fontSize: 11, fontVariant: ['tabular-nums'] }}>{item.progressPct}%</Text>
           ) : null}
         </View>
-      </View>
+      </View>}
     </Pressable>
   );
 });
@@ -221,9 +251,10 @@ export default function StudioProjectBoard({
   const count = expanded
     ? Math.min(5, Math.max(gridHeight >= 160 ? 2 : 1, Math.floor((gridHeight + 8) / 160)))
     : dock?.rows ?? rows;
-  const { current, pages, perPage, cardWidth } = studioBoardPage(width, count, filtered.length, anchor);
+  const { columns, current, pages, perPage, cardWidth } = studioBoardPage(width, count, filtered.length, anchor);
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
   const picked = overview && visibleItems.find(item => item.id === selectedCardId);
+  const pickedMeta = picked && boardMeta(picked, W);
   const shelf = studioBoardShelf(count, !!picked);
   const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8)) : shelf.card;
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
@@ -303,19 +334,20 @@ export default function StudioProjectBoard({
         ...(expanded ? { flex: 1 } : { height: shelf.height }),
         borderTopWidth: 1,
         borderTopColor: P.border,
-        backgroundColor: overview ? P.boardBg : W.surface,
+        backgroundColor: overview ? P.railBg : W.surface,
         paddingHorizontal: 12,
         paddingVertical: expanded ? 9 : 6,
         gap: expanded ? 8 : 6,
       }}
     >
-      {picked && (
+      {picked && pickedMeta && (
         <View testID="studio-board-detail" style={{ flexDirection: 'row', height: 58, alignItems: 'center', gap: 10,
           borderBottomColor: P.borderSubtle, borderBottomWidth: 1, paddingHorizontal: 6, paddingBottom: 6 }}>
           <ScrollView key={picked.id} style={{ flex: 1 }} contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}>
             <Text selectable style={{ fontSize: 14, lineHeight: 20, fontWeight: '600', color: P.textBright }}>{picked.title}</Text>
             <Text selectable style={{ fontSize: 12, lineHeight: 18, color: W.secondary }}>
-              {[boardMeta(picked, W).codeText, picked.ownerLabel, picked.groupName, picked.evidence].filter(Boolean).join(' · ')}
+              {[pickedMeta.codeText, pickedMeta.isP0 && t('studio.boardPriorityP0'), t(pickedMeta.statusKey),
+                ownerFor(picked)?.displayName || picked.ownerLabel, picked.groupName, picked.evidence].filter(Boolean).join(' · ')}
             </Text>
           </ScrollView>
           {overview.onLocate && <Pressable testID="studio-board-locate" accessibilityRole="button"
@@ -334,7 +366,8 @@ export default function StudioProjectBoard({
         {overview ? (
           <View testID="studio-progress-strip" accessibilityRole="progressbar" accessibilityLabel={t('studio.progressLabel')}
             accessibilityValue={{ min: 0, max: 100, now: overview.pct }}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 5 }}>
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingLeft: 6, paddingRight: width >= 710 ? 15 : 8,
+              borderRightWidth: 1, borderRightColor: P.border }}>
             <Svg width={19} height={19} viewBox="0 0 20 20">
               <Circle cx={10} cy={10} r={8} fill="none" stroke={P.trackBg} strokeWidth={2.5} />
               <Circle cx={10} cy={10} r={8} fill="none" stroke={P.emeraldStrong} strokeWidth={2.5}
@@ -367,7 +400,8 @@ export default function StudioProjectBoard({
                   backgroundColor: active ? W.activeBg : pressed ? P.cardHoverBg : 'transparent',
                 })}
               >
-                <Text style={{ color: active ? W.accent : W.secondary, fontSize: expanded ? 13 : overview ? 12 : 11, fontWeight: active ? '600' : '500' }}>
+                <Text style={{ color: active ? W.accent : W.secondary, fontSize: expanded || (overview && width >= 930) ? 13 : overview ? 12 : 11,
+                  fontWeight: active ? '600' : '500', fontVariant: ['tabular-nums'] }}>
                   {f.label}
                 </Text>
               </Pressable>
@@ -438,6 +472,7 @@ export default function StudioProjectBoard({
               height={cardHeight}
               selected={selectedCardId === item.id}
               shelf={!!overview}
+              divider={index % columns !== 0}
               compact={!expanded}
               onPress={() => {
                 onPageChange(current * perPage + index);
