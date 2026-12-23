@@ -382,3 +382,64 @@ export class CallTaskQueue {
     for (const fn of [...this.listeners]) { try { fn(this.snapshot); } catch { /* isolate */ } }
   }
 }
+
+export interface CallQueueGroups {
+  inboundActive: CallQueueItem[];
+  outboundActive: CallQueueItem[];
+  recentDone: CallQueueItem[];
+}
+
+export type CallQueueLayoutMode = 'spotlight' | 'phone_drawer' | 'split_board';
+
+export function formatQueueClock(ms: number): string {
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return '--:--:--';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+export function formatQueueDuration(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(secs / 60), s = secs % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/** Build honest timing copy: `startedAtMs != null` -> started/elapsed; `null` -> queued/waited. */
+export function formatQueueTiming(item: CallQueueItem, nowMs: number, lang: 'zh' | 'en' = 'zh'): string {
+  if (isTerminal(item.status)) {
+    const end = item.completedAtMs ?? nowMs;
+    const base = item.startedAtMs ?? item.createdAtMs;
+    const dur = formatQueueDuration(end - base);
+    return lang === 'en' ? `${formatQueueClock(end)} done · ${dur}` : `${formatQueueClock(end)} 结束 · 用时 ${dur}`;
+  }
+  if (item.startedAtMs != null) {
+    const dur = formatQueueDuration(nowMs - item.startedAtMs);
+    return lang === 'en' ? `${formatQueueClock(item.startedAtMs)} started · ${dur}` : `${formatQueueClock(item.startedAtMs)} 开始 · 已跑 ${dur}`;
+  }
+  const wait = formatQueueDuration(nowMs - item.createdAtMs);
+  return lang === 'en' ? `${formatQueueClock(item.createdAtMs)} queued · ${wait}` : `${formatQueueClock(item.createdAtMs)} 入队 · 已等 ${wait}`;
+}
+
+export function groupCallQueueItems(items: readonly CallQueueItem[]): CallQueueGroups {
+  const inboundActive: CallQueueItem[] = [], outboundActive: CallQueueItem[] = [], recentDone: CallQueueItem[] = [];
+  for (const it of items) {
+    if (isTerminal(it.status)) recentDone.push(it);
+    else if (it.direction === 'outbound') outboundActive.push(it);
+    else inboundActive.push(it);
+  }
+  return { inboundActive, outboundActive, recentDone };
+}
+
+/** Only inbound active tasks expose per-task stop; outbound sub-tasks are strictly read-only. */
+export function isInboundStoppable(item: CallQueueItem): boolean {
+  return item.direction === 'inbound' && !isTerminal(item.status);
+}
+
+/** Decide fullscreen queue presentation: split 2-column board on desktop/landscape, 60% drawer on portrait phone. */
+export function resolveCallQueueLayout(opts: {
+  desktop: boolean; width: number; height: number; drawerOpen: boolean;
+}): CallQueueLayoutMode {
+  if (!opts.drawerOpen) return 'spotlight';
+  const landscape = opts.width >= 540 && opts.height < 540 && opts.width > opts.height;
+  return (opts.desktop && opts.width >= 720) || landscape ? 'split_board' : 'phone_drawer';
+}

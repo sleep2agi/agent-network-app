@@ -6552,6 +6552,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           endRef={endCall} collapsed={collapsed} onCollapse={setCollapsed}
           onEnd={finishCall} onRefresh={() => void load(limitRef.current)}
           onSettings={onOpenVoiceSettings}
+          onLocateTask={taskId => locateKey(taskId, 'top')}
+          onOpenTargetChat={targetAlias => {
+            if (onOpenSenderChat && cfg.networkId) onOpenSenderChat({ alias: targetAlias, networkId: cfg.networkId });
+            else onOpenManagedChat?.(targetAlias);
+          }}
           onDraft={text => {
             const next = [draftRef.current, text].filter(Boolean).join('\n');
             setInputMode('keyboard'); setDraft(next); setDraftCursor(next.length);

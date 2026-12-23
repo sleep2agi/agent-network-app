@@ -153,7 +153,7 @@ export class CallSession {
 
   setForeground(foreground: boolean) {
     if (this.closed) return;
-    this.taskQueue.setSyncPaused(this.view.muted || !foreground);
+    this.taskQueue.setSyncPaused(!foreground);
   }
 
   /**
@@ -222,7 +222,7 @@ export class CallSession {
       if (this.closed) return;
       if (!this.speech.current()) { this.events.lost(); return; }
       const fg = this.isForeground();
-      this.taskQueue.setSyncPaused(this.view.muted || !fg);
+      this.taskQueue.setSyncPaused(!fg);
       if (this.audioInterrupted) return;
       const maxGap = fg ? this.foregroundLostMs : this.backgroundLostMs;
       if (Date.now() - this.lastFrame > maxGap) this.events.lost();
@@ -330,7 +330,7 @@ export class CallSession {
       this.first = false;
       this.patch({ since: this.lastFrame });
       this.taskQueue.start(this.lastFrame);
-      this.taskQueue.setSyncPaused(this.view.muted || !this.isForeground());
+      this.taskQueue.setSyncPaused(!this.isForeground());
       if (this.view.realtime) this.tell(t('call.grokWelcome'), true);
       else this.tell(this.welcomeCaption());
     }
@@ -992,9 +992,7 @@ export class CallSession {
   mute() {
     if (this.replacing) this.cancelRetake();
     else if (!this.view.muted) this.resetInput();
-    const nextMuted = !this.view.muted;
-    this.patch({ muted: nextMuted });
-    this.taskQueue.setSyncPaused(nextMuted || !this.isForeground());
+    this.patch({ muted: !this.view.muted });
   }
 
   private resetInput(drain = false) {
