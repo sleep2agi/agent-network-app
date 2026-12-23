@@ -3845,7 +3845,7 @@ export const createSecretGrantsApi = async (
           ? `${who}连接的是外部或共享服务，暂不支持自动下发密钥（请直接到对应服务端配置）`
           : errReason && brokerReasons[errReason]
             ? `${who}暂不支持仅部署命令授权（${brokerReasons[errReason]}）`
-            : `${who}暂不支持自动下发密钥（可能需要先升级节点程序，或在该节点本地手动配置）`;
+            : `${who}未声明支持自动下发密钥，请检查节点版本或运行方式（或在该节点本地手动配置）`;
         return { ok: false, status: res.status, code: 'grant_target_unsupported', ...(errReason ? { reason: errReason } : {}), error: msg };
       }
       if (errCode === 'broker_scope_node_only') {

@@ -180,7 +180,7 @@ const cfg: HubConfig = { serverUrl: 'https://hub.example.invalid', token: 'utok_
       ok: false, error: 'grant_target_unsupported', alias: 'claude-direct', reason: 'secret_grants_not_capable',
     }), { status: 400 });
     const rNoCap = await createSecretGrantsApi(cfg, { vault_key: 'K1', targets: [{ target_type: 'node', target_id: 'n_cc' }] });
-    ck('无自动授权能力节点拒授映射为通俗中文提示', !rNoCap.ok && rNoCap.error.includes('claude-direct') && rNoCap.error.includes('暂不支持自动下发密钥') && !/Daemon|config\.json|_envRef|claude-code-cli|保险库/.test(rNoCap.error), rNoCap);
+    ck('无自动授权能力节点拒授映射为通俗中文提示（区分版本或运行方式，#5867/#88306）', !rNoCap.ok && rNoCap.error.includes('claude-direct') && rNoCap.error.includes('未声明支持自动下发密钥') && rNoCap.error.includes('请检查节点版本或运行方式') && !/Daemon|config\.json|_envRef|claude-code-cli|保险库/.test(rNoCap.error), rNoCap);
     ck('unsupported 同步态显示「此节点暂不支持」', grantSyncStateLabel('unsupported', 0, 1) === '此节点暂不支持');
   } finally {
     globalThis.fetch = origFetch;

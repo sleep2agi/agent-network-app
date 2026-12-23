@@ -229,8 +229,8 @@ export function vaultGrantsCapabilityNotice(
     bodyKey: isNode ? 'scopedSecrets.vaultNodeNotCapableBody' : 'scopedSecrets.vaultMachineNotCapableBody',
     title: `${target}当前未开启密钥库授权`,
     body: isNode
-      ? '此节点当前的 agent-node 版本暂不支持从 Hub 密钥库自动下发环境变量。请升级到最新版 agent-node 并重启后再点刷新启用；仍可在下方手动输入并保存节点私有密钥。'
-      : '这台机器当前的 agent-node 版本暂不支持从 Hub 密钥库自动下发环境变量。请升级到最新版 agent-node 并重启后再点刷新启用；仍可在下方手动输入并保存密钥。',
+      ? '此节点未声明支持从 Hub 密钥库自动下发环境变量，请检查 agent-node 版本或运行方式（如是否连接共享服务），升级或切换后重启并刷新；仍可在下方手动输入并保存节点私有密钥。'
+      : '这台机器未声明支持从 Hub 密钥库自动下发环境变量，请检查 agent-node 版本或运行方式，升级并重启后再点刷新启用；仍可在下方手动输入并保存密钥。',
   };
 }
 
