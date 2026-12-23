@@ -133,16 +133,12 @@ try {
   ck('recording: 提示「正在录音 · Enter 完成 · Esc 取消」', (await page.locator('[data-testid="voice-bar-hint"]').innerText()) === '正在录音 · Enter 完成 · Esc 取消' && seen(hintP), pd(hintP));
   ck('recording: 录音中输入框焦点不丢、没被改', JSON.stringify(await state()) === JSON.stringify({ value: '明天去公司开会', start: 2, end: 2, focused: true }));
   const call = page.getByTestId('chat-header-call');
-  ck('recording: 顶栏电话入口已隐藏，听写中唤起通话亦被禁用拦截 (#6660)',
-    (await call.count()) === 0 && (await page.evaluate(() => {
-      window.dispatchEvent(new Event('anet:open-agent-call'));
-      return !document.querySelector('[data-testid="agent-call"]');
-    })));
+  ck('recording: 桌面顶栏电话按钮可见，听写中禁用', await call.isVisible() && await call.isDisabled());
   await shot('1-recording-bar');
   if (OUT) await page.screenshot({ path: `${OUT}/1-recording-bar-composer-crop.png`, clip: { x: cb.x - 8, y: cb.y - 8, width: cb.width + 16, height: cb.height + 16 } });
   await page.locator('[data-testid="voice-bar-done"]').click();
   await settle();
-  ck('done: 完成听写后顶栏电话入口保持隐藏 (#6660)', (await call.count()) === 0);
+  ck('done: 完成听写后桌面顶栏电话按钮恢复可用', await call.isVisible() && await call.isEnabled());
   let s = await state();
   ck('done: 完成 → 插到光标处', s.value === '明天上午去公司开会', s.value);
   ck('done: 光标在插入文字之后(4)、焦点在输入框', s.start === 4 && s.end === 4 && s.focused, `${s.start} focused=${s.focused}`);

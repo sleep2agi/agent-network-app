@@ -371,7 +371,7 @@ import { mentionCandidates, mentionMenuOpen, mergeMentionAgents, type MentionAge
 import { ComposerSuggest } from './ComposerSuggest';
 import { parseSkillsPayload, skillsTarget, type SkillSummary } from './node-skills';
 import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from './node-rules';
-import { SHOW_BOLT_ENTRY, SHOW_BTW_ENTRY, SHOW_CHAT_TOOL_RAIL, SHOW_HEADER_CALL_ENTRY } from './chat-entry-flags';
+import { SHOW_BOLT_ENTRY, SHOW_BTW_ENTRY, SHOW_CHAT_TOOL_RAIL, showHeaderCallEntry } from './chat-entry-flags';
 import { layoutGeneration, releaseOnUnmount, takeHandoff } from './layout-handoff';
 import SideThreadDrawer, { type SideThreadLaunch } from './SideThreadDrawer';
 import { nextPlusPanel, plusPanelHeight, plusPanelItems, type PlusItemKey, type PlusPanelEvent } from './composer-plus-panel';
@@ -1894,7 +1894,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const headerChrome = popoutHeaderChrome(windowChrome, spacing.lg);
   // macOS 分离聊天窗:红黄绿灯在左上角,把头像+名字居中到页头正中,并按左右占用差补齐对称留白。
   const centerHeaderIdentity = popoutHeaderCentersIdentity(windowChrome);
-  const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), SHOW_HEADER_CALL_ENTRY);
+  const showHeaderCall = showHeaderCallEntry(desktop);
+  const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), showHeaderCall);
   const headerContentWidth = callEntry.remaining;
   const trailingWidth =
     (callEntry.button > 0 ? callEntry.button : 0) +
@@ -6482,7 +6483,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             testID="chat-header-context-ring"
           />
         ) : null}
-        {SHOW_HEADER_CALL_ENTRY ? (
+        {showHeaderCall ? (
           <Pressable
             accessibilityRole="button"
             testID="chat-header-call"

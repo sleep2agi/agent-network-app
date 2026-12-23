@@ -146,8 +146,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     const panel = id('agent-call');
     const draft = multiline ? '保留草稿\n第二行\n第三行\n第四行\n第五行' : mobile ? '' : '稍后整理今天的任务';
     if (draft) await input.fill(draft);
-    assert.equal(await call.count(), 0, 'top-right chat-header-call entry is hidden (#6660)');
-    if (mobile && await id('composer-plus').count() > 0) {
+    if (mobile) {
+      assert.equal(await call.count(), 0, 'mobile uses the bottom + call entry');
       await id('composer-plus').click();
       const plusCall = id('composer-plus-call');
       await plusCall.waitFor();
@@ -156,7 +156,9 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       assert.equal(await plusCall.getAttribute('aria-label'), tr('语音通话', 'Voice call'));
       await plusCall.click();
     } else {
-      await page.evaluate(() => window.dispatchEvent(new Event('anet:open-agent-call')));
+      await call.waitFor();
+      assert.equal(await call.getAttribute('aria-label'), tr('语音通话', 'Voice call'));
+      await call.click();
     }
     await panel.waitFor();
     if (setup) {
