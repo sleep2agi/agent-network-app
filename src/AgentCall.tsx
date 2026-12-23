@@ -146,6 +146,8 @@ export function CallOutcome({ state }: { state: CallExit['state'] }) {
 
 export default function AgentCall(props: CallProps & {
   endRef: Ref<() => void>;
+  videoRequested?: boolean;
+  onVideoHandled?: () => void;
   runtime?: string | null;
   model?: string;
   onLocateTask?: (taskId: string) => void;
@@ -173,6 +175,9 @@ export default function AgentCall(props: CallProps & {
       setViewModeState(live.taskQueue.viewMode);
     }
   }, [session, live.taskQueue?.viewMode]);
+  useEffect(() => {
+    if (props.videoRequested && !props.desktop) switchViewMode('fullscreen');
+  }, [props.videoRequested]);
   const { collapsed, onCollapse: collapse } = props;
   const desktopVisionEnabled = isDesktopVisionAvailable(props.desktop);
   const visionRef = useRef<CallVisionController | null>(null);
@@ -422,6 +427,7 @@ export default function AgentCall(props: CallProps & {
   if (viewMode === 'fullscreen') {
     return (
       <AgentCallFullscreen
+        videoRequested={props.videoRequested} onVideoHandled={props.onVideoHandled}
         cfg={props.cfg} mobileVideoBlocked={!c.speech?.canSend ? t('call.legacy') :
           !live.realtime && c.speech.canRealtime && !c.speech.canHubVision ? t('call.video.upgrade') : undefined}
         desktop={props.desktop} alias={props.alias} runtime={props.runtime} model={props.model}
@@ -433,7 +439,7 @@ export default function AgentCall(props: CallProps & {
         playing={playing} speaking={speaking} canTalk={canTalk}
         desktopVisionEnabled={desktopVisionEnabled} visionCtrl={visionCtrl} visionState={visionState}
         visionNotice={visionNoticeText} localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
-        onMinimize={() => switchViewMode('bar')} onEnd={endCall} onStart={() => void c.start(manual)}
+        onMinimize={() => { props.onVideoHandled?.(); switchViewMode('bar'); }} onEnd={endCall} onStart={() => void c.start(manual)}
         onRetry={c.retry} onSettings={c.settings}
         onToggleManual={() => { setBeforeStart(!manual); session?.setManual(!manual); }}
         onEditDraft={c.edit}

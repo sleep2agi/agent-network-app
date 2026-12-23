@@ -172,6 +172,7 @@ registerTranslations({
   'call.vision.shareScreen': ['共享屏幕', 'Share screen'],
   'call.vision.stopScreen': ['停止共享', 'Stop sharing'],
   'call.video.open': ['开启视频', 'Start video'],
+  'call.video.start': ['开始视频通话', 'Start video call'],
   'call.video.close': ['关闭视频，继续语音', 'Stop video and keep talking'],
   'call.video.info': ['开启后，每次发出语音指令都会附一张画面给 AI。收起通话或切到后台会关掉摄像头。', 'Each spoken instruction includes a snapshot for the AI. Minimizing the call or leaving the app turns the camera off.'],
   'call.video.voiceOnly': ['只用语音', 'Voice only'],

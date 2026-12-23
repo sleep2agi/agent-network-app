@@ -51,8 +51,9 @@ check(cameraAvailable('android') && cameraAvailable('ios') && !cameraAvailable('
 for (const os of ['ios', 'android', 'web']) {
   const env = { os, desktop: false, attachEnabled: true };
   const base = cameraAvailable(os) ? 'album,file,camera' : 'album,file';
-  check(keys({ ...env, agentCall: true }) === base + ',call', os + ': agent call follows existing actions');
+  check(keys({ ...env, agentCall: true }) === base + (cameraAvailable(os) ? ',call,videoCall' : ',call'), os + ': phone video follows voice only on native');
   check(keys({ ...env, btwEntry: false }) === base, os + ': human chats have no agent call');
+  check(keys({ ...env, agentCall: true, attachEnabled: false }) === (cameraAvailable(os) ? 'call,videoCall' : 'call'), os + ': independent of file picking');
   check(keys({ ...env, desktop: true, agentCall: true }) === 'album,file', os + ': desktop picker unchanged');
 }
 {

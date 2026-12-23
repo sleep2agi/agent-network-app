@@ -15,6 +15,7 @@ type Props = {
   cfg: HubConfig;
   session: CallSession;
   maxHeight: number;
+  requestOnOpen?: boolean;
   onClose(): void;
   notice?: string;
   blocked?: string;
@@ -82,6 +83,13 @@ export default function MobileCallVideo(p: Props) {
       if (generation.current === turn) setPhase('error');
     }
   };
+
+  useEffect(() => {
+    if (!p.requestOnOpen || p.blocked) return;
+    let disposed = false;
+    queueMicrotask(() => { if (!disposed) void enable(); });
+    return () => { disposed = true; };
+  }, []);
 
   const ready = () => {
     const camera = preview.current;

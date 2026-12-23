@@ -15,7 +15,7 @@
 
 import { SHOW_BTW_ENTRY } from './chat-entry-flags';
 
-export type PlusItemKey = 'album' | 'file' | 'btw' | 'camera' | 'call';
+export type PlusItemKey = 'album' | 'file' | 'btw' | 'camera' | 'call' | 'videoCall';
 
 export interface PlusItem {
   key: PlusItemKey;
@@ -57,6 +57,9 @@ export function plusPanelItems(env: PlusItemEnv): PlusItem[] {
   }
   if (env.agentCall && !env.desktop) {
     items.push({ key: 'call', label: '语音通话', icon: 'call-outline', a11y: '语音通话' });
+    if (cameraAvailable(env.os)) {
+      items.push({ key: 'videoCall', label: '视频通话', icon: 'videocam-outline', a11y: '视频通话' });
+    }
   }
   return items;
 }
