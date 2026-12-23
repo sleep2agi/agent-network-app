@@ -354,7 +354,21 @@ try {
   assert.equal(samples.length, 15);
   assert.equal(samples.reduce((sum, n) => sum + n, 0), 1);
   assert.equal(await trend.locator('path').count(), 2);
-  assert.match(await record.innerText(), /MES-Display → MES-UI/);
+  const checkDirection = async (from, to) => {
+    const direction = `${from} → ${to}`;
+    assert((await record.innerText()).replace(/\s+/g, ' ').includes(direction));
+    assert((await record.getAttribute('aria-label')).startsWith(direction));
+    const senderLabel = record.getByTestId('studio-flow-sender');
+    const recipientLabel = record.getByTestId('studio-flow-recipient');
+    assert.equal(await senderLabel.innerText(), from);
+    assert.equal(await recipientLabel.innerText(), to);
+    const [a, b] = await record.getByTestId('studio-portrait')
+      .evaluateAll(faces => faces.map(face => face.getBoundingClientRect().toJSON()));
+    const left = await senderLabel.boundingBox(), right = await recipientLabel.boundingBox();
+    assert(left.width && right.width && a.right <= left.x && left.x + left.width <= b.left && b.right <= right.x,
+      'each portrait precedes its own name, in the direction of this handoff');
+  };
+  await checkDirection('MES-Display', 'MES-UI');
   const sent = await handoffPhotos();
   assert.equal(sent.length, 2);
   assert.match(sent[0], /avatar-12[.]/);
@@ -371,7 +385,7 @@ try {
   }, await tip.getAttribute('cx'));
   await tip.waitFor({ state: 'detached' });
   await publish({ status: 'replied', deliverables: [{ kind: 'file', label: 'review.pdf' }] }, 'delivery');
-  assert.match(await record.innerText(), /MES-UI → MES-Display/);
+  await checkDirection('MES-UI', 'MES-Display');
   assert.deepEqual(await handoffPhotos(), [sent[1], sent[0]], 'the reply reverses both names and portraits');
   await id('studio-transfer-delivery').waitFor({ state: 'attached' });
   await page.emulateMedia({ reducedMotion: 'reduce' });

@@ -64,6 +64,7 @@ function MinuteTrend({ counts, peak, color }: { counts: readonly number[]; peak:
 export interface StudioRightHudProps {
   testID?: string;
   width: number;
+  workPreviewSize?: 3 | 4;
   wide: boolean;
   degraded: boolean;
   orgLabel: string;
@@ -242,6 +243,7 @@ const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
 export default function StudioRightHud({
   testID = 'studio-hud-zone',
   width,
+  workPreviewSize = 3,
   wide,
   degraded,
   externalStatus = 'idle',
@@ -597,33 +599,41 @@ export default function StudioRightHud({
   }
 
   // Short previews keep the work, its owners and recent handoffs together.
-  const actionStyle = { color: W.accent, fontSize: 12 } as const;
-  const titleStyle = { color: P.textBright, flexShrink: 1, fontSize: readingRail ? 15 : 13, fontWeight: '600' } as const;
+  const roomy = readingRail && width >= 380;
+  const gutter = roomy ? 22 : 16;
+  const actionStyle = { color: W.accent, fontSize: 12, fontWeight: '500' } as const;
+  const titleStyle = { color: P.textBright, flexShrink: 1, fontSize: readingRail ? 15 : 13, fontWeight: '600', lineHeight: 22 } as const;
   const compactCard = readingRail
-    ? { paddingVertical: 14, gap: 8, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
+    ? { paddingTop: roomy ? 19 : 15, paddingBottom: 12, gap: 9, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
     : { ...glassCardStyle, paddingVertical: 12, gap: 8 };
   const working = !externalSnapshot && active.length > 0 ? (
     <View testID="studio-working-now" style={compactCard}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
         <Text style={titleStyle}>{t(degraded ? 'studio.lastWorking' : 'studio.workNow')}</Text>
-        <Text style={{ color: degraded ? W.attention : W.success, fontWeight: '600', fontSize: 13, fontVariant: ['tabular-nums'] }}>{active.length}</Text>
+        <View style={{ minWidth: 21, alignItems: 'center', borderRadius: radius.pill, paddingHorizontal: 6,
+          backgroundColor: degraded ? P.amberSoft : P.emeraldSoft }}>
+          <Text dense style={{ color: degraded ? W.attention : W.success, fontWeight: '600', fontSize: 12,
+            lineHeight: 19, fontVariant: ['tabular-nums'] }}>{active.length}</Text>
+        </View>
         <View style={{ flex: 1 }} />
-        {active.length > 3 ? (
+        {active.length > workPreviewSize ? (
           <Pressable testID="studio-working-expand" accessibilityRole="button" accessibilityState={{ expanded: showRoster }}
-            hitSlop={6} onPress={() => setShowRoster(value => !value)}>
-            <Text style={actionStyle}>{showRoster ? t('studio.workCollapse') : t('studio.workShowMore', { count: active.length - 3 })}</Text>
+            hitSlop={6} onPress={() => setShowRoster(value => !value)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 24 }}>
+            <Text style={actionStyle}>{showRoster ? t('studio.workCollapse') : t('studio.workShowMore', { count: active.length - workPreviewSize })}</Text>
+            {readingRail && <Ionicons name={showRoster ? 'chevron-up' : 'chevron-down'} color={W.accent} size={13} />}
           </Pressable>
         ) : null}
       </View>
       <View>
-        {(showRoster ? active : active.slice(0, 3)).map(({ member, nodeId }, index) => {
+        {(showRoster ? active : active.slice(0, workPreviewSize)).map(({ member, nodeId }, index) => {
           const group = workTeam(member.departmentId);
           const detail = member.statusDetail?.trim() || t('studio.workNoTask');
           return (
             <Pressable key={nodeId} testID={`studio-working-${nodeId}`} accessibilityRole="button"
               onPress={() => onLocateMember(nodeId)}
               style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: readingRail ? 57 : 48, paddingVertical: 6,
+                flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: roomy ? 65 : readingRail ? 56 : 48, paddingVertical: 7,
                 borderTopWidth: !readingRail && index ? 1 : 0, borderTopColor: P.borderSubtle,
                 ...(readingRail && { marginHorizontal: -7, paddingHorizontal: 7, borderRadius: radius.item }),
                 backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
@@ -633,20 +643,17 @@ export default function StudioRightHud({
                   backgroundColor: P.amberSoft }}>
                   <Ionicons name="pulse" size={16} color={W.attention} />
                 </View>
-              ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={readingRail ? 34 : 30} working />}
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={roomy ? 38 : readingRail ? 34 : 30} working />}
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text numberOfLines={1} style={{ color: P.textBright, fontSize: readingRail ? 14 : 12, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>
                   {group && !member.displayName.startsWith(group + '·') ? (
-                    <View style={{ flexDirection: 'row', maxWidth: '46%', alignItems: 'center', gap: 7 }}>
-                      <View style={{ width: 1, height: 10, backgroundColor: W.line }} />
-                      <Text numberOfLines={1} style={{ flexShrink: 1, color: W.secondary, fontSize: 12 }}>{group}</Text>
-                    </View>
+                    <Text dense numberOfLines={1} style={{ maxWidth: '44%', color: P.textMuted, fontSize: 12 }}>·  {group}</Text>
                   ) : null}
                 </View>
-                <Text numberOfLines={showRoster ? 2 : 1} style={{ color: W.secondary, fontSize: readingRail ? 13 : 12, lineHeight: readingRail ? 19 : 16 }}>{detail}</Text>
+                <Text numberOfLines={showRoster ? 3 : readingRail ? 2 : 1} style={{ color: W.secondary, fontSize: readingRail ? 13 : 12, lineHeight: readingRail ? 19 : 16 }}>{detail}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={13} color={P.textMuted} />
+              {(!readingRail || roomy) && <Ionicons name="chevron-forward" size={13} color={P.textMuted} />}
             </Pressable>
           );
         })}
@@ -663,8 +670,8 @@ export default function StudioRightHud({
           <Pressable testID="studio-handoffs-expand" accessibilityRole="button" accessibilityState={{ expanded: showFeed }}
             accessibilityLabel={showFeed ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: visibleFeed.length })}
             hitSlop={6} onPress={() => setShowFeed(value => !value)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <Text style={actionStyle}>{showFeed ? t('studio.workCollapse') : t(readingRail ? 'studio.hudStreamCount' : 'studio.workMoreEvents', { count: visibleFeed.length })}</Text>
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 24 }}>
+            <Text style={actionStyle}>{showFeed ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: visibleFeed.length })}</Text>
             {readingRail && <Ionicons name={showFeed ? 'chevron-up' : 'chevron-down'} color={W.accent} size={13} />}
           </Pressable>
         ) : visibleFeed.length > 0 ? (
@@ -674,7 +681,7 @@ export default function StudioRightHud({
       {visibleFeed.length === 0 ? (
         <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudStreamEmpty')}</Text>
       ) : (
-        <View style={{ marginHorizontal: -4 }}>
+        <View style={{ marginHorizontal: readingRail ? -7 : -4 }}>
           {feedRows.map(({ event: ev, count }, index) => {
             const target = [ev.targetId, ev.sourceId].find(id => id && byId.has(id)) ?? null;
             // The feed resolves the direction of replies and deliveries. Match its
@@ -684,9 +691,10 @@ export default function StudioRightHud({
             const from = label(ev.sourceId, ev.fromLabel);
             const to = label(ev.targetId, ev.toLabel);
             const phase = t(FLOW_LABELS[ev.phase]) + (count > 1 ? ' ×' + count : '');
-            const [tint, backgroundColor] = ev.phase === 'delivery' ? [W.attention, P.amberSoft]
-              : ev.phase === 'failed' ? [P.rose, P.roseSoft] : ev.phase === 'reply' ? [W.success, P.emeraldSoft]
-                : ev.phase === 'other' ? [W.secondary, P.insetBg] : [W.accent, P.cyanSoft];
+            const tint = ev.phase === 'delivery' ? W.attention : ev.phase === 'failed' ? P.rose
+              : ev.phase === 'reply' ? W.success : ev.phase === 'other' ? W.secondary : W.accent;
+            const portraitSize = roomy ? 25 : 21;
+            const nameStyle = { color: P.textBright, fontSize: roomy ? 14 : 13, lineHeight: 18, fontWeight: '600', flexShrink: 1 } as const;
             return (
               <Pressable key={ev.id} testID={`studio-event-${ev.id}`}
                 accessibilityRole={target ? 'button' : undefined} disabled={!target}
@@ -695,28 +703,25 @@ export default function StudioRightHud({
                 style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
                   borderTopWidth: !readingRail && index ? 1 : 0, borderTopColor: P.borderSubtle,
                   backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
-                  paddingVertical: 8, paddingHorizontal: readingRail ? 0 : 4, minHeight: 60, borderRadius: radius.item,
+                  paddingVertical: roomy ? 11 : 8, paddingHorizontal: readingRail ? 7 : 4, minHeight: 60, borderRadius: radius.item,
                 })}>
-                <View style={{ gap: 5 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    <View pointerEvents="none" style={{ flexDirection: 'row', gap: 3 }}>
-                      <StudioMiniPortrait member={source} label={from} size={22} />
-                      {(!ev.sourceId || ev.sourceId !== ev.targetId) && (
-                        <StudioMiniPortrait member={recipient} label={to} size={22} />
-                      )}
-                    </View>
-                    <Text style={{ color: P.textBright, fontSize: 13, lineHeight: 18, fontWeight: '600', flex: 1 }} numberOfLines={2}>
-                      {from}<Text style={{ color: tint, fontWeight: '500' }}> → </Text>{to}
-                    </Text>
-                    {!!ev.timeLabel && <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>}
+                <View style={{ gap: 6 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: roomy ? 7 : 5 }}>
+                    <StudioMiniPortrait member={source} label={from} size={portraitSize} />
+                    <Text testID="studio-flow-sender" style={nameStyle} numberOfLines={2}>{from}</Text>
+                    <Text style={{ color: P.textMuted, fontSize: 14 }}> → </Text>
+                    {(!ev.sourceId || ev.sourceId !== ev.targetId) && (
+                      <StudioMiniPortrait member={recipient} label={to} size={portraitSize} />
+                    )}
+                    <Text testID="studio-flow-recipient" style={nameStyle} numberOfLines={2}>{to}</Text>
+                    <View style={{ flex: 1 }} />
+                    {!!ev.timeLabel && <Text dense style={{ color: P.textMuted, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>}
                   </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
-                    <View style={{ backgroundColor, borderRadius: radius.mark, paddingHorizontal: 5 }}>
-                      <Text testID={`studio-flow-${ev.phase}`} dense style={{ color: tint, fontSize: 11, lineHeight: 18, fontWeight: '600' }}>
-                        {phase}
-                      </Text>
-                    </View>
-                    {!!ev.summary && <Text style={{ color: W.label, fontSize: readingRail ? 13 : 12, flex: 1, lineHeight: 18 }} numberOfLines={externalSnapshot || showFeed ? 2 : 1}>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                    <Text testID={`studio-flow-${ev.phase}`} dense style={{ color: tint, fontSize: 12, lineHeight: 19, fontWeight: '600' }}>
+                      {phase}
+                    </Text>
+                    {!!ev.summary && <Text style={{ color: W.secondary, fontSize: readingRail ? 13 : 12, flex: 1, lineHeight: 19 }} numberOfLines={showFeed ? 3 : 2}>
                       {ev.summary}
                     </Text>}
                   </View>
@@ -764,13 +769,13 @@ export default function StudioRightHud({
     <View testID={testID} style={hudContainerStyle}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={readingRail ? { paddingHorizontal: width < 320 ? 15 : 20, paddingBottom: 20 }
+        contentContainerStyle={readingRail ? { paddingHorizontal: gutter, paddingBottom: 20 }
           : { padding: wide && width >= 400 ? 14 : 12, gap: 10, paddingBottom: 18 }}
       >
       {/* Network summary */}
       <View
         testID="studio-hud-ledger"
-        style={externalSnapshot ? glassCardStyle : compactCard}
+        style={externalSnapshot ? glassCardStyle : readingRail ? { paddingTop: roomy ? 22 : 16, gap: 15 } : compactCard}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <Text style={titleStyle}>
@@ -796,16 +801,16 @@ export default function StudioRightHud({
                 flex: 1,
                 minWidth: 0,
                 paddingHorizontal: readingRail ? 0 : 4,
-                borderLeftWidth: readingRail || idx === 0 ? 0 : 1,
-                borderLeftColor: W.line,
-                alignItems: readingRail && idx === 0 ? 'flex-start' : readingRail && idx === 2 ? 'flex-end' : 'center',
+                borderLeftWidth: idx === 0 ? 0 : 1,
+                borderLeftColor: readingRail ? P.borderSubtle : W.line,
+                alignItems: 'center',
                 gap: 4,
               }}
             >
               <Text
                 style={{
-                  color: P.text,
-                  fontSize: readingRail ? (cell.value.length > 5 ? 20 : 25) : wide && width >= 400 ? 23 : 21,
+                  color: P.textBright,
+                  fontSize: readingRail ? (cell.value.length > 5 ? 20 : roomy ? 29 : 24) : wide && width >= 400 ? 23 : 21,
                   fontVariant: ['tabular-nums'],
                   fontWeight: '600',
                 }}
@@ -813,14 +818,15 @@ export default function StudioRightHud({
               >
                 {cell.value}
               </Text>
-              <Text style={{ color: W.secondary, fontSize: 12 }} numberOfLines={1}>
+              <Text dense style={{ color: W.secondary, fontSize: 12 }} numberOfLines={1}>
                 {cell.label}
               </Text>
             </View>
           ))}
         </View>
         {activity && readingRail ? (
-          <View testID="studio-hud-pulse" style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <View testID="studio-hud-pulse" style={{ flexDirection: 'row', alignItems: 'center', gap: 14,
+            paddingVertical: 7, paddingHorizontal: 13, backgroundColor: P.mode === 'light' ? P.panelBg : W.surface, borderRadius: radius.control }}>
             <View testID="studio-hud-pulse-live-bar" style={{ gap: 3 }}>
               <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudMinutes', { count: activity.counts.length })}</Text>
               <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
@@ -829,7 +835,7 @@ export default function StudioRightHud({
             </View>
             {activity.peak > 0 && <View accessible testID="studio-minute-trend" style={{ flex: 1 }}
               accessibilityLabel={t('studio.hudMinuteCounts', { counts: activity.counts.join(', ') })}>
-              <MinuteTrend counts={activity.counts} peak={activity.peak} color={degraded ? W.attention : P.emeraldStrong} />
+              <MinuteTrend counts={activity.counts} peak={activity.peak} color={degraded ? W.attention : P.cyanStrong} />
             </View>}
           </View>
         ) : activity ? (
