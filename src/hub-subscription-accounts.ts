@@ -349,7 +349,7 @@ export function parseHubSubscriptionAccountsResponse(
   const accounts: HubSubscriptionAccountItem[] = [];
   for (const item of raw.accounts) {
     const parsed = parseAccountItem(item);
-    if (!parsed) continue;
+    if (!parsed || parsed.network_id !== networkId) continue;
     if (seenIds.has(parsed.id)) continue;
     seenIds.add(parsed.id);
     accounts.push(parsed);
@@ -404,6 +404,70 @@ export function filterSubscriptionAccounts(
 ): HubSubscriptionAccountItem[] {
   if (filter === 'all') return [...accounts];
   return accounts.filter(acc => acc.provider === filter);
+}
+
+// View only. A legacy node key identifies one registration, never a shared account.
+// Keep every original record so a cleanup request can only target one actual ID.
+export type SubscriptionAccountRow = {
+  key: string;
+  provider: SubscriptionProvider;
+  account: HubSubscriptionAccountItem | null;
+  records: HubSubscriptionAccountItem[];
+  lowQuotaCount: number;
+};
+
+function accountIdentity(item: HubSubscriptionAccountItem): string | null {
+  const key = item.account_key;
+  if (item.is_anonymous_fallback || /^node:|^acct:(redacted)?$/i.test(key)) return null;
+  // The Hub lowercases masked acct: keys. Opaque keys remain case-sensitive.
+  return key.startsWith('acct:') ? key.toLowerCase() : key;
+}
+
+function latestAccount(records: HubSubscriptionAccountItem[]): HubSubscriptionAccountItem {
+  if (records.length === 1) return records[0];
+  const observed = (a: HubSubscriptionAccountItem) =>
+    parseValidSubscriptionIsoMs(a.quota.observed_at) ?? parseValidSubscriptionIsoMs(a.last_observed_at)
+      ?? parseValidSubscriptionIsoMs(a.updated_at) ?? 0;
+  const latest = records.reduce((a, b) => observed(b) > observed(a) ? b : a);
+  const nodes = new Map<string, SubscriptionAccountNodeItem>();
+  for (const record of records) {
+    for (const node of record.nodes) {
+      const old = nodes.get(node.node_id);
+      if (!old || (parseValidSubscriptionIsoMs(node.last_seen_at) ?? 0) > (parseValidSubscriptionIsoMs(old.last_seen_at) ?? 0)) {
+        nodes.set(node.node_id, node);
+      }
+    }
+  }
+  const list = [...nodes.values()].sort((a, b) => Number(b.online) - Number(a.online));
+  return {
+    ...latest,
+    account_label: latest.account_label ?? records.find(a => a.account_label)?.account_label ?? null,
+    nodes: list,
+    total_node_count: list.length,
+    online_node_count: list.filter(n => n.online).length,
+  };
+}
+
+export function subscriptionAccountRows(accounts: readonly HubSubscriptionAccountItem[]): SubscriptionAccountRow[] {
+  const groups = new Map<string, SubscriptionAccountRow>();
+  for (const item of accounts) {
+    const identity = accountIdentity(item);
+    const key = JSON.stringify([item.network_id, item.provider, identity]);
+    let row = groups.get(key);
+    if (!row) {
+      row = { key, provider: item.provider, account: identity === null ? null : item, records: [], lowQuotaCount: 0 };
+      groups.set(key, row);
+    }
+    row.records.push(item);
+  }
+  const rows = [...groups.values()];
+  for (const row of rows) {
+    if (row.account) row.account = latestAccount(row.records);
+    row.lowQuotaCount = (row.account ? [row.account] : row.records)
+      .filter(item => item.low_quota || item.status === 'exhausted').length;
+  }
+  // Show identified accounts first, keeping the Hub's order within each section.
+  return rows.sort((a, b) => Number(!a.account) - Number(!b.account));
 }
 
 /** Return visual status tone for an account card & badge. */

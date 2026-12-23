@@ -16,7 +16,8 @@ import { providerWriteTransportAllowed } from './daemon-provider-management-api'
 import {
   SUBSCRIPTION_PROVIDERS,
   canDeleteSubscriptionAccount,
-  filterSubscriptionAccounts,
+  subscriptionAccountRows,
+  type SubscriptionAccountRow,
   formatSubscriptionResetCountdown,
   formatSubscriptionUsd,
   removeSubscriptionAccountFromResponse,
@@ -100,7 +101,7 @@ export default function HubSubscriptionAccountsSection({
   const [loading, setLoading] = useState(true);
   const [outcome, setOutcome] = useState<HubSubscriptionAccountsOutcome | null>(null);
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
-  const [pendingDelete, setPendingDelete] = useState<HubSubscriptionAccountItem | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ record: HubSubscriptionAccountItem; label: string; byNode: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -113,6 +114,8 @@ export default function HubSubscriptionAccountsSection({
     const ctrl = new AbortController();
     readCtrlRef.current = ctrl;
     setLoading(true);
+    setPendingDelete(null);
+    setDeleting(false);
     const res = await readHubSubscriptionAccounts(cfg, { signal: ctrl.signal });
     if (ctrl.signal.aborted || !mountedRef.current) return;
     setOutcome(res);
@@ -135,10 +138,11 @@ export default function HubSubscriptionAccountsSection({
   );
 
   const data: HubSubscriptionAccountsResponse | null = outcome?.kind === 'ok' ? outcome.data : null;
-  const filteredAccounts = useMemo(
-    () => (data ? filterSubscriptionAccounts(data.accounts, filter) : []),
-    [data, filter],
-  );
+  const rows = useMemo(() => subscriptionAccountRows(data?.accounts ?? []), [data]);
+  const filteredAccounts = filter === 'all' ? rows : rows.filter(row => row.provider === filter);
+  const identifiedCount = filteredAccounts.filter(row => row.account).length;
+  const unidentifiedCount = filteredAccounts.reduce((count, row) => count + (row.account ? 0 : row.records.length), 0);
+  const lowCount = filteredAccounts.reduce((count, row) => count + row.lowQuotaCount, 0);
 
   // Legacy Hub 404 / 405 / 501: silently hide without disturbing existing API Key shared config.
   if (outcome?.kind === 'unsupported') {
@@ -149,9 +153,9 @@ export default function HubSubscriptionAccountsSection({
     setExpandedNodes(prev => ({ ...prev, [accountId]: !prev[accountId] }));
   };
 
-  const openDeleteConfirm = (account: HubSubscriptionAccountItem) => {
+  const openDeleteConfirm = (record: HubSubscriptionAccountItem, label: string, byNode: boolean) => {
     setDeleteError(null);
-    setPendingDelete(account);
+    setPendingDelete({ record, label, byNode });
   };
 
   const closeDeleteConfirm = () => {
@@ -161,13 +165,13 @@ export default function HubSubscriptionAccountsSection({
   };
 
   const confirmDelete = async () => {
-    if (!pendingDelete || deleting) return;
+    if (!canDelete || !pendingDelete || deleting || !data?.accounts.includes(pendingDelete.record)) return;
     deleteCtrlRef.current?.abort();
     const ctrl = new AbortController();
     deleteCtrlRef.current = ctrl;
     setDeleting(true);
     setDeleteError(null);
-    const targetId = pendingDelete.id;
+    const targetId = pendingDelete.record.id;
     const res = await deleteHubSubscriptionAccount(cfg, targetId, { signal: ctrl.signal });
     if (ctrl.signal.aborted || !mountedRef.current) return;
     setDeleting(false);
@@ -197,14 +201,9 @@ export default function HubSubscriptionAccountsSection({
     ...shadowOnly('raised'),
   };
 
-  const countForFilter = (f: SubscriptionProviderFilter): number => {
-    if (!data) return 0;
-    return f === 'all' ? data.summary.total_accounts : data.summary.by_provider[f];
-  };
-
-  const accountDisplayLabel = (acc: HubSubscriptionAccountItem): string => (
-    acc.account_label || (acc.is_anonymous_fallback ? t('hubSub.anonymousFallback') : acc.account_key)
-  );
+  const allIdentified = rows.every(row => row.account !== null);
+  const countForFilter = (f: SubscriptionProviderFilter) =>
+    f === 'all' ? rows.length : rows.filter(row => row.provider === f).length;
 
   const toneBadgeColors = (tone: ReturnType<typeof subscriptionAccountTone>) => {
     if (tone === 'exhausted' || tone === 'error') {
@@ -231,115 +230,31 @@ export default function HubSubscriptionAccountsSection({
     return colors.text;
   };
 
-  const renderAccountCard = (acc: HubSubscriptionAccountItem) => {
-    const tone = subscriptionAccountTone(acc);
-    const badge = toneBadgeColors(tone);
+  const providerMark = (provider: SubscriptionProvider) => (
+    <View
+      style={{
+        width: 30,
+        height: 30,
+        borderRadius: radius.item,
+        backgroundColor: colors.card,
+        borderWidth: 0.5,
+        borderColor: colors.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+      }}
+    >
+      <RuntimeLogo brand={PROVIDER_BRAND[provider]} size={16} color={provider === 'antigravity' ? palette.agyTint : palette.brandTint} />
+    </View>
+  );
+
+  const renderQuotaDetails = (acc: HubSubscriptionAccountItem) => {
     const bars = resolveSubscriptionQuotaBars(acc);
     const agyGroups = resolveSubscriptionAgyGroups(acc);
-    const expanded = Boolean(expandedNodes[acc.id]);
-    const labelText = accountDisplayLabel(acc);
     const remUsd = formatSubscriptionUsd(acc.quota.remaining_usd);
     const limUsd = formatSubscriptionUsd(acc.quota.limit_usd);
-    const logoColor = acc.provider === 'antigravity' ? palette.agyTint : palette.brandTint;
-
     return (
-      <View
-        key={acc.id}
-        testID={`hub-sub-account-card-${acc.id}`}
-        style={{
-          flexBasis: wide ? '48.8%' : '100%',
-          flexGrow: 1,
-          minWidth: wide ? 320 : 0,
-          backgroundColor: palette.cardSubtle,
-          borderRadius: radius.control,
-          padding: spacing.md,
-          gap: spacing.sm,
-          borderWidth: 1,
-          borderColor: tone === 'exhausted'
-            ? palette.dangerBorder
-            : tone === 'low'
-              ? mixHex(colors.blocked, colors.border, 0.45)
-              : colors.border,
-        }}
-      >
-        {/* Top row: provider mark + masked account label + plan + status pill */}
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, minWidth: 0 }}>
-            <View
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: radius.item,
-                backgroundColor: colors.card,
-                borderWidth: 0.5,
-                borderColor: colors.border,
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <RuntimeLogo brand={PROVIDER_BRAND[acc.provider]} size={16} color={logoColor} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
-                  {t(providerNameKey(acc.provider))}
-                </Text>
-                {acc.plan_type ? (
-                  <View
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 1,
-                      borderRadius: radius.pill,
-                      backgroundColor: colors.tonalBg,
-                    }}
-                  >
-                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>
-                      {acc.plan_type}
-                    </Text>
-                  </View>
-                ) : null}
-                {acc.is_anonymous_fallback ? (
-                  <View
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 1,
-                      borderRadius: radius.pill,
-                      backgroundColor: palette.mutedSurface,
-                    }}
-                  >
-                    <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
-                      {t('hubSub.anonymousBadge')}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={{ color: colors.textSecondary, fontSize: 12 }}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {labelText}
-              </Text>
-            </View>
-          </View>
-
-          <View
-            testID={`hub-sub-status-${acc.id}`}
-            style={{
-              paddingHorizontal: 8,
-              paddingVertical: 3,
-              borderRadius: radius.pill,
-              backgroundColor: badge.bg,
-              flexShrink: 0,
-            }}
-          >
-            <Text style={{ color: badge.text, fontSize: 11, fontWeight: '600' }}>
-              {t(`hubSub.status.${tone}`)}
-            </Text>
-          </View>
-        </View>
-
+      <>
         {/* Quota progress bars (5h / weekly / monthly / cycle) */}
         {bars.length > 0 ? (
           <View style={{ gap: 8, paddingTop: 2 }}>
@@ -347,13 +262,13 @@ export default function HubSubscriptionAccountsSection({
               const countdown = formatSubscriptionResetCountdown(bar.resetAt, nowMs, lang);
               return (
                 <View key={bar.id} style={{ gap: 4 }} testID={`hub-sub-bar-${acc.id}-${bar.id}`}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
                     <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
                       {t(bar.labelKey)}
                     </Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
                       {countdown ? (
-                        <Text style={{ color: colors.textMuted, fontSize: 11 }} numberOfLines={1}>
+                        <Text style={{ color: colors.textMuted, fontSize: 11, flexShrink: 1 }}>
                           {countdown}
                         </Text>
                       ) : null}
@@ -469,6 +384,8 @@ export default function HubSubscriptionAccountsSection({
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 5,
+                      maxWidth: '100%',
+                      flexWrap: 'wrap',
                       paddingHorizontal: 7,
                       paddingVertical: 3,
                       borderRadius: radius.item,
@@ -482,6 +399,7 @@ export default function HubSubscriptionAccountsSection({
                         color: group.active ? colors.accent : colors.text,
                         fontSize: 11,
                         fontWeight: group.active ? '600' : '500',
+                        maxWidth: '100%',
                       }}
                     >
                       {group.name}
@@ -519,6 +437,194 @@ export default function HubSubscriptionAccountsSection({
             </View>
           </View>
         ) : null}
+      </>
+    );
+  };
+
+  const renderRemove = (acc: HubSubscriptionAccountItem, label: string, target: 'account' | 'node' | 'source') => {
+    if (!canDelete) return null;
+    return (
+      <Pressable
+        key={acc.id}
+        accessibilityRole="button"
+        accessibilityLabel={t('hubSub.deleteNamed', { label })}
+        testID={`hub-sub-delete-btn-${acc.id}`}
+        disabled={loading || deleting}
+        onPress={() => openDeleteConfirm(acc, label, target !== 'account')}
+        style={({ pressed }) => ({
+          flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 40, maxWidth: '100%',
+          paddingHorizontal: 8, borderRadius: radius.item, alignSelf: 'flex-end',
+          backgroundColor: pressed ? palette.errorSurface : 'transparent',
+        })}
+      >
+        <Ionicons name="trash-outline" size={13} color={palette.errorText} />
+        <Text numberOfLines={1} style={{ color: palette.errorText, fontSize: 12, fontWeight: '500', flexShrink: 1 }}>
+          {target === 'source' ? t('hubSub.deleteNamed', { label }) : t('hubSub.deleteAction')}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  const sourceLabel = (record: HubSubscriptionAccountItem, index: number) =>
+    record.nodes.map(node => node.alias).join(' · ') || t('hubSub.recordNumber', { number: index + 1 });
+
+  const renderUnidentified = (row: SubscriptionAccountRow) => {
+    const open = Boolean(expandedNodes[row.key]);
+    const online = row.records.filter(r => r.online_node_count > 0).length;
+    return (
+      <View key={row.key} testID={`hub-sub-unidentified-${row.provider}`}
+        style={{ flexBasis: wide ? '48.8%' : undefined, flexGrow: 1, minWidth: wide ? 320 : 0, alignSelf: 'flex-start',
+          width: wide ? undefined : '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radius.control,
+          backgroundColor: palette.cardSubtle, paddingHorizontal: spacing.md }}>
+        <Pressable
+          accessibilityRole="button" accessibilityState={{ expanded: open }}
+          testID={`hub-sub-unidentified-toggle-${row.provider}`}
+          onPress={() => toggleNodesExpanded(row.key)}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+            paddingVertical: spacing.md, opacity: pressed ? 0.7 : 1 })}
+        >
+          {providerMark(row.provider)}
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t(providerNameKey(row.provider))}</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+              {t('hubSub.unidentified.summary', { count: row.records.length, online })}
+            </Text>
+          </View>
+          {row.lowQuotaCount ? (
+            <Text style={{ color: palette.warnText, fontSize: 11, fontWeight: '500' }}>
+              {t('hubSub.summary.lowQuota', { count: row.lowQuotaCount })}
+            </Text>
+          ) : null}
+          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textSecondary} />
+        </Pressable>
+        {open ? (
+          <View style={{ paddingBottom: spacing.sm }}>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17, paddingBottom: spacing.sm }}>
+              {t('hubSub.unidentified.hint')}
+            </Text>
+            {row.records.map((record, index) => {
+              const name = sourceLabel(record, index);
+              const key = JSON.stringify([row.key, record.id]);
+              const details = Boolean(expandedNodes[key]);
+              const tone = subscriptionAccountTone(record);
+              const bars = resolveSubscriptionQuotaBars(record);
+              return (
+                <View key={record.id} testID={`hub-sub-source-${record.id}`}
+                  style={{ borderTopWidth: 0.5, borderTopColor: colors.border }}>
+                  <Pressable
+                    accessibilityRole="button" accessibilityState={{ expanded: details }}
+                    testID={`hub-sub-source-toggle-${record.id}`}
+                    onPress={() => toggleNodesExpanded(key)}
+                    style={({ pressed }) => ({ minHeight: 48, paddingVertical: 10, opacity: pressed ? 0.7 : 1, gap: 5 })}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: record.online_node_count ? palette.okFill : colors.textMuted }} />
+                      <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: colors.text, fontSize: 13, fontWeight: '500', flex: 1 }}>{name}</Text>
+                      <Text style={{ fontSize: 11, color: colors.textSecondary }}>
+                        {t(record.online_node_count ? 'hubSub.nodeOnline' : 'hubSub.nodeOffline')}
+                      </Text>
+                      <Ionicons name={details ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+                    </View>
+                    <Text style={{ marginLeft: 13, fontSize: 12, lineHeight: 17, color: tone === 'ok' ? colors.textSecondary : toneBadgeColors(tone).text }}>
+                      {bars.length ? bars.map(b => t(b.labelKey) + ' ' + b.remainingPct + '%').join('   ·   ') : t(`hubSub.status.${tone}`)}
+                    </Text>
+                  </Pressable>
+                  {details ? (
+                    <View style={{ gap: 8, paddingBottom: spacing.sm }}>
+                      <Text style={{ fontSize: 12, color: toneBadgeColors(tone).text }}>
+                        {[t(`hubSub.status.${tone}`), record.plan_type, ...record.nodes.map(n => t(`hubSub.loginState.${n.login_state}`))].filter(Boolean).join(' · ')}
+                      </Text>
+                      {renderQuotaDetails(record)}
+                      {renderRemove(record, name, 'node')}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  const renderAccountCard = (row: SubscriptionAccountRow) => {
+    if (!row.account) return renderUnidentified(row);
+    const acc = row.account;
+    const tone = subscriptionAccountTone(acc);
+    const badge = toneBadgeColors(tone);
+    const expanded = Boolean(expandedNodes[row.key]);
+    const labelText = acc.account_label || acc.account_key;
+    return (
+      <View
+        key={row.key}
+        testID={`hub-sub-account-card-${acc.id}`}
+        style={{
+          flexBasis: wide ? '48.8%' : undefined,
+          flexGrow: 1,
+          minWidth: wide ? 320 : 0,
+          backgroundColor: palette.cardSubtle,
+          borderRadius: radius.control,
+          padding: spacing.md,
+          gap: spacing.sm,
+          borderWidth: 1,
+          borderColor: tone === 'exhausted'
+            ? palette.dangerBorder
+            : tone === 'low'
+              ? mixHex(colors.blocked, colors.border, 0.45)
+              : colors.border,
+        }}
+      >
+        {/* Top row: provider mark + masked account label + plan + status pill */}
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, minWidth: 0 }}>
+            {providerMark(acc.provider)}
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
+                  {t(providerNameKey(acc.provider))}
+                </Text>
+                {acc.plan_type ? (
+                  <View
+                    style={{
+                      paddingHorizontal: 6,
+                      paddingVertical: 1,
+                      borderRadius: radius.pill,
+                      backgroundColor: colors.tonalBg,
+                    }}
+                  >
+                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>
+                      {acc.plan_type}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text
+                style={{ color: colors.textSecondary, fontSize: 12 }}
+                numberOfLines={1}
+                ellipsizeMode="middle"
+              >
+                {labelText}
+              </Text>
+            </View>
+          </View>
+
+          <View
+            testID={`hub-sub-status-${acc.id}`}
+            style={{
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: radius.pill,
+              backgroundColor: badge.bg,
+              flexShrink: 0,
+            }}
+          >
+            <Text style={{ color: badge.text, fontSize: 11, fontWeight: '600' }}>
+              {t(`hubSub.status.${tone}`)}
+            </Text>
+          </View>
+        </View>
+
+        {renderQuotaDetails(acc)}
 
         {/* Footer: expandable bound nodes pill + owner/admin remove button */}
         <View
@@ -536,7 +642,7 @@ export default function HubSubscriptionAccountsSection({
             accessibilityRole="button"
             accessibilityState={{ expanded }}
             testID={`hub-sub-nodes-toggle-${acc.id}`}
-            onPress={() => toggleNodesExpanded(acc.id)}
+            onPress={() => toggleNodesExpanded(row.key)}
             style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
@@ -544,6 +650,8 @@ export default function HubSubscriptionAccountsSection({
               paddingVertical: 4,
               paddingHorizontal: 6,
               marginLeft: -6,
+              minHeight: 40,
+              flexShrink: 1,
               borderRadius: radius.item,
               opacity: pressed ? 0.72 : 1,
             })}
@@ -561,34 +669,17 @@ export default function HubSubscriptionAccountsSection({
                 backgroundColor: acc.online_node_count > 0 ? palette.okFill : colors.textMuted,
               }}
             />
-            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, flexShrink: 1 }}>
               {t('hubSub.nodesSummary', { online: acc.online_node_count, total: acc.total_node_count })}
             </Text>
           </Pressable>
 
-          {canDelete ? (
-            <Pressable
-              accessibilityRole="button"
-              testID={`hub-sub-delete-btn-${acc.id}`}
-              onPress={() => openDeleteConfirm(acc)}
-              style={({ pressed }) => ({
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 8,
-                paddingVertical: 4,
-                borderRadius: radius.item,
-                backgroundColor: pressed ? palette.errorSurface : 'transparent',
-              })}
-            >
-              <Ionicons name="trash-outline" size={13} color={palette.errorText} />
-              <Text style={{ color: palette.errorText, fontSize: 12, fontWeight: '500' }}>
-                {t('hubSub.deleteAction')}
-              </Text>
-            </Pressable>
-          ) : null}
+          {row.records.length === 1 ? renderRemove(acc, labelText, 'account') : null}
         </View>
 
+        {expanded && canDelete && row.records.length > 1 ? (
+          <View>{row.records.map((record, i) => renderRemove(record, sourceLabel(record, i), 'source'))}</View>
+        ) : null}
         {/* Expanded mounted nodes list */}
         {expanded ? (
           <View
@@ -649,60 +740,53 @@ export default function HubSubscriptionAccountsSection({
 
   return (
     <View style={surfaceCardStyle} testID="hub-subscription-accounts-section">
-      {/* Header + summary counts + refresh */}
-      <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-start' : 'stretch', justifyContent: 'space-between', gap: spacing.sm }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+      <View style={{ gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+          <Text style={{ flex: 1, color: colors.text, fontSize: typeScale.heading, fontWeight: '600' }}>
+            {t('hubSub.title')}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('hubSub.refresh')}
+            testID="hub-sub-refresh-btn"
+            disabled={loading || deleting}
+            onPress={() => void fetchAccounts()}
+            style={({ pressed }) => ({
+              minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+              borderRadius: radius.control, gap: 6, paddingHorizontal: 8,
+              backgroundColor: pressed ? colors.tonalBg : 'transparent', opacity: loading ? 0.5 : 1,
+            })}
+          >
+            {loading ? <ActivityIndicator color={colors.accent} size="small" />
+              : <Ionicons name="refresh-outline" size={18} color={colors.accent} />}
+            {wide ? <Text style={{ color: colors.accent, fontSize: 13 }}>{t('hubSub.refresh')}</Text> : null}
+          </Pressable>
+        </View>
+        {data ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
-            <Text style={{ color: colors.text, fontSize: typeScale.heading, fontWeight: '600' }}>
-              {t('hubSub.title')}
-            </Text>
-            {data ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: palette.mutedSurface }}>
-                  <Text testID="hub-sub-summary-total" style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '600' }}>
-                    {t('hubSub.summary.total', { count: data.summary.total_accounts })}
-                  </Text>
-                </View>
-                {data.summary.low_quota_count > 0 ? (
-                  <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: palette.warnSurface }}>
-                    <Text testID="hub-sub-summary-low" style={{ color: palette.warnText, fontSize: 11, fontWeight: '600' }}>
-                      {t('hubSub.summary.lowQuota', { count: data.summary.low_quota_count })}
-                    </Text>
-                  </View>
-                ) : null}
+            {identifiedCount || !unidentifiedCount ? (
+              <Text testID="hub-sub-summary-total" style={{ color: colors.textSecondary, fontSize: 12 }}>
+                {t('hubSub.summary.total', { count: identifiedCount })}
+              </Text>
+            ) : null}
+            {unidentifiedCount ? (
+              <Text testID="hub-sub-summary-unidentified" style={{ color: colors.textSecondary, fontSize: 12 }}>
+                {t('hubSub.summary.unidentified', { count: unidentifiedCount })}
+              </Text>
+            ) : null}
+            {lowCount > 0 ? (
+              <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: palette.warnSurface }}>
+                <Text testID="hub-sub-summary-low" style={{ color: palette.warnText, fontSize: 11, fontWeight: '600' }}>
+                  {t('hubSub.summary.lowQuota', { count: lowCount })}
+                </Text>
               </View>
             ) : null}
           </View>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-            {t('hubSub.subtitle')}
-          </Text>
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          testID="hub-sub-refresh-btn"
-          disabled={loading}
-          onPress={() => void fetchAccounts()}
-          style={({ pressed }) => [
-            buttonStyle('secondary'),
-            {
-              alignSelf: wide ? 'flex-start' : 'flex-end',
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              opacity: loading ? 0.6 : pressed ? 0.85 : 1,
-            },
-          ]}
-        >
-          <Ionicons name="refresh-outline" size={14} color={colors.accent} />
-          <Text style={[buttonTextStyle('secondary'), { fontSize: 12 }]}>{t('hubSub.refresh')}</Text>
-        </Pressable>
+        ) : null}
       </View>
 
       {/* Provider filter pills */}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }} testID="hub-sub-filter-bar">
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} testID="hub-sub-filter-bar">
         {FILTER_OPTIONS.map(option => {
           const active = filter === option;
           const label = option === 'all' ? t('hubSub.filter.all') : t(providerNameKey(option));
@@ -717,8 +801,9 @@ export default function HubSubscriptionAccountsSection({
               style={({ pressed }) => ({
                 flexDirection: 'row',
                 alignItems: 'center',
-                gap: 6,
-                paddingHorizontal: 12,
+                gap: 4,
+                minHeight: 36,
+                paddingHorizontal: wide ? 12 : 8,
                 paddingVertical: 6,
                 borderRadius: radius.pill,
                 backgroundColor: active ? palette.activeChipBg : palette.cardSubtle,
@@ -738,7 +823,7 @@ export default function HubSubscriptionAccountsSection({
               <Text style={{ color: active ? colors.accent : colors.text, fontSize: 12, fontWeight: active ? '600' : '500' }}>
                 {label}
               </Text>
-              {data ? (
+              {data && allIdentified ? (
                 <Text style={{ color: active ? colors.accent : colors.textMuted, fontSize: 11, fontVariant: ['tabular-nums'] }}>
                   {count}
                 </Text>
@@ -784,7 +869,7 @@ export default function HubSubscriptionAccountsSection({
       )}
 
       {/* Owner/admin secondary confirmation dialog before DELETE */}
-      {pendingDelete ? (
+      {pendingDelete && canDelete && data?.accounts.includes(pendingDelete.record) ? (
         <DialogFrame
           testID="hub-sub-delete-dialog"
           title={t('hubSub.deleteModalTitle')}
@@ -829,9 +914,9 @@ export default function HubSubscriptionAccountsSection({
           }
         >
           <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 20 }}>
-            {t('hubSub.deleteModalBody', {
-              provider: t(providerNameKey(pendingDelete.provider)),
-              account: accountDisplayLabel(pendingDelete),
+            {t(pendingDelete.byNode ? 'hubSub.deleteNodeBody' : 'hubSub.deleteModalBody', {
+              provider: t(providerNameKey(pendingDelete.record.provider)),
+              account: pendingDelete.label,
             })}
           </Text>
           {deleteError ? (
