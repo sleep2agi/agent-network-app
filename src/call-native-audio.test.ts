@@ -110,6 +110,8 @@ console.log('PASS Android call PCM, AEC, ownership, playout, interruption and st
   mock.module('./voice-credentials', () => ({ loadVoiceCredentials: async () => null }));
   mock.module('./voice-prefs', () => ({
     loadSystemVoiceId: async () => '',
+    currentPersonalDoubaoVoiceId: () => '',
+    loadPersonalDoubaoVoiceId: async () => '',
     currentPrimarySpeakerOnly: () => false,
     currentSpeakerProfile: () => null,
   }));

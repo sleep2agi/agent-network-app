@@ -13,8 +13,10 @@ import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, i
 import { createDesktopCallVisionBridge } from './call-vision-bridge';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueueBarCapsule } from './CallTaskQueueViews';
+import { CallVoicePickerPanel, useCallVoicePickerState } from './CallVoicePicker';
 import AgentCallFullscreen from './AgentCallFullscreen';
 import { controlVoiceTask, createDashboardRequestId, fetchTaskInspection, recallTask } from './api';
+import { getHubVoiceSnapshot } from './hub-voice';
 import type { CallQueueItem, CallQueueViewMode } from './call-task-queue';
 import './i18n-call';
 
@@ -250,6 +252,11 @@ export default function AgentCall(props: CallProps & {
   const short = height < 480;
   const phone = !props.desktop && !short && width > 0 && width < 610;
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [barVoiceOpen, setBarVoiceOpen] = useState(false);
+  const voicePicker = useCallVoicePickerState({
+    hasTeamTts: Boolean(getHubVoiceSnapshot().speech?.tts),
+    teamTtsLabel: c.speech?.output,
+  });
   const ready = stage === 'ready';
   const wait = stage === 'checking' || stage === 'connecting';
   const setup = stage === 'needAsr';
@@ -290,8 +297,7 @@ export default function AgentCall(props: CallProps & {
   // and action row when confirmation or a retake takes over instead.
   const taskLines = canCondense && optionsOpen ? undefined : stopping || !wide ? 2 : 1;
   const showLastHeard = !concise && !stopping && !showTranscript && !live.task && !!live.lastHeard;
-  const showOptions = canCondense && !playing &&
-    (!!c.speech?.canSend || !!session?.canReplay || !!live.task || !!live.lastHeard || !!live.device);
+  const showOptions = canCondense && !playing;
   const audioTone = phone ? 'plain' : 'normal';
   const phoneTimerInline = width >= 365 && uiScale().fontMultiplier <= 1.15;
   const captionText = hint ? t(hint, { action }) : live.caption;
@@ -428,6 +434,7 @@ export default function AgentCall(props: CallProps & {
         onStopTask={stopQueueTask}
         onLocateTask={locateQueueTask}
         onOpenTargetChat={openQueueTargetChat}
+        voicePicker={voicePicker}
       />
     );
   }
@@ -563,6 +570,25 @@ export default function AgentCall(props: CallProps & {
                 }
               />
             )}
+            {!concise && (
+              <Pressable testID="call-bar-voice-entry" accessibilityRole="button"
+                onPress={() => setBarVoiceOpen(v => !v)}
+                style={({ pressed }) => [s.tight, s.voiceRow, { backgroundColor: colors.subtleFill, opacity: pressed ? 0.76 : 1 }]}>
+                <Ionicons name="musical-notes-outline" size={14} color={voicePicker.summary.showDoubao403Notice ? colors.blocked : colors.accent} />
+                <Text numberOfLines={1} style={[s.meta, foreground, s.fill]}>
+                  {`${t('call.voicePicker.label')} · ${voicePicker.summary.activeVoiceLabel}`}
+                </Text>
+                <Ionicons name={barVoiceOpen ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textSecondary} />
+              </Pressable>
+            )}
+            {!concise && barVoiceOpen && (
+              <CallVoicePickerPanel
+                state={voicePicker}
+                hasSettings={!!props.onSettings}
+                onOpenSettings={c.settings}
+                onClose={() => setBarVoiceOpen(false)}
+              />
+            )}
             {!concise && !wide && !!route && <View style={s.tight}>
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
               <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
@@ -692,6 +718,7 @@ const createStyles = () => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   tight: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   outcome: { justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+  voiceRow: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.control, minHeight: 34 },
   playbackAlert: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.item },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'flex-end' },

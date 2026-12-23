@@ -11,6 +11,7 @@ import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import AliasAvatar from './AliasAvatar';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueuePanel, CallSpotlightCard } from './CallTaskQueueViews';
+import { CallVoicePickerPanel, type CallVoicePickerState } from './CallVoicePicker';
 import type { CallSession, LiveView } from './call-session';
 import { resolveCallQueueLayout, type CallQueueItem } from './call-task-queue';
 import type { CallVisionController, VisionState } from './call-vision';
@@ -80,6 +81,7 @@ export interface AgentCallFullscreenProps {
   onStopTask(item: CallQueueItem): Promise<void> | void;
   onLocateTask(taskId: string): void;
   onOpenTargetChat(targetAlias: string): void;
+  voicePicker: CallVoicePickerState;
 }
 
 function LiveTimer({ since, live }: { since: number; live: boolean }) {
@@ -183,6 +185,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const safe = useModalSafePadding('fullScreen');
   const foreground = useChatForeground();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [visionMenuOpen, setVisionMenuOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'queue' | 'vision'>('queue');
 
@@ -194,6 +197,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (voicePickerOpen) { p.voicePicker.stopPreview(); setVoicePickerOpen(false); return; }
       if (moreOpen) { setMoreOpen(false); return; }
       if (visionMenuOpen) { setVisionMenuOpen(false); return; }
       if (p.live.taskQueue?.queueDrawerOpen) { p.session?.taskQueue.setQueueDrawerOpen(false); return; }
@@ -201,7 +205,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [moreOpen, visionMenuOpen, p.live.taskQueue?.queueDrawerOpen, p.session, p.onMinimize]);
+  }, [voicePickerOpen, moreOpen, visionMenuOpen, p.live.taskQueue?.queueDrawerOpen, p.session, p.onMinimize, p.voicePicker]);
 
   const isLive = p.stage === 'live';
   const ready = p.stage === 'ready';
@@ -251,14 +255,23 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
             </Text>
           </View>
           <Pressable testID="call-fullscreen-more" accessibilityRole="button" accessibilityLabel={t('call.fullscreen.more')}
-            onPress={() => { setVisionMenuOpen(false); setMoreOpen(v => !v); }}
-            style={({ pressed }) => [st.iconBtn, { backgroundColor: moreOpen ? colors.tonalBg : colors.subtleFill, opacity: pressed ? 0.72 : 1 }]}>
-            <Ionicons name="ellipsis-horizontal" size={20} color={moreOpen ? colors.accent : colors.text} />
+            onPress={() => { setVisionMenuOpen(false); setVoicePickerOpen(false); setMoreOpen(v => !v); }}
+            style={({ pressed }) => [st.iconBtn, { backgroundColor: moreOpen || voicePickerOpen ? colors.tonalBg : colors.subtleFill, opacity: pressed ? 0.72 : 1 }]}>
+            <Ionicons name="ellipsis-horizontal" size={20} color={moreOpen || voicePickerOpen ? colors.accent : colors.text} />
+            {p.voicePicker.summary.showDoubao403Notice && <View style={[st.warnDot, { backgroundColor: colors.blocked }]} />}
           </Pressable>
         </View>
 
         {moreOpen && (
           <View testID="call-fs-more-menu" style={[st.popover, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Pressable testID="call-fs-menu-voice" accessibilityRole="button"
+              onPress={() => { setMoreOpen(false); setVoicePickerOpen(true); }} style={st.menuRow}>
+              <Ionicons name="musical-notes-outline" size={17} color={p.voicePicker.summary.showDoubao403Notice ? colors.blocked : colors.accent} />
+              <Text numberOfLines={1} style={[st.menuText, { color: colors.text }]}>
+                {`${t('call.voicePicker.label')} · ${p.voicePicker.summary.activeVoiceLabel}`}
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={colors.textSecondary} />
+            </Pressable>
             {p.canSend && (
               <Pressable testID="call-fs-manual" accessibilityRole="switch" accessibilityState={{ checked: p.manual }}
                 onPress={p.onToggleManual} style={st.menuRow}>
@@ -289,6 +302,17 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
                 <Text style={[st.menuText, { color: colors.text }]}>{t('call.setup')}</Text>
               </Pressable>
             )}
+          </View>
+        )}
+
+        {voicePickerOpen && (
+          <View testID="call-fs-voice-popover" style={st.voicePopoverWrap}>
+            <CallVoicePickerPanel
+              state={p.voicePicker}
+              hasSettings={p.hasSettings}
+              onOpenSettings={p.onSettings}
+              onClose={() => setVoicePickerOpen(false)}
+            />
           </View>
         )}
 
@@ -521,7 +545,9 @@ const makeStyles = () => StyleSheet.create({
   time: { fontSize: 14, fontVariant: ['tabular-nums'], fontWeight: '600' },
   topStatus: { fontSize: 12, fontWeight: '600', marginTop: 1 },
   iconBtn: { width: 38, height: 38, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  popover: { position: 'absolute', top: 64, right: 16, zIndex: 20, minWidth: 200, borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, padding: 8, gap: 4 },
+  warnDot: { position: 'absolute', top: 6, right: 6, width: 7, height: 7, borderRadius: radius.pill },
+  voicePopoverWrap: { position: 'absolute', top: 64, right: 16, left: 16, zIndex: 25, alignItems: 'flex-end' },
+  popover: { position: 'absolute', top: 64, right: 16, zIndex: 20, minWidth: 220, borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, padding: 8, gap: 4 },
   visionPopover: { alignSelf: 'center', marginBottom: 8, minWidth: 200, borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, padding: 8, gap: 4 },
   menuRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 40, paddingHorizontal: 10 },
   menuText: { fontSize: 14, fontWeight: '500', flex: 1 },

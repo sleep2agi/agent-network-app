@@ -272,7 +272,15 @@ export async function synthesizeDoubaoTts(
 }
 
 // ── 本次运行内个人豆包 TTS 冷却记忆（60s TTL，不存明文密钥；到期/新通话/换 Key 自动重探） ────────
-const disabledFingerprints = new Map<string, number>();
+export type PersonalDoubaoTtsUnavailableReason = 'not_enabled' | 'auth_failed';
+const disabledFingerprints = new Map<string, { expiresAt: number; reason: PersonalDoubaoTtsUnavailableReason }>();
+const ttsStateListeners = new Set<() => void>();
+const emitTtsState = () => { for (const fn of ttsStateListeners) { try { fn(); } catch { /* ignore */ } } };
+
+export function subscribePersonalDoubaoTtsState(listener: () => void): () => void {
+  ttsStateListeners.add(listener);
+  return () => { ttsStateListeners.delete(listener); };
+}
 
 function credentialFingerprint(creds: VoiceCredentials): string {
   const token = creds.accessToken || '';
@@ -280,25 +288,35 @@ function credentialFingerprint(creds: VoiceCredentials): string {
   return `${authMode(creds)}|${creds.appId || ''}|${token.length}|${tail}`;
 }
 
+export function personalDoubaoTtsUnavailableReason(
+  creds: VoiceCredentials | null | undefined,
+  now = Date.now(),
+): PersonalDoubaoTtsUnavailableReason | null {
+  if (!creds?.accessToken) return null;
+  const fp = credentialFingerprint(creds);
+  const entry = disabledFingerprints.get(fp);
+  if (!entry) return null;
+  if (now >= entry.expiresAt) {
+    disabledFingerprints.delete(fp);
+    return null;
+  }
+  return entry.reason;
+}
+
 export function canUsePersonalDoubaoTts(creds: VoiceCredentials | null | undefined, now = Date.now()): boolean {
   if (!creds?.accessToken) return false;
-  const fp = credentialFingerprint(creds);
-  const expiresAt = disabledFingerprints.get(fp);
-  if (expiresAt === undefined) return true;
-  if (now >= expiresAt) {
-    disabledFingerprints.delete(fp);
-    return true;
-  }
-  return false;
+  return personalDoubaoTtsUnavailableReason(creds, now) === null;
 }
 
 export function markPersonalDoubaoTtsUnavailable(
   creds: VoiceCredentials,
   now = Date.now(),
   ttlMs = DOUBAO_TTS_COOLDOWN_MS,
+  reason: PersonalDoubaoTtsUnavailableReason = 'not_enabled',
 ): void {
   if (!creds.accessToken) return;
-  disabledFingerprints.set(credentialFingerprint(creds), now + Math.max(0, ttlMs));
+  disabledFingerprints.set(credentialFingerprint(creds), { expiresAt: now + Math.max(0, ttlMs), reason });
+  emitTtsState();
 }
 
 /**
@@ -310,11 +328,12 @@ export function allowPersonalDoubaoTtsReprobeOnNewCall(
 ): boolean {
   if (!creds?.accessToken) return false;
   const fp = credentialFingerprint(creds);
-  const expiresAt = disabledFingerprints.get(fp);
-  if (expiresAt === undefined) return true;
-  const reprobeAfter = expiresAt - (DOUBAO_TTS_COOLDOWN_MS - DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS);
+  const entry = disabledFingerprints.get(fp);
+  if (!entry) return true;
+  const reprobeAfter = entry.expiresAt - (DOUBAO_TTS_COOLDOWN_MS - DOUBAO_TTS_NEW_CALL_PROBE_MIN_ELAPSED_MS);
   if (now >= reprobeAfter) {
     disabledFingerprints.delete(fp);
+    emitTtsState();
     return true;
   }
   return false;
@@ -322,6 +341,65 @@ export function allowPersonalDoubaoTtsReprobeOnNewCall(
 
 export function resetPersonalDoubaoTtsState(): void {
   disabledFingerprints.clear();
+  emitTtsState();
+}
+
+const DOUBAO_SHORT_NAMES: Record<string, [string, string]> = {
+  zh_female_vv_uranus_bigtts: ['Vivi 2.0', 'Vivi 2.0'],
+  zh_female_xiaohe_uranus_bigtts: ['小何 2.0', 'Xiaohe 2.0'],
+  zh_male_m191_uranus_bigtts: ['云舟 2.0', 'Yunzhou 2.0'],
+  zh_female_cancan_mars_bigtts: ['灿灿', 'Cancan'],
+};
+
+export function doubaoVoiceShortName(voiceId: string | null | undefined, lang: 'zh' | 'en' = 'zh'): string {
+  const id = (voiceId || '').trim() || DEFAULT_DOUBAO_TTS_VOICE;
+  const pair = DOUBAO_SHORT_NAMES[id] ?? DOUBAO_SHORT_NAMES[DEFAULT_DOUBAO_TTS_VOICE];
+  return lang === 'en' ? pair[1] : pair[0];
+}
+
+export interface CallOutputVoiceSummary {
+  activeSource: 'team' | 'personal_doubao' | 'system';
+  activeVoiceLabel: string;
+  showDoubaoPresets: boolean;
+  showDoubao403Notice: boolean;
+}
+
+/** Compute effective in-call output voice label & 403 fallback banner visibility (secret-free). */
+export function resolveCallOutputVoiceSummary(input: {
+  hasTeamTts: boolean;
+  teamTtsLabel?: string;
+  hasPersonalDoubao: boolean;
+  doubaoUnavailableReason: PersonalDoubaoTtsUnavailableReason | null;
+  personalDoubaoVoiceId?: string;
+  systemVoiceName?: string | null;
+  lang: 'zh' | 'en';
+}): CallOutputVoiceSummary {
+  if (input.hasTeamTts) {
+    const fallback = input.lang === 'en' ? 'Team voice' : '团队语音';
+    return {
+      activeSource: 'team',
+      activeVoiceLabel: (input.teamTtsLabel || '').trim() || fallback,
+      showDoubaoPresets: false,
+      showDoubao403Notice: false,
+    };
+  }
+  if (input.hasPersonalDoubao && !input.doubaoUnavailableReason) {
+    const short = doubaoVoiceShortName(input.personalDoubaoVoiceId, input.lang);
+    return {
+      activeSource: 'personal_doubao',
+      activeVoiceLabel: input.lang === 'en' ? `Doubao Natural · ${short}` : `豆包超拟人 · ${short}`,
+      showDoubaoPresets: true,
+      showDoubao403Notice: false,
+    };
+  }
+  const sysPrefix = input.lang === 'en' ? 'System voice' : '系统语音';
+  const sysName = (input.systemVoiceName || '').trim();
+  return {
+    activeSource: 'system',
+    activeVoiceLabel: sysName ? `${sysPrefix} · ${sysName}` : sysPrefix,
+    showDoubaoPresets: false,
+    showDoubao403Notice: input.hasPersonalDoubao && input.doubaoUnavailableReason === 'not_enabled',
+  };
 }
 
 // ── HubVoiceModels 共享纯逻辑（ASR / TTS 渠道的 Doubao 模型与保存载荷构造） ──────────────────
