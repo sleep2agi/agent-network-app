@@ -98,6 +98,8 @@ import { ds } from './ui-scale';
 import { formatTime } from './time';
 import { usePoll } from './usePoll';
 import NodeTasksSection from './NodeTasksSection';
+import NodeInboxSection from './NodeInboxSection';
+import { readSessionInboxPending } from './node-inbox';
 import { nodeActionVisual, type NodeActionTone } from './node-action-visual';
 import { nodeInfoFacts, type NodeInfoFact,
   opencodeFlagsOf,
@@ -1664,6 +1666,13 @@ export default function NodeDetailScreen({
         </View>
         {/* #6141 / #6186 —— Git Worktree 只读元数据标识置于概览基础信息卡之后（无 worktree 元数据时完全不占位）。 */}
         <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />
+        {/* #4987 —— 收件箱待处理可见入口（接入 GET /api/inbox，严格区分 0 条与 403 无权限）。 */}
+        <NodeInboxSection
+          cfg={effectiveCfg}
+          alias={alias}
+          initialPending={readSessionInboxPending(s)}
+          testID="node-overview-inbox"
+        />
         {/* board #694 —— 重启 / 停止放在主人看的地方:概览。置灰也画出来,底下一句原因 + 下一步(收编 / 没有 daemon)。
             只读页(聊天里的「节点信息」)也在:重启 / 停止是主人在这里要的;删除 / 启动仍只在节点详情的「危险操作」里。 */}
         {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}

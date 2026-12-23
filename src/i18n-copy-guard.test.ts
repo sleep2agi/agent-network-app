@@ -45,6 +45,7 @@ import './i18n-git-worktree';
 import './i18n-theme-styles';
 import './i18n-chat-only-me';
 import './i18n-node-mcp';
+import './i18n-node-inbox';
 
 let p = 0, t = 0;
 const ck = (name: string, ok: boolean) => { t++; if (ok) p++; console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}`); };
@@ -112,6 +113,7 @@ migrated.push(
 );
 migrated.push('src/ProfileCard.tsx');
 migrated.push('src/NodeMcpHealthCard.tsx');
+migrated.push('src/NodeInboxSection.tsx');
 migrated.push('src/SystemVoiceSetting.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
