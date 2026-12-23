@@ -561,8 +561,9 @@ async function checkFoldable() {
   await pinch('touchEnd', 0);
   const stage = id('panorama-zoom-stage');
   await stage.filter({ hasText: /1[3-8]\d%/ }).waitFor();
-  // Let the last pointer update paint before measuring the zoom control for the next tap.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Some Android browsers suppress the synthetic click after multi-touch.
+  // Deliberately rely only on touch here so the regression test is deterministic.
+  await id('panorama-fit').evaluate(el => el.addEventListener('click', e => e.stopPropagation(), { capture: true, once: true }));
   await id('panorama-fit').tap();
   await stage.filter({ hasText: '100%' }).waitFor();
   assert.equal(await id('panorama-dept-drawer').count(), 0, 'lifting two fingers is not a tap');

@@ -167,6 +167,35 @@ function build583Fixture(): {
   return { members, orgData, events, requirements };
 }
 
+await test('Android small-team fit separates touch targets without changing the roster or the large map', () => {
+  const large = build583Fixture();
+  const orgData = { ...large.orgData, departments: large.orgData.departments.slice(0, 4) };
+  const members = ['d-tmwork', 'd-tmwork-fe', 'd-tmwork-fe', 'd-tmwork-fe', 'd-tmwork-be', 'd-tmwork-be']
+    .map((departmentId, i) => ({ ...large.members[i], departmentId }));
+  const scene = buildPanorama3DScene({ members, orgData, touchLayout: true });
+  for (const [width, height] of [[365, 530], [716, 502]]) {
+    const frame = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA });
+    assert.deepEqual(new Set(frame.stars.map(s => s.star.nodeId)), new Set(members.map(m => m.nodeId)));
+    for (const s of frame.stars) {
+      assert(s.x > 10 && s.y > 10 && s.x < width - 10 && s.y < height - 10);
+    }
+    const active = frame.teams.filter(t => t.team.count);
+    assert.equal(active.length, 3);
+    for (const t of active) {
+      const hit = hitTestPanorama3D(frame, t.x, t.y);
+      assert(hit?.kind === 'team' && hit.team.team.id === t.team.id);
+    }
+    for (let i = 1; i < active.length; i++) {
+      for (const b of active.slice(0, i)) {
+        assert(Math.hypot(active[i].x - b.x, active[i].y - b.y) >= 44);
+      }
+    }
+  }
+  const ordinary = buildPanorama3DScene(large);
+  const touch = buildPanorama3DScene({ ...large, touchLayout: true });
+  assert.deepEqual(touch.stars.map(s => s.pos), ordinary.stars.map(s => s.pos));
+});
+
 await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D3>D2>D1 radii, 0 silent-planet lines, and homologous tints', () => {
   const { members, orgData, events } = build583Fixture();
   assert.equal(members.length, 583);

@@ -749,6 +749,7 @@ export function buildPanorama3DScene(input: {
   liveFlowEdges?: readonly OrgLiveFlowEdge[];
   ungroupedLabel?: string;
   maxArcs?: number;
+  touchLayout?: boolean;
 }): Panorama3DScene {
   const ungroupedLabel = input.ungroupedLabel?.trim() || '未分组';
   const pair = studioGatewayPair(input.orgData?.departments ?? []);
@@ -1339,6 +1340,36 @@ export function buildPanorama3DScene(input: {
         (Math.abs(x) / (1.30 - margin)) ** 3 + (Math.abs(y) / (0.65 - margin)) ** 3,
       )) : 1;
       shiftTeam(t, x / scale - t.pos.x, y / scale - y);
+    }
+  }
+
+  // A small hierarchy can occupy less than a thumb's width at the scale
+  // used for hundreds of staff. Fit its actual footprint before projection
+  // so labels, touch targets and flight destinations use the same geometry.
+  if (input.touchLayout && teams.length && teams.length <= 6 && !ungroupedBucket && stars.length <= 32) {
+    // The label of a parent without direct employees belongs by its
+    // only child. Its otherwise empty seat must not dominate the bounds.
+    const root = teams.find(t => t.isDomainCore);
+    if (domains.length === 1 && root && !root.count && root.childTeamIds.length === 1) {
+      const child = teamById.get(root.childTeamIds[0]);
+      if (child) shiftTeam(root, child.pos.x - root.pos.x, child.pos.y - root.pos.y + 0.1);
+    }
+    const left = Math.min(...teams.map(t => t.pos.x - t.clusterRadius));
+    const right = Math.max(...teams.map(t => t.pos.x + t.clusterRadius));
+    const bottom = Math.min(...teams.map(t => t.pos.y - t.clusterRadius));
+    const top = Math.max(...teams.map(t => t.pos.y + t.clusterRadius));
+    const sx = Math.max(1, Math.min(7, 2.12 / (right - left)));
+    const sy = Math.max(1, Math.min(4, 1.16 / (top - bottom)));
+    const seatScale = Math.min(2.25, sx, sy);
+    for (const t of teams) {
+      const x = (t.pos.x - (left + right) / 2) * sx;
+      const y = (t.pos.y - (bottom + top) / 2) * sy;
+      shiftTeam(t, x - t.pos.x, y - t.pos.y);
+      t.clusterRadius *= seatScale;
+      for (const s of starsOfTeam.get(t.id) ?? []) {
+        s.pos.x = x + (s.pos.x - x) * seatScale;
+        s.pos.y = y + (s.pos.y - y) * seatScale;
+      }
     }
   }
 
