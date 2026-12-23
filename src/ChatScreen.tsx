@@ -1894,7 +1894,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const headerChrome = popoutHeaderChrome(windowChrome, spacing.lg);
   // macOS 分离聊天窗:红黄绿灯在左上角,把头像+名字居中到页头正中,并按左右占用差补齐对称留白。
   const centerHeaderIdentity = popoutHeaderCentersIdentity(windowChrome);
-  const showHeaderCall = showHeaderCallEntry(desktop);
+  // A narrow Tauri window uses the phone layout but still has desktop controls.
+  const showHeaderCall = showHeaderCallEntry(pointer);
   const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), showHeaderCall);
   const headerContentWidth = callEntry.remaining;
   const trailingWidth =
