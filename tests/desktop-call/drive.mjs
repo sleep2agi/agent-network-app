@@ -146,14 +146,18 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     const panel = id('agent-call');
     const draft = multiline ? '保留草稿\n第二行\n第三行\n第四行\n第五行' : mobile ? '' : '稍后整理今天的任务';
     if (draft) await input.fill(draft);
-    await call.waitFor();
-    const box = await call.boundingBox();
-    assert.ok(box.width >= 34 && box.x >= 0 && box.x + box.width <= width && box.y < 110, JSON.stringify(box));
-    assert.equal(await call.getAttribute('aria-label'), tr('语音通话', 'Voice call'));
-    if (plus) {
+    assert.equal(await call.count(), 0, 'top-right chat-header-call entry is hidden (#6660)');
+    if (mobile && await id('composer-plus').count() > 0) {
       await id('composer-plus').click();
-      await id('composer-plus-call').click();
-    } else await call.click();
+      const plusCall = id('composer-plus-call');
+      await plusCall.waitFor();
+      const box = await plusCall.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
+      assert.equal(await plusCall.getAttribute('aria-label'), tr('语音通话', 'Voice call'));
+      await plusCall.click();
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event('anet:open-agent-call')));
+    }
     await panel.waitFor();
     if (setup) {
       await panel.getByText('还没启用语音识别').waitFor();
@@ -395,8 +399,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
         if (phone) assert.equal(await id('call-cut').count(), 0);
         else assert.equal(await id('call-cut').isDisabled(), true);
-        assert.equal(await call.getAttribute('aria-label'), tr('展开字幕', 'Expand captions'));
-        await call.click();
+        assert.equal(await id('call-toggle').getAttribute('aria-label'), tr('展开字幕', 'Expand captions'));
+        await id('call-toggle').click();
         await id('call-caption').waitFor();
         assert.equal(await page.evaluate(() => window.micTrack.readyState), 'live');
         await page.evaluate(() => window.talk());

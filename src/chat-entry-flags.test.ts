@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 
-const { SHOW_BTW_ENTRY, SHOW_BOLT_ENTRY } = await import('./chat-entry-flags');
+const { SHOW_BTW_ENTRY, SHOW_BOLT_ENTRY, SHOW_HEADER_CALL_ENTRY } = await import('./chat-entry-flags');
 const { plusPanelItems } = await import('./composer-plus-panel');
 
 let ck = 0;
@@ -13,6 +13,14 @@ const check = (cond: boolean, msg: string) => { assert.ok(cond, msg); ck++; };
 
 check(SHOW_BTW_ENTRY === false, 'BTW entries hidden (SHOW_BTW_ENTRY = false)');
 check(SHOW_BOLT_ENTRY === false, '⚡ entry hidden (SHOW_BOLT_ENTRY = false)');
+check(SHOW_HEADER_CALL_ENTRY === false, 'top-right header call entry hidden (SHOW_HEADER_CALL_ENTRY = false)');
+
+for (const os of ['android', 'ios', 'web']) {
+  check(
+    plusPanelItems({ os, desktop: false, attachEnabled: true, agentCall: true }).some(i => i.key === 'call'),
+    `mobile + panel keeps 语音通话 entry (${os})`,
+  );
+}
 
 for (const env of [
   { os: 'android', desktop: false, attachEnabled: true },
@@ -44,5 +52,12 @@ check(count('打开 BTW 旁路线程') === 0 && count("case 'btw': setInfoOpen(f
 // Hiding the toggle must not break sending: priority still defaults to normal and flows to sendTask.
 check(chat.includes("useState<'high' | 'normal'>('normal')"), 'send priority defaults to normal');
 check(chat.includes('sendTask(cfg, alias, outgoing, attachments, priority,'), 'priority still passed to sendTask');
+{
+  const at = chat.indexOf('testID="chat-header-call"');
+  check(count('{SHOW_HEADER_CALL_ENTRY ? (') === 1, 'top-right chat-header-call button is gated by SHOW_HEADER_CALL_ENTRY');
+  check(at > 0 && chat.lastIndexOf('{SHOW_HEADER_CALL_ENTRY ? (', at) > chat.lastIndexOf(') : null}', at), 'chat-header-call sits inside SHOW_HEADER_CALL_ENTRY block');
+  check(chat.includes('callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), SHOW_HEADER_CALL_ENTRY)'), 'callEntryLayout reclaims header width when SHOW_HEADER_CALL_ENTRY is false');
+  check(chat.includes('callEntry.button > 0 && !moreInToolRail ? spacing.md : 0'), 'trailingWidth only adds inter-button gap when both call button and header more button are rendered');
+}
 
 console.log(`chat entry flags: ${ck}/${ck} checks passed`);

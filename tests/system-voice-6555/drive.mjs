@@ -162,7 +162,9 @@ async function testCallOutputLabel(presetVoice, expectedLabel, expectedUri, tag)
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.waitForFunction(() => !!window.__anetLayoutSweep);
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '示例-A' }));
-  await page.getByTestId('chat-header-call').click();
+  await page.locator('textarea[placeholder*="示例-A"]').first().waitFor();
+  assert.equal(await page.getByTestId('chat-header-call').count(), 0);
+  await page.evaluate(() => window.dispatchEvent(new Event('anet:open-agent-call')));
   const panel = page.getByTestId('agent-call');
   await page.getByTestId('call-start').waitFor({ timeout: 10000 });
   await panel.getByText(expectedLabel).waitFor({ timeout: 5000 });

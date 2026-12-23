@@ -94,14 +94,14 @@ try {
     assert.equal(result.hasSessionStrip, false, 'no white NodeSessionControl strip under phone chat header');
     assert.equal(result.hasScrollFade, true, 'header bottom scroll fade is present');
     assert.ok(result.titleCol && result.titleCol.w >= 170, `title column has generous width (${result.titleCol?.w})`);
-    for (const key of ['back', 'onlyMe', 'call', 'more']) {
+    assert.equal(result.call, null, 'top-right chat-header-call entry is hidden (#6660)');
+    for (const key of ['back', 'onlyMe', 'more']) {
       const b = result[key];
       assert.ok(b && b.w >= 43.5 && b.h >= 43.5, `${key} touch target >= 44x44 (${b?.w}x${b?.h})`);
     }
     assert.ok(result.back.r <= result.identity.x + 0.5, 'back and identity do not overlap');
     assert.ok(result.identity.r <= result.onlyMe.x + 0.5, 'identity and onlyMe do not overlap');
-    assert.ok(result.onlyMe.r <= result.call.x + 0.5, 'onlyMe and call do not overlap');
-    assert.ok(result.call.r <= result.more.x + 0.5, 'call and more do not overlap');
+    assert.ok(result.onlyMe.r <= result.more.x + 0.5, 'onlyMe and more do not overlap');
     await page.screenshot({ path: `${OUT}/phone-${theme}.png` });
 
     if (theme === 'light') {

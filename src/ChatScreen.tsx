@@ -371,7 +371,7 @@ import { mentionCandidates, mentionMenuOpen, mergeMentionAgents, type MentionAge
 import { ComposerSuggest } from './ComposerSuggest';
 import { parseSkillsPayload, skillsTarget, type SkillSummary } from './node-skills';
 import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from './node-rules';
-import { SHOW_BOLT_ENTRY, SHOW_BTW_ENTRY, SHOW_CHAT_TOOL_RAIL } from './chat-entry-flags';
+import { SHOW_BOLT_ENTRY, SHOW_BTW_ENTRY, SHOW_CHAT_TOOL_RAIL, SHOW_HEADER_CALL_ENTRY } from './chat-entry-flags';
 import { layoutGeneration, releaseOnUnmount, takeHandoff } from './layout-handoff';
 import SideThreadDrawer, { type SideThreadLaunch } from './SideThreadDrawer';
 import { nextPlusPanel, plusPanelHeight, plusPanelItems, type PlusItemKey, type PlusPanelEvent } from './composer-plus-panel';
@@ -706,7 +706,14 @@ function useCallHeader(voiceBusy: boolean, desktop: boolean, callOpen: boolean, 
     if (!desktop) Keyboard.dismiss();
     setCollapsed(false);
   };
-  return { collapsed: callOpen && collapsed, setCollapsed, showAgentCall: callOpen && collapsed ? expand : showAgentCall };
+  const trigger = callOpen && collapsed ? expand : showAgentCall;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onOpen = () => { trigger(); };
+    window.addEventListener('anet:open-agent-call', onOpen);
+    return () => { window.removeEventListener('anet:open-agent-call', onOpen); };
+  }, [trigger]);
+  return { collapsed: callOpen && collapsed, setCollapsed, showAgentCall: trigger };
 }
 
 /** Trim non-active cached chat histories + expired mention snapshots on mobile background (#5421). */
@@ -1887,9 +1894,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const headerChrome = popoutHeaderChrome(windowChrome, spacing.lg);
   // macOS 分离聊天窗:红黄绿灯在左上角,把头像+名字居中到页头正中,并按左右占用差补齐对称留白。
   const centerHeaderIdentity = popoutHeaderCentersIdentity(windowChrome);
-  const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100));
+  const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), SHOW_HEADER_CALL_ENTRY);
   const headerContentWidth = callEntry.remaining;
-  const trailingWidth = callEntry.button + (moreInToolRail ? 0 : HEADER_MORE_WIDTH + spacing.md);
+  const trailingWidth =
+    (callEntry.button > 0 ? callEntry.button : 0) +
+    (!moreInToolRail ? HEADER_MORE_WIDTH : 0) +
+    (callEntry.button > 0 && !moreInToolRail ? spacing.md : 0);
   const centerHeaderBalance = popoutHeaderCenterBalanceRight(
     windowChrome,
     spacing.lg,
@@ -6472,7 +6482,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             testID="chat-header-context-ring"
           />
         ) : null}
-        <Pressable
+        {SHOW_HEADER_CALL_ENTRY ? (
+          <Pressable
             accessibilityRole="button"
             testID="chat-header-call"
             accessibilityLabel={t(collapsed ? 'call.expand' : 'chat.plusHint.call')}
@@ -6493,6 +6504,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             <Ionicons name={callOpen ? 'call' : 'call-outline'} size={18} color={callOpen ? colors.accent : colors.textSecondary} />
             {callEntry.labeled && <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '500', fontSize: 13 }}>{t('chat.call.entry')}</Text>}
           </Pressable>
+        ) : null}
         {!moreInToolRail ? (
           <Pressable
             accessibilityRole="button"
