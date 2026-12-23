@@ -11,6 +11,7 @@
 //
 // 这个文件只放**纯**的那一半(哪个主题对应哪个底色)+ 一个守卫过的副作用;不 import react-native。
 import { resolvePalette, themeStyle, type ThemeMode, type ThemeStyleId } from './theme';
+import { getActiveStudioChromePalette } from './studio-appearance';
 
 /** 与 theme.ts 的 DARK.bg / LIGHT.bg 逐字相同——测试钉住,改调色板要一起改。 */
 export const WINDOW_BACKGROUND: Readonly<Record<ThemeMode, string>> = {
@@ -39,7 +40,10 @@ export async function applyWindowBackground(mode: ThemeMode): Promise<boolean> {
   if (!(globalThis as any).__TAURI_INTERNALS__) return false;
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().setBackgroundColor(hexToRgb(windowBackgroundFor(mode)));
+    // AppRoot also calls this on global changes. Read after the async import
+    // so a late call cannot repaint an active Studio with the global theme.
+    const background = getActiveStudioChromePalette()?.shellBg ?? windowBackgroundFor(mode);
+    await getCurrentWindow().setBackgroundColor(hexToRgb(background));
     return true;
   } catch {
     return false;

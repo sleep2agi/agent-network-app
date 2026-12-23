@@ -1,9 +1,11 @@
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { colors, onThemeChange, themeMode, themeStyle, themeVisualKey } from './theme';
 import { chatCornerGlow } from './chat-glow';
 import MobileWindowGlow from './MobileWindowGlow';
 import { mobileGlowActive } from './glow-mode';
+import { useActiveStudioChromePalette } from './studio-appearance';
+import { applyWindowBackground } from './window-background';
 
 // #6142 — 整窗最外层容器（拖动带/标题栏/内容共享父容器）：
 // - 默认 `neutral` 只铺纯底色 `colors.bg`（零背景渐变）；
@@ -12,12 +14,22 @@ import { mobileGlowActive } from './glow-mode';
 export default function WindowGlowRoot({ children }: { children: ReactNode }) {
   const visualKey = useSyncExternalStore(onThemeChange, themeVisualKey, themeVisualKey);
   const native = mobileGlowActive();
+  const studio = useActiveStudioChromePalette();
+  const wasStudio = useRef(false);
+  useLayoutEffect(() => {
+    // AppRoot already handles initial/global theme changes.
+    if (!native && (studio || wasStudio.current)) void applyWindowBackground(themeMode());
+    wasStudio.current = !!studio;
+  }, [native, studio]);
   if (native) return <MobileWindowGlow>{children}</MobileWindowGlow>;
   void visualKey;
-  const style = themeStyle();
+  const style = studio ? 'neutral' : themeStyle();
   if (style === 'neutral') {
     return (
-      <View style={[{ flex: 1, backgroundColor: colors.bg }]} testID="window-glow-root">
+      <View
+        style={[{ flex: 1, backgroundColor: colors.bg }, studio && { backgroundColor: studio.shellBg }]}
+        testID="window-glow-root"
+      >
         {children}
       </View>
     );

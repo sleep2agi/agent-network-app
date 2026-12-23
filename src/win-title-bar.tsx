@@ -11,12 +11,14 @@
 //   · 边缘/角缩放      → decorations=false 时由 Tauri 自己画不可见的 resize 边框
 //   · 最大化后仍可拖动 → drag region 在最大化状态下拖拽 = 还原并跟随,系统行为
 //
-// 只在 Tauri 桌面壳 + Windows + 主窗渲染;macOS/网页/移动端返回 null。设置窗、分离聊天窗、工作区窗、
-// 看图窗保留原生标题栏(decorations: true),这里也返回 null —— 否则叠出两排 – □ ×(见 window-shell.ts)。
+// Windows 主窗和设置窗自绘标题栏。分离聊天窗共用 WindowControls，工作区窗保留原生控件，
+// 避免叠出两排 – □ ×（见 window-shell.ts）。
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import { colors, onThemeChange, themeMode } from './theme';
+import { useActiveStudioChromePalette } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { WINDOWS_TITLE_BAR_HEIGHT, WINDOW_CONTROL_WIDTH, currentWindowLabel, isWindowsTauriShell, windowDrawsOwnTitleBar } from './window-shell';
 
 export { WINDOWS_TITLE_BAR_HEIGHT, isWindowsTauriShell } from './window-shell';
@@ -39,8 +41,7 @@ export async function runWindowOp(op: WindowOp): Promise<void> {
  *    一旦缺字体就是三个豆腐块(在 Linux 上截图时就是这样),而这三个按钮是窗口唯一的
  *    关闭入口——不能让它取决于某个字体在不在。
  */
-function glyph(op: WindowOp, maximized: boolean) {
-  const c = colors.textSecondary;
+function glyph(op: WindowOp, maximized: boolean, c: string) {
   if (op === 'minimize') return <View style={{ width: 10, height: 1, backgroundColor: c }} />;
   if (op === 'close') {
     return (
@@ -69,8 +70,9 @@ function glyph(op: WindowOp, maximized: boolean) {
  * – □ × 三颗按钮(46×32,关闭悬停红底)。主窗的 WinTitleBar 和分离聊天窗的
  * PopoutWindowControls(页头兼标题栏,见 window-shell.ts)共用这一套,不各写一份。
  */
-export function WindowControls({ restoreBg: _restoreBg }: { restoreBg?: string } = {}) {
+export function WindowControls({ studio }: { restoreBg?: string; studio?: StudioPalette | null } = {}) {
   const [maximized, setMaximized] = useState(false);
+  const ink = studio?.text ?? colors.textSecondary;
 
   useEffect(() => {
     let stop = false;
@@ -106,11 +108,12 @@ export function WindowControls({ restoreBg: _restoreBg }: { restoreBg?: string }
           alignItems: 'center',
           justifyContent: 'center',
         },
-        hovered && { backgroundColor: danger ? '#c42b1c' : colors.border },
-        pressed && { backgroundColor: danger ? '#b2271a' : colors.card },
+        hovered && { backgroundColor: danger ? studio?.roseStrong ?? '#c42b1c' : studio?.borderSubtle ?? colors.border },
+        pressed && { backgroundColor: danger ? studio?.rose ?? '#b2271a' : studio?.borderBright ?? colors.card },
       ]}
     >
-      {glyph(op, maximized)}
+      {({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) =>
+        glyph(op, maximized, studio && danger && (hovered || pressed) ? studio.shellBg : ink)}
     </Pressable>
   );
 
@@ -126,6 +129,7 @@ export function WindowControls({ restoreBg: _restoreBg }: { restoreBg?: string }
 export default function WinTitleBar() {
   // 0.2.83:同 MacTitleStrip——挂在 AppRoot 外面,主题翻了不会自动重画,自己订阅(见 window-background.ts)。
   useSyncExternalStore(onThemeChange, themeMode, themeMode);
+  const studio = useActiveStudioChromePalette();
   const show = isWindowsTauriShell(Platform.OS) && windowDrawsOwnTitleBar();
   if (!show) return null;
   const title = currentWindowLabel() === 'settings' ? '设置 · ANet' : 'ANet';
@@ -135,24 +139,20 @@ export default function WinTitleBar() {
       accessibilityLabel="窗口标题栏"
       testID="win-title-bar"
       {...({ dataSet: { tauriDragRegion: '' } } as any)}
-      style={{
-        height: WINDOWS_TITLE_BAR_HEIGHT,
-        flexDirection: 'row',
-        alignItems: 'center',
-        // 2026-11-24 admin Windows 截图「上面的颜色不对啊」：同 MacTitleStrip，透明让最外层
-        // WindowGlowRoot 的暖黄整窗渐变从窗口最顶上透出来，不再压一条灰带和底边线。
-        backgroundColor: 'transparent',
-      }}
+      style={[
+        { height: WINDOWS_TITLE_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', backgroundColor: 'transparent' },
+        studio && { backgroundColor: studio.shellBg },
+      ]}
     >
       <Text
         selectable={false}
         numberOfLines={1}
         {...({ dataSet: { tauriDragRegion: '' } } as any)}
-        style={{ flex: 1, paddingLeft: 12, color: colors.textSecondary, fontSize: 12 }}
+        style={{ flex: 1, paddingLeft: 12, color: studio?.textSecondary ?? colors.textSecondary, fontSize: 12 }}
       >
         {title}
       </Text>
-      <WindowControls />
+      <WindowControls studio={studio} />
     </View>
   );
 }
