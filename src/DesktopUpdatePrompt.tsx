@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, type PressableStateCallbackType, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
+import { useTranslation } from './i18n-react';
+import { openExternal } from './open-external';
 import {
   checkDesktopUpdate,
   desktopUpdateFromManualCheck,
@@ -37,6 +39,7 @@ subscribeDesktopUpdates(() => {
  */
 export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly?: boolean }) {
   const [installing, setInstalling] = useState(false);
+  const en = useTranslation().language === 'en';
   const update = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdateSnapshot, desktopUpdateSnapshot);
   const dismissed = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdatePromptDismissed, desktopUpdatePromptDismissed);
   // 挂在 AppRoot 的 key={theme} 重挂树外面:弹窗开着时系统配色一变(跟随系统),模块级 styles
@@ -64,11 +67,15 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
   // 当前版本 → 新版本、下载进度与大小。
   const view = desktopPromptView(update, APP_VERSION);
   const current = ('currentVersion' in update && update.currentVersion) || APP_VERSION;
-  const next = 'version' in update ? update.version : undefined;
-  const notes = update.kind === 'available' ? update.notes : lastAvailableNotes;
+  const mirrorOnly = view?.mirrorOnly === true && !!view.mirrorUpdate;
+  const next = mirrorOnly ? view.mirrorUpdate!.version : ('version' in update ? update.version : undefined);
+  const notes = mirrorOnly
+    ? (view.mirrorUpdate!.notes ?? '')
+    : (update.kind === 'available' ? update.notes : lastAvailableNotes);
   const groups = useMemo(() => parseReleaseNotes(notes, { currentVersion: current, targetVersion: next }), [notes, current, next]);
   const safe = useModalSafePadding('fullScreen'); // 0 on desktop; the rule is uniform (modal-safe-area.ts)
   const progress = view?.progress;
+  const mirrorUpdate = view?.mirrorUpdate;
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
       <View style={[styles.backdrop, withBasePadding(safe, 24)]}>
@@ -76,9 +83,11 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
           <View style={[styles.hero, heroBackground(colors.floatingBg)]} testID="desktop-update-hero">
             <UpdateBrandMark size={64} />
             <View style={styles.heroText} testID="desktop-update-versions">
-              <Text style={styles.kicker}>发现新版本</Text>
+              <Text style={styles.kicker}>
+                {mirrorOnly ? (en ? 'Newer version on mirror' : '国内镜像已有新版') : (en ? 'Update available' : '发现新版本')}
+              </Text>
               <Text style={styles.version}>{view?.versions.next ?? ''}</Text>
-              {view?.versions.current ? <Text style={styles.meta}>当前 {view.versions.current}</Text> : null}
+              {view?.versions.current ? <Text style={styles.meta}>{en ? `Current ${view.versions.current}` : `当前 ${view.versions.current}`}</Text> : null}
               {/* admin 2026-10-27：更新弹窗要有时间戳。取不到发布日期就不画这一行。 */}
               {view?.released ? <Text style={styles.meta} testID="desktop-update-released">{view.released}</Text> : null}
             </View>
@@ -106,12 +115,41 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
               <ReleaseNoteGroups groups={groups} surface={colors.bg} testID="desktop-update-note-groups" />
             </ScrollView>
           ) : null}
+          {!mirrorOnly && mirrorUpdate ? (
+            <Pressable
+              testID="desktop-update-mirror-newer"
+              accessibilityRole="link"
+              onPress={() => { void openExternal(mirrorUpdate.downloadUrl).catch(() => {}); }}
+              style={({ pressed }) => [styles.mirrorBanner, pressed && { opacity: 0.7 }]}
+            >
+              <Ionicons name="cloud-download-outline" size={15} color={colors.accent} />
+              <Text style={styles.mirrorBannerText} numberOfLines={2}>
+                {en
+                  ? `Mirror has v${mirrorUpdate.version} — download installer`
+                  : `国内镜像已有新版 v${mirrorUpdate.version}，点此下载安装包`}
+              </Text>
+            </Pressable>
+          ) : null}
           <View style={styles.footer} testID="desktop-update-footer">
             <View style={styles.trust}>
               <Ionicons name="shield-checkmark-outline" size={13} color={colors.textMuted} />
-              <Text style={styles.trustText} numberOfLines={1}>更新包经签名校验，不会静默安装</Text>
+              <Text style={styles.trustText} numberOfLines={2}>
+                {mirrorOnly
+                  ? (en ? 'Primary endpoint is behind; download manually from ModelScope mirror (no silent install)' : '主源暂未同步，可从国内镜像手动下载安装（不会静默安装）')
+                  : '更新包经签名校验，不会静默安装'}
+              </Text>
             </View>
-            {update.kind === 'downloading' ? (
+            {mirrorOnly && mirrorUpdate ? (
+              <Pressable
+                style={({ pressed }) => [styles.button, pressed && { opacity: 0.75 }]}
+                testID="desktop-update-mirror-download"
+                accessibilityRole="link"
+                onPress={() => { void openExternal(mirrorUpdate.downloadUrl).catch(() => {}); }}
+              >
+                <Ionicons name="download-outline" size={16} color={colors.onAccent} />
+                <Text style={styles.buttonText}>{en ? 'Download installer' : '点此下载安装包'}</Text>
+              </Pressable>
+            ) : update.kind === 'downloading' ? (
               <View style={styles.progress} testID="desktop-update-progress" accessibilityRole="progressbar" accessibilityLabel={view?.progressLine}>
                 {progress?.percent != null ? <View style={[styles.progressFill, { width: `${progress.percent}%` }]} /> : null}
                 <View style={styles.progressLabel}>
@@ -180,6 +218,18 @@ const makeStyles = () =>
     notesScroll: { flexGrow: 0, flexShrink: 1 },
     noFocusRing: (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as object,
     notesContent: { paddingHorizontal: 20, paddingBottom: spacing.lg },
+    mirrorBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginHorizontal: 20,
+      marginBottom: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.control,
+      backgroundColor: colors.tonalBg,
+    },
+    mirrorBannerText: { flex: 1, color: colors.accent, fontSize: 12, lineHeight: 17, fontWeight: '600' },
     footer: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingHorizontal: 20, paddingVertical: spacing.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
     trust: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
     trustText: { flexShrink: 1, color: colors.textMuted, fontSize: 12, lineHeight: 17 },

@@ -785,7 +785,7 @@ export default function SettingsScreen({
     renderShortcuts: () => <ShortcutsSettings s={styles} showNav={show('shortcuts', 'nav')} showChat={show('shortcuts', 'chat')} showSend={show('shortcuts', 'send')} />,
     updateView: isIOS ? IOS_UPDATE_ROW : isAndroid
       ? describeAndroidUpdateRow(androidUpdate, { currentVersion: APP_VERSION, lastCheckedAt: androidUpdateLastCheckedAt(), now: Date.now() })
-      : describeUpdateRow(update, { currentVersion: APP_VERSION, lastCheckedAt: desktopUpdateLastCheckedAt(), now: Date.now() }),
+      : describeUpdateRow(update, { currentVersion: APP_VERSION, lastCheckedAt: desktopUpdateLastCheckedAt(), now: Date.now(), en: language === 'en' }),
     onVersionTap,
     showPooledHttp: showPooledHttpDiagnostics(versionTaps.revealed, platform),
     pooledHttp,
@@ -1441,27 +1441,38 @@ export default function SettingsScreen({
                   // (版本号 + 刚刚检查 / 失败原因),而不是闪一下转圈又回到同一句。
                   const view = isIOS ? IOS_UPDATE_ROW : isAndroid
                     ? describeAndroidUpdateRow(androidUpdate, { currentVersion: APP_VERSION, lastCheckedAt: androidUpdateLastCheckedAt(), now: Date.now() })
-                    : describeUpdateRow(update, { currentVersion: APP_VERSION, lastCheckedAt: desktopUpdateLastCheckedAt(), now: Date.now() });
+                    : describeUpdateRow(update, { currentVersion: APP_VERSION, lastCheckedAt: desktopUpdateLastCheckedAt(), now: Date.now(), en: language === 'en' });
                   const valueColor = view.tone === 'danger' ? colors.failed : view.tone === 'accent' ? colors.accent : colors.textMuted;
+                  const mirrorUpdate = !isIOS && !isAndroid && (update.kind === 'up-to-date' || update.kind === 'available') ? update.mirrorUpdate : undefined;
                   return (
-                    <SettingsControlRow
-                      label={tr('settings.copy.78')}
-                      testID="settings-update-row"
-                      onPress={view.actionable ? () => {
-                        if (isIOS) void openTestFlight(Linking);
-                        else if (isAndroid) void checkAndroidUpdate(APP_VERSION);
-                        else void checkDesktopUpdate(undefined, { manual: true });
-                      } : undefined}
-                      disabled={!view.actionable}
-                      accessibilityState={{ busy: view.busy, disabled: !view.actionable }}
-                    >
-                      <View style={styles.dropdownValue}>
-                        {view.busy ? <ActivityIndicator size="small" color={colors.accent} style={{ marginRight: 6 }} /> : null}
-                        <Text testID="settings-update-label" style={[styles.updateValue, { color: valueColor }]} numberOfLines={2}>{view.label}</Text>
-                        <View style={styles.accessoryCell}>{view.actionable && !view.busy ? <Ionicons name="chevron-forward" size={18} color={colors.textMuted} /> : null}</View>
-                      </View>
-                      {view.detail ? <Text testID="settings-update-detail" style={styles.updateDetail}>{view.detail}</Text> : null}
-                    </SettingsControlRow>
+                    <>
+                      <SettingsControlRow
+                        label={tr('settings.copy.78')}
+                        testID="settings-update-row"
+                        onPress={view.actionable ? () => {
+                          if (isIOS) void openTestFlight(Linking);
+                          else if (isAndroid) void checkAndroidUpdate(APP_VERSION);
+                          else void checkDesktopUpdate(undefined, { manual: true });
+                        } : undefined}
+                        disabled={!view.actionable}
+                        accessibilityState={{ busy: view.busy, disabled: !view.actionable }}
+                      >
+                        <View style={styles.dropdownValue}>
+                          {view.busy ? <ActivityIndicator size="small" color={colors.accent} style={{ marginRight: 6 }} /> : null}
+                          <Text testID="settings-update-label" style={[styles.updateValue, { color: valueColor }]} numberOfLines={2}>{view.label}</Text>
+                          <View style={styles.accessoryCell}>{view.actionable && !view.busy ? <Ionicons name="chevron-forward" size={18} color={colors.textMuted} /> : null}</View>
+                        </View>
+                        {view.detail ? <Text testID="settings-update-detail" style={styles.updateDetail}>{view.detail}</Text> : null}
+                      </SettingsControlRow>
+                      {mirrorUpdate ? (
+                        <SettingsRow
+                          label={tr('about.mirrorNewerLabel', { version: mirrorUpdate.version })}
+                          subtitle={tr('about.mirrorNewerSubtitle')}
+                          onPress={() => { void openExternal(mirrorUpdate.downloadUrl).catch(() => {}); }}
+                          testID="settings-update-mirror-download"
+                        />
+                      ) : null}
+                    </>
                   );
                 })() : null}
                 {show('about', 'changelog') ? (
