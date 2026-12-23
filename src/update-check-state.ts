@@ -7,9 +7,18 @@
 /** 桌面更新包从哪个来源下(内部,不展示):清单里平台地址的主机决定(见 desktop-updater.ts desktopUpdateSource)。 */
 export type DesktopUpdateSource = 'mirror' | 'github';
 
+/** #6094 方案 B′：主端点（anet.sh）回落旧版而国内镜像（ModelScope）已有更高版本时的手动下载信息。 */
+export type DesktopMirrorUpdate = {
+  version: string;
+  downloadUrl: string;
+  notes?: string;
+  publishedAt?: string;
+};
+
 export type DesktopUpdateState =
-  | { kind: 'idle' | 'unsupported' | 'checking' | 'up-to-date' }
-  | { kind: 'available'; version: string; notes: string; currentVersion?: string; source?: DesktopUpdateSource; publishedAt?: string }
+  | { kind: 'idle' | 'unsupported' | 'checking' }
+  | { kind: 'up-to-date'; mirrorUpdate?: DesktopMirrorUpdate }
+  | { kind: 'available'; version: string; notes: string; currentVersion?: string; source?: DesktopUpdateSource; publishedAt?: string; mirrorUpdate?: DesktopMirrorUpdate }
   | { kind: 'downloading'; version: string; percent?: number; currentVersion?: string; source?: DesktopUpdateSource; downloaded?: number; total?: number
       /** 预计剩余秒数 / 速率(由 download-eta 算,桌面更新下载也一样显示,admin 2026-10-26)。 */
       etaSeconds?: number | null; speedBps?: number | null }
@@ -25,6 +34,8 @@ export type UpdateRowView = {
   busy: boolean;
   /** 能不能点(unsupported / downloading 不能点) */
   actionable: boolean;
+  /** #6094 方案 B′：国内镜像存在比主源更高版本时附带可信 ModelScope 下载链接。 */
+  mirrorUrl?: string;
 };
 
 /** 把插件抛出的英文/底层错误翻成一句人能看懂的原因。原始 message 仍保留在状态里给日志用。 */
@@ -72,6 +83,17 @@ export function describeUpdateRow(state: DesktopUpdateState, opts: UpdateRowOpti
     case 'checking':
       return { label: en ? 'Checking…' : '检查中…', tone: 'muted', busy: true, actionable: false };
     case 'up-to-date': {
+      if (state.mirrorUpdate) {
+        const v = state.mirrorUpdate.version;
+        return {
+          label: en ? `Mirror has v${v}` : `国内镜像已有新版 v${v}`,
+          detail: en ? 'Download installer' : '点此下载安装包',
+          tone: 'accent',
+          busy: false,
+          actionable: true,
+          mirrorUrl: state.mirrorUpdate.downloadUrl,
+        };
+      }
       const label = en ? 'Up to date' : '已是最新版本';
       return { label: opts.versionShown ? label : `${label} v${opts.currentVersion}`, detail: checked, tone: 'muted', busy: false, actionable: true };
     }
@@ -81,9 +103,16 @@ export function describeUpdateRow(state: DesktopUpdateState, opts: UpdateRowOpti
       const source = from ? (en ? `From ${from}` : `来源：${from}`) : undefined;
       if (state.kind === 'available') {
         const action = en ? 'View and install' : '点击查看并安装';
+        const mirrorHint = state.mirrorUpdate
+          ? (en ? `Mirror has v${state.mirrorUpdate.version}` : `国内镜像已有新版 v${state.mirrorUpdate.version}`)
+          : undefined;
         return {
           label: en ? `v${state.version} available` : `发现新版本 v${state.version}`,
-          detail: source ? `${source} · ${action}` : action, tone: 'accent', busy: false, actionable: true,
+          detail: [mirrorHint, source, action].filter(Boolean).join(' · '),
+          tone: 'accent',
+          busy: false,
+          actionable: true,
+          ...(state.mirrorUpdate ? { mirrorUrl: state.mirrorUpdate.downloadUrl } : {}),
         };
       }
       return {

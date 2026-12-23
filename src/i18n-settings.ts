@@ -360,4 +360,6 @@ registerTranslations({
   'zoom.reset': ['还原', 'Reset'],
   'zoom.apply': ['此窗口无法缩放，请重试或在下方调整字体大小。', 'Could not zoom this window. Try again or adjust text size.'],
   'zoom.store': ['已调整当前窗口，未能保存缩放比例。', 'Zoom changed for this window but could not be saved.'],
+  'about.mirrorNewerLabel': ['国内镜像已有新版 v{version}', 'Mirror has v{version}'],
+  'about.mirrorNewerSubtitle': ['主源暂未同步，点此从国内镜像手动下载安装包', 'Primary endpoint is behind — download installer from ModelScope'],
 });

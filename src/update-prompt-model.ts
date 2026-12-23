@@ -5,7 +5,7 @@
 import { formatEta } from './download-eta';
 import { RELEASE_NOTES_LINK_LABEL, type AndroidUpdateState } from './android-update-core';
 import { parseReleaseNotes, type NoteGroup } from './release-notes';
-import type { DesktopUpdateState } from './update-check-state';
+import type { DesktopMirrorUpdate, DesktopUpdateState } from './update-check-state';
 import { formatProgressBytes, formatSize } from './update-route';
 
 const plain = (v: string | undefined) => String(v ?? '').replace(/^(?:desktop-)?v/, '');
@@ -113,12 +113,25 @@ export type DesktopPromptView = {
   released?: string;
   progressLine?: string;
   progress?: DownloadProgressView;
+  /** #6094 方案 B′：主源回落旧版、镜像有更高版本时的手动下载信息。 */
+  mirrorOnly?: boolean;
+  mirrorUpdate?: DesktopMirrorUpdate;
 };
 
 export function desktopPromptView(state: DesktopUpdateState, fallbackCurrent: string): DesktopPromptView | null {
+  if (state.kind === 'up-to-date' && state.mirrorUpdate) {
+    const released = formatReleaseDate(state.mirrorUpdate.publishedAt);
+    return {
+      versions: versionLine(fallbackCurrent, state.mirrorUpdate.version),
+      ...(released ? { released: `${released} 发布` } : {}),
+      mirrorOnly: true,
+      mirrorUpdate: state.mirrorUpdate,
+    };
+  }
   if (state.kind !== 'available' && state.kind !== 'downloading') return null;
   const view: DesktopPromptView = {
     versions: versionLine(state.currentVersion ?? fallbackCurrent, state.version),
+    ...(state.kind === 'available' && state.mirrorUpdate ? { mirrorUpdate: state.mirrorUpdate } : {}),
   };
   const released = formatReleaseDate((state as { publishedAt?: string }).publishedAt);
   if (released) view.released = `${released} 发布`;
@@ -148,11 +161,16 @@ export function desktopPromptMode(win: { tauri: boolean; chat: boolean; workspac
   return 'auto';
 }
 
-/** 弹窗开不开:有新版本/下载中才开;用户点关(dismissed)在非下载中时隐藏;manual 模式另要求这次结果来自用户手动点的检查。 */
+/** 弹窗开不开:有新版本/下载中才开;用户点关(dismissed)在非下载中时隐藏;manual 模式另要求这次结果来自用户手动点的检查。
+ *  #6094 方案 B′：主源 up-to-date 但镜像有更高版本时，仅在用户手动检查（fromManualCheck）时弹窗提供手动下载，启动后台静默检查绝不弹窗打扰。 */
 export function desktopPromptVisible(
   state: DesktopUpdateState,
   opts: { mode: Exclude<DesktopPromptMode, null>; fromManualCheck: boolean; dismissed?: boolean },
 ): boolean {
+  if (state.kind === 'up-to-date' && state.mirrorUpdate) {
+    if (opts.dismissed) return false;
+    return opts.fromManualCheck;
+  }
   if (state.kind !== 'available' && state.kind !== 'downloading') return false;
   if (opts.dismissed && state.kind !== 'downloading') return false;
   return opts.mode === 'auto' || opts.fromManualCheck;
