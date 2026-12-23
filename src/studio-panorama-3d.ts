@@ -311,7 +311,6 @@ export interface ProjectedPanorama3DFrame {
   domains: ProjectedDomainHeader3D[];
   teams: ProjectedTeamCluster3D[];
   stars: ProjectedStar3D[];
-  seatLanes: ProjectedStar3D[][];
   hierarchyEdges: ProjectedHierarchyEdge3D[];
   sunPlanetLinks: ProjectedSunPlanetLink3D[];
   arcs: ProjectedArc3D[];
@@ -468,10 +467,35 @@ function buildCamera3D(cam: Panorama3DCamera, width: number, height: number): Ca
   };
 }
 
+// Stable, evenly spaced candidates across the map (R2 sequence). Keep
+// people without a team clear of team hit targets, without outlining the map.
+// Bound rejections so even a completely occupied map keeps every person.
+function unassignedPositions(count: number, teams: readonly Panorama3DTeamNode[]): Vec3[] {
+  const points: Vec3[] = [];
+  // Reserve space for top-level names above their team and for subteam
+  // names on either side, even at compact desktop scale (~190 px per unit).
+  const headings = teams.filter(t => t.orgLevel <= 2).map(t => ({
+    x: t.pos.x, y: t.pos.y, above: t.isDomainCore, offset: t.clusterRadius + 0.08,
+    halfWidth: (estimateLabelWidth(t.displayLabel, t.isDomainCore ? 16 : 12.5) / 2 + 12) / 190,
+  }));
+  const budget = Math.max(64, count * 8);
+  for (let i = 1; points.length < count; i++) {
+    const x = ((i * 0.754877666) % 1 - 0.5) * 2.9;
+    const y = ((i * 0.569840291) % 1 - 0.5) * 1.5;
+    if (i <= budget) {
+      if (teams.some(t => (x - t.pos.x) ** 2 + (y - t.pos.y) ** 2 < (t.clusterRadius + 0.11) ** 2)) continue;
+      if (headings.some(h =>
+        Math.abs(x - h.x) < h.halfWidth &&
+        Math.abs((h.above ? y - h.y : Math.abs(y - h.y)) - h.offset) < 0.11
+      )) continue;
+    }
+    points.push({ x, y, z: -0.09 });
+  }
+  return points;
+}
+
 // Leave the lead in the centre. Allocate the other seats in proportion
 // to circumference, rotating each team independently of activity.
-function seatLaneCount(people: number) { return Math.ceil(people / 150); }
-
 function panoramaSeats(count: number, rx: number, ry: number, rotation = 0) {
   const seats = [{ x: 0, y: 0 }];
   const rings = Math.max(1, Math.round(Math.sqrt(count / 4)));
@@ -1298,27 +1322,19 @@ export function buildPanorama3DScene(input: {
     }
   }
 
-  // Keep unassigned people individually visible outside the teams. A
-  // staggered orbit keeps their hit targets distinct even with a large roster.
   const ungroupedCount = ungroupedBucket?.members.length ?? 0;
   if (ungroupedBucket) {
     const uMembers = ungroupedBucket.members;
-    const lanes = seatLaneCount(ungroupedCount);
-    const solo = teams.length ? null : panoramaSeats(ungroupedCount, 1.4, 0.72);
+    const positions = unassignedPositions(ungroupedCount, teams);
     for (let i = 0; i < uMembers.length; i++) {
       const m = uMembers[i];
       const visualStatus = classifyPanoramaStatus(m);
       stats[visualStatus] += 1;
       const gradeRank = resolveMemberGrade(m);
-      const lane = i % lanes;
-      const count = Math.ceil((ungroupedCount - lane) / lanes);
-      const phase = (Math.floor(i / lanes) + (lane % 2) * 0.5) * Math.PI * 2 / count;
-      const a = phase + 0.13 * Math.sin(phase * 2);
-      const inset = lane * Math.min(0.048, 0.12 / lanes);
-      const x = solo?.[i].x ?? Math.cos(a) * (1.46 - inset) * (1 + 0.26 * Math.sin(a) ** 2);
-      const y = solo?.[i].y ?? Math.sin(a) * (0.76 - inset) * (1 + 0.26 * Math.cos(a) ** 2);
-      const z = -0.09;
-      const edgeFade = visualStatus === 'working' || visualStatus === 'fault' ? 1 : 0.72;
+      const active = visualStatus === 'working' || visualStatus === 'fault';
+      const pos = positions[i];
+      const edge = smoothstep(Math.max(Math.abs(pos.x) / 1.45, Math.abs(pos.y) / 0.75) * 3 - 2);
+      const edgeFade = active ? 1 : teams.length && ungroupedCount >= 40 ? lerp(0.36, 0.14, edge) : 0.72;
       const u2 = hashUnit(`tint:${m.nodeId}`);
 
       stars.push({
@@ -1335,7 +1351,7 @@ export function buildPanorama3DScene(input: {
         isUngrouped: true,
         visualStatus,
         faultReason: m.faultReason ?? null,
-        pos: { x, y, z },
+        pos,
         localOffset: { x: 0, y: 0, z: 0 },
         baseRadius: PANORAMA_GRADE_RADIUS[gradeRank], // 100% uniform D1 = 1.95px!
         edgeFade,
@@ -1597,7 +1613,7 @@ export function projectPanorama3DFrame(input: {
   for (const ps of stars) {
     ps.depthNorm = Math.max(0, Math.min(1, 1 - (ps.depth - sMinD) / sSpan));
     let a = ps.star.isUngrouped
-      ? (0.45 + 0.55 * ps.depthNorm) * ps.star.edgeFade
+      ? (0.45 + 0.55 * ps.depthNorm) * lerp(ps.star.edgeFade, 1, lodT)
       : ps.star.gradeRank >= 3
         ? 1.0
         : 0.86 + 0.14 * ps.depthNorm;
@@ -1606,16 +1622,6 @@ export function projectPanorama3DFrame(input: {
       a *= lerp(1, 0.28, lodT);
     }
     ps.alpha = a;
-  }
-  // Preserve seat order before depth sorting. Never join two people across a
-  // missing seat (e.g. a clipped projection or a filtered scene).
-  const seatLanes = zoomStage === 'out' && input.scene.teams.length && input.scene.ungroupedCount >= 40
-    ? Array.from({ length: seatLaneCount(input.scene.ungroupedCount) }, (): ProjectedStar3D[] => [])
-    : [];
-  if (seatLanes.length) {
-    let i = 0;
-    for (const p of stars) if (p.star.isUngrouped) seatLanes[i++ % seatLanes.length].push(p);
-    if (i !== input.scene.ungroupedCount) seatLanes.length = 0;
   }
   stars.sort((a, b) => a.star.gradeRank - b.star.gradeRank || b.depth - a.depth);
   const starProjById = new Map(stars.map(s => [s.star.nodeId, s]));
@@ -2053,7 +2059,6 @@ export function projectPanorama3DFrame(input: {
     domains,
     teams,
     stars,
-    seatLanes,
     hierarchyEdges,
     sunPlanetLinks,
     arcs,
@@ -2119,7 +2124,7 @@ export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y:
   }
   if (bestTeam) return { kind: 'team', team: bestTeam };
 
-  // Fallback to individual outer/ungrouped stars
+  // Fallback to individual ungrouped stars
   let bestOuter: ProjectedStar3D | null = null;
   let bestScore = Infinity;
   for (const ps of frame.stars) {

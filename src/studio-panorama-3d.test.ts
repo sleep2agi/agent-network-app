@@ -201,11 +201,17 @@ await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D
     height: 560,
   });
   assert.equal(frame.zoomStage, 'out');
-  assert.deepEqual(frame.seatLanes.map(lane => lane.length), [143, 142]);
-  assert.equal(new Set(frame.seatLanes.flat().map(p => p.star.nodeId)).size, 285);
-  for (const p of frame.stars.filter(s => s.star.isUngrouped)) {
-    const hit = hitTestPanorama3D(frame, p.x, p.y);
-    assert(hit?.kind === 'star' && hit.star.star.nodeId === p.star.nodeId, 'outer seats stay individually selectable');
+  const ungrouped = frame.stars.filter(p => p.star.isUngrouped);
+  assert.equal(new Set(ungrouped.map(p => p.star.nodeId)).size, 285);
+  assert(ungrouped.some(({ star: { pos } }) => Math.abs(pos.x) < 1 && Math.abs(pos.y) < 0.5),
+    'unassigned people also occupy space between teams, not a ring along the perimeter');
+  const compact = projectPanorama3DFrame({ scene, width: 608, height: 565, camera: PANORAMA_3D_HOME_CAMERA });
+  for (const view of [frame, compact]) {
+    assert.equal(view.stars.length, 583);
+    for (const p of view.stars.filter(p => p.star.isUngrouped)) {
+      const hit = hitTestPanorama3D(view, p.x, p.y);
+      assert(hit?.kind === 'star' && hit.star.star.nodeId === p.star.nodeId, 'unassigned people stay individually selectable');
+    }
   }
   for (const t of frame.teams.filter(t => t.showLabel)) {
     const hit = hitTestPanorama3D(frame, t.labelX, t.labelY);

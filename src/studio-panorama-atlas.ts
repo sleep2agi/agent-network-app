@@ -52,37 +52,8 @@ export function paintBackdrop(target: CanvasRenderingContext2D, frame: Projected
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
   drawRelief(ctx, frame, day, moving);
-  if (!moving) {
-    drawSeating(ctx, frame, day);
-    surface.still = { frame, day };
-  }
+  if (!moving) surface.still = { frame, day };
   target.drawImage(ctx.canvas, 0, 0, width, height);
-}
-
-// Seat order is independent of depth order. A faint ribbon marks the outside
-// seats without drawing apparent messages between adjacent people.
-export function drawSeating(ctx: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean) {
-  if (frame.zoomStage !== 'out' || !frame.seatLanes.length) return;
-  ctx.save();
-  ctx.lineJoin = 'round';
-  for (const seats of frame.seatLanes) {
-    if (seats.length < 40) continue;
-    ctx.beginPath();
-    ctx.moveTo(seats[0].x, seats[0].y);
-    for (let i = 1; i < seats.length; i++) ctx.lineTo(seats[i].x, seats[i].y);
-    ctx.closePath();
-    const light = ctx.createLinearGradient(0, 0, frame.width * .46, frame.height);
-    light.addColorStop(0, day ? '#FFFFFF' : '#324D8150');
-    light.addColorStop(.45, day ? '#599AF32B' : '#2558CA2C');
-    light.addColorStop(1, day ? '#FFFFFFCC' : '#3F66A640');
-    ctx.strokeStyle = light;
-    ctx.lineWidth = Math.max(6, Math.min(19, Math.hypot(seats[0].x - seats[1].x, seats[0].y - seats[1].y) * .97));
-    ctx.stroke();
-    ctx.strokeStyle = day ? 'rgba(62,106,190,.18)' : 'rgba(115,160,250,.22)';
-    ctx.lineWidth = .75;
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 // Relief behind actual teams. The field follows the projected footprints,
