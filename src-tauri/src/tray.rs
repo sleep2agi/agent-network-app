@@ -9,7 +9,7 @@
 //! 图标:macOS 用单色 template PNG(系统按明暗菜单栏自动着色),其它平台用彩色 32px。
 
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -20,6 +20,7 @@ use tauri::{
 use tauri::{LogicalSize, PhysicalPosition};
 
 pub const TRAY_ID: &str = "main-tray";
+const MENU_CALL_ACTIVE: &str = "tray-call-active";
 const MENU_OPEN: &str = "tray-open";
 const MENU_QUIT: &str = "tray-quit";
 const MENU_CHAT_PREFIX: &str = "tray-chat:";
@@ -56,6 +57,53 @@ pub fn title_arg(total: u32) -> Option<String> {
 
 pub fn tooltip_for(total: u32) -> String {
     if total == 0 { "ANet".to_string() } else { format!("ANet · {total} 条未读") }
+}
+
+/// 规范化通话对象别名（去首尾空白并限长，避免托盘菜单/tooltip 过长）。
+pub fn normalize_call_alias(alias: Option<&str>) -> Option<String> {
+    alias
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect())
+}
+
+/// 托盘菜单顶部与 tooltip 使用的通话态提示文案。
+pub fn call_menu_label(alias: Option<&str>) -> String {
+    match normalize_call_alias(alias) {
+        Some(name) => format!("正在通话 · {name}（点击返回）"),
+        None => "正在通话（点击返回）".to_string(),
+    }
+}
+
+pub fn tooltip_for_state(total: u32, call_active: bool, call_alias: Option<&str>) -> String {
+    if call_active {
+        let label = call_menu_label(call_alias);
+        if total == 0 {
+            format!("ANet · {label}")
+        } else {
+            format!("ANet · {label} · {total} 条未读")
+        }
+    } else {
+        tooltip_for(total)
+    }
+}
+
+#[derive(Default, Clone)]
+struct CallTraySnapshot {
+    active: bool,
+    alias: Option<String>,
+    unread_total: u32,
+}
+
+static CALL_TRAY_STATE: LazyLock<Mutex<CallTraySnapshot>> =
+    LazyLock::new(|| Mutex::new(CallTraySnapshot::default()));
+
+#[cfg(not(target_os = "linux"))]
+fn is_call_active_in_tray() -> bool {
+    CALL_TRAY_STATE
+        .lock()
+        .map(|snap| snap.active)
+        .unwrap_or(false)
 }
 
 /// 按未读数降序、忽略 0。前端已经排好序,这里再守一次。
@@ -131,8 +179,24 @@ pub fn panel_position(
     (x, y)
 }
 
-fn build_menu<R: Runtime>(app: &AppHandle<R>, items: &[TrayItem]) -> tauri::Result<Menu<R>> {
+fn build_menu_with_call<R: Runtime>(
+    app: &AppHandle<R>,
+    items: &[TrayItem],
+    call_active: bool,
+    call_alias: Option<&str>,
+) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
+    if call_active {
+        let call_row = MenuItem::with_id(
+            app,
+            MENU_CALL_ACTIVE,
+            call_menu_label(call_alias),
+            true,
+            None::<&str>,
+        )?;
+        menu.append(&call_row)?;
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
     if items.is_empty() {
         let none = MenuItem::with_id(app, "tray-none", "没有未读消息", false, None::<&str>)?;
         menu.append(&none)?;
@@ -288,7 +352,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip(tooltip_for(0))
-        .menu(&build_menu(app, &[])?)
+        .menu(&build_menu_with_call(app, &[], false, None)?)
         // 🔴 Linux 上 TrayIconEvent **根本不会发出**(tauri 2.11.5 tray/mod.rs:66
         //    「Linux: Unsupported. The event is not emitted」),而且菜单一旦设上就
         //    换不掉 —— 所以 Linux 只能继续用原生菜单,自绘面板在那里做不出来。
@@ -298,8 +362,9 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if id == MENU_QUIT {
+                crate::cleanup_desktop_call_state();
                 app.exit(0);
-            } else if id == MENU_OPEN {
+            } else if id == MENU_OPEN || id == MENU_CALL_ACTIVE {
                 focus_main(app);
             } else if let Some(alias) = id.strip_prefix(MENU_CHAT_PREFIX) {
                 focus_main(app);
@@ -310,7 +375,16 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let builder = builder.on_tray_icon_event(|tray, event| {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
-            toggle_panel(tray.app_handle(), rect);
+            let app = tray.app_handle();
+            let main_hidden = app
+                .get_webview_window("main")
+                .map(|w| !w.is_visible().unwrap_or(true))
+                .unwrap_or(false);
+            if is_call_active_in_tray() && main_hidden {
+                focus_main(app);
+            } else {
+                toggle_panel(app, rect);
+            }
         }
     });
 
@@ -318,6 +392,52 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let builder = builder.icon_as_template(true);
     builder.build(app)?;
     Ok(())
+}
+
+/// 供 `set_desktop_call_active` 同步刷新托盘通话提示与顶部菜单项。
+pub(crate) fn set_call_status<R: Runtime>(
+    app: &AppHandle<R>,
+    active: bool,
+    alias: Option<String>,
+) -> Result<(), String> {
+    let normalized = if active {
+        normalize_call_alias(alias.as_deref())
+    } else {
+        None
+    };
+    let unread_total = if let Ok(mut snap) = CALL_TRAY_STATE.lock() {
+        snap.active = active;
+        snap.alias = normalized.clone();
+        snap.unread_total
+    } else {
+        0
+    };
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return Ok(());
+    };
+    let items = app
+        .state::<TrayModelState>()
+        .0
+        .lock()
+        .map(|slot| slot.clone())
+        .unwrap_or_default();
+    let menu = build_menu_with_call(app, &items, active, normalized.as_deref())
+        .map_err(|e| e.to_string())?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    tray.set_tooltip(Some(tooltip_for_state(
+        unread_total,
+        active,
+        normalized.as_deref(),
+    )))
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn clear_call_status() {
+    if let Ok(mut snap) = CALL_TRAY_STATE.lock() {
+        snap.active = false;
+        snap.alias = None;
+    }
 }
 
 /// 前端在未读快照变化时调用;整体重建菜单 + 标题/tooltip。
@@ -328,10 +448,16 @@ pub fn tray_update<R: Runtime>(app: AppHandle<R>, total: u32, items: Vec<TrayIte
     if let Ok(mut slot) = app.state::<TrayModelState>().0.lock() {
         *slot = items.clone();
     }
+    let (call_active, call_alias) = if let Ok(mut snap) = CALL_TRAY_STATE.lock() {
+        snap.unread_total = total;
+        (snap.active, snap.alias.clone())
+    } else {
+        (false, None)
+    };
     push_model_to_panel(&app, &items);
-    let menu = build_menu(&app, &items).map_err(|e| e.to_string())?;
+    let menu = build_menu_with_call(&app, &items, call_active, call_alias.as_deref()).map_err(|e| e.to_string())?;
     tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
-    tray.set_tooltip(Some(tooltip_for(total))).map_err(|e| e.to_string())?;
+    tray.set_tooltip(Some(tooltip_for_state(total, call_active, call_alias.as_deref()))).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
         tray.set_title(title_arg(total)).map_err(|e| e.to_string())?;
@@ -418,5 +544,22 @@ mod tests {
         // tray-icon 0.24.2 macOS: set_title(None) 不动按钮,旧标题留着。必须传 Some("")。
         assert_eq!(title_arg(0), Some(String::new()));
         assert_eq!(title_arg(1), Some("1".to_string()));
+    }
+
+    #[test]
+    fn call_status_labels_and_tooltips_format_cleanly() {
+        assert_eq!(call_menu_label(Some("  通信鸽  ")), "正在通话 · 通信鸽（点击返回）");
+        assert_eq!(call_menu_label(Some("   ")), "正在通话（点击返回）");
+        assert_eq!(call_menu_label(None), "正在通话（点击返回）");
+        assert_eq!(
+            tooltip_for_state(0, true, Some("通信鸽")),
+            "ANet · 正在通话 · 通信鸽（点击返回）"
+        );
+        assert_eq!(
+            tooltip_for_state(3, true, Some("通信鸽")),
+            "ANet · 正在通话 · 通信鸽（点击返回） · 3 条未读"
+        );
+        assert_eq!(tooltip_for_state(0, false, Some("通信鸽")), "ANet");
+        assert_eq!(tooltip_for_state(2, false, None), "ANet · 2 条未读");
     }
 }

@@ -33,6 +33,65 @@ use tauri::{Emitter, Manager};
 static NETWORK_EVENT_TASKS: LazyLock<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PROFILE_STORE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static DESKTOP_CALL_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+static CALL_CAFFEINATE: LazyLock<Mutex<Option<std::process::Child>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+#[cfg(target_os = "macos")]
+fn set_macos_caffeinate(active: bool) {
+    let Ok(mut slot) = CALL_CAFFEINATE.lock() else {
+        return;
+    };
+    if active {
+        if let Some(child) = slot.as_mut() {
+            if matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            let _ = child.wait();
+            *slot = None;
+        }
+        let pid = std::process::id().to_string();
+        if let Ok(child) = std::process::Command::new("/usr/bin/caffeinate")
+            .args(["-i", "-w", &pid])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            *slot = Some(child);
+        }
+    } else if let Some(mut child) = slot.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_macos_caffeinate(_active: bool) {}
+
+pub(crate) fn cleanup_desktop_call_state() {
+    DESKTOP_CALL_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    set_macos_caffeinate(false);
+    tray::clear_call_status();
+}
+
+fn should_hide_main_on_close(label: &str, call_active: bool) -> bool {
+    label == "main" && call_active
+}
+
+#[tauri::command]
+fn set_desktop_call_active(
+    app: tauri::AppHandle,
+    active: bool,
+    alias: Option<String>,
+) -> Result<(), String> {
+    DESKTOP_CALL_ACTIVE.store(active, std::sync::atomic::Ordering::SeqCst);
+    set_macos_caffeinate(active);
+    tray::set_call_status(&app, active, alias)
+}
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1272,6 +1331,15 @@ mod tests {
         let empty = ProfileIndex::default();
         assert!(resolve_trusted_profile_auth_with(&empty, None, None, |_| Ok("utok_x".to_owned())).is_none());
     }
+
+    #[test]
+    fn close_to_tray_only_applies_to_main_window_during_active_call() {
+        assert!(should_hide_main_on_close("main", true));
+        assert!(!should_hide_main_on_close("main", false));
+        assert!(!should_hide_main_on_close("tray-panel", true));
+        assert!(!should_hide_main_on_close("workspace-1", true));
+        assert!(!should_hide_main_on_close("workspace-1", false));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1287,6 +1355,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let active = DESKTOP_CALL_ACTIVE.load(std::sync::atomic::Ordering::SeqCst);
+                if should_hide_main_on_close(window.label(), active) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             // 先于任何通知登记 bundle id,否则 macOS 弹「Where is use_default?」(见 chat_notify.rs)
             chat_notify::init_notification_app(app.handle());
@@ -1365,9 +1442,11 @@ pub fn run() {
             call_vision::vision_list_sources,
             call_vision::vision_capture_frame,
             call_vision::vision_open_permission_settings,
+            set_desktop_call_active,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+    cleanup_desktop_call_state();
     local_ipc::disconnect_all();
     local_logs::stop_all_watches();
     let _ = local_hub::stop_local_hub_inner();

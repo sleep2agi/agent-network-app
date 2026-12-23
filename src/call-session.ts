@@ -46,6 +46,9 @@ export type LiveView = {
 
 const HALF_DUPLEX_BUFFERING_GUARD_MS = 4000;
 const ASR_FINISH_TIMEOUT_MS = 12_000;
+export const FOREGROUND_FRAME_LOST_MS = 5_000;
+export const BACKGROUND_FRAME_LOST_MS = 45_000;
+export const REALTIME_TRANSIENT_RETRY_DELAY_MS = 600;
 
 function meaningfulHeardLength(heard: string): number {
   return Array.from(heard.replace(/[\s\p{P}\p{S}]+/gu, '')).length;
@@ -82,6 +85,12 @@ export class CallSession {
   private grace?: ReturnType<typeof setTimeout>;
   private transcribeTimer?: ReturnType<typeof setTimeout>;
   private readonly asrFinishTimeoutMs: number;
+  private readonly isForeground: () => boolean;
+  private readonly foregroundLostMs: number;
+  private readonly backgroundLostMs: number;
+  private readonly realtimeRetryDelayMs: number;
+  private cancelRealtimeRetry?: () => void;
+  private audioInterrupted = false;
   private dispatch = 0;
   private atStart?: CallReceipt | null;
   private closed = false;
@@ -102,10 +111,40 @@ export class CallSession {
     this.vision = bridge;
   }
 
+  /**
+   * Pause the hardware frame watchdog while an OS interruption (incoming phone call,
+   * alarm, or transient audio focus loss) temporarily suspends microphone capture.
+   */
+  setAudioInterrupted(paused: boolean) {
+    if (this.closed) return;
+    const next = Boolean(paused);
+    if (this.audioInterrupted === next) {
+      if (!next) this.lastFrame = Date.now();
+      return;
+    }
+    this.audioInterrupted = next;
+    if (!next) {
+      this.lastFrame = Date.now();
+    }
+  }
+
   constructor(private target: CallTarget, private speech: CallLink, private net: CallTransport, private events: Events,
     private echoCancellation: boolean, mic?: string, device?: string,
-    opts?: { asrFinishTimeoutMs?: number; prefetchTimeoutMs?: number }) {
+    opts?: {
+      asrFinishTimeoutMs?: number;
+      prefetchTimeoutMs?: number;
+      isForeground?: () => boolean;
+      guardIntervalMs?: number;
+      foregroundLostMs?: number;
+      backgroundLostMs?: number;
+      realtimeRetryDelayMs?: number;
+    }) {
     this.asrFinishTimeoutMs = Math.max(1, opts?.asrFinishTimeoutMs ?? ASR_FINISH_TIMEOUT_MS);
+    this.isForeground = opts?.isForeground ?? (() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
+    this.foregroundLostMs = Math.max(1, opts?.foregroundLostMs ?? FOREGROUND_FRAME_LOST_MS);
+    this.backgroundLostMs = Math.max(this.foregroundLostMs, opts?.backgroundLostMs ?? BACKGROUND_FRAME_LOST_MS);
+    this.realtimeRetryDelayMs = Math.max(0, opts?.realtimeRetryDelayMs ?? REALTIME_TRANSIENT_RETRY_DELAY_MS);
+    const guardIntervalMs = Math.max(10, opts?.guardIntervalMs ?? 1000);
     if ('realtime' in speech) {
       this.view.manual = true;
       this.view.realtime = true;
@@ -133,8 +172,12 @@ export class CallSession {
       },
     }, opts?.prefetchTimeoutMs !== undefined ? { prefetchTimeoutMs: opts.prefetchTimeoutMs } : {});
     this.guard = setInterval(() => {
-      if (Date.now() - this.lastFrame > 5000 || !this.speech.current()) this.events.lost();
-    }, 1000);
+      if (this.closed) return;
+      if (!this.speech.current()) { this.events.lost(); return; }
+      if (this.audioInterrupted) return;
+      const maxGap = this.isForeground() ? this.foregroundLostMs : this.backgroundLostMs;
+      if (Date.now() - this.lastFrame > maxGap) this.events.lost();
+    }, guardIntervalMs);
     this.gate = new CallAudioGate({
       begin: () => {
         this.pauseSend();
@@ -614,6 +657,39 @@ export class CallSession {
     if (result === 'rejected' && !this.view.pending) this.patch({ pending });
   }
 
+  private isTransientRealtimeError(err: unknown): boolean {
+    if (!err) return false;
+    if (typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError') {
+      return false;
+    }
+    if (err instanceof VoiceRealtimeError) {
+      if (err.status === 401 || err.status === 403 || err.code === 'permission_denied') return false;
+      if (err.fallbackRecommended || err.visionRetryable) return false;
+      return err.code === 'network' || err.code === 'stream_failed' || err.status === 0 ||
+        err.status === 408 || err.status === 429 || err.status >= 500;
+    }
+    return true;
+  }
+
+  private sleepRealtimeRetry(ms: number, dispatch: number): Promise<boolean> {
+    if (ms <= 0) return Promise.resolve(!this.closed && dispatch === this.dispatch);
+    return new Promise<boolean>(resolve => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this.cancelRealtimeRetry === cancel) this.cancelRealtimeRetry = undefined;
+        resolve(ok);
+      };
+      const cancel = () => done(false);
+      this.cancelRealtimeRetry = cancel;
+      const timer = setTimeout(() => {
+        done(!this.closed && dispatch === this.dispatch);
+      }, ms);
+    });
+  }
+
   private async runRealtime(
     pending: string,
     dispatch: number,
@@ -622,6 +698,7 @@ export class CallSession {
     uploadedAttachments?: TaskAttachment[],
     deferredFallbackFrame?: import('./call-vision').VisionFrame,
     isVisionRetry = false,
+    isNetworkRetry = false,
   ) {
     const realtime = this.net.realtime;
     if (!realtime) { await this.submitLegacy(pending, dispatch, uploadedAttachments); return; }
@@ -704,7 +781,30 @@ export class CallSession {
       // retry once immediately without `vision_frame` so the voice call never drops.
       if (visionFrame && !isVisionRetry && err instanceof VoiceRealtimeError && err.visionRetryable) {
         this.patch({ visionNotice: t('call.vision.hubUnsupported') });
-        await this.runRealtime(pending, dispatch, fallbackTitle, undefined, uploadedAttachments, deferredFallbackFrame, true);
+        await this.runRealtime(pending, dispatch, fallbackTitle, undefined, uploadedAttachments, deferredFallbackFrame, true, isNetworkRetry);
+        return;
+      }
+      // Lockscreen / Wi-Fi <-> 5G handoff resilience (#6657): retry once after 600ms
+      // when a transient network error strikes before any sentence or task dispatch.
+      if (
+        !isNetworkRetry &&
+        spokenParts.length === 0 &&
+        !dispatched &&
+        this.isTransientRealtimeError(err)
+      ) {
+        const shouldRetry = await this.sleepRealtimeRetry(this.realtimeRetryDelayMs, dispatch);
+        if (!shouldRetry || this.closed || dispatch !== this.dispatch) return;
+        if (!this.speech.current()) { this.events.lost(); return; }
+        await this.runRealtime(
+          pending,
+          dispatch,
+          fallbackTitle,
+          visionFrame,
+          uploadedAttachments,
+          deferredFallbackFrame,
+          isVisionRetry,
+          true,
+        );
         return;
       }
       const shouldFallback =
@@ -778,7 +878,9 @@ export class CallSession {
     const player = this.playback;
     const rt = this.realtimeCtrl;
     const queueActive = this.ttsQueue?.isActive;
-    if (!player && !rt && !queueActive && !this.view.thinking) return;
+    const hasRetry = !!this.cancelRealtimeRetry;
+    if (!player && !rt && !queueActive && !this.view.thinking && !hasRetry) return;
+    this.cancelRealtimeRetry?.();
     this.playback = undefined;
     this.realtimeCtrl = undefined;
     if (this.liveInput) {
@@ -844,6 +946,7 @@ export class CallSession {
     clearTimeout(this.grace);
     clearTimeout(this.transcribeTimer);
     this.transcribeTimer = undefined;
+    this.cancelRealtimeRetry?.();
     for (const unsub of this.localVisionUnsubs) {
       try { unsub(); } catch { /* ignore */ }
     }

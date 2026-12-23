@@ -9,7 +9,7 @@ import { fullTextTitleRef } from './full-text-title';
 import { formatElapsed } from './voice-input-model';
 import { useAgentCall, type CallProps } from './useAgentCall';
 import { callAboutKey, callHint, canSummarizeCall, type CallExit } from './agent-call';
-import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, type VisionState } from './call-vision';
+import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, isTauriDesktopRuntime, type VisionState } from './call-vision';
 import { createDesktopCallVisionBridge } from './call-vision-bridge';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import './i18n-call';
@@ -185,7 +185,13 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
       return;
     }
     const onHidden = () => {
-      if (document.visibilityState === 'hidden') visionRef.current?.stopAll();
+      if (document.visibilityState !== 'hidden') return;
+      // Never stop the voice call, and never stop Tauri desktop screen/camera sharing when
+      // switching windows or minimizing to the tray. Only pause camera capture in non-Tauri browser tabs.
+      if (isTauriDesktopRuntime()) return;
+      if (visionRef.current?.snapshot.activeKind === 'camera') {
+        visionRef.current.stopAll();
+      }
     };
     const onUnload = () => { visionRef.current?.stopAll(); };
     document.addEventListener('visibilitychange', onHidden);

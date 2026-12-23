@@ -14,4 +14,7 @@ function subscribe(notify: () => void) {
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', notify);
   };
 }
+export function subscribeChatForeground(notify: () => void) {
+  return subscribe(notify);
+}
 export const useChatForeground = () => useSyncExternalStore(subscribe, chatForeground, () => false);
