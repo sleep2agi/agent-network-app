@@ -656,29 +656,33 @@ await test('light follows each projected event from sender to recipient without 
 
 await test('the gateway stays beside Work without moving any employees or changing the drill target', () => {
   const { members, orgData } = build583Fixture();
-  const siblings = ['TMWork', '平台', '研发', '基础设施', '交付', '客户端', '支持', '工具', 'TMAI网关团队'];
+  const siblings = ['TMWork', '平台', '研发', '基础设施', '交付', '客户端', '支持', '工具', '数据', '设计', 'TMAI网关团队'];
   const root = orgData.departments[0];
   orgData.departments = [root, ...siblings.map((name, i) => ({
     ...root, id: 'team' + i, name, parent_id: root.id, sort: i,
   }))];
-  const people = members.slice(0, 126).map((m, i) => ({
-    ...m, departmentId: 'team' + (i < 50 ? 0 : i < 120 ? 1 + i % 7 : 8),
+  const people = members.slice(0, 146).map((m, i) => ({
+    ...m, departmentId: 'team' + (i < 50 ? 0 : i < 140 ? 1 + i % 9 : 10),
   }));
   const original = JSON.stringify(orgData);
   const scene = buildPanorama3DScene({ members: people, orgData });
   const work = scene.teams.find(t => t.id === 'team0')!;
-  const gateway = scene.teams.find(t => t.id === 'team8')!;
+  const gateway = scene.teams.find(t => t.id === 'team10')!;
   const distance = (t: typeof work) => Math.hypot(work.pos.x - t.pos.x, work.pos.y - t.pos.y);
   assert.equal(distance(gateway), Math.min(...scene.teams.filter(t => t.orgLevel === 2 && t !== work).map(distance)));
   assert.equal(gateway.displayLabel, '大模型网关 6');
-  assert.equal(gateway.drillDeptId, 'team8');
+  assert.equal(gateway.drillDeptId, 'team10');
   assert.equal(gateway.parentTeamId, work.parentTeamId);
   assert.equal(work.subtreeCount, 50);
-  const frame = projectPanorama3DFrame({ scene, width: 980, height: 680, camera: PANORAMA_3D_HOME_CAMERA });
-  const badge = frame.teams.find(t => t.team.id === gateway.id)!;
-  assert(badge.showLabel);
-  const hit = hitTestPanorama3D(frame, badge.labelX, badge.labelY);
-  assert(hit?.kind === 'team' && hit.team.team.drillDeptId === 'team8');
+  for (const [width, height] of [[980, 680], [1030, 404]]) {
+    const frame = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA });
+    for (const team of [work, gateway]) {
+      const badge = frame.teams.find(t => t.team.id === team.id)!;
+      assert(badge.showLabel, team.name + ' should be visible at height ' + height);
+      const hit = hitTestPanorama3D(frame, badge.labelX, badge.labelY);
+      assert(hit?.kind === 'team' && hit.team.team.drillDeptId === team.id);
+    }
+  }
   assert.equal(JSON.stringify(orgData), original);
 });
 

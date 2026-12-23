@@ -90,6 +90,7 @@ export interface Panorama3DTeamNode {
   id: string;
   name: string;
   cleanName: string;
+  paired?: boolean;
   displayCount: number;
   displayLabel: string;
   parentId: string | null;
@@ -893,6 +894,7 @@ export function buildPanorama3DScene(input: {
     const teamNode: Panorama3DTeamNode = {
       id: bucket.id,
       name: bucket.name,
+      paired: !!pair && (pair.work === bucket.id || pair.gateway === bucket.id),
       cleanName: `${prefix}${cleanName}`,
       displayCount,
       displayLabel: `${prefix}${cleanName} ${displayCount}`,
@@ -1068,7 +1070,10 @@ export function buildPanorama3DScene(input: {
     { x: -0.66, y: 0.50 },   // #7 TM知识库 9
     { x: -0.50, y: -0.54 },  // #8 TM安全 8
     { x: -1.04, y: 0.40 },   // #9 TMAI评测运维 8
-    { x: 0.06, y: 0.54 },    // #10 TMAI网关 6
+    // Leave room between the linked teams and the outer rows of unassigned staff
+    // for a full, clickable caption on short windows.
+    pair && majorGroups[0]?.buckets.some(b => b.id === pair.work)
+      ? { x: -0.08, y: 0.50 } : { x: 0.06, y: 0.54 },
     { x: -0.92, y: -0.44 },  // #11 TM云盘 4
   ];
 
@@ -1810,6 +1815,7 @@ export function projectPanorama3DFrame(input: {
     const fA = focusedSubtreeTeamIds.has(a.team.id) ? 0 : 1;
     const fB = focusedSubtreeTeamIds.has(b.team.id) ? 0 : 1;
     if (fA !== fB) return fA - fB;
+    if (!!a.team.paired !== !!b.team.paired) return a.team.paired ? -1 : 1;
     const prioA = a.team.orgLevel === 2 ? 0 : a.team.orgLevel === 3 ? 1 : 2;
     const prioB = b.team.orgLevel === 2 ? 0 : b.team.orgLevel === 3 ? 1 : 2;
     return prioA - prioB || b.team.subtreeCount - a.team.subtreeCount || a.team.rank - b.team.rank;

@@ -206,11 +206,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const queryText = showPanorama ? panoramaSearch : topSearch;
   const setQueryText = showPanorama ? setPanoramaSearch : setTopSearch;
   const teamNames = useMemo(() => new Map(data.orgOptions.filter(option => !option.isAll)
-    .map(option => [option.id, option.name])), [data.orgOptions]);
+    .map(option => [option.id, option.displayAlias ?? option.name])), [data.orgOptions]);
   const teamMatches = useMemo(() => findStudioTeams(data.orgOptions, queryText, data.selectedOrgId),
     [data.orgOptions, queryText, data.selectedOrgId]);
   const { parent, groupTargets, peers, quickPeers } = useMemo(() => studioTeamLinks(data.orgData, data.selectedOrgId, topology.groups),
     [data.orgData, data.selectedOrgId, topology.groups]);
+  const compactPeer = !wide && size.width >= 620 && quickPeers.find(peer => peer.id !== data.selectedOrgId);
   const searchHighlightNodeId = useMemo(
     () => (topSearch.trim() ? resolveTopSearchNodeId(topSearch, topology) : null),
     [topSearch, topology],
@@ -507,6 +508,17 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
           </Pressable>
+          {compactPeer && (
+            <Pressable testID="studio-compact-peer" accessibilityRole="button"
+              accessibilityLabel={t('studio.enterGroup', { group: compactPeer.name })}
+              onPress={() => openTeam(compactPeer.id)}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6,
+                paddingHorizontal: 8, height: 34, borderRadius: radius.item,
+                backgroundColor: pressed ? P.cardHoverBg : 'transparent' })}>
+              <Ionicons name="swap-horizontal-outline" size={15} color={P.textSecondary} />
+              <Text numberOfLines={1} style={{ color: P.cyan, fontSize: 13 }}>{compactPeer.name}</Text>
+            </Pressable>
+          )}
           {wide && allViewToggle && <View style={{ width: 1, height: 18, backgroundColor: P.border }} />}
           {wide && allViewToggle}
           {wide && mapControls}
@@ -654,7 +666,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               <View key={team.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: P.cyanSoft,
                 gap: 6, paddingHorizontal: 10, borderRadius: radius.item, marginBottom: 3 }}>
                 <Pressable testID={showOrg ? `studio-locate-team-${team.id}` : `studio-enter-team-${team.id}`} accessibilityRole="button"
-                  accessibilityLabel={showOrg ? t('studio.locateTeam') + ' ' + team.pathLabel : t('studio.enterGroup', { group: team.pathLabel })}
+                  accessibilityLabel={showOrg ? t('studio.locateTeam') + ' ' + (team.displayAlias ?? team.pathLabel)
+                    : t('studio.enterGroup', { group: team.displayAlias ?? team.pathLabel })}
                   onPress={() => selectTeamResult(team.id)}
                   style={{ flex: 1, alignItems: 'center', flexDirection: 'row', paddingVertical: 9, gap: 9 }}>
                   <Ionicons name="git-network-outline" size={18} color={P.cyan} />
