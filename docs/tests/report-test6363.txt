@@ -1,0 +1,42 @@
+ANet 6363 · Provider network checks from host supervisors
+
+Reproduce the two paths
+- Save an enabled Chat Completions provider. In an isolated installation, fail
+  the Hub resolver and report a 403 from one online daemon. Confirm that the
+  Hub failure remains visible. Change the provider revision during a second
+  request and verify the old reply is discarded.
+- The keyless check is independent of the Hub credential test. It reports a
+  transport outcome for the selected daemon. Neither a 200 nor a 403 verifies
+  a model. An offline daemon cannot run a check.
+
+App checks with Node 22 and Bun 1.3.14
+- npm ci, npm run typecheck and Expo web export passed.
+- bun src/hub-provider-management.test.ts passed 20/20.
+- bun src/hub-provider-diagnostics.test.ts passed 37/37 including stale and
+  mismatched identities, access denial and legacy route responses.
+- bun src/hub-provider-receipt.test.ts passed.
+- In tests/hub-provider-management, drive.mjs passed 106/106 assertions.
+  daemon.mjs passed on the real export with simulated provider routes
+  at 1440px light, 390px dark and 320px light. The 320px case initially
+  overflowed at the host name. The action now wraps onto a separate line.
+  The Docker browser target runs both scripts.
+
+Cross-component smoke on 2026-12-16
+- An exported app in Chromium was connected through a local test bridge to
+  the candidate Hub running in Docker with networking disabled, a disposable
+  SQLite database and synthetic users. The Hub and real handler exchanged
+  events over SSE and MCP. HTTP results for the external provider were
+  injected. The Hub test timed out. Three supported daemons returned 403,
+  200 and a timeout. The offline and legacy entries received no checks.
+  There were zero requests on opening the panel and three on testing all.
+- No production traffic, actual provider credentials, inference, native
+  installation or external network path was tested. These results cannot
+  identify where a reported real-world connection is blocked.
+
+Protocol labels
+- Reproduced the #6207 browser timeout on the deepseek card. The previous
+  selector expected a protocol at the start of the result. The title now
+  starts with its source. Require the exact "Hub · <protocol> · " prefix
+  for all three protocol actions. The local Chromium drive passed those
+  checks with one write and exactly four protocol tests.
+  Full #6207 run passed 304 assertions with 19 PNGs and 10 themes.

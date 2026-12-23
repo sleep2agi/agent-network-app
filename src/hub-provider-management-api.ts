@@ -261,6 +261,66 @@ export async function testHubProviderConfig(
   return { kind: 'ok', result };
 }
 
+// Daemon reachability is a transport observation only. Keep these responses out
+// of the Hub verification cache and never send a URL, API key or model name.
+export type DaemonNetworkResult =
+  | { kind: 'http'; code: number; ms: number }
+  | { kind: 'timeout' | 'network' | 'tls' | 'blocked' | 'offline' | 'unavailable'
+      | 'upgrade' | 'busy' | 'noReply' | 'denied' | 'stale' | 'unsupported' | 'hubError' };
+
+export async function testProviderDaemonNetwork(
+  cfg: HubConfig,
+  provider: Pick<HubProvider, 'id' | 'revision'>,
+  daemonId: string,
+  protocol: HubProviderProtocol,
+  signal: AbortSignal,
+): Promise<DaemonNetworkResult> {
+  if (signal.aborted || !daemonId || !provider.id || !cfg.networkId) return { kind: 'hubError' };
+  const res = await boundedProviderRestFetch(
+    cfg,
+    `/api/providers/${encodeURIComponent(provider.id)}/daemon-test`,
+    { method: 'POST', body: JSON.stringify({ daemon_node_id: daemonId, revision: provider.revision, protocol }) },
+    signal,
+    18_000,
+  );
+  if (!res || signal.aborted) return { kind: 'hubError' };
+  const data = tryParseJson(res.text);
+  if (res.status === 401 || res.status === 403) return { kind: 'denied' };
+  if (res.status === 404 && data?.error === 'daemon_not_found') return { kind: 'unavailable' };
+  if (isLegacyUnsupportedResponse(res.status, res.contentType, res.text, data)) return { kind: 'upgrade' };
+  if (res.status !== 200 || data?.ok !== true) {
+    switch (data?.error) {
+      case 'daemon_offline': return { kind: 'offline' };
+      case 'daemon_probe_busy': return { kind: 'busy' };
+      case 'daemon_probe_unsupported': return { kind: 'upgrade' };
+      case 'daemon_probe_no_reply': return { kind: 'noReply' };
+      case 'daemon_probe_target_unsupported': return { kind: 'unsupported' };
+      case 'hub_provider_not_found':
+      case 'hub_provider_disabled':
+      case 'hub_provider_revision_conflict':
+      case 'runtime_protocol_not_supported': return { kind: 'stale' };
+      default: return { kind: 'hubError' };
+    }
+  }
+  if (data.source !== 'daemon' || data.network_id !== cfg.networkId || data.provider_id !== provider.id
+    || data.revision !== provider.revision || data.protocol !== protocol || data.daemon_node_id !== daemonId
+    || !Number.isInteger(data.latency_ms) || data.latency_ms < 0 || data.latency_ms > 60_000) {
+    return { kind: 'hubError' };
+  }
+  if (data.status === 'http' && Number.isInteger(data.http_status) && data.http_status >= 100 && data.http_status <= 599) {
+    return { kind: 'http', code: data.http_status, ms: data.latency_ms };
+  }
+  if (data.http_status !== null) return { kind: 'hubError' };
+  switch (data.status) {
+    case 'network_error': return { kind: 'network' };
+    case 'timeout': return { kind: 'timeout' };
+    case 'tls_error': return { kind: 'tls' };
+    case 'probe_resolve_unsafe_ip':
+    case 'probe_target_forbidden': return { kind: 'blocked' };
+    default: return { kind: 'hubError' };
+  }
+}
+
 export type HubProviderBindingsOutcome =
   | { kind: 'ok'; data: HubProviderBindingsResponse }
   | { kind: 'unsupported' }
