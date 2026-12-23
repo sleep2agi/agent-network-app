@@ -3,7 +3,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useTranslation } from './i18n-react';
 import { Ionicons } from './icons';
 import { Text } from './ui-text';
-import { colors, radius } from './theme';
+import { colors, onThemeChange, radius } from './theme';
 import type { CallSession, LiveView } from './call-session';
 
 export function PickupSwitch({ enabled, toggle, disabled }: {
@@ -18,7 +18,7 @@ export function PickupSwitch({ enabled, toggle, disabled }: {
       <Text numberOfLines={1} style={[s.label, { color: colors.text }]}>{t('call.noisy')}</Text>
       <View style={[s.track, { backgroundColor: enabled ? colors.solidBrand : colors.textMuted,
         alignItems: enabled ? 'flex-end' : 'flex-start' }]}>
-        <View style={[s.thumb, { backgroundColor: colors.onSolid }]} />
+        <View style={s.thumb} />
       </View>
     </Pressable>
   );
@@ -52,12 +52,14 @@ export function HeldMic({ live, session }: { live: LiveView; session?: CallSessi
   );
 }
 
-const s = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   toggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 8, paddingHorizontal: 4, flexShrink: 1 },
   label: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
   track: { width: 34, height: 20, borderRadius: radius.pill, padding: 2 },
-  thumb: { width: 16, height: 16, borderRadius: radius.pill },
+  thumb: { backgroundColor: colors.onSolid, width: 16, height: 16, borderRadius: radius.pill },
   hold: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', width: '100%', maxWidth: 384,
     minHeight: 46, paddingHorizontal: 14, borderRadius: radius.pill, alignSelf: 'center' },
   action: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
 });
+let s = makeStyles();
+onThemeChange(() => { s = makeStyles(); });
