@@ -3095,7 +3095,7 @@ export const getSourceDirectory = async (cfg: HubConfig, requestId: string, netw
 
 // ── #4150 现有项目 → 新空 Session（gated preview）──────────────────────────
 export type ProjectCreatePostResult =
-  | { ok: true; requestId: string; status: string; sessionCreation?: string; label: string }
+  | { ok: true; requestId: string; status: string; sessionCreation?: string; reason?: string; label: string }
   | { ok: false; unavailable?: true; denied?: boolean; conflict?: boolean; reason?: string; error: string };
 
 const projectCreateLabelOf = (d: any): string => String(d?.status ?? '');
@@ -3122,11 +3122,12 @@ export const postSourceProjectCreate = async (cfg: HubConfig, sel: ProjectCreate
       if (/conflict|409/i.test(e)) return { ok: false, conflict: true, error: e };
       return { ok: false, error: e || 'Hub 返回空响应' };
     }
-    return { ok: true, requestId: d.request_id, status: projectCreateLabelOf(d), sessionCreation: d.session_creation, label: projectCreateLabelOf(d) };
+    const reason = typeof d.reason === 'string' && d.reason.trim() ? d.reason.trim() : (typeof d.error === 'string' && d.error.trim() ? d.error.trim() : undefined);
+    return { ok: true, requestId: d.request_id, status: projectCreateLabelOf(d), sessionCreation: d.session_creation, ...(reason ? { reason } : {}), label: projectCreateLabelOf(d) };
   } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
 };
 
-export const getSourceProjectCreate = async (cfg: HubConfig, requestId: string, networkId: string): Promise<{ ok: true; status: string; sessionCreation?: string; childNodeId?: string } | { ok: false; error: string }> => {
+export const getSourceProjectCreate = async (cfg: HubConfig, requestId: string, networkId: string): Promise<{ ok: true; status: string; sessionCreation?: string; childNodeId?: string; reason?: string } | { ok: false; error: string }> => {
   try {
     const res = await withTimeout(signal => appFetch(`${cfg.serverUrl}/api/node-session-control/source/project-create/${encodeURIComponent(requestId)}?network_id=${encodeURIComponent(networkId)}`, { headers: headers(cfg), signal }));
     if (!res.ok) {
@@ -3136,7 +3137,8 @@ export const getSourceProjectCreate = async (cfg: HubConfig, requestId: string, 
     }
     const d = await res.json().catch(() => null) as any;
     if (!d || d.ok !== true) return { ok: false, error: String(d?.error ?? 'Hub 返回空响应') };
-    return { ok: true, status: String(d.status ?? ''), sessionCreation: d.session_creation, childNodeId: d.child_node_id };
+    const reason = typeof d.reason === 'string' && d.reason.trim() ? d.reason.trim() : (typeof d.error === 'string' && d.error.trim() ? d.error.trim() : undefined);
+    return { ok: true, status: String(d.status ?? ''), sessionCreation: d.session_creation, childNodeId: d.child_node_id, ...(reason ? { reason } : {}) };
   } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e) }; }
 };
 

@@ -559,6 +559,7 @@ export default function NodeSourcePalette({
       let status = result.status;
       let sessionCreation = result.sessionCreation;
       let childNodeId: string | undefined;
+      let reason = result.reason;
       for (let i = 0; i < 26 && status !== 'registration_confirmed' && status !== 'unknown_rotation_required'; i++) {
         if (!liveRef.current) return;
         await new Promise(resolve => setTimeout(resolve, FORK_POLL_MS));
@@ -567,9 +568,24 @@ export default function NodeSourcePalette({
         status = polled.status;
         sessionCreation = polled.sessionCreation;
         childNodeId = polled.childNodeId;
+        reason = polled.reason ?? reason;
       }
-      setNotice(projectCreateLabel(classifyProjectCreate(status as Parameters<typeof classifyProjectCreate>[0], sessionCreation, childNodeId)));
-      if (status === 'registration_confirmed') setProjectUnresolved(false);
+      const outcome = classifyProjectCreate(
+        status as Parameters<typeof classifyProjectCreate>[0],
+        sessionCreation,
+        childNodeId,
+        { reason, isAttach: Boolean(submission.selection.sessionId) },
+      );
+      if (outcome.kind === 'rejected') {
+        // #5861：服务端明确回执 session_creation=not_performed（零新建会话），解除 unresolved 并清空旧 intent，
+        // 方便用户改选会话后以全新 intent_id 发起新请求（旧请求绝不自动重放）。
+        intentRef.current = null;
+        setProjectUnresolved(false);
+        setErrorText(projectCreateLabel(outcome));
+        return;
+      }
+      setNotice(projectCreateLabel(outcome));
+      if (outcome.kind === 'registered') setProjectUnresolved(false);
     } catch (error) {
       if (liveRef.current) setErrorText(String((error as Error)?.message ?? error));
     } finally {

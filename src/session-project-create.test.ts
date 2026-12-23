@@ -1,5 +1,7 @@
 // ck-style：#4150 新会话（现有项目）契约：五字段 / 旧快照不可用 / unknown 语义 / 注册回执不称健康
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { setLanguagePreference } from './i18n';
 import {
   buildProjectCreateBody, validateProjectCreateSelection, canUseSnapshotForNewSession,
   classifyProjectCreate, projectCreateErrorText, projectCreateLabel,
@@ -32,6 +34,7 @@ ck('fresh selection allowed', canUseSnapshotForNewSession({ snapshot: { expiresA
 ck('missing capability refused', !canUseSnapshotForNewSession({ snapshot: { selectionExpiresAt: now + 600_000 }, hasProjectCreateCapability: false, now }).ok);
 
 // 状态语义
+setLanguagePreference('zh');
 ck('registration_confirmed → registered', classifyProjectCreate('registration_confirmed', 'confirmed', 'node_prjc_1').kind === 'registered');
 ck('registration label never says online/healthy', !/online|healthy|TUI ready/i.test(projectCreateLabel(classifyProjectCreate('registration_confirmed', 'confirmed'))));
 ck('unknown_rotation_required → unknown', classifyProjectCreate('unknown_rotation_required').kind === 'unknown');
@@ -50,6 +53,68 @@ ck('projectCreateErrorText maps version-unsupported errors to unified readable c
   projectCreateErrorText('opencode_cli_version_unsupported') === renderReason(VERSION_UNSUPPORTED_ENTRY));
 ck('projectCreateErrorText preserves unavailable gate tail for other errors',
   projectCreateErrorText('project_create_unavailable', true).includes('该通道未开放（不会退回普通创建）'));
+
+// #5861（选项 A）：unknown_rotation_required + session_creation='not_performed' 不再伪装为 unknown（可能已创建）
+{
+  // 1) attach 占用场景（仅返回 unknown_rotation_required + not_performed，无额外 reason）
+  const attachRejected = classifyProjectCreate('unknown_rotation_required', 'not_performed', undefined, { isAttach: true });
+  ck('#5861 attach + not_performed → kind=rejected (not unknown)',
+    attachRejected.kind === 'rejected' && attachRejected.sessionCreation === 'not_performed' && attachRejected.isAttach === true);
+  setLanguagePreference('zh');
+  const attachZh = projectCreateLabel(attachRejected);
+  ck('#5861 zh attach copy explains occupied + zero session created, never says 可能已创建',
+    attachZh.includes('未创建新会话') && attachZh.includes('占用') && !attachZh.includes('可能已创建') && !attachZh.includes('session_creation=unknown'));
+  setLanguagePreference('en');
+  const attachEn = projectCreateLabel(attachRejected);
+  ck('#5861 en attach copy explains occupied + zero session created, never says may already have been created',
+    attachEn.includes('No new session was created') && attachEn.includes('occupied') && !attachEn.includes('may already have been created'));
+
+  // 2) 带明确占用 reason（如 session_occupied）→ 统一 source 域占用句式
+  setLanguagePreference('zh');
+  const withOccupiedReason = classifyProjectCreate('unknown_rotation_required', 'not_performed', undefined, { reason: 'session_occupied', isAttach: true });
+  ck('#5861 not_performed + session_occupied reason uses unified SESSION_OCCUPIED copy (zh)',
+    withOccupiedReason.kind === 'rejected' && projectCreateLabel(withOccupiedReason) === renderReason(SESSION_OCCUPIED_ENTRY));
+  setLanguagePreference('en');
+  ck('#5861 not_performed + session_occupied reason uses unified SESSION_OCCUPIED copy (en)',
+    projectCreateLabel(withOccupiedReason) === renderReason(SESSION_OCCUPIED_ENTRY));
+
+  // 3) 非 attach 的 not_performed → 明确告知未新建会话，需重新选择后发起新请求
+  setLanguagePreference('zh');
+  const plainRejected = classifyProjectCreate('unknown_rotation_required', 'not_performed');
+  const plainZh = projectCreateLabel(plainRejected);
+  ck('#5861 non-attach not_performed (zh) states zero session created and no auto-replay',
+    plainRejected.kind === 'rejected' && plainZh.includes('未创建新会话') && plainZh.includes('不会自动重放') && !plainZh.includes('可能已创建'));
+  setLanguagePreference('en');
+  const plainEn = projectCreateLabel(plainRejected);
+  ck('#5861 non-attach not_performed (en) states zero session created and no auto-replay',
+    plainEn.includes('No new session was created') && plainEn.includes('will not be replayed automatically'));
+
+  // 4) 真 unknown（session_creation='unknown'）仍维持严格不可重放与「可能已创建」安全提示（中英双语）
+  const trueUnknown = classifyProjectCreate('unknown_rotation_required', 'unknown');
+  ck('#5861 unknown_rotation_required + unknown stays kind=unknown',
+    trueUnknown.kind === 'unknown' && trueUnknown.sessionCreation === 'unknown');
+  setLanguagePreference('en');
+  const unknownEn = projectCreateLabel(trueUnknown);
+  ck('#5861 en true unknown warns may already have been created & forbids auto replay',
+    unknownEn.includes('session_creation=unknown') && unknownEn.includes('may already have been created') && unknownEn.includes('check the node list'));
+  setLanguagePreference('zh');
+
+  // 5) NodeSourcePalette & api.ts 接线守卫
+  const paletteSrc = readFileSync(new URL('./NodeSourcePalette.tsx', import.meta.url), 'utf8');
+  const apiSrc = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
+  ck('#5861 NodeSourcePalette passes reason & isAttach to classifyProjectCreate',
+    paletteSrc.includes('{ reason, isAttach: Boolean(submission.selection.sessionId) }'));
+  ck('#5861 NodeSourcePalette clears unresolved & old intent on rejected not_performed and shows error',
+    paletteSrc.includes("if (outcome.kind === 'rejected')")
+    && paletteSrc.includes('intentRef.current = null;')
+    && paletteSrc.includes('setErrorText(projectCreateLabel(outcome));'));
+  const postIdx = apiSrc.indexOf('export const postSourceProjectCreate');
+  const getIdx = apiSrc.indexOf('export const getSourceProjectCreate');
+  ck('#5861 api.ts propagates reason from postSourceProjectCreate and getSourceProjectCreate',
+    postIdx >= 0 && getIdx > postIdx
+    && apiSrc.slice(postIdx, getIdx).includes('...(reason ? { reason } : {})')
+    && apiSrc.slice(getIdx, getIdx + 2200).includes('...(reason ? { reason } : {})'));
+}
 
 console.log(`${n}/${n} passed`);
 process.exit(0);
