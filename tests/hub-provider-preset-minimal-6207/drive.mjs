@@ -497,7 +497,7 @@ async function checkProviderProtocols() {
     for (const [button, name] of tests) {
       assert((await get(button).innerText()).includes(name));
       await get(button).click();
-      await card.getByText(new RegExp('^' + name + ' ·')).waitFor({ timeout: 4500 });
+      await card.getByText(new RegExp('^Hub · ' + name + ' ·')).waitFor({ timeout: 4500 });
     }
     ck('A confirmed protocol still shows its own result when a different protocol is tested',
       (await summary.innerText()).includes('3/3')

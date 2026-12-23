@@ -2333,6 +2333,7 @@ const sendTaskOnce = async (
 // from a supported hub that genuinely has no daemons yet; the third
 // state must be visible to callers).
 export interface HostSupervisorDaemon {
+  provider_reachability?: 'provider_reachability_v1';
   adopt_capable?: boolean;
   /** Reported by the supervisor itself. Older Hub versions omit it. */
   agent_node_version?: string | null;
