@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.772:",
+  "- Windows 窄窗通话入口补强：桌面主窗口缩到单栏或分屏（最窄 420px）时仍保留顶栏「语音通话」图标按钮，44px 图标不占长文字宽度；Android 继续使用底部「＋」面板里的语音通话入口。",
+  "",
   "What's new in 0.2.771:",
   "- 桌面端语音通话入口恢复：Windows / macOS 桌面聊天及独立窗口恢复右上角「语音通话」按钮，顶栏预留宽度随按钮显隐自动调整；手机端继续隐藏顶栏按钮并保留底部「＋」面板里的语音通话入口。",
   "- 深色作战台顶部白条修复：进入协同作战台切换到深色时，Windows 顶部标题栏、macOS 拖动条与整窗底色同步切换为作战台深色主题，离开作战台自动恢复全局主题，不再露出刺眼浅色条。",
@@ -3276,6 +3279,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.771": "2026-12-23T08:02:07Z",
   "0.2.770": "2026-12-23T05:02:24Z",
   "0.2.769": "2026-12-23T04:10:13Z",
   "0.2.768": "2026-12-23T02:13:31Z",
