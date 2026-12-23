@@ -166,6 +166,13 @@ try {
   await page.waitForFunction(before => getComputedStyle(document.querySelector('[data-testid="studio-req-r0"]')).backgroundColor !== before, rest);
   await item('req-r0').focus();
   assert.equal(await item('req-r0').evaluate(el => document.activeElement === el), true);
+  assert.doesNotMatch(await item('req-r0').innerText(), /#1000|P0/);
+  assert.match(await item('req-r0').getAttribute('aria-label'), /#1000.*P0/);
+  await page.keyboard.press('Enter');
+  await item('board-detail').waitFor();
+  assert.match(await item('board-detail').innerText(), /跟进桌面端新用户引导[\s\S]*#1000.*P0/);
+  await item('board-close').click();
+  await item('board-detail').waitFor({ state: 'detached' });
   await item('next').click();
   await item('req-r0').waitFor({ state: 'detached' });
   await item('board-filter-p0').click();
