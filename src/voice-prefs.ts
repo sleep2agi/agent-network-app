@@ -18,6 +18,7 @@ import { parseSpeakerProfile, type SpeakerProfile } from './speaker-profile';
 const MODE_KEY = 'voice_asr_mode_v1';
 const COMPOSER_KEY = 'voice_composer_input_mode_v1';
 const SYSTEM_VOICE_KEY = 'voice_system_tts_v1';
+const DOUBAO_VOICE_KEY = 'voice_personal_doubao_tts_v1';
 const PRIMARY_SPEAKER_KEY = 'voice_primary_speaker_only_v1';
 const SPEAKER_PROFILE_KEY = 'voice_speaker_profile_v1';
 const PREFS_FILE = () => `${FileSystem.documentDirectory}voice_prefs_v1.json`;
@@ -37,6 +38,7 @@ const webStorage = (): Storage | null => {
 
 let mode: VoiceMode | undefined;
 let systemVoiceId: string | undefined;
+let personalDoubaoVoiceId: string | undefined;
 let primarySpeakerOnly: boolean | undefined;
 let speakerProfile: SpeakerProfile | null | undefined;
 let unavailable: { failure: StreamFailure; upstream?: string } | null = null;
@@ -52,6 +54,7 @@ type PrefsFile = {
   [MODE_KEY]?: string;
   [COMPOSER_KEY]?: string;
   [SYSTEM_VOICE_KEY]?: string;
+  [DOUBAO_VOICE_KEY]?: string;
   [PRIMARY_SPEAKER_KEY]?: string;
   [SPEAKER_PROFILE_KEY]?: string;
 };
@@ -141,6 +144,33 @@ export async function saveSystemVoiceId(next: string): Promise<void> {
   const clean = next.trim();
   systemVoiceId = clean;
   await writeKey(SYSTEM_VOICE_KEY, clean);
+  emit();
+}
+
+/** 个人豆包超拟人 TTS 音色偏好（空串 = 默认 Vivi 2.0），通话中切换下一句即刻生效。 */
+export async function loadPersonalDoubaoVoiceId(): Promise<string> {
+  const ls = webStorage();
+  if (ls) {
+    try { personalDoubaoVoiceId = (ls.getItem(DOUBAO_VOICE_KEY) ?? '').trim(); } catch { personalDoubaoVoiceId ??= ''; }
+    return personalDoubaoVoiceId;
+  }
+  if (personalDoubaoVoiceId !== undefined) return personalDoubaoVoiceId;
+  personalDoubaoVoiceId = ((await readKey(DOUBAO_VOICE_KEY)) ?? '').trim();
+  return personalDoubaoVoiceId;
+}
+
+export function currentPersonalDoubaoVoiceId(): string {
+  const ls = webStorage();
+  if (ls) {
+    try { personalDoubaoVoiceId = (ls.getItem(DOUBAO_VOICE_KEY) ?? '').trim(); } catch { /* ignore */ }
+  }
+  return personalDoubaoVoiceId ?? '';
+}
+
+export async function savePersonalDoubaoVoiceId(next: string): Promise<void> {
+  const clean = next.trim();
+  personalDoubaoVoiceId = clean;
+  await writeKey(DOUBAO_VOICE_KEY, clean);
   emit();
 }
 

@@ -6,7 +6,7 @@ import { captureSpeech, ensureHubVoiceCredentials, getHubVoiceSnapshot,
   hubVoiceReady, sameVoiceAccount, speechForAccount } from './hub-voice';
 import { runSpeechModel, type SpeechAsrOptions, type SpeechUse } from './hub-speech-api';
 import { SpeakerVerifier } from './speaker-profile';
-import { currentPrimarySpeakerOnly, currentSpeakerProfile } from './voice-prefs';
+import { currentPersonalDoubaoVoiceId, currentPrimarySpeakerOnly, currentSpeakerProfile, loadPersonalDoubaoVoiceId } from './voice-prefs';
 import { loadVoiceCredentials } from './voice-credentials';
 import type { VoiceCredentials } from './voice-credentials-model';
 import { currentRoute, nativeWsFactory, transcribeCaptured } from './useVoiceInput';
@@ -18,7 +18,7 @@ import type { PlayableClip } from './sentence-tts-queue';
 import { formatCallSystemOutputLabel } from './system-voice-rank';
 import { resolveSystemVoice } from './system-voice';
 import {
-  allowPersonalDoubaoTtsReprobeOnNewCall, canUsePersonalDoubaoTts, DoubaoTtsError,
+  allowPersonalDoubaoTtsReprobeOnNewCall, canUsePersonalDoubaoTts, DOUBAO_TTS_COOLDOWN_MS, DoubaoTtsError,
   markPersonalDoubaoTtsUnavailable, synthesizeDoubaoTts,
 } from './doubao-tts';
 import './i18n-hub-voice';
@@ -63,7 +63,10 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
   if (!current()) return null;
   const uiLang = currentLanguage() === 'zh' ? 'zh' : 'en';
   const language = uiLang === 'zh' ? 'zh-CN' : 'en-US';
-  if (!tts && personal) allowPersonalDoubaoTtsReprobeOnNewCall(personal);
+  if (!tts && personal) {
+    allowPersonalDoubaoTtsReprobeOnNewCall(personal);
+    void loadPersonalDoubaoVoiceId().catch(() => {});
+  }
   const personalTts = !tts && personal && canUsePersonalDoubaoTts(personal) ? personal : null;
   const resolvedSystem = tts || personalTts ? null : await resolveSystemVoice(language).catch(() => null);
   return {
@@ -130,11 +133,12 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
         }
         if (personalTts && canUsePersonalDoubaoTts(personalTts)) {
           try {
-            const audio = await synthesizeDoubaoTts(personalTts, text, { signal, timeoutMs: 3500 });
+            const speaker = currentPersonalDoubaoVoiceId() || undefined;
+            const audio = await synthesizeDoubaoTts(personalTts, text, { speaker, signal, timeoutMs: 3500 });
             return signal.aborted ? null : { audio };
           } catch (err) {
             if (err instanceof DoubaoTtsError && (err.code === 'not_enabled' || err.code === 'auth_failed')) {
-              markPersonalDoubaoTtsUnavailable(personalTts);
+              markPersonalDoubaoTtsUnavailable(personalTts, Date.now(), DOUBAO_TTS_COOLDOWN_MS, err.code);
             }
             return null;
           }
@@ -500,13 +504,14 @@ function speakOnce(
         else finish(true);
       } else if (personalTts && canUsePersonalDoubaoTts(personalTts)) {
         try {
-          const data = await synthesizeDoubaoTts(personalTts, text, { signal: playback.signal, timeoutMs: 3500 });
+          const speaker = currentPersonalDoubaoVoiceId() || undefined;
+          const data = await synthesizeDoubaoTts(personalTts, text, { speaker, signal: playback.signal, timeoutMs: 3500 });
           if (stopped) return;
           await playSpeech(data, playback.signal, finish, start);
         } catch (err) {
           if (stopped || signal.aborted) return;
           if (err instanceof DoubaoTtsError && (err.code === 'not_enabled' || err.code === 'auth_failed')) {
-            markPersonalDoubaoTtsUnavailable(personalTts);
+            markPersonalDoubaoTtsUnavailable(personalTts, Date.now(), DOUBAO_TTS_COOLDOWN_MS, err.code);
           }
           // 个人豆包未开通 TTS 或网络波动时，静默回退 #6555 优选自然系统音色，绝不让通话失声。
           await speakWithSystemVoice();
