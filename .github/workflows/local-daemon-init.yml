@@ -6,12 +6,7 @@ on:
       - src-tauri/src/local_daemon.rs
       - tests/local-daemon-init/**
       - .github/workflows/local-daemon-init.yml
-  push:
-    branches: [main]
-    paths:
-      - src-tauri/src/local_daemon.rs
-      - tests/local-daemon-init/**
-      - .github/workflows/local-daemon-init.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
