@@ -5,6 +5,7 @@ import type { CallSpeech } from './call-media';
 import type { CallTarget, CallTransport } from './call-tasks';
 import {
   formatQueueTiming,
+  formatQueueActivity,
   groupCallQueueItems,
   isInboundStoppable,
   resolveCallQueueLayout,
@@ -53,12 +54,23 @@ const baseItem: CallQueueItem = {
   completedAtMs: null,
 };
 
+check('call activity keeps counts and real progress without raw tool output or repeated status', () => {
+  const active = { ...baseItem, stageDetail: 'File ../../.gemini/example.txt', stepCount: 19 };
+  assert.equal(formatQueueActivity(active), '已调用工具 19 次');
+  assert.equal(formatQueueActivity({ ...active, progress: 0 }, 'en'), 'Tool calls: 19 · 0%');
+  assert.equal(formatQueueActivity({ ...active, stage: 'responding', progress: 68 }), '正在回复 · 68%');
+  assert.equal(formatQueueActivity({ ...active, status: 'queued', stepCount: null }), '');
+  assert.equal(formatQueueActivity({ ...active, status: 'done' }), '');
+  assert.equal(formatQueueActivity({ ...active, stage: null }), '');
+  assert.ok(!viewsSrc.includes('call-queue-progress-pulse'), 'no fake full progress bar for unknown percentages');
+});
+
 // 1. Honest timing distinction: startedAtMs != null vs startedAtMs === null (queued) vs terminal
 check('formatQueueTiming distinguishes started elapsed vs queued wait vs completed in zh and en', () => {
   const now = baseItem.createdAtMs + 70_000; // +70s
   const workZh = formatQueueTiming(baseItem, now, 'zh');
   const workEn = formatQueueTiming(baseItem, now, 'en');
-  assert.ok(workZh.includes('开始 · 已跑 01:05'), `expected elapsed 01:05, got: ${workZh}`);
+  assert.ok(workZh.includes('开始 · 已用 01:05'), `expected elapsed 01:05, got: ${workZh}`);
   assert.ok(workEn.includes('started · 01:05'), `expected en elapsed, got: ${workEn}`);
 
   const queuedItem: CallQueueItem = { ...baseItem, taskId: 't_q', status: 'queued', queuePosition: 2, startedAtMs: null };
@@ -168,8 +180,8 @@ await checkAsync('CallSession keeps 8s queue reconciliation active while muted i
   assert.ok(!sessSrc.includes('this.view.muted || !'), 'call-session.ts no longer pauses taskQueue sync on mute');
 });
 
-// 5. Fullscreen spotlight, 60% phone drawer, desktop split board + vision partition, tiered row actions & bar capsule contracts
-check('UI views satisfy #6647 spotlight, 60% drawer, split board, tiered actions, legacy notice, bar capsule & hygiene rules', () => {
+// 5. Fullscreen spotlight, adaptive phone drawer, desktop split board + vision partition, tiered row actions & bar capsule contracts
+check('UI views satisfy #6647 spotlight, adaptive drawer, split board, tiered actions, legacy notice, bar capsule & hygiene rules', () => {
   // Spotlight: 0-task hide, compactPill during confirm, 1/N switcher, real progress without fake %
   assert.ok(viewsSrc.includes('if (!snapshot || items.length === 0) return null;'), 'spotlight hides completely when 0 tasks');
   assert.ok(viewsSrc.includes('testID="call-spotlight-pill"'), 'spotlight collapses to 1-line pill during manual confirmation');
@@ -180,9 +192,9 @@ check('UI views satisfy #6647 spotlight, 60% drawer, split board, tiered actions
   assert.ok(viewsSrc.includes('testID={`call-queue-stop-confirm-${item.taskId}`}'), 'per-task stop requires inline 2nd confirmation');
   assert.ok(viewsSrc.includes('testID="call-bar-queue-capsule"'), 'bar mode renders 1-line 5-element summary capsule');
 
-  // Fullscreen layout: phone 40/60 drawer + desktop split board with vision partition/tabs
-  assert.ok(fsSrc.includes('testID="call-fs-phone-drawer"') && fsSrc.includes('flex: 4') && fsSrc.includes('flex: 6'), 'phone drawer uses 40% compact top + 60% bottom sheet');
-  assert.ok(fsSrc.includes('testID="call-fs-drawer-cut"'), 'phone drawer top 40% keeps quick interrupt button');
+  // Fullscreen layout: compact phone drawer + desktop split board with vision partition/tabs
+  assert.ok(fsSrc.includes('testID="call-fs-phone-drawer"') && /drawerTop: \{[^}]*maxHeight: 118/.test(fsSrc) && /drawerSheet: \{ flex: 6/.test(fsSrc), 'compact identity must leave the remaining height to the task list');
+  assert.ok(fsSrc.includes('testID="call-fs-drawer-cut"'), 'phone drawer keeps quick interrupt button');
   assert.ok(fsSrc.includes("'call-fs-split-board'") && fsSrc.includes('testID="call-fs-right-board"'), 'desktop/landscape renders 2-column split stage');
   assert.ok(fsSrc.includes('testID="call-fs-right-tabs"') && fsSrc.includes('testID="call-fs-right-vision"'), 'desktop right column partitions or tabs Vision preview and Task Queue with zero overlap');
 

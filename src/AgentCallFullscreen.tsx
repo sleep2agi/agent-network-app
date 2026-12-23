@@ -140,7 +140,7 @@ function VoicePortrait({ alias, size, speaking, quiet, level }: {
       <View style={{ padding: 4, borderRadius: radius.pill, backgroundColor: colors.card }}>
         <AliasAvatar alias={alias} size={Math.round(size * 0.42)} fixedSize borderless />
       </View>
-      <View testID="call-fs-wave" style={[st.wave, { bottom: size * 0.16, backgroundColor: quiet ? colors.subtleFill : colors.accent }]}>
+      <View testID="call-fs-wave" style={[st.wave, { bottom: size < 132 ? -3 : size * 0.16, backgroundColor: quiet ? colors.subtleFill : colors.accent }, size < 132 && st.smallWave]}>
         {[6, 11, 17, 10, 14, 8, 5].map((h, i) => (
           <Animated.View key={i} style={{
             width: 2.5, height: quiet ? 3 : Math.min(20, h + (i % 2 ? boost : Math.floor(boost / 2))),
@@ -224,7 +224,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const visionActive = screenActive || cameraActive;
   const hasVisionOverlay = p.desktopVisionEnabled && !!p.visionCtrl && (visionActive || p.visionState.pickerOpen || !!p.visionState.error);
   const compactSplitRight = queueLayout === 'split_board' && hasVisionOverlay && height < 640;
-  const compactPortraitSize = Math.max(88, Math.min(132, Math.round(height * 0.17)));
+  const compactPortraitSize = Math.max(72, Math.min(124, Math.round(height * 0.14)));
   const quietPortrait = !foreground || !isLive || p.live.muted;
   const primaryHandler = ready ? p.onStart : setup && p.hasSettings ? p.onSettings : p.onRetry;
   const closeQueueDrawer = () => p.session?.taskQueue.setQueueDrawerOpen(false);
@@ -324,8 +324,8 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
 
         {queueLayout === 'phone_drawer' ? (
           <View testID="call-fs-phone-drawer" style={st.drawerContainer}>
-            {/* Top 40%: compact breathing portrait + live caption + quick interrupt */}
-            <View testID="call-fs-drawer-top" style={st.drawerTop}>
+            {/* Compact breathing portrait + live caption + quick interrupt */}
+            <View testID="call-fs-drawer-top" style={[st.drawerTop, height >= 760 && { maxHeight: 168 }]}>
               <VoicePortrait alias={p.alias} size={compactPortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
               <View style={st.drawerTopMeta} accessibilityLiveRegion="polite">
                 <Text numberOfLines={1} style={[st.drawerAlias, { color: colors.text }]}>{p.alias}</Text>
@@ -341,7 +341,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
                 )}
               </View>
             </View>
-            {/* Bottom 60%: grouped 5-element task queue drawer */}
+            {/* Use the remaining height for the grouped 5-element task queue drawer */}
             <View testID="call-fs-drawer-sheet" style={st.drawerSheet}>
               <CallQueuePanel
                 snapshot={p.live.taskQueue}
@@ -561,6 +561,7 @@ const makeStyles = () => StyleSheet.create({
   name: { fontSize: 28, fontWeight: '600', textAlign: 'center', maxWidth: '100%' },
   smallName: { fontSize: 20 },
   detail: { fontSize: 14, marginTop: 4, maxWidth: '100%' },
+  smallWave: { transform: [{ scale: 0.64 }] },
   wave: { position: 'absolute', height: 30, borderRadius: radius.pill, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 3 },
   captionBox: { minHeight: 72, alignItems: 'center', maxWidth: 420, gap: 6, paddingHorizontal: 8 },
   sideCaption: { flex: 1, gap: 5 },
@@ -588,7 +589,7 @@ const makeStyles = () => StyleSheet.create({
   tabBtn: { flex: 1, minHeight: 32, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   tabText: { fontSize: 12, fontWeight: '600' },
   drawerContainer: { flex: 1, minHeight: 0, gap: 8, paddingTop: 4 },
-  drawerTop: { flex: 4, minHeight: 96, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 8 },
+  drawerTop: { flex: 4, minHeight: 80, maxHeight: 118, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 8 },
   drawerTopMeta: { flex: 1, minWidth: 0, gap: 5 },
   drawerAlias: { fontSize: 17, fontWeight: '600' },
   drawerCaption: { fontSize: 14, lineHeight: 20 },

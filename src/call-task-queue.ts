@@ -404,6 +404,25 @@ export function formatQueueDuration(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+/** Keep the call surface free of raw tool output, file paths and repeated status labels. */
+export function formatQueueActivity(item: CallQueueItem, lang: 'zh' | 'en' = 'zh'): string {
+  const en = lang === 'en';
+  let stage = '';
+  if (item.status === 'working') {
+    switch (item.stage) {
+      case 'tool':
+        stage = item.stepCount && item.stepCount > 0
+          ? en ? `Tool calls: ${item.stepCount}` : `已调用工具 ${item.stepCount} 次`
+          : en ? 'Using tools' : '正在使用工具';
+        break;
+      case 'thinking': stage = en ? 'Thinking' : '正在分析'; break;
+      case 'responding': stage = en ? 'Replying' : '正在回复'; break;
+      case 'starting': stage = en ? 'Starting' : '正在启动'; break;
+    }
+  }
+  return [stage, item.progress != null ? `${item.progress}%` : ''].filter(Boolean).join(' · ');
+}
+
 /** Build honest timing copy: `startedAtMs != null` -> started/elapsed; `null` -> queued/waited. */
 export function formatQueueTiming(item: CallQueueItem, nowMs: number, lang: 'zh' | 'en' = 'zh'): string {
   if (isTerminal(item.status)) {
@@ -414,7 +433,7 @@ export function formatQueueTiming(item: CallQueueItem, nowMs: number, lang: 'zh'
   }
   if (item.startedAtMs != null) {
     const dur = formatQueueDuration(nowMs - item.startedAtMs);
-    return lang === 'en' ? `${formatQueueClock(item.startedAtMs)} started · ${dur}` : `${formatQueueClock(item.startedAtMs)} 开始 · 已跑 ${dur}`;
+    return lang === 'en' ? `${formatQueueClock(item.startedAtMs)} started · ${dur}` : `${formatQueueClock(item.startedAtMs)} 开始 · 已用 ${dur}`;
   }
   const wait = formatQueueDuration(nowMs - item.createdAtMs);
   return lang === 'en' ? `${formatQueueClock(item.createdAtMs)} queued · ${wait}` : `${formatQueueClock(item.createdAtMs)} 入队 · 已等 ${wait}`;
@@ -435,7 +454,7 @@ export function isInboundStoppable(item: CallQueueItem): boolean {
   return item.direction === 'inbound' && !isTerminal(item.status);
 }
 
-/** Decide fullscreen queue presentation: split 2-column board on desktop/landscape, 60% drawer on portrait phone. */
+/** Decide fullscreen queue presentation: split 2-column board on desktop/landscape, flexible drawer on portrait phone. */
 export function resolveCallQueueLayout(opts: {
   desktop: boolean; width: number; height: number; drawerOpen: boolean;
 }): CallQueueLayoutMode {

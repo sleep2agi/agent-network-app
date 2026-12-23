@@ -1,12 +1,13 @@
 // #6647 (parent #6644) — Call task queue 5-element visualization views:
 //   1) CallSpotlightCard: fullscreen center spotlight (auto-hides at 0 tasks; shrinks to pill during manual confirm)
-//   2) CallQueuePanel: grouped 5-element list (phone 60% drawer & desktop/landscape right board) with tiered row actions
+//   2) CallQueuePanel: grouped 5-element list (phone drawer & desktop/landscape right board) with tiered row actions
 //   3) CallQueueBarCapsule: 1-line 5-element summary capsule in chat top bar mode
 // Zero console.*, zero fontWeight > '600', zero raw Modal overlay.
-import { useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import {
   formatQueueDuration,
+  formatQueueActivity,
   formatQueueTiming,
   groupCallQueueItems,
   isInboundStoppable,
@@ -21,13 +22,12 @@ import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
 
 registerTranslations({
-  'call.queue.title': ['后台任务队列', 'Background Tasks'],
+  'call.queue.title': ['通话任务', 'Tasks'],
   'call.queue.empty': ['当前没有后台任务', 'No background tasks yet'],
   'call.queue.selfNode': ['本节点', 'This node'],
-  'call.queue.groupInbound': ['本节点执行与排队', 'This node · active & queued'],
   'call.queue.groupOutbound': ['外派至其他节点', 'Dispatched to other nodes'],
-  'call.queue.groupDone': ['本次刚完成', 'Completed in this call'],
-  'call.queue.legacyNotice': ['当前仅显示本次通话内派发的任务', 'Showing tasks dispatched during this call only'],
+  'call.queue.groupDone': ['最近结束', 'Recently finished'],
+  'call.queue.legacyNotice': ['仅显示本次通话', 'This call only'],
   'call.queue.summaryPrefix': ['后台队列 {n}', 'Queue {n}'],
   'call.queue.workingCount': ['{n} 执行', '{n} running'],
   'call.queue.queuedCount': ['{n} 排队', '{n} queued'],
@@ -38,7 +38,7 @@ registerTranslations({
   'call.queue.statusDone': ['已完成', 'Done'],
   'call.queue.statusError': ['执行失败', 'Failed'],
   'call.queue.statusCancelled': ['已取消', 'Cancelled'],
-  'call.queue.stopOne': ['停止该单', 'Stop task'],
+  'call.queue.stopOne': ['停止', 'Stop'],
   'call.queue.stopConfirmTitle': ['确认停止该任务？', 'Stop this task?'],
   'call.queue.stopConfirm': ['确认停止', 'Confirm stop'],
   'call.queue.stopCancel': ['取消', 'Cancel'],
@@ -75,18 +75,7 @@ function statusMeta(item: CallQueueItem, t: (k: string, p?: Record<string, strin
 }
 
 function ProgressStrip({ item }: { item: CallQueueItem }) {
-  const pulse = useRef(new Animated.Value(0.35)).current;
-  const indeterminate = item.progress == null && item.status === 'working';
-  useEffect(() => {
-    if (!indeterminate) { pulse.setValue(1); return; }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 850, useNativeDriver: Platform.OS !== 'web', isInteraction: false }),
-      Animated.timing(pulse, { toValue: 0.35, duration: 850, useNativeDriver: Platform.OS !== 'web', isInteraction: false }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [indeterminate, pulse]);
-
+  // Unknown progress is represented by the current stage, never a full bar.
   if (item.progress != null) {
     return (
       <View testID="call-queue-progress-track" style={[st.track, { backgroundColor: colors.subtleFill }]}>
@@ -94,21 +83,7 @@ function ProgressStrip({ item }: { item: CallQueueItem }) {
       </View>
     );
   }
-  if (indeterminate) {
-    return (
-      <View testID="call-queue-progress-track" style={[st.track, { backgroundColor: colors.subtleFill }]}>
-        <Animated.View testID="call-queue-progress-pulse" style={[st.fill, { width: '100%', backgroundColor: colors.accent, opacity: pulse }]} />
-      </View>
-    );
-  }
   return null;
-}
-
-function stageSummaryText(item: CallQueueItem): string {
-  const parts = [item.stageLabel];
-  if (item.stageDetail && item.status === 'working') parts.push(item.stageDetail);
-  if (item.progress != null) parts.push(`${item.progress}%`);
-  return parts.filter(Boolean).join(' · ');
 }
 
 function TargetBadge({ item, t }: { item: CallQueueItem; t: (k: string) => string }) {
@@ -145,7 +120,7 @@ export function CallSpotlightCard({
   const item = items[idx] ?? items[0];
   const meta = statusMeta(item, t);
   const timing = formatQueueTiming(item, now, language === 'en' ? 'en' : 'zh');
-  const stageLine = stageSummaryText(item);
+  const stageLine = formatQueueActivity(item, language === 'en' ? 'en' : 'zh');
 
   if (compactPill) {
     return (
@@ -203,7 +178,7 @@ export function CallSpotlightCard({
   );
 }
 
-/** Grouped 5-element queue board used in phone 60% drawer and desktop/landscape right pane. */
+/** Grouped 5-element queue board used in phone drawer and desktop/landscape right pane. */
 export function CallQueuePanel({
   snapshot,
   onClose,
@@ -225,7 +200,7 @@ export function CallQueuePanel({
   const now = useSecondTick(items.length > 0 && hasActive);
   const groups = groupCallQueueItems(items);
   const sections: { key: string; title: string; rows: CallQueueItem[] }[] = [
-    { key: 'inbound', title: t('call.queue.groupInbound'), rows: groups.inboundActive },
+    { key: 'inbound', title: '', rows: groups.inboundActive },
     { key: 'outbound', title: t('call.queue.groupOutbound'), rows: groups.outboundActive },
     { key: 'done', title: t('call.queue.groupDone'), rows: groups.recentDone },
   ].filter(sec => sec.rows.length > 0);
@@ -242,86 +217,62 @@ export function CallQueuePanel({
   return (
     <View testID="call-queue-panel" style={[st.panel, { backgroundColor: colors.card, borderColor: colors.border }]}>
       <View style={[st.panelHeader, { borderBottomColor: colors.border }]}>
-        <View style={st.panelTitleRow}>
-          <Ionicons name="layers-outline" size={16} color={colors.accent} />
-          <Text style={[st.panelTitle, { color: colors.text }]}>{t('call.queue.title')}</Text>
-          {(snapshot?.summary.activeCount ?? 0) > 0 && (
-            <View style={[st.countChip, { backgroundColor: colors.tonalBg }]}>
-              <Text style={[st.countChipText, { color: colors.accent }]}>{snapshot!.summary.activeCount}</Text>
-            </View>
-          )}
-        </View>
+        <Text style={[st.panelTitle, { color: colors.text }]}>{t('call.queue.title')}</Text>
+        {hasActive && (
+          <View style={[st.countChip, { backgroundColor: colors.subtleFill }]}>
+            <Text style={[st.countChipText, { color: colors.textSecondary }]}>{snapshot?.summary.activeCount}</Text>
+          </View>
+        )}
+        {snapshot?.endpointUnsupported && (
+          <Text testID="call-queue-legacy-notice" style={[st.scope, { color: colors.textSecondary }]}>{t('call.queue.legacyNotice')}</Text>
+        )}
+        <View style={{ flex: 1 }} />
         <Pressable testID="call-queue-close" accessibilityRole="button" accessibilityLabel={t('chat.call.close')}
-          onPress={onClose} style={({ pressed }) => [st.closeBtn, { backgroundColor: colors.subtleFill, opacity: pressed ? 0.7 : 1 }]}>
-          <Ionicons name="close" size={16} color={colors.text} />
+          onPress={onClose} style={({ pressed }) => [st.closeBtn, pressed && { backgroundColor: colors.subtleFill }]}>
+          <Ionicons name="close" size={20} color={colors.textSecondary} />
         </Pressable>
       </View>
 
-      {snapshot?.endpointUnsupported && (
-        <View testID="call-queue-legacy-notice" style={[st.legacyBanner, { backgroundColor: colors.subtleFill }]}>
-          <Ionicons name="information-circle-outline" size={14} color={colors.textSecondary} />
-          <Text style={[st.legacyText, { color: colors.textSecondary }]}>{t('call.queue.legacyNotice')}</Text>
-        </View>
-      )}
-
-      <ScrollView style={st.panelScroll} contentContainerStyle={st.panelBody} showsVerticalScrollIndicator={false}>
+      <ScrollView testID="call-queue-scroll" style={st.panelScroll} contentContainerStyle={st.panelBody}>
         {sections.length === 0 ? (
           <Text testID="call-queue-empty" style={[st.emptyText, { color: colors.textMuted }]}>{t('call.queue.empty')}</Text>
         ) : sections.map(sec => (
-          <View key={sec.key} testID={`call-queue-group-${sec.key}`} style={st.groupWrap}>
-            <Text style={[st.groupLabel, { color: colors.textSecondary }]}>{`${sec.title} (${sec.rows.length})`}</Text>
-            {sec.rows.map(item => {
+          <View key={sec.key} testID={`call-queue-group-${sec.key}`}>
+            {sec.key !== 'inbound' && <Text style={[st.groupLabel, { color: colors.textSecondary }]}>{sec.title} · {sec.rows.length}</Text>}
+            {sec.rows.map((item, index) => {
               const meta = statusMeta(item, t);
               const stoppable = isInboundStoppable(item);
-              const confirming = confirmStopId === item.taskId;
+              const confirming = confirmStopId === item.taskId && stoppable;
               const isStopping = stoppingId === item.taskId;
+              const outbound = item.direction === 'outbound';
+              const detail = formatQueueActivity(item, language === 'en' ? 'en' : 'zh');
+              const timing = formatQueueTiming(item, now, language === 'en' ? 'en' : 'zh');
               return (
                 <View key={item.taskId} testID={`call-queue-row-${item.taskId}`}
-                  style={[st.rowCard, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+                  style={[st.taskRow, index > 0 && { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
                   <View style={st.rowTop}>
-                    <Text numberOfLines={1} ref={fullTextTitleRef(item.title)} style={[st.itemTitle, { color: colors.text }]}>{item.title}</Text>
-                    <View style={[st.statusBadge, { backgroundColor: colors.subtleFill }]}>
-                      <Ionicons name={meta.icon} size={10} color={meta.color} />
-                      <Text numberOfLines={1} style={[st.statusText, { color: meta.color }]}>{meta.label}</Text>
+                    <Text numberOfLines={2} ref={fullTextTitleRef(item.title)} style={[st.taskTitle, { color: colors.text }]}>{item.title}</Text>
+                    <View style={st.state}>
+                      <Ionicons name={meta.icon} size={item.status === 'working' ? 9 : 14} color={meta.color} />
+                      <Text style={[st.stateText, { color: meta.color }]}>{meta.label}</Text>
                     </View>
                   </View>
-                  <View style={st.rowMid}>
-                    <Text numberOfLines={1} style={[st.stageText, { color: colors.textSecondary }]}>{stageSummaryText(item)}</Text>
-                    <TargetBadge item={item} t={t} />
-                  </View>
-                  <View style={st.rowFoot}>
-                    <Text numberOfLines={1} style={[st.timeText, { color: colors.textMuted }]}>
-                      {formatQueueTiming(item, now, language === 'en' ? 'en' : 'zh')}
+                  <View style={st.detailLine}>
+                    <Text testID={outbound ? 'call-queue-target-outbound' : 'call-queue-target-self'}
+                      numberOfLines={1} style={[st.destination, { color: outbound ? colors.accent : colors.textSecondary }]}>
+                      {outbound ? '→ ' + item.targetAlias : item.targetAlias || t('call.queue.selfNode')}
                     </Text>
-                    <View style={st.rowActions}>
-                      {stoppable && !confirming && (
-                        <Pressable testID={`call-queue-stop-${item.taskId}`} accessibilityRole="button"
-                          onPress={() => setConfirmStopId(item.taskId)}
-                          style={({ pressed }) => [st.rowBtn, { borderColor: colors.failed, borderWidth: StyleSheet.hairlineWidth, opacity: pressed ? 0.72 : 1 }]}>
-                          <Text style={[st.rowBtnText, { color: colors.failed }]}>{t('call.queue.stopOne')}</Text>
-                        </Pressable>
-                      )}
-                      {item.direction === 'outbound' ? (
-                        <Pressable testID={`call-queue-chat-${item.taskId}`} accessibilityRole="button"
-                          onPress={() => onOpenTargetChat(item.targetAlias)}
-                          style={({ pressed }) => [st.rowBtn, { backgroundColor: colors.tonalBg, opacity: pressed ? 0.72 : 1 }]}>
-                          <Text style={[st.rowBtnText, { color: colors.accent }]}>{`${t('call.queue.openChat')} ↗`}</Text>
-                        </Pressable>
-                      ) : (
-                        <Pressable testID={`call-queue-locate-${item.taskId}`} accessibilityRole="button"
-                          onPress={() => onLocateTask(item.taskId)}
-                          style={({ pressed }) => [st.rowBtn, { backgroundColor: colors.subtleFill, opacity: pressed ? 0.72 : 1 }]}>
-                          <Text style={[st.rowBtnText, { color: colors.text }]}>{`${t('call.queue.originMsg')} ↗`}</Text>
-                        </Pressable>
-                      )}
-                    </View>
+                    {!!detail && (
+                      <Text numberOfLines={1} style={[st.taskDetail, { color: colors.textSecondary }]}>{' · ' + detail}</Text>
+                    )}
                   </View>
-                  {confirming && stoppable && (
-                    <View testID={`call-queue-stop-confirm-${item.taskId}`} style={[st.confirmBar, { backgroundColor: colors.subtleFill }]}>
-                      <Text numberOfLines={1} style={[st.confirmText, { color: colors.text }]}>{t('call.queue.stopConfirmTitle')}</Text>
+                  <ProgressStrip item={item} />
+                  {confirming ? (
+                    <View testID={`call-queue-stop-confirm-${item.taskId}`} style={st.rowFoot}>
+                      <Text style={[st.confirmText, { color: colors.text }]}>{t('call.queue.stopConfirmTitle')}</Text>
                       <View style={st.rowActions}>
                         <Pressable testID={`call-queue-stop-cancel-${item.taskId}`} accessibilityRole="button" disabled={isStopping}
-                          onPress={() => setConfirmStopId(null)} style={[st.rowBtn, { backgroundColor: colors.card }]}>
+                          onPress={() => setConfirmStopId(null)} style={st.rowBtn}>
                           <Text style={[st.rowBtnText, { color: colors.text }]}>{t('call.queue.stopCancel')}</Text>
                         </Pressable>
                         <Pressable testID={`call-queue-stop-ok-${item.taskId}`} accessibilityRole="button" disabled={isStopping}
@@ -330,8 +281,27 @@ export function CallQueuePanel({
                         </Pressable>
                       </View>
                     </View>
+                  ) : (
+                    <View style={st.rowFoot}>
+                      <Text style={[st.taskTime, { color: colors.textMuted }]}>{timing}</Text>
+                      <View style={st.rowActions}>
+                        {stoppable && (
+                          <Pressable testID={`call-queue-stop-${item.taskId}`} accessibilityRole="button"
+                            disabled={!!stoppingId} onPress={() => setConfirmStopId(item.taskId)}
+                            style={({ pressed }) => [st.rowBtn, pressed && { backgroundColor: colors.subtleFill }]}>
+                            <Ionicons name="stop-circle-outline" size={15} color={colors.textSecondary} />
+                            <Text style={[st.rowBtnText, { color: colors.textSecondary }]}>{t('call.queue.stopOne')}</Text>
+                          </Pressable>
+                        )}
+                        <Pressable testID={outbound ? `call-queue-chat-${item.taskId}` : `call-queue-locate-${item.taskId}`} accessibilityRole="button"
+                          onPress={() => outbound ? onOpenTargetChat(item.targetAlias) : onLocateTask(item.taskId)}
+                          style={({ pressed }) => [st.rowBtn, pressed && { backgroundColor: colors.tonalBg }]}>
+                          <Text style={[st.rowBtnText, { color: colors.accent }]}>{t(outbound ? 'call.queue.openChat' : 'call.queue.originMsg')}</Text>
+                          <Ionicons name="arrow-forward" size={14} color={colors.accent} />
+                        </Pressable>
+                      </View>
+                    </View>
                   )}
-                  <ProgressStrip item={item} />
                 </View>
               );
             })}
@@ -350,7 +320,7 @@ export function CallQueueBarCapsule({
   snapshot?: CallTaskQueueSnapshot;
   onPress(): void;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const items = snapshot?.items ?? [];
   const hasActive = (snapshot?.summary.activeCount ?? 0) > 0;
   const now = useSecondTick(items.length > 0 && hasActive);
@@ -364,7 +334,7 @@ export function CallQueueBarCapsule({
       style={({ pressed }) => [st.barCapsule, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.78 : 1 }]}>
       <View style={[st.dot, { backgroundColor: meta.color }]} />
       <Text numberOfLines={1} style={[st.pillTitle, { color: colors.text }]}>{item.title}</Text>
-      <Text numberOfLines={1} style={[st.pillMeta, { color: colors.accent }]}>{item.stageLabel}</Text>
+      <Text numberOfLines={1} style={[st.pillMeta, { color: colors.accent }]}>{formatQueueActivity(item, language === 'en' ? 'en' : 'zh') || meta.label}</Text>
       {item.direction === 'outbound' && (
         <Text numberOfLines={1} style={[st.barTarget, { color: colors.accent }]}>{`→ ${item.targetAlias}`}</Text>
       )}
@@ -389,7 +359,7 @@ const makeStyles = () => StyleSheet.create({
   spotBody: { paddingHorizontal: 12, paddingVertical: 10, gap: 5 },
   rowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   rowMid: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  rowFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 },
+  rowFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   itemTitle: { fontSize: 14, fontWeight: '600', flex: 1, minWidth: 0 },
   statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill },
   statusText: { fontSize: 11, fontWeight: '600' },
@@ -397,7 +367,7 @@ const makeStyles = () => StyleSheet.create({
   targetPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, maxWidth: '45%' },
   targetText: { fontSize: 11, fontWeight: '600' },
   timeText: { fontSize: 11, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  track: { height: 2.5, width: '100%', overflow: 'hidden' },
+  track: { height: 3, marginTop: 6, borderRadius: radius.mark, width: '100%', overflow: 'hidden' },
   fill: { height: '100%' },
   pillBar: { flexDirection: 'row', alignItems: 'center', gap: 6, width: '100%', maxWidth: 420, minHeight: 36, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   barCapsule: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, paddingHorizontal: 10, borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth },
@@ -408,25 +378,29 @@ const makeStyles = () => StyleSheet.create({
   barTarget: { fontSize: 11, fontWeight: '600', maxWidth: 96 },
   barTime: { fontSize: 11, fontVariant: ['tabular-nums'] },
   panel: { flex: 1, minHeight: 0, borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  panelHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  panelTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  panelTitle: { fontSize: 14, fontWeight: '600' },
+  panelHeader: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 4, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  panelTitle: { fontSize: 16, fontWeight: '600' },
   countChip: { minWidth: 20, height: 20, borderRadius: radius.pill, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   countChipText: { fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  closeBtn: { width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  legacyBanner: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7 },
-  legacyText: { fontSize: 11, flex: 1 },
+  closeBtn: { width: 44, height: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  scope: { fontSize: 12, flexShrink: 1 },
   panelScroll: { flex: 1, minHeight: 0 },
-  panelBody: { padding: 12, gap: 12 },
-  emptyText: { fontSize: 13, textAlign: 'center', paddingVertical: 24 },
-  groupWrap: { gap: 8 },
-  groupLabel: { fontSize: 12, fontWeight: '600' },
-  rowCard: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, padding: 10, gap: 5, overflow: 'hidden' },
-  rowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  rowBtn: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.pill },
-  rowBtnText: { fontSize: 11, fontWeight: '600' },
-  confirmBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.item, marginTop: 4 },
-  confirmText: { fontSize: 11, fontWeight: '600', flex: 1 },
+  panelBody: { paddingHorizontal: 16, paddingBottom: 4 },
+  emptyText: { fontSize: 14, textAlign: 'center', paddingVertical: 28 },
+  groupLabel: { fontSize: 13, fontWeight: '500', marginTop: 14 },
+  taskRow: { paddingTop: 12, paddingBottom: 3 },
+  taskTitle: { flex: 1, minWidth: 0, fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  state: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  stateText: { fontSize: 12, fontWeight: '500' },
+  detailLine: { flexDirection: 'row', alignItems: 'center', marginTop: 5 },
+  destination: { maxWidth: '55%', fontSize: 13, lineHeight: 19 },
+  taskDetail: { fontSize: 13, lineHeight: 19, flexShrink: 1 },
+  taskTime: { fontSize: 12, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  rowActions: { flexDirection: 'row', alignItems: 'center', marginRight: -8 },
+  rowBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', minWidth: 44, minHeight: 44,
+    paddingHorizontal: 8, borderRadius: radius.item, gap: 4 },
+  rowBtnText: { fontSize: 13, fontWeight: '500' },
+  confirmText: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
 });
 let st = makeStyles();
 onThemeChange(() => { st = makeStyles(); });
