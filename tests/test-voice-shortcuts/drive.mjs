@@ -24,7 +24,7 @@
 //   mac      ⌘⇧Space 按住 → 先松开 ⌘(mac 上按着 ⌘ 时松开 Space 没有 keyup)→ 插入
 // 任何一条没跑到 = FAIL(不是 skip)。
 import { mkdirSync } from 'node:fs';
-import { serveExport, initScript, findChromium, paintedText, openStubWindow } from '../test-layout-sweep/harness.mjs';
+import { TEST_LOCALE, serveExport, initScript, findChromium, paintedText, openStubWindow } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const WEB = process.env.WEB_DIR;
@@ -65,7 +65,7 @@ const web = await serveExport(WEB);
 const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 
 async function openApp({ mac = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1, permissions: ['microphone'] });
+  const ctx = await browser.newContext({ locale: TEST_LOCALE, viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1, permissions: ['microphone'] });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e).split('\n')[0]));
@@ -351,6 +351,27 @@ const pd = (p) => p ? `painted ${Math.round(p.w)}×${Math.round(p.h)}${p.painted
     ck('toggle: 再按一下 → 结束并插到光标处(拉丁补空格)', s.value === 'hello big world' && s.start === 9, `${JSON.stringify(s.value)} @${s.start}`);
     ck('toggle: 识别 1 次', (await asrCalls()) - calls0 === 1);
     ck('toggle: 输入框里没有被打进 M', !/[Mm]$/.test(s.value.slice(0, s.start)));
+
+    // 全屏里用原快捷键完成，不能新开一段录音或把文字当消息发出去。
+    await input.fill('明天开会');
+    await caretTo(2);
+    await say('上午');
+    calls0 = await asrCalls();
+    await page.keyboard.press('Control+Shift+KeyM');
+    await page.getByTestId('voice-bar-expand').click({ timeout: 5000 });
+    const full = page.getByTestId('voice-fullscreen');
+    await full.waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => {
+      const elapsed = document.querySelector('[data-testid="voice-fullscreen-elapsed"]')?.textContent;
+      return elapsed && !elapsed.startsWith('00:00');
+    }, null, { timeout: 5000 });
+    ck('全屏仍显示当前录音的快捷键提示', (await full.innerText()).includes(thint));
+    await page.keyboard.press('Control+Shift+KeyM');
+    await settle();
+    s = await state();
+    ck('全屏快捷键完成后退出听写并回到原插入点', !(await full.isVisible()) && s.focused &&
+      s.value === '明天上午开会' && s.start === 4 && s.end === 4, JSON.stringify(s));
+    ck('全屏快捷键完成只识别一次', (await asrCalls()) - calls0 === 1);
   } catch (e) {
     ck(`driver threw: ${String(e?.message ?? e).split('\n')[0]}`, false);
   }
