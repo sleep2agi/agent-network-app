@@ -24,7 +24,8 @@ import { Text } from './ui-text';
 export interface StudioProjectBoardProps {
   testID?: string;
   teamDock?: boolean;
-  overview?: { pct: number; onLocate?: () => void };
+  overview?: { pct: number };
+  onLocate?: () => void;
   orgName: string;
   items: readonly StudioRequirementItem[];
   members: readonly StudioMember[];
@@ -212,6 +213,7 @@ export default function StudioProjectBoard({
   testID = 'studio-board-zone',
   teamDock = false,
   overview,
+  onLocate,
   orgName,
   items,
   members,
@@ -251,13 +253,21 @@ export default function StudioProjectBoard({
   const count = expanded
     ? Math.min(5, Math.max(gridHeight >= 160 ? 2 : 1, Math.floor((gridHeight + 8) / 160)))
     : dock?.rows ?? rows;
-  const { columns, current, pages, perPage, cardWidth } = studioBoardPage(width, count, filtered.length, anchor);
+  const { columns, current, pages, perPage, cardWidth } = studioBoardPage(
+    width, count, filtered.length, anchor, dock ? items.length : undefined,
+  );
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
-  const picked = overview && visibleItems.find(item => item.id === selectedCardId);
+  const docked = !!(overview || dock);
+  const narrowFilters = docked && width < 800;
+  const picked = docked ? visibleItems.find(item => item.id === selectedCardId) : undefined;
   const pickedMeta = picked && boardMeta(picked, W);
   const shelf = studioBoardShelf(count, !!picked);
   const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8)) : shelf.card;
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
+  const turnPage = (page: number) => {
+    if (selectedCardId) onSelectCard(null);
+    onPageChange(page * perPage);
+  };
 
   const filters: Array<{ id: StudioBoardFilter; label: string }> = [
     { id: 'all', label: t('studio.boardFilterAll', { count: counts.all }) },
@@ -289,7 +299,7 @@ export default function StudioProjectBoard({
     return (
       <View testID={testID} style={{
         height: 54, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10,
-        borderTopWidth: 1, borderTopColor: P.border, backgroundColor: W.surface,
+        borderTopWidth: 1, borderTopColor: P.border, backgroundColor: P.railBg,
       }}>
         {toggle}
         <View style={{ width: 1, height: 18, backgroundColor: W.line }} />
@@ -334,7 +344,7 @@ export default function StudioProjectBoard({
         ...(expanded ? { flex: 1 } : { height: shelf.height }),
         borderTopWidth: 1,
         borderTopColor: P.border,
-        backgroundColor: overview ? P.railBg : W.surface,
+        backgroundColor: docked ? P.railBg : W.surface,
         paddingHorizontal: 12,
         paddingVertical: expanded ? 9 : 6,
         gap: expanded ? 8 : 6,
@@ -350,11 +360,14 @@ export default function StudioProjectBoard({
                 ownerFor(picked)?.displayName || picked.ownerLabel, picked.groupName, picked.evidence].filter(Boolean).join(' · ')}
             </Text>
           </ScrollView>
-          {overview.onLocate && <Pressable testID="studio-board-locate" accessibilityRole="button"
-            onPress={overview.onLocate} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center',
-              paddingHorizontal: 10, height: 32, gap: 6, borderRadius: radius.item, backgroundColor: pressed ? P.cardHoverBg : P.cyanSoft })}>
-            <Ionicons name="locate-outline" size={16} color={P.cyan} />
-            <Text style={{ color: P.cyan, fontSize: 12 }}>{t('studio.locateTeam')}</Text>
+          {onLocate && <Pressable testID="studio-board-locate" accessibilityRole="button" accessibilityLabel={t('studio.viewOwner')}
+            onPress={onLocate} style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+              flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11, height: 36, gap: 6,
+              borderRadius: radius.item, borderWidth: 1, borderColor: focused || hovered ? W.activeBorder : 'transparent',
+              backgroundColor: pressed ? P.cardHoverBg : W.activeBg,
+            })}>
+            <Ionicons name="person-outline" size={15} color={W.accent} />
+            <Text style={{ color: W.accent, fontSize: 13, fontWeight: '500' }}>{t('studio.viewOwner')}</Text>
           </Pressable>}
           <Pressable accessibilityRole="button" testID="studio-board-close" accessibilityLabel={t('studio.pairClose')}
             onPress={() => onSelectCard(null)} style={{ padding: 8 }}>
@@ -362,7 +375,7 @@ export default function StudioProjectBoard({
           </Pressable>
         </View>
       )}
-      <View style={{ flexDirection: 'row', alignItems: 'center', height: 30, gap: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', height: 30, gap: narrowFilters ? 5 : 8 }}>
         {overview ? (
           <View testID="studio-progress-strip" accessibilityRole="progressbar" accessibilityLabel={t('studio.progressLabel')}
             accessibilityValue={{ min: 0, max: 100, now: overview.pct }}
@@ -379,11 +392,13 @@ export default function StudioProjectBoard({
             </Text>
           </View>
         ) : !expanded && width >= 710 ? (
-          <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '600', maxWidth: width >= 1020 ? 260 : 96 }}>
-            {width >= 1020 ? t('studio.boardTitle', { org: orgName }) : t('studio.boardTab')}
+          <Text numberOfLines={1} style={{ color: P.textBright, fontSize: dock ? 14 : 13, fontWeight: '600', maxWidth: width >= 1020 ? 260 : 96,
+            ...(dock && { paddingLeft: 6, paddingRight: 15, borderRightWidth: 1, borderRightColor: P.border }) }}>
+            {!dock && width >= 1020 ? t('studio.boardTitle', { org: orgName }) : t('studio.boardTab')}
           </Text>
         ) : null}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ alignItems: 'center', gap: 5 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
+          contentContainerStyle={{ alignItems: 'center', gap: narrowFilters ? 2 : 5 }}>
           {filters.map(f => {
             const active = filter === f.id;
             return (
@@ -394,13 +409,13 @@ export default function StudioProjectBoard({
                 accessibilityState={{ selected: active }}
                 onPress={() => onFilterChange(f.id)}
                 style={({ pressed }) => ({
-                  paddingHorizontal: expanded ? 12 : 8,
+                  paddingHorizontal: expanded ? 12 : narrowFilters ? 4 : 8,
                   paddingVertical: expanded ? 5 : 4,
                   borderRadius: radius.item,
                   backgroundColor: active ? W.activeBg : pressed ? P.cardHoverBg : 'transparent',
                 })}
               >
-                <Text style={{ color: active ? W.accent : W.secondary, fontSize: expanded || (overview && width >= 930) ? 13 : overview ? 12 : 11,
+                <Text style={{ color: active ? W.accent : W.secondary, fontSize: expanded || (docked && width >= 930) ? 13 : docked ? 12 : 11,
                   fontWeight: active ? '600' : '500', fontVariant: ['tabular-nums'] }}>
                   {f.label}
                 </Text>
@@ -435,11 +450,11 @@ export default function StudioProjectBoard({
         </ScrollView>
         {pages > 1 ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <PageButton forward={false} disabled={current === 0} onPress={() => onPageChange((current - 1) * perPage)} />
+            <PageButton forward={false} disabled={current === 0} onPress={() => turnPage(current - 1)} />
             <Text testID="studio-page" style={{ color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>
               {current + 1} / {pages}
             </Text>
-            <PageButton forward disabled={current === pages - 1} onPress={() => onPageChange((current + 1) * perPage)} />
+            <PageButton forward disabled={current === pages - 1} onPress={() => turnPage(current + 1)} />
           </View>
         ) : null}
         {toggle}
@@ -471,7 +486,7 @@ export default function StudioProjectBoard({
               width={cardWidth}
               height={cardHeight}
               selected={selectedCardId === item.id}
-              shelf={!!overview}
+              shelf={docked}
               divider={index % columns !== 0}
               compact={!expanded}
               onPress={() => {

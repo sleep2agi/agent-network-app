@@ -342,6 +342,8 @@ try {
   await id('studio-zoom-fit').click();
   await id('studio-open-group-line').click();
   await id('studio-peer-qa').waitFor();
+  assert.equal(await id('studio-peer-line').getAttribute('aria-disabled'), 'true');
+  assert.equal(await id('studio-peer-qa').getAttribute('aria-label'), 'QA');
   const nodes = page.locator('[data-testid^="studio-node-label-"]');
   assert.equal(await nodes.count(), 3);
   assert.equal(await id('studio-hub-card').count(), 0);
@@ -445,11 +447,16 @@ try {
   await id('studio-record-hub-one').waitFor();
   await id('studio-record-hub-two').waitFor();
   await id('studio-inspector-back').click();
-  await id('studio-peer-qa').click();
+  await id('studio-peer-qa').focus();
+  await page.keyboard.press('Enter');
   await id('studio-node-n4').waitFor();
+  assert.equal(await id('studio-peer-qa').getAttribute('aria-disabled'), 'true');
   assert.equal(await id('studio-working-n1').count(), 0);
   assert.equal(await nodes.count(), 2);
   assert.equal(await id('studio-hud-screens-unauthorized').count(), 0);
+  await id('studio-peer-line').click();
+  await id('studio-node-n1').waitFor();
+  assert.equal(await id('studio-peer-line').getAttribute('aria-disabled'), 'true');
   assert.deepEqual(await page.evaluate(() => [...new Set(window.teamScopes)]), ['plant']);
   await id('studio-parent-team').click();
   await id('studio-open-group-line').waitFor();

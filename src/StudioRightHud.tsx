@@ -909,19 +909,24 @@ export default function StudioRightHud({
       )}
 
       {peers.length > 1 && onEnterTeam && (
-        <View testID="studio-other-teams" style={glassCardStyle}>
-          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>{t('studio.otherGroups')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+        <View testID="studio-other-teams" style={compactCard}>
+          <Text style={titleStyle}>{t('studio.otherGroups')}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 3 }}>
             {peers.map(group => {
               const active = group.id === team?.id;
               return (
                 <Pressable key={group.id} testID={`studio-peer-${group.id}`} accessibilityRole="button"
-                  disabled={active} accessibilityState={{ selected: active }} onPress={() => onEnterTeam(group.id)}
-                  style={({ pressed }) => ({ flexBasis: '48%', gap: 4, flexDirection: 'row', alignItems: 'center', minHeight: 36,
-                    borderWidth: 1, borderColor: active ? P.cyanBorder : P.borderSubtle, paddingHorizontal: 9,
-                    backgroundColor: active || pressed ? P.cyanSoft : P.insetBg, borderRadius: radius.item })}>
-                  <Text numberOfLines={1} style={{ flex: 1, color: active ? P.cyan : P.text, fontSize: 12 }}>{group.name}</Text>
-                  <Ionicons name={active ? 'checkmark' : 'chevron-forward'} size={13} color={active ? P.cyan : P.textMuted} />
+                  disabled={active} accessibilityLabel={group.name} accessibilityState={{ selected: active, disabled: active }}
+                  onPress={() => onEnterTeam(group.id)}
+                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                    width: '49%', gap: 4, flexDirection: 'row', alignItems: 'center', minHeight: wide ? 36 : 44,
+                    borderWidth: 1, borderColor: focused ? W.activeBorder : 'transparent', paddingHorizontal: 9,
+                    backgroundColor: active ? W.activeBg : pressed || hovered ? P.cardHoverBg : 'transparent',
+                    borderRadius: radius.item,
+                  })}>
+                  <Text numberOfLines={1} style={{ flex: 1, color: active ? W.accent : W.label,
+                    fontSize: 13, fontWeight: active ? '600' : '500' }}>{group.name}</Text>
+                  <Ionicons name={active ? 'checkmark' : 'chevron-forward'} size={14} color={active ? W.accent : P.textMuted} />
                 </Pressable>
               );
             })}

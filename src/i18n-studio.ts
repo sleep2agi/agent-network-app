@@ -39,6 +39,7 @@ registerTranslations({
   'studio.topSearchPlaceholder': ['搜索团队、数字员工或任务', 'Find teams, employees or tasks'],
   'studio.shortSearch': ['搜索', 'Search'],
   'studio.locateTeam': ['定位', 'Locate'],
+  'studio.viewOwner': ['查看负责人', 'View assignee'],
   'studio.enterGroup': ['进入{group}', 'Open {group}'],
   'studio.backParent': ['返回{group}', 'Back to {group}'],
   'studio.allStars': ['全部团队', 'All teams'],
