@@ -87,7 +87,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // Keep the selected item (or the first one on a new page) in view even
   // when a pane unmounts or a resize changes the column count.
   const [boardAnchor, setBoardAnchor] = useState(0);
-  const [panoramaRows, setPanoramaRows] = useState<1 | 2>();
+  const [panoramaRows, setPanoramaRows] = useState<1 | 2>(1);
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [previewPageId, setPreviewPageId] = useState<string | null>(null);
@@ -1072,7 +1072,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
                   width={size.width - side}
-                  rows={showPanorama ? Math.min(boardRows, panoramaRows ?? (size.height < 856 ? 1 : 2)) : boardRows}
+                  rows={showPanorama ? Math.min(boardRows, panoramaRows) : boardRows}
                   onChangeRows={wide && showPanorama && boardRows === 2 ? setPanoramaRows : undefined}
                   expanded={!wide}
                   testID="studio-board-zone"
@@ -1100,7 +1100,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               peers={peers}
               onEnterTeam={openTeam}
               width={side}
-              workPreviewSize={wide && size.height >= 980 ? 4 : 3}
+              previewSize={!wide || size.height < 830 ? 3 : size.height < 1000 ? 4 : 5}
               testID="studio-hud-zone"
               wide={wide}
               degraded={Boolean(data.error)}

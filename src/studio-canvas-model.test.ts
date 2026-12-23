@@ -579,6 +579,23 @@ test('docked board reserves two touchable rows and adds detail only on selection
   assert.equal(studioBoardShelf(2, true).height - two.height, 58 + 6);
 });
 
+test('panorama previews use a readable row and keep the task in view when expanded', () => {
+  assert.equal(studioBoardShelf(1, true, true).height - studioBoardShelf(1, false, true).height, 64);
+  assert(studioBoardShelf(1, false, true).height < studioBoardShelf(2, false).height);
+  for (const [width, columns] of [[604, 2], [807, 3], [977.5, 3], [1130, 4], [1408, 5]]) {
+    for (const anchor of [0, 3, 10, 494]) {
+      const preview = studioBoardPage(width, 1, 495, anchor, undefined, true);
+      const grid = studioBoardPage(width, 2, 495, anchor);
+      assert.equal(preview.columns, columns);
+      assert(preview.cardWidth >= 246);
+      assert(preview.columns * preview.cardWidth + (preview.columns - 1) * 8 <= width - 24);
+      for (const page of [preview, grid]) {
+        assert(page.current * page.perPage <= anchor && (page.current + 1) * page.perPage > anchor);
+      }
+    }
+  }
+});
+
 test('the board includes all matching cards and never wraps a partial column', () => {
   for (const width of [604, 687.5, 807, 896, 1120, 1678]) {
     const first = studioBoardPage(width, 2, 495, 0);

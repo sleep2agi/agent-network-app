@@ -66,8 +66,8 @@ export function studioOverview(topology: StudioTopologyLayout, targetId?: string
 }
 
 // Keep pagination and the stage stable even on the last, partially filled page.
-export function studioBoardShelf(rows: number, selected: boolean) {
-  const card = 54;
+export function studioBoardShelf(rows: number, selected: boolean, preview = false) {
+  const card = preview ? 86 : 54;
   const header = 1 + 12 + 30 + 6; // divider, padding, toolbar and gap
   return { card, height: header + rows * card + (rows - 1) * 8 + (selected ? 58 + 6 : 0) };
 }
@@ -81,10 +81,13 @@ export function studioTeamBoard(width: number, rows: number, total: number) {
 
 // 12px insets and 8px gaps. Floor fractional widths so Windows display scaling
 // cannot push the last column onto an invisible third row.
-export function studioBoardPage(width: number, rows: number, length: number, anchor: number, teamCardCount?: number) {
+export function studioBoardPage(width: number, rows: number, length: number, anchor: number, teamCardCount?: number, preview = false) {
   const content = Math.max(1, width - 24);
   // A small team can use the whole strip. Keep the unfiltered column count while searching.
-  const columns = Math.max(1, Math.min(5, teamCardCount ?? 5, Math.floor((content + 8) / 157)));
+  // The panorama opens with room for two lines of text. The user can switch
+  // to the dense two-row grid; the anchor always identifies the same task.
+  const stride = preview ? 254 : 157;
+  const columns = Math.max(1, Math.min(5, teamCardCount ?? 5, Math.floor((content + 8) / stride)));
   const cardWidth = Math.floor((content - (columns - 1) * 8) / columns);
   const perPage = columns * rows;
   const pages = Math.max(1, Math.ceil(length / perPage));

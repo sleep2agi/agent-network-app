@@ -198,6 +198,10 @@ test('short handoff list groups adjacent receipts, and preserves direction, resu
   const other = { ...event, id: 'b', rawAt: '2026-12-20T09:09:00Z' };
   const events = [event, other, { ...other, id: 'c', summary: 'Test login' }, { ...other, id: 'd', sourceId: 'b', targetId: 'a' }];
   const preview = studioHandoffPreview(events);
+  const longFeed = Array.from({ length: 9 }, (_, i) => ({ ...event, summary: 'Task ' + i }));
+  for (const count of [3, 4, 5] as const) {
+    assert.equal(studioHandoffPreview(longFeed, count).length, count);
+  }
   assert.deepEqual(preview.map(row => [row.event.id, row.count]), [['a', 2], ['c', 1], ['d', 1]]);
   assert.equal(events.length, 4);
   for (const changed of [{ rawAt: '2026-12-20T09:04:00Z' }, { rawAt: 'bad date' }, { sourceId: undefined }, { phase: 'reply' as const }]) {
