@@ -20,7 +20,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
-import { exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
+import { compactHeadlineScale, exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
 import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -521,13 +521,42 @@ await test('a larger presentation gives a short result more room and preserves t
     assert(!single.wrap && single.size >= previous);
     previous = single.size;
     for (const text of [short, short.repeat(4), 'Night shift schedule updated. '.repeat(4)]) {
-      const { portrait, size, leading, wrap } = headlineScale(784, height, text)!;
+      const { portrait, size, leading, wrap, gap, name } = headlineScale(784, height, text)!;
       assert.equal(wrap, text !== short && height >= 65);
-      assert(portrait + 6 + (size + leading) * (wrap ? 2 : 1) <= height);
+      assert(Math.max(portrait, name + 4) + gap + 2 + (size + leading) * (wrap ? 2 : 1) <= height);
       assert(size >= 16);
     }
   }
   assert(previous >= 28);
+});
+
+await test('long bilingual handoffs stay at body weight and gain leading on a large screen', () => {
+  const text = '核对「MES 产品发展时间线」素材，确认 Smart Space 与 Workbench 的协作关系和首次交付时间。';
+  for (const width of [620, 784]) {
+    const result = headlineScale(width, 98, '夜班排程已更新')!;
+    assert(!result.wrap && result.weight === '500');
+    for (const message of [text, 'MES\n上线时间']) {
+      const copy = headlineScale(width, 98, message)!;
+      assert(copy.wrap && copy.weight === '400');
+      assert(copy.size <= 20 && copy.size < result.size);
+      assert(copy.leading >= copy.size * .4);
+    }
+    const tight = headlineScale(width, 64, text)!;
+    assert(!tight.wrap && tight.weight === '400' && tight.size <= 20);
+  }
+});
+
+await test('compact headlines use the second line when it fits without clipping the byline', () => {
+  for (const width of [266, 377, 500, 619]) {
+    for (let height = 34; height <= 74; height++) {
+      const h = compactHeadlineScale(width, height);
+      const byline = Math.max(h.portrait, height < 44 ? 14 : 18);
+      assert.equal(h.wrap, height >= 65);
+      assert.equal(h.weight, '400');
+      assert(h.leading >= 4 && h.gap >= 0);
+      assert(byline + h.gap + 2 + (h.size + h.leading) * (h.wrap ? 2 : 1) <= height);
+    }
+  }
 });
 
 await test('laptop handoff fits between legend and camera without covering any employee', () => {

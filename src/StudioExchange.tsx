@@ -5,10 +5,17 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
-import { headlineScale, type FeaturedExchange, type exchangePosition, type exchangeLabels } from './studio-exchange';
+import { compactHeadlineScale, headlineScale, type FeaturedExchange, type exchangePosition, type exchangeLabels } from './studio-exchange';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { Text } from './ui-text';
 import { radius } from './theme';
+
+// Use local UI faces for both scripts. On desktop, a missing semibold CJK
+// weight otherwise often resolves to bold beside much lighter Latin text.
+const headlineFont = Platform.OS === 'web' ? {
+  fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif',
+  fontSynthesis: 'none',
+} : undefined;
 
 export const StudioExchange = memo(function StudioExchange({ exchange: { item, from, to }, position, labels, selected, headline, reviewing, onOpen }: {
   exchange: FeaturedExchange;
@@ -34,13 +41,8 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   // A pair gets one set of portraits: map endpoints, headline or open detail.
   const short = height < 44;
   const showPortraits = !selected && !labels.length && (!short || width >= 360);
-  // The route already identifies both people on the map. Give the outcome
-  // the largest type here, keeping the byline inside the empty strip above it.
-  const scale = headline ? headlineScale(width, height, item.summary) : undefined;
-  const allowTwoLines = scale?.wrap ?? height >= 72;
-  const size = scale?.portrait ?? (height < 50 || width < 360 ? 19 : height < 62 || allowTwoLines ? 22 : 24);
-  const titleSize = scale?.size ?? (short ? 14 : width < 320 ? 15 : height < 50 ? 16 : width < 390 || allowTwoLines ? 17 : height < 62 ? 18 : 21);
-  const arrowWidth = width < 360 ? 16 : 24;
+  const scale = headlineScale(width, height, item.summary) ?? compactHeadlineScale(width, height);
+  const arrowWidth = width < 360 ? 14 : 19;
   return <>
     {!selected && labels.map(({ left, top, width: w, x, y, end, name, segments, iconOnly }, i) => {
       const lineLeft = Math.min(x, end) - 2;
@@ -69,7 +71,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
       style={({ hovered, focused, pressed }: { hovered?: boolean; focused?: boolean; pressed: boolean }) => ({
         position: 'absolute', ...position, borderRadius: radius.surface, overflow: 'hidden',
         ...(headline ? {
-          justifyContent: 'center' as const, gap: scale ? 4 : short ? Math.min(3, height - 34) : height < 50 ? 1 : height < 62 || allowTwoLines ? 3 : 6,
+          justifyContent: 'center' as const, gap: scale.gap,
           paddingHorizontal: 6, alignItems: 'center' as const,
           backgroundColor: hovered || focused || pressed ? P.floatingPillBg : 'transparent',
           borderWidth: 1, borderColor: focused ? P.workspace.activeBorder : 'transparent',
@@ -86,25 +88,28 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
             <View key={n.nodeId} style={{ flexDirection: 'row', minWidth: 0, flexShrink: 1, alignItems: 'center', gap: width < 360 ? 4 : 6 }}>
               {i === 1 && (
                 <Svg width={arrowWidth} height={short ? 14 : 18} viewBox={`0 0 ${arrowWidth} 18`}>
-                  <Path d={`M1 9 H${arrowWidth - 2} m-5 -4 l5 4 -5 4`} stroke={ink}
-                    strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                  <Path d={`M1 9 H${arrowWidth - 2} m-4 -3.5 l4 3.5 -4 3.5`} stroke={P.textMuted}
+                    strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" fill="none" />
                 </Svg>
               )}
-              {showPortraits && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={short ? 14 : size} />}
-              <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textSecondary, fontSize: scale?.name ?? (short || width < 360 ? 12 : 13),
-                lineHeight: scale ? scale.name + 4 : short ? 14 : 18, fontWeight: '500' }}>
+              {showPortraits && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={scale.portrait} />}
+              <Text fixedSize numberOfLines={1} style={{ ...headlineFont, flexShrink: 1, color: P.workspace.label, fontSize: scale.name,
+                lineHeight: short ? 14 : scale.name + 4, fontWeight: '500' }}>
                 {n.displayName}
               </Text>
             </View>
           ))}
-          <Text fixedSize numberOfLines={1} style={{ color, maxWidth: '42%', fontSize: scale ? scale.name - 1 : 12, lineHeight: scale ? scale.name + 3 : short ? 14 : 16, fontWeight: '600' }}>
-            {phase} · {item.timeLabel}
+          <Text fixedSize numberOfLines={1} style={{ ...headlineFont, color, maxWidth: '42%', fontSize: Math.max(12, scale.name - 1),
+            lineHeight: short ? 14 : scale.name + 3, fontWeight: '500' }}>
+            {phase}
+            {!!item.timeLabel && <Text fixedSize style={{ color: P.textMuted, fontWeight: '400', fontVariant: ['tabular-nums'] }}> · {item.timeLabel}</Text>}
           </Text>
-          <Ionicons name={actionIcon} size={scale?.name ?? 13} color={P.textSecondary} />
+          <Ionicons name={actionIcon} size={scale.name} color={P.textMuted} />
         </View>
-        <Text fixedSize testID="panorama-exchange-outcome" numberOfLines={allowTwoLines ? 2 : 1} textBreakStrategy="balanced"
-          style={{ width: '100%', textAlign: 'center', color: P.textBright, fontSize: titleSize,
-            lineHeight: short ? 18 : titleSize + (scale?.leading ?? 5), fontWeight: '600', ...(allowTwoLines && Platform.OS === 'web' ? { textWrap: 'balance' } : {}) }}>
+        <Text fixedSize testID="panorama-exchange-outcome" numberOfLines={scale.wrap ? 2 : 1} textBreakStrategy="balanced"
+          style={{ ...headlineFont, width: '100%', textAlign: 'center', color: P.text, fontSize: scale.size,
+            lineHeight: scale.size + scale.leading, fontWeight: scale.weight,
+            ...(scale.wrap && Platform.OS === 'web' ? { textWrap: 'balance' } : {}) }}>
           {item.summary}
         </Text>
       </> : <>
