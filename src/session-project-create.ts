@@ -10,6 +10,8 @@
 // · session_creation:"unknown" 包含「成功体丢失」——不能当成「没创建」；
 // · registration_confirmed 只是注册回执，不得写成 online/healthy/TUI ready。
 // 纯逻辑，不 import react-native。
+import { t } from './i18n';
+import './i18n-node-source';
 import { isSessionOccupiedError, isVersionUnsupportedError, sourceReadErrorText } from './opencode-v2-model-list';
 
 export const PROJECT_CREATE_BASE = '/api/node-session-control/source/project-create';
@@ -83,12 +85,34 @@ export function canUseSnapshotForNewSession(input: {
 export type ProjectCreateOutcome =
   | { kind: 'progress'; status: ProjectCreateStatus }
   | { kind: 'registered'; status: 'registration_confirmed'; childNodeId?: string }
+  | { kind: 'rejected'; status: 'unknown_rotation_required'; sessionCreation: 'not_performed'; reason?: string; isAttach?: boolean }
   | { kind: 'unknown'; status: 'unknown_rotation_required'; sessionCreation: 'unknown' }
   | { kind: 'failed'; error: string };
 
-/** 状态语义：registration_confirmed 只是注册回执；unknown_rotation_required 表示不可重放。 */
-export function classifyProjectCreate(status: ProjectCreateStatus, sessionCreation?: string, childNodeId?: string): ProjectCreateOutcome {
+/**
+ * 状态语义：
+ * · registration_confirmed 只是注册回执；
+ * · #5861（选项 A）：`unknown_rotation_required` 且 `session_creation === 'not_performed'` 表示服务端明确拒绝且零新建 Session
+ *   （常见于 attach 到被占用会话），归类为 `rejected` 而非「可能已创建」；
+ * · `session_creation === 'unknown'` 或未明确 `not_performed` 仍保持 `unknown`（禁止自动重放）。
+ */
+export function classifyProjectCreate(
+  status: ProjectCreateStatus,
+  sessionCreation?: string,
+  childNodeId?: string,
+  opts?: { reason?: string; isAttach?: boolean },
+): ProjectCreateOutcome {
   if (status === 'registration_confirmed') return { kind: 'registered', status, childNodeId };
+  if (status === 'unknown_rotation_required' && sessionCreation === 'not_performed') {
+    const reason = typeof opts?.reason === 'string' && opts.reason.trim() ? opts.reason.trim() : undefined;
+    return {
+      kind: 'rejected',
+      status,
+      sessionCreation: 'not_performed',
+      ...(reason ? { reason } : {}),
+      ...(opts?.isAttach ? { isAttach: true } : {}),
+    };
+  }
   if (status === 'unknown_rotation_required') return { kind: 'unknown', status, sessionCreation: 'unknown' };
   if (sessionCreation === 'unknown') {
     return { kind: 'unknown', status: 'unknown_rotation_required', sessionCreation: 'unknown' };
@@ -99,8 +123,13 @@ export function classifyProjectCreate(status: ProjectCreateStatus, sessionCreati
 /** 回执展示文案：绝不写 online/healthy/TUI ready。 */
 export function projectCreateLabel(outcome: ProjectCreateOutcome): string {
   if (outcome.kind === 'registered') return `已注册（registration_confirmed）${outcome.childNodeId ? ` · child ${outcome.childNodeId}` : ''}——注册回执不等于在线/健康/TUI 就绪`;
-  if (outcome.kind === 'unknown') return '结果未知（session_creation=unknown）：可能已创建，禁止自动重放或更换 intent。'
-    + '下一步：到节点列表确认有没有这个节点——有就直接用；确认没有，可以重新发起一次新请求（系统不会自动重放旧请求）。';
+  if (outcome.kind === 'rejected') {
+    if (outcome.reason && (isSessionOccupiedError(outcome.reason) || isVersionUnsupportedError(outcome.reason))) {
+      return sourceReadErrorText(outcome.reason);
+    }
+    return t(outcome.isAttach ? 'sourcePalette.err.notPerformedAttach' : 'sourcePalette.err.notPerformed');
+  }
+  if (outcome.kind === 'unknown') return t('sourcePalette.err.unknownOutcome');
   if (outcome.kind === 'failed') return `失败：${outcome.error}`;
   return `进行中：${outcome.status}`;
 }

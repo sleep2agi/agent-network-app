@@ -151,6 +151,19 @@ export const nodeSourcePaletteTranslations = {
     '这个 OpenCode 会话已被另一个节点或运行中的会话占用。改选其它会话、在该项目下新建空会话，或改用独立 Fork 后再试；当前节点与原有会话不受影响。',
     'This OpenCode session is already occupied by another node or active session. Pick another session, create a new empty session in this project, or use independent Fork and try again; the current node and existing session are unaffected.',
   ],
+  // #5861 选项 A：服务端明确返回 status=unknown_rotation_required + session_creation=not_performed（零新建 Session）
+  'sourcePalette.err.notPerformedAttach': [
+    '未创建新会话：该会话正被占用或当前不可接入。请改选其它会话、在该项目下新建空会话，或改用独立 Fork 后重新发起；当前节点与原有会话不受影响。',
+    'No new session was created: this session is currently occupied or cannot be attached. Pick another session, create a new empty session in this project, or use independent Fork and submit a new request; the current node and existing session are unaffected.',
+  ],
+  'sourcePalette.err.notPerformed': [
+    '未创建新会话：源端拒绝了本次请求（session_creation=not_performed）。请更换会话或重新选择后再发起新请求（旧请求不会自动重放）；当前节点与原有会话不受影响。',
+    'No new session was created: the source declined this request (session_creation=not_performed). Pick another session or reselect and submit a new request (the previous request will not be replayed automatically); the current node and existing session are unaffected.',
+  ],
+  'sourcePalette.err.unknownOutcome': [
+    '结果未知（session_creation=unknown）：可能已创建，禁止自动重放或更换 intent。下一步：到节点列表确认有没有这个节点——有就直接用；确认没有，可以重新发起一次新请求（系统不会自动重放旧请求）。',
+    'Outcome unknown (session_creation=unknown): a session may already have been created; automatic replay or intent rotation is forbidden. Next step: check the node list first — use it if it exists, or submit a new request if not (the previous request will not be replayed automatically).',
+  ],
 } as const;
 
 registerTranslations(nodeSourcePaletteTranslations);
