@@ -7,7 +7,7 @@ import { chatForeground, useChatForeground } from './chat-foreground';
 import { useTranslation } from './i18n-react';
 import { Ionicons } from './icons';
 import { bindMobileCamera } from './mobile-call-camera';
-import { colors, radius } from './theme';
+import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
 
 type Phase = 'intro' | 'permission' | 'denied' | 'settings' | 'starting' | 'active' | 'error';
@@ -143,18 +143,20 @@ export default function MobileCallVideo(p: Props) {
   );
 }
 
-const s = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   preview: { width: '100%', alignSelf: 'center', maxWidth: 600, borderRadius: radius.surface, overflow: 'hidden',
     backgroundColor: '#15181a', marginTop: 6 },
   overlay: { position: 'absolute', bottom: 8, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   glass: { backgroundColor: 'rgba(14,16,18,0.72)', borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center' },
   label: { flexShrink: 1, paddingVertical: 7, paddingHorizontal: 10, gap: 6 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
+  dot: { width: 7, height: 7, borderRadius: radius.pill },
   white: { color: '#fff', fontSize: 12, lineHeight: 16, flexShrink: 1, fontWeight: '500' },
   flip: { width: 44, height: 44, justifyContent: 'center' },
   prompt: { width: '100%', maxWidth: 520, alignSelf: 'center', marginTop: 6, padding: 12, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.surface, gap: 10 },
   copy: { fontSize: 14, lineHeight: 21 },
   actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
-  action: { minHeight: 42, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill },
+  action: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill },
   button: { fontSize: 14, fontWeight: '600' },
 });
+let s = makeStyles();
+onThemeChange(() => { s = makeStyles(); });

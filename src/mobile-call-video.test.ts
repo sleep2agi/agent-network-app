@@ -15,7 +15,7 @@ let foreground = true;
 mock.module('react-native', () => ({ Linking: {}, AppState: {}, Pressable: host, View: host, StyleSheet: { create: (s: unknown) => s } }));
 mock.module('./chat-foreground', () => ({ chatForeground: () => foreground, useChatForeground: () => foreground }));
 mock.module('./ui-text', () => ({ Text: host }));
-mock.module('./theme', () => ({ colors: {}, radius: {} }));
+mock.module('./theme', () => ({ colors: {}, radius: {}, onThemeChange: () => {} }));
 mock.module('./icons', () => ({ Ionicons: host }));
 mock.module('./i18n-react', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 mock.module('./mobile-call-camera', () => ({ bindMobileCamera: () => assert.fail('no lens at consent') }));
