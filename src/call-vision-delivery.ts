@@ -92,7 +92,7 @@ export async function prepareTurnVisionDelivery(opts: {
     opts.captureTimeoutMs ?? VISION_CAPTURE_TIMEOUT_MS,
     null,
   );
-  if (!frame) return { kind: 'none' };
+  if (!frame || !bridge.isActive()) return { kind: 'none' };
 
   // Path A: Same-machine zero-cloud Local IPC vision_turn (#5995 + #6012 + #4460).
   if (bridge.canLocalVision?.() === true && bridge.sendLocalVisionTurn) {
@@ -119,6 +119,9 @@ export async function prepareTurnVisionDelivery(opts: {
         opts.realtimeUploadTimeoutMs ?? VISION_REALTIME_UPLOAD_TIMEOUT_MS,
         null,
       );
+      // Closing or switching lenses during upload must not fall back to sending
+      // that camera's inline bytes after the preview has gone away.
+      if (!bridge.isActive()) return { kind: 'none' };
       if (uploaded?.file_id) {
         return {
           kind: 'hub_realtime',
@@ -149,6 +152,7 @@ export async function prepareTurnVisionDelivery(opts: {
       opts.legacyUploadTimeoutMs ?? VISION_LEGACY_UPLOAD_TIMEOUT_MS,
       null,
     );
+    if (!bridge.isActive()) return { kind: 'none' };
     if (uploaded?.file_id) {
       return { kind: 'legacy_task', attachments: [uploaded], frame };
     }

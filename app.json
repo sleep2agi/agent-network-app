@@ -41,7 +41,16 @@
         "expo-image-picker",
         {
           "photosPermission": "允许访问相册以发送图片和视频给 agent",
-          "cameraPermission": "允许使用相机拍照发送给 agent"
+          "cameraPermission": "ANet 使用相机拍照，或在你开启视频通话后随每句话发送一张画面。"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "ANet 使用相机拍照，或在你开启视频通话后随每句话发送一张画面。",
+          "microphonePermission": "ANet 使用麦克风进行语音输入和通话。所选语音服务会处理你的语音。标准通话可自动发送指令，Grok Voice 通话需点按确认。",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
         }
       ],
       "expo-sharing",
