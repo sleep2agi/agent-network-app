@@ -596,6 +596,16 @@ async function checkFoldable() {
   const selected = id('studio-org-switcher').filter({ hasText: 'MES' });
   await selected.waitFor();
   await page.waitForFunction(() => window.teamScopes.includes('plant'));
+  // Folding can remount the room. Check the selected pane before touching another tab.
+  for (const [pane, zone, width, height] of [['board', 'board', 365, 814], ['activity', 'hud', 830, 774]]) {
+    await id('studio-tab-' + pane).tap();
+    await id('studio-' + zone + '-zone').waitFor();
+    await page.setViewportSize({ width, height });
+    await id(width < 700 ? 'mobile-tab-org' : 'nav-rail-studio').waitFor();
+    await selected.waitFor();
+    await id('studio-' + zone + '-zone').waitFor();
+  }
+  await id('studio-tab-map').tap();
   for (const [width, height] of [[365, 814], [700, 726], [930, 783], [772, 730]]) {
     await page.setViewportSize({ width, height });
     await id(width < 700 ? 'mobile-tab-org' : 'nav-rail-studio').waitFor();
@@ -609,11 +619,15 @@ async function checkFoldable() {
   }
   await id('studio-back-panorama').tap();
   await id('studio-panorama-canvas').waitFor();
+  await id('studio-tab-board').tap();
+  await id('studio-board-zone').waitFor();
   await page.setViewportSize({ width: 640, height: 753 });
+  await id('mobile-tab-org').waitFor();
+  await id('studio-board-zone').waitFor();
   await id('mobile-tab-org').tap();
   await id('org-open-studio').tap();
   await id('studio-panorama-canvas').waitFor();
   assert.equal(await selected.count(), 0, 'leaving the room ends the saved selection');
   assert.deepEqual(errors, []);
-  console.log('PASS Android viewport: rail, pinch, team, fold/unfold, panes and narrow Org entry');
+  console.log('PASS Android viewport: rail, pinch, team and global panes survive folding, narrow Org entry starts fresh');
 }
