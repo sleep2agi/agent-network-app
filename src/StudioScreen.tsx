@@ -1094,6 +1094,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               peers={peers}
               onEnterTeam={openTeam}
               width={side}
+              workPreviewSize={wide && size.height >= 980 ? 4 : 3}
               testID="studio-hud-zone"
               wide={wide}
               degraded={Boolean(data.error)}
