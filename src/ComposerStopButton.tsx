@@ -9,7 +9,7 @@ import { Ionicons } from './icons';
 import { t } from './i18n';
 import { colors, radius, spacing, themeMode, weight } from './theme';
 import { ds } from './ui-scale';
-import { stopButtonPresentation, type InterruptState } from './turn-interrupt';
+import { classifyInterruptFailure, stopButtonPresentation, type InterruptState } from './turn-interrupt';
 
 export default function ComposerStopButton(props: {
   state: InterruptState;
@@ -24,7 +24,7 @@ export default function ComposerStopButton(props: {
   const a11yLabel = state.phase === 'unconfirmed'
     ? t('chat.interrupt.unconfirmed')
     : state.phase === 'failed'
-      ? t('chat.interrupt.failed', { message: state.detail ?? '' })
+      ? t(classifyInterruptFailure(state.detail))
       : state.phase === 'unsupported'
         ? t('chat.interrupt.unsupported')
         : label;

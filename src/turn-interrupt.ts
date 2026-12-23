@@ -32,9 +32,57 @@ export const INTERRUPT_CLEAR_MS = 2200;
  *  退出耗时 9–16s）翻为 idle 或任务落终态的宽限窗口（毫秒）。 */
 export const INTERRUPT_EXIT_GRACE_MS = 20_000;
 
+/** #4937 —— 点击「停止」按钮等待回合真正收尾（status 翻回 idle / 基线任务落终态或收到本轮回复）的
+ *  有界超时窗口（15–20s）：覆盖慢退出 runtime（如 antigravity-acp 15–16s 收尾窗口），到点仍未结束则
+ *  自动解除「正在停止…」并转为可重试态，绝不永久卡死。 */
+export const INTERRUPT_STOP_TIMEOUT_MS = INTERRUPT_EXIT_GRACE_MS;
+
 /** 点击「停止」并已确认后，抑制陈旧 `sessionStatus === 'working'` 短暂回弹的上限（毫秒）。
  *  真实状态翻回 idle 或出现新活跃任务时会立即解除，不会永久吞掉真实运行态。 */
-export const POST_STOP_SUPPRESS_MS = 15_000;
+export const POST_STOP_SUPPRESS_MS = 20_000;
+
+export type InterruptFailureReasonKey =
+  | 'chat.interrupt.reason.no_active_turn'
+  | 'chat.interrupt.reason.no_endpoint'
+  | 'chat.interrupt.reason.no_session'
+  | 'chat.interrupt.reason.not_supported'
+  | 'chat.interrupt.reason.rate_limited'
+  | 'chat.interrupt.reason.offline'
+  | 'chat.interrupt.reason.timeout'
+  | 'chat.interrupt.reason.network'
+  | 'chat.interrupt.reason.hub_probe_failed'
+  | 'chat.interrupt.reason.generic';
+
+/** 将节点/Hub/网络返回的停止错误码或异常文案归一为双语可读提示 key，绝不把裸英文错误码直接甩给用户。 */
+export function classifyInterruptFailure(raw?: string | null): InterruptFailureReasonKey {
+  const s = (raw ?? '').trim().toLowerCase();
+  if (!s) return 'chat.interrupt.reason.generic';
+  if (s.includes('no_active_turn') || s.includes('no active turn')) return 'chat.interrupt.reason.no_active_turn';
+  if (s.includes('no_endpoint') || s.includes('no endpoint')) return 'chat.interrupt.reason.no_endpoint';
+  if (s.includes('no_session') || s.includes('no session')) return 'chat.interrupt.reason.no_session';
+  if (s.includes('not_supported') || s.includes('unsupported') || s.includes('unknown tool') || s.includes('not found')) {
+    return 'chat.interrupt.reason.not_supported';
+  }
+  if (s.includes('rate_limited') || s.includes('rate limit') || /\b429\b/.test(s)) return 'chat.interrupt.reason.rate_limited';
+  if (s.includes('offline') || s.includes('disconnected')) return 'chat.interrupt.reason.offline';
+  if (s.includes('hub_probe_failed') || s.includes('tools/list')) return 'chat.interrupt.reason.hub_probe_failed';
+  if (s.includes('timeout') || s.includes('timed_out') || s.includes('timed out') || s.includes('abort') || s.includes('秒内没有')) {
+    return 'chat.interrupt.reason.timeout';
+  }
+  if (
+    s.includes('http_error')
+    || /\bhttp\s*5\d\d\b/.test(s)
+    || s.includes('failed to fetch')
+    || s.includes('network')
+    || s.includes('load failed')
+    || s.includes('econn')
+    || s.includes('enotfound')
+    || s.includes('socket')
+  ) {
+    return 'chat.interrupt.reason.network';
+  }
+  return 'chat.interrupt.reason.generic';
+}
 
 export type InterruptPhase = 'idle' | 'sending' | 'waiting' | 'interrupted' | 'unconfirmed' | 'failed' | 'unsupported';
 
@@ -169,15 +217,16 @@ export function effectiveTurnStatus(input: {
   return raw;
 }
 
-/** 点击停止时记录的活跃任务进入终态 ⇒ 证明该轮确实已停止（即使队列下一条立刻接棒）。 */
+/** 点击停止时记录的活跃任务进入终态或已收到回复 ⇒ 证明该轮确实已停止（即使队列下一条立刻接棒）。 */
 export function taskSettledProvesInterrupted(
   baselineTaskId: string | null | undefined,
-  messages: ReadonlyArray<{ task_id?: string | null; status?: string | null }>,
+  messages: ReadonlyArray<{ task_id?: string | null; status?: string | null; result?: string | null; reply?: string | null }>,
 ): boolean {
   if (!baselineTaskId) return false;
   const row = messages.find(m => m.task_id === baselineTaskId);
   if (!row) return false;
-  return TERMINAL_TASK_STATUSES.has((row.status ?? '').trim().toLowerCase());
+  if (TERMINAL_TASK_STATUSES.has((row.status ?? '').trim().toLowerCase())) return true;
+  return stamped(row.result) || stamped(row.reply);
 }
 
 export interface InterruptState {
@@ -205,25 +254,94 @@ export function ackProvesInterrupted(payload: unknown): boolean {
   return p.interrupted === true;
 }
 
+/** 解析 Hub 同步返回的 `send_message(control:"interrupt")` 载荷里的显式错误/拒绝码。
+ *  `ok:true, accepted:true` 或 `ok:true, interrupted:true` 均不算错误；`ok:false` 或明确 `interrupted:false`
+ *  携带 `reason`/`error` 时立即提取原因，避免界面继续空转等待超时。 */
+export function extractInterruptPayloadError(payload: unknown): { unsupported: boolean; reason: string } | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const p = payload as Record<string, unknown>;
+  const rawReason = typeof p.reason === 'string' && p.reason.trim()
+    ? p.reason.trim()
+    : typeof p.error === 'string' && p.error.trim()
+      ? p.error.trim()
+      : null;
+  if (p.ok === false) {
+    const reason = rawReason ?? 'interrupt_failed';
+    return {
+      unsupported: classifyInterruptFailure(reason) === 'chat.interrupt.reason.not_supported',
+      reason,
+    };
+  }
+  if (p.ok === true && p.interrupted === false && p.accepted !== true && rawReason) {
+    return {
+      unsupported: classifyInterruptFailure(rawReason) === 'chat.interrupt.reason.not_supported',
+      reason: rawReason,
+    };
+  }
+  return null;
+}
+
+function parseInterruptReplyPayload(text: string | null | undefined): Record<string, unknown> | null {
+  if (typeof text !== 'string' || !text) return null;
+  const i = text.indexOf('interrupt');
+  if (i < 0) return null;
+  const tail = text.slice(i + 'interrupt'.length).trim();
+  const brace = tail.indexOf('{');
+  if (brace < 0) return null;
+  // 只解析第一个 JSON 对象，别把后面的用户文本一起塞进 JSON.parse。
+  const end = tail.indexOf('}', brace);
+  if (end < 0) return null;
+  try {
+    const parsed = JSON.parse(tail.slice(brace, end + 1));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 节点回执文本里有没有「真的截断」的真凭据。
  *  节点发的是 `[alias] interrupt {"ok":true,"interrupted":true}`；这里只认 interrupted=true，
  *  interrupted=false / http_error / no_session 一律不当成功。 */
 export function replyProvesInterrupted(text: string | null | undefined): boolean {
-  if (typeof text !== 'string' || !text) return false;
-  const i = text.indexOf('interrupt');
-  if (i < 0) return false;
-  const tail = text.slice(i + 'interrupt'.length).trim();
-  const brace = tail.indexOf('{');
-  if (brace < 0) return false;
-  // 只解析第一个 JSON 对象，别把后面的用户文本一起塞进 JSON.parse。
-  const end = tail.indexOf('}', brace);
-  if (end < 0) return false;
-  try {
-    const parsed = JSON.parse(tail.slice(brace, end + 1)) as { ok?: unknown; interrupted?: unknown };
-    return parsed?.ok === true && parsed?.interrupted === true;
-  } catch {
-    return false;
+  const parsed = parseInterruptReplyPayload(text);
+  return parsed?.ok === true && parsed?.interrupted === true;
+}
+
+/** 节点回执文本里是否给出了明确的停止失败/拒因（如 `no_active_turn` / `no_endpoint` / `no_session`）。
+ *  返回原始错误码供 `classifyInterruptFailure` 映射为双语人话；成功或 `accepted` 返回 null。 */
+export function replyInterruptFailureReason(text: string | null | undefined): string | null {
+  const parsed = parseInterruptReplyPayload(text);
+  if (!parsed) return null;
+  if (parsed.ok === true && parsed.interrupted === true) return null;
+  if (parsed.ok === true && parsed.accepted === true && parsed.interrupted !== false) return null;
+  if (parsed.ok === false || parsed.interrupted === false) {
+    const raw = typeof parsed.reason === 'string' && parsed.reason.trim()
+      ? parsed.reason.trim()
+      : typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error.trim()
+        : null;
+    return raw ?? 'interrupt_failed';
   }
+  return null;
+}
+
+/** 检查消息列表中是否出现了点击之后新到达的节点中断失败回执（同 `hasFreshInterruptReply` 防历史回执误判）。 */
+export function findFreshInterruptFailure(
+  messages: ReadonlyArray<{ task_id?: string | null; created_at?: string | null; content?: string | null; result?: string | null }>,
+  seenIds: ReadonlySet<string>,
+  idOf: (m: { task_id?: string | null; created_at?: string | null; content?: string | null }) => string,
+  startedAtMs: number,
+  clockSkewToleranceMs = 15_000,
+): string | null {
+  for (const m of messages) {
+    if (seenIds.has(idOf(m))) continue;
+    const reason = replyInterruptFailureReason(m.content ?? m.result ?? '');
+    if (!reason) continue;
+    const createdMs = parseHubUtcMs(m.created_at);
+    if (Number.isFinite(createdMs) && createdMs < startedAtMs - clockSkewToleranceMs) continue;
+    return reason;
+  }
+  return null;
 }
 
 /** 发出后每一帧该怎么显示。信号优先级：明确截断 > 超时未确认 > 仍在等。 */

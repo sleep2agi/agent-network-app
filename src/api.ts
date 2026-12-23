@@ -16,7 +16,7 @@ import { isSessionOccupiedError } from './opencode-v2-model-list';
 import { reportProfileAuthResponse } from './profile-auth-state';
 import type { NodePermissionReport } from './node-permission-model';
 import { withDeadline } from './deadline';
-import { INTERRUPT_MESSAGE } from './turn-interrupt';
+import { extractInterruptPayloadError, INTERRUPT_MESSAGE } from './turn-interrupt';
 import { clockOffsetFrom, dreqCreatedAt, recordSendTiming, type SendTiming } from './send-timing';
 import { classifyRulesLongPollResponse, pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
 import { interpretCloneReply, isCloneToolMissing, type CloneNodeArgs } from './node-clone';
@@ -3461,8 +3461,8 @@ export const recallTask = async (cfg: HubConfig, taskId: string): Promise<Recall
  *  工具与参数由 Hub 侧 `send_message(control:"interrupt")` 定义（server/src/tools.ts:2469）。 */
 export const interruptTurn = async (cfg: HubConfig, alias: string): Promise<InterruptSendResult> => {
   const support = await hubSupportsInterrupt(cfg);
-  if (support === 'unknown') return { ok: false, unsupported: false, error: '无法确认当前 Hub 是否支持停止（tools/list 没读到）' };
-  if (!support) return { ok: false, unsupported: true, error: '当前 Hub 版本还不支持停止当前回合' };
+  if (support === 'unknown') return { ok: false, unsupported: false, error: 'hub_probe_failed' };
+  if (!support) return { ok: false, unsupported: true, error: 'not_supported' };
   const networkId = cfg.networkId ?? (await fetchNetworkId(cfg));
   const r = await callHubTool(cfg, 'send_message', {
     alias,
@@ -3472,6 +3472,8 @@ export const interruptTurn = async (cfg: HubConfig, alias: string): Promise<Inte
   });
   if (r.kind === 'unsupported') return { ok: false, unsupported: true, error: r.error };
   if (r.kind === 'error') return { ok: false, unsupported: false, error: r.error };
+  const payloadErr = extractInterruptPayloadError(r.payload);
+  if (payloadErr) return { ok: false, unsupported: payloadErr.unsupported, error: payloadErr.reason };
   return { ok: true, payload: r.payload };
 };
 
