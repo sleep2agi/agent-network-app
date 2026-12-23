@@ -1846,7 +1846,14 @@ export function projectPanorama3DFrame(input: {
       0,
       Math.PI,
     ];
-    for (const distMult of [1.06, 1.26, 1.46]) {
+    // A compact canvas may leave just a few pixels between a paired team
+    // and its neighbours. Try the gaps too before dropping either name.
+    const distances = [1.06, 1.26, 1.46];
+    if (td.team.paired) {
+      distances.push(1.16, 1.36);
+      angles.push(Math.PI * 0.36, Math.PI * 0.64, -Math.PI * 0.36, -Math.PI * 0.64);
+    }
+    for (const distMult of distances) {
       let placed = false;
       for (const ang of angles) {
         const dist = (td.r + 9) * distMult;

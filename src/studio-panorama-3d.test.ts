@@ -680,8 +680,13 @@ await test('the gateway stays beside Work without moving any employees or changi
   assert.equal(gateway.drillDeptId, 'team10');
   assert.equal(gateway.parentTeamId, work.parentTeamId);
   assert.equal(work.subtreeCount, 50);
-  for (const [width, height] of [[980, 680], [1030, 404]]) {
-    const frame = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA });
+  for (const [width, height, camera] of [
+    [980, 680, PANORAMA_3D_HOME_CAMERA],
+    [1030, 404, PANORAMA_3D_HOME_CAMERA],
+    // A 976 × 668 window with an expanded task on the bottom shelf.
+    [604, 389, { ...PANORAMA_3D_HOME_CAMERA, zoom: 1.1, yaw: 0.7 }],
+  ] as const) {
+    const frame = projectPanorama3DFrame({ scene, width, height, camera });
     for (const team of [work, gateway]) {
       const badge = frame.teams.find(t => t.team.id === team.id)!;
       assert(badge.showLabel, team.name + ' should be visible at height ' + height);
