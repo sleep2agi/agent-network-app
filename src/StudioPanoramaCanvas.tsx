@@ -785,6 +785,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     width: propW ?? win.width,
     height: propH ?? Math.max(460, win.height - 80),
   });
+  // The first finger can reveal a preview exactly under the next finger.
+  // Keep the preview visible on a glide, but let the stage own the gesture.
+  const [touchingStage, setTouchingStage] = useState(false);
   const [hoveredTeamId, setHoveredTeamId] = useState<string | null>(initialHoveredTeamId);
   const hoverCardRef = useRef<View>(null);
   const [cardHeight, setCardHeight] = useState(176);
@@ -1257,9 +1260,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (pointers.size === 1) {
         dragged = false;
         if (ev.pointerType === 'touch') {
+          setTouchingStage(true);
           updateHoverRef.current(pt.x, pt.y);
         }
       } else if (pointers.size === 2) {
+        setHoveredTeamId(null);
         const pts = [...pointers.values()];
         stopCameraAnim();
         pinch = pinchPair(pts[0], pts[1]);
@@ -1343,6 +1348,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       const tracked = pointers.get(ev.pointerId);
       const pt = getLocalPos(ev);
       pointers.delete(ev.pointerId);
+      if (!pointers.size) setTouchingStage(false);
+      if (ev.type === 'pointercancel') setHoveredTeamId(null);
       if (pointers.size < 2) pinch = null;
       else {
         const [a, b] = pointers.values();
@@ -1404,6 +1411,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     return () => {
       cancelPreview();
+      if (pointers.size) setTouchingStage(false);
       cv.removeEventListener('touchend', onTouchEnd);
       cv.removeEventListener('pointerdown', onPointerDown);
       cv.removeEventListener('pointermove', onPointerMove);
@@ -1428,7 +1436,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const handleNativeTouchStart = useCallback(
     (e: any) => {
       const touches = e?.nativeEvent?.touches ?? [];
+      setTouchingStage(touches.length > 0);
       if (touches.length >= 2) {
+        stopCameraAnim();
+        setHoveredTeamId(null);
         nativeTouchRef.current.pinch = pinchPair(
           { x: touches[0].locationX, y: touches[0].locationY }, { x: touches[1].locationX, y: touches[1].locationY },
         );
@@ -1447,7 +1458,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         updateHoverAt(tx, ty);
       }
     },
-    [updateHoverAt],
+    [stopCameraAnim, updateHoverAt],
   );
 
   const handleNativeTouchMove = useCallback(
@@ -1490,6 +1501,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         st.lastY = remaining.locationY;
         st.pinch = null;
       }
+      if (e.nativeEvent.touches?.length) return;
+      setTouchingStage(false);
       if (!st.moved) {
         const changed = e?.nativeEvent?.changedTouches?.[0];
         const tx = changed?.locationX ?? st.lastX;
@@ -1608,6 +1621,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           onTouchStart={handleNativeTouchStart}
           onTouchMove={handleNativeTouchMove}
           onTouchEnd={handleNativeTouchEnd}
+          onTouchCancel={() => {
+            nativeTouchRef.current.moved = true;
+            nativeTouchRef.current.pinch = null;
+            setTouchingStage(false);
+            setHoveredTeamId(null);
+          }}
           style={{ width, height }}
         >
           <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
@@ -1886,6 +1905,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         <Pressable
           ref={hoverCardRef}
           testID="panorama-hover-card"
+          pointerEvents={touchingStage ? 'none' : 'auto'}
           accessibilityRole="button"
           accessibilityLabel={t('studio.enterGroup', { group: hoverSummary.displayName })}
           onPress={() => flyIntoDepartment(hoverSummary.team.id)}

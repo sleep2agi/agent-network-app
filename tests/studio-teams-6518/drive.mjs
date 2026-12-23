@@ -550,6 +550,29 @@ async function checkFoldable() {
   const hit = id('panorama-stage-hit');
   const rect = await hit.boundingBox();
   const cdp = await page.context().newCDPSession(page);
+  // The second finger may land on top of the first finger's team preview.
+  // During the gesture the card must stay transparent to touch, then recover.
+  const mes = await id('panorama-team-anchor-plant').boundingBox();
+  const first = { x: mes.x + mes.width / 2, y: mes.y + mes.height / 2, id: 1 };
+  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const preview = id('panorama-hover-card');
+  await touch('touchStart', first);
+  await preview.waitFor();
+  const intercepts = () => preview.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  assert.equal(await intercepts(), false, 'preview intercepted the second finger');
+  await touch('touchMove', { ...first, x: first.x + 12 });
+  await touch('touchEnd');
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid=panorama-hover-card]');
+    return el && getComputedStyle(el).pointerEvents !== 'none';
+  });
+  assert.equal(await intercepts(), true, 'preview should be tappable after gliding');
+  // Hide the open preview with a touch on unoccupied space.
+  await page.touchscreen.tap(rect.x + 18, rect.y + 66);
+  await preview.waitFor({ state: 'detached' });
   const pinch = (type, gap) => cdp.send('Input.dispatchTouchEvent', { type,
     touchPoints: gap ? [-1, 1].map((sign, i) => ({
       x: rect.x + rect.width / 2 + sign * gap, y: rect.y + rect.height / 2, id: i + 1,
