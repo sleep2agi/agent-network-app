@@ -8,6 +8,13 @@ import './i18n-tasks';
 import TaskExecutionNotice from './TaskExecutionNotice';
 import TaskQueueNotice from './TaskQueueNotice';
 import { readQueueReceipt } from './task-queue-receipt';
+import {
+  applyTaskFrontToMessages,
+  clearTaskBumpableInMessages,
+  queueFrontFeedbackKey,
+  readTaskQueueFront,
+  stableFrontClientRequestId,
+} from './task-queue-front';
 import ChatReceiptCheck from './ChatReceiptCheck';
 import { taskExecutionState } from './task-execution';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
@@ -103,7 +110,7 @@ import AuthedThumb, { AttachmentFile, AuthedVideo, mimeFromName } from './Authed
 import AuthedWebThumb from './AuthedWebThumb';
 import { isDefiniteSendRejection, isRetryableSendFailure, sendFailureReason, type SendFailureReason } from './send-failure-reason';
 import { runWithSendAutoRetry } from './send-auto-retry';
-import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchScopedStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
+import { ackAgentMessages, ackUserMessages, bumpTaskToFront, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchScopedStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
 import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
@@ -1522,6 +1529,58 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const timer = setTimeout(() => setComposerNotice(null), 2500);
     return () => clearTimeout(timer);
   }, [composerNotice]);
+  // #5379 Phase 1 — 排队气泡一键置顶（每条任务独立幂等键与在途防重入，切会话重置）。
+  const [bumpingTaskIds, setBumpingTaskIds] = useState<Record<string, boolean>>({});
+  const [optimisticFrontIds, setOptimisticFrontIds] = useState<Set<string>>(() => new Set());
+  const bumpingTaskIdsRef = useRef<Set<string>>(new Set());
+  const frontRequestIdsRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    bumpingTaskIdsRef.current.clear();
+    frontRequestIdsRef.current.clear();
+    setBumpingTaskIds({});
+    setOptimisticFrontIds(new Set());
+  }, [cfg, alias]);
+  const bumpQueuedTaskToFront = useCallback(async (taskId: string) => {
+    const cleanId = taskId.trim();
+    if (!cleanId || bumpingTaskIdsRef.current.has(cleanId)) return;
+    const startedKey = visibleConversationKeyRef.current;
+    bumpingTaskIdsRef.current.add(cleanId);
+    setBumpingTaskIds(prev => ({ ...prev, [cleanId]: true }));
+    const clientRequestId = stableFrontClientRequestId(cleanId, frontRequestIdsRef.current);
+    try {
+      const res = await bumpTaskToFront(cfg, cleanId, clientRequestId);
+      if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
+      if (res.ok) {
+        setOptimisticFrontIds(prev => {
+          if (prev.has(cleanId)) return prev;
+          const next = new Set(prev);
+          next.add(cleanId);
+          return next;
+        });
+        setMessages(prev => applyTaskFrontToMessages(prev, cleanId));
+        hubRowsRef.current = applyTaskFrontToMessages(hubRowsRef.current, cleanId);
+        return;
+      }
+      if (res.reason === 'already_started' || res.reason === 'not_queued' || res.reason === 'task_not_found') {
+        setMessages(prev => clearTaskBumpableInMessages(prev, cleanId));
+        hubRowsRef.current = clearTaskBumpableInMessages(hubRowsRef.current, cleanId);
+        setComposerNotice(t(queueFrontFeedbackKey(res.reason)));
+        void readRound(limitRef.current).catch(() => {});
+        return;
+      }
+      setComposerNotice(t(queueFrontFeedbackKey(res.reason)));
+    } finally {
+      bumpingTaskIdsRef.current.delete(cleanId);
+      if (mountedRef.current) {
+        setBumpingTaskIds(prev => {
+          if (!prev[cleanId]) return prev;
+          const next = { ...prev };
+          delete next[cleanId];
+          return next;
+        });
+      }
+    }
+  }, [cfg, readRound]);
   // 手机 / 双栏的输入方式(微信式):键盘,或整条「按住 说话」。每台设备记住用户**点切换**选的那个;
   // 点语音草稿卡片切到键盘是临时状态(文字要给人改),不写回偏好 —— 下次进来还是用户选的语音模式。
   const [inputMode, setInputMode] = useState<ComposerInputMode>('keyboard');
@@ -7221,9 +7280,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     if (failedTaskDiag) return (
                       <View style={styles.providerNotice}>{renderProviderNotice(failedTaskDiag, `task-${rowKey}`)}</View>
                     );
+                    const queueFrontState = readTaskQueueFront(item, optimisticFrontIds);
+                    const canBumpFront = !selectionMode && !item._localId && !item._proactive && !!item.task_id;
                     return (
                       <>
-                        <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
+                        <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} queueFrontState={queueFrontState} queueFrontBusy={!!(item.task_id && bumpingTaskIds[item.task_id])} onBumpToFront={canBumpFront && item.task_id ? () => { void bumpQueuedTaskToFront(item.task_id!); } : undefined} />
                         {isLatestRow && item.task_id && latestWaitingState?.runtimeName === 'OpenCode'
                           && ['delivered', 'queued', 'submitted', 'awaiting'].includes(latestWaitingState.stage) ? (
                           <ChatReceiptCheck key={JSON.stringify([localChatScope, rowKey, latestWaitingState.stage, item.status])}

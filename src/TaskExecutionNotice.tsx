@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import { t } from './i18n';
 import './i18n-tasks';
@@ -7,8 +7,9 @@ import { useTranslation } from './i18n-react';
 import type { HubTask } from './api';
 import { taskExecutionState, type TaskDiagnostic } from './task-execution';
 import { resolveChatWaitingState } from './chat-waiting-stage';
+import type { QueueFrontViewState } from './task-queue-front';
 import { stripInternalProcessJargon } from './chat-process';
-import { colors, spacing } from './theme';
+import { colors, spacing, weight } from './theme';
 import { parseHubTime } from './time';
 import { Ionicons } from './icons';
 
@@ -23,6 +24,9 @@ export default function TaskExecutionNotice({
   isLatestWaiting = false,
   hasEarlierActiveTask = false,
   nowMs,
+  queueFrontState,
+  queueFrontBusy = false,
+  onBumpToFront,
 }: {
   task: HubTask;
   diagnostic?: TaskDiagnostic | null;
@@ -33,12 +37,57 @@ export default function TaskExecutionNotice({
   isLatestWaiting?: boolean;
   hasEarlierActiveTask?: boolean;
   nowMs?: number;
+  queueFrontState?: QueueFrontViewState;
+  queueFrontBusy?: boolean;
+  onBumpToFront?: () => void;
 }) {
   useTranslation();
 
   if (chatMode) {
     const waiting = resolveChatWaitingState({ task, runtime, sessionStatus, isLatestWaiting, hasEarlierActiveTask, nowMs });
     if (!waiting) return null;
+    const preStart = waiting.stage === 'delivered' || waiting.stage === 'queued' || waiting.stage === 'awaiting';
+    if (preStart && queueFrontState?.mode === 'front') {
+      return (
+        <View testID="chat-waiting-stage-queued" style={{ alignItems: 'flex-end', marginTop: 3 }}>
+          <Text
+            testID="chat-queue-front-status"
+            numberOfLines={2}
+            style={{ color: colors.textSecondary, fontSize: 11, textAlign: 'right' }}
+          >
+            {t('chat.queueFront.movedToFront')}
+          </Text>
+        </View>
+      );
+    }
+    if (preStart && queueFrontState?.mode === 'bumpable' && onBumpToFront) {
+      return (
+        <View
+          testID="chat-waiting-stage-queued"
+          style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', marginTop: 3 }}
+        >
+          <Text style={{ color: colors.textSecondary, fontSize: 11, textAlign: 'right' }}>
+            {`${t('chat.queueFront.busyPrefix')} · `}
+          </Text>
+          <Pressable
+            testID={`chat-queue-front-btn-${task.task_id ?? 'row'}`}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.queueFront.actionA11y')}
+            disabled={queueFrontBusy}
+            onPress={onBumpToFront}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            style={({ pressed }) => [
+              queueFrontBusy && { opacity: 0.55 },
+              pressed && !queueFrontBusy && { opacity: 0.65 },
+            ]}
+          >
+            <Text style={{ color: colors.accent, fontSize: 11, fontWeight: weight.strong }}>
+              {t(queueFrontBusy ? 'chat.queueFront.bumping' : 'chat.queueFront.action')}
+            </Text>
+          </Pressable>
+        </View>
+      );
+    }
     if (waiting.stage === 'awaiting' || waiting.stage === 'submitted') {
       const submitted = waiting.stage === 'submitted';
       const stamp = submitted ? parseHubTime(task.runtime_submitted_at ?? undefined) : null;
