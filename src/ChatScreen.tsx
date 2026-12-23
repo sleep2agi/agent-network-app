@@ -6548,6 +6548,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       {!callOpen && callExit && <CallOutcome state={callExit.state} />}
       {callOpen && (
         <AgentCall cfg={cfg} desktop={desktop} alias={alias} nodeId={chatNodeId}
+          runtime={friendlyChatRuntimeName(resolvedRuntime)} model={footerShortModel}
           endRef={endCall} collapsed={collapsed} onCollapse={setCollapsed}
           onEnd={finishCall} onRefresh={() => void load(limitRef.current)}
           onSettings={onOpenVoiceSettings}
