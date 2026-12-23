@@ -26,9 +26,11 @@ dependencies = [
  "atomicwrites",
  "base64 0.22.1",
  "chrono",
+ "flate2",
  "futures-util",
  "keyring",
  "libc",
+ "native-tls",
  "notify",
  "notify-rust",
  "regex",
@@ -38,6 +40,7 @@ dependencies = [
  "scrypt",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tauri",
  "tauri-build",
@@ -49,6 +52,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tempfile",
+ "url",
  "uuid",
 ]
 

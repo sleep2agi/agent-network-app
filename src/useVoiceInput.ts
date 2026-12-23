@@ -18,12 +18,18 @@ import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 import { useVoiceRecorder, type Captured } from './useVoiceRecorder';
 import { bytesToBase64, pcmChunksToWav } from './voice-wav';
-import type { VoiceCredentials } from './voice-credentials-model';
-import { StreamingAsrSession, type WsFactory, type WsLike } from './doubao-stream';
+import { authMode, type VoiceCredentials } from './voice-credentials-model';
+import type { WsFactory, WsLike } from './doubao-stream';
+import { clearDoubaoSaucFallbackCaches, createAutoFallbackStreamSession, transcribeWithDesktopSaucFallback } from './doubao-sauc-fallback';
 import { Utterance } from './voice-utterance';
 import { chooseRoute, STREAM_UNAVAILABLE_HINT, type UtteranceResult, type VoiceMode } from './voice-stream-policy';
-import { authMode } from './voice-credentials-model';
-import { currentVoiceMode, loadVoiceMode, markStreamUnavailable, streamUnavailable, voicePlatform } from './voice-prefs';
+import {
+  currentVoiceMode,
+  loadVoiceMode,
+  markStreamUnavailable,
+  streamUnavailable,
+  voicePlatform,
+} from './voice-prefs';
 import { t } from './i18n';
 import './i18n-hub-voice';
 import { runSpeechModel, type SpeechUse } from './hub-speech-api';
@@ -42,11 +48,18 @@ export async function loadEffectiveVoiceCredentials(): Promise<VoiceCredentials 
 /** appFetch(桌面走 Tauri plugin-http,手机走 RN fetch,鸿蒙走原生 rcp)适配成 doubao-asr 的 FetchLike。 */
 export const asrFetch: FetchLike = (url, init) => appFetch(url, init as RequestInit) as ReturnType<FetchLike>;
 
-/** 录到的 PCM → 文本。设置页「测试」和聊天页共用。 */
+const isTauriDesktop = (): boolean =>
+  typeof globalThis !== 'undefined' && !!(globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+
+/** 录到的 PCM → 文本。设置页「测试」、聊天页按住说话、语音通话共用。 */
 export async function transcribeCaptured(creds: VoiceCredentials | null, captured: Captured, signal?: AbortSignal): Promise<string> {
   const { wav, seconds } = pcmChunksToWav(captured.chunks, captured.sampleRate, captured.channels);
   if (seconds > MAX_UTTERANCE_SECONDS + 1) throw new AsrError('too_long');
-  return transcribeWav(creds, wav, { fetchImpl: asrFetch, signal });
+  return transcribeWithDesktopSaucFallback(creds, wav, {
+    flash: (c, w, sig) => transcribeWav(c, w, { fetchImpl: asrFetch, signal: sig }),
+    isDesktop: isTauriDesktop(),
+    signal,
+  });
 }
 
 /**
@@ -94,7 +107,7 @@ export function newUtterance(route: VoiceMode, onInterim: (text: string) => void
     route: session ? 'flash' : route,
     onCancel: () => stop.abort(),
     loadCreds: loadEffectiveVoiceCredentials,
-    openSession: (creds, cb) => new StreamingAsrSession(creds, { wsFactory: nativeWsFactory, onInterim: cb }),
+    openSession: (creds, cb) => createAutoFallbackStreamSession(creds, { wsFactory: nativeWsFactory, onInterim: cb }),
     onInterim,
   });
   if (session) managed.set(u, { session, stop });
@@ -121,7 +134,10 @@ let configuredSnapshot = false;
 const refreshConfigured = () => loadVoiceCredentials().then(c => { configuredSnapshot = !!c; }).catch(() => { configuredSnapshot = false; });
 const subscribeConfigured = (cb: () => void) => {
   void refreshConfigured().then(cb);
-  return subscribeVoiceCredentials(() => { void refreshConfigured().then(cb); });
+  return subscribeVoiceCredentials(() => {
+    clearDoubaoSaucFallbackCaches();
+    void refreshConfigured().then(cb);
+  });
 };
 const getConfigured = () => configuredSnapshot;
 
