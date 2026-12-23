@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.774:
+            - 豆包语音 403 自动回退 2.0 流式识别：手机端在未手动固定资源时自动从 1.0 流式回退到 `volc.seedasr.sauc.duration` / `volc.seedasr.sauc.concurrent` 并保留已采集音频；桌面端在极速版未开通（403）时自动回退 2.0 SAUC 流式并缓存可用资源，401 鉴权失败直接提示不重试，全链路不泄露凭据与音频。
+            - 作战台大模型网关与 TMWork 相邻展示：团队全景与团队选择器将「大模型网关」与 TMWork 相邻排列，支持新旧名称检索；进入任一方可在右栏或紧凑窗口顶部一键互切，仅调整展示与导航，不修改组织数据、权限或模型路由。
+            - 团队全景精简：移除外圈双线、底带与环形排点，未分组员工分散在团队间空白处并保留点选、搜索、实际交接定位与高亮。
+
             What's new in 0.2.773:
             - 团队全景与交接阅读优化：全景底部任务标题默认保留两行，按窗口宽度展示任务卡；右侧按时间线展示交接双方、动作与摘要，在线人数与近期趋势常驻，桌面深浅主题与中英文同步适配。
             - 图片附件上传稳定性增强：应用冷启动后优先刷新 Hub 外部存储配置并走 S3 / OSS 直传，避免小图都挤进 Hub 通道；预签名、直传、完成确认与 Hub 兜底上传遇 502 / 503 / 504 等瞬时网关/网络抖动时自动最多 3 次退避重试（4xx、鉴权、限流、取消与超时不重试）。
@@ -2926,15 +2931,6 @@ jobs:
             What's new in 0.2.237:
             - Provider 页面显示所选 Daemon 的实际 runtime 版本；遇到接口缺失或回读异常时，列出明确的 Hub、CLI、runtime 已验证升级目标和处理步骤。
             - 超时、离线与接口缺失分别提示，不再把超时等同版本过旧；较新版本无需降级。修正 API-key 节点应用已支持的说明，ChatGPT 账号切换仍在开发中。
-
-            What's new in 0.2.236:
-            - 本机 Daemon 安装遇到 npm 版本暂不可下载时，改用同版本的 GitHub 正式包，校验固定 SHA256 后再安装，避免一直卡在 npm 重试。
-            - 延续 Daemon Provider 管理与已有 Codex 状态展示；ChatGPT 登录账号切换仍在开发中，本版不宣称支持。
-
-            What's new in 0.2.235:
-            - Daemon 的 Provider 页接入实际配置，展示已有 Codex 节点状态，支持管理 API-key Provider 和模型。
-            - 可将所选 Provider 和模型应用到一个已有 Codex TUI 共存节点；确认后重启该节点、保留原会话，并展示本次应用结果。
-            - 本版 API-key 路径使用 Responses 兼容接口，配置成功不代表供应商端点可用；ChatGPT 登录账号切换暂不支持。远程 Hub 与 Daemon 需要升级后使用。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
