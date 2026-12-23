@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { clampPasswordSelection, passwordInputPlatformStyle, passwordRevealInputProps, type PasswordRevealSelection } from './password-input-props';
+import { clampPasswordSelection, measurePasswordWrapWidth, passwordInputPlatformStyle, passwordInputPointerEvents, passwordInputWidthStyle, passwordRevealInputProps, type PasswordRevealSelection } from './password-input-props';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing } from './theme';
 import { t as tr } from './i18n';
@@ -15,22 +15,32 @@ import './i18n-password';
 import { SETTINGS_ROW_PAD_X, SettingsGroup } from './settings-kit';
 import { strengthHintText, type ChangePasswordState } from './useChangePassword';
 
-function Field({ id, label, value, onChange, placeholder, visible, onToggle, onSubmit, autoFocus }: {
+function Field({ id, label, value, onChange, placeholder, visible, busy, onToggle, onSubmit, autoFocus }: {
   id: string;
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   visible: boolean;
+  busy: boolean;
   onToggle: () => void;
   onSubmit: () => void;
   autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
+  const [wrapWidth, setWrapWidth] = useState(0);
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const wasBusyRef = useRef(false);
   const inputRef = useRef<TextInput>(null);
   const selectionRef = useRef<PasswordRevealSelection | null>(null);
   const restoreFocusRef = useRef(false);
-  const revealProps = passwordRevealInputProps(Platform.OS, visible, id);
+  const revealProps = passwordRevealInputProps(Platform.OS, visible, id, resetEpoch);
+  useEffect(() => {
+    if (Platform.OS === 'android' && wasBusyRef.current && !busy) {
+      setResetEpoch(epoch => epoch + 1);
+    }
+    wasBusyRef.current = busy;
+  }, [busy]);
   useEffect(() => {
     if (Platform.OS !== 'android' || !restoreFocusRef.current) return;
     restoreFocusRef.current = false;
@@ -47,18 +57,25 @@ function Field({ id, label, value, onChange, placeholder, visible, onToggle, onS
   return (
     <View style={styles.field} testID={`${id}-field`}>
       <Text style={styles.label} testID={`${id}-label`}>{label}</Text>
-      <View style={[styles.inputShell, focused && styles.inputShellFocused]} testID={`${id}-shell`}>
-        <View style={styles.inputWrap}>
+      <View style={[styles.inputShell, focused && styles.inputShellFocused]} pointerEvents={passwordInputPointerEvents(busy)} testID={`${id}-shell`}>
+        <View
+          style={styles.inputWrap}
+          onLayout={event => {
+            const next = measurePasswordWrapWidth(event.nativeEvent.layout.width);
+            if (next > 0) setWrapWidth(prev => (prev === next ? prev : next));
+          }}
+        >
           <TextInput
             key={revealProps.inputKey}
             ref={inputRef}
             testID={id}
             accessibilityLabel={label}
             value={value}
-            onChangeText={onChange}
+            onChangeText={next => { if (busy) return; onChange(next); }}
             placeholder={placeholder}
             placeholderTextColor={colors.textMuted}
             secureTextEntry={!visible}
+            editable={revealProps.editable}
             autoCapitalize={revealProps.autoCapitalize}
             autoCorrect={revealProps.autoCorrect}
             spellCheck={revealProps.spellCheck}
@@ -71,13 +88,14 @@ function Field({ id, label, value, onChange, placeholder, visible, onToggle, onS
             onFocus={() => setFocused(true)}
             onBlur={() => { if (!restoreFocusRef.current) setFocused(false); }}
             onSelectionChange={event => { selectionRef.current = event.nativeEvent.selection; }}
-            onSubmitEditing={onSubmit}
-            style={styles.input}
+            onSubmitEditing={() => { if (!busy) onSubmit(); }}
+            style={[styles.input, passwordInputWidthStyle(wrapWidth)]}
           />
         </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={visible ? tr('password.hide') : tr('password.show')}
+          disabled={busy}
           onPress={() => {
             if (Platform.OS === 'android' && focused) restoreFocusRef.current = true;
             onToggle();
@@ -109,16 +127,16 @@ export default function ChangePasswordPanel({ pw, weak, onCancel }: { pw: Change
       ) : null}
       <SettingsGroup separators={false} testID="change-password-card">
         <View style={styles.body}>
-          <Field id="change-password-current" label={tr('password.current')} value={pw.form.current} onChange={v => pw.set('current', v)} placeholder={tr('password.currentPlaceholder')} visible={visible} onToggle={toggle} onSubmit={submit} autoFocus />
+          <Field id="change-password-current" label={tr('password.current')} value={pw.form.current} onChange={v => pw.set('current', v)} placeholder={tr('password.currentPlaceholder')} visible={visible} busy={pw.busy} onToggle={toggle} onSubmit={submit} autoFocus />
           <View>
-            <Field id="change-password-new" label={tr('password.new')} value={pw.form.next} onChange={v => pw.set('next', v)} placeholder={tr('password.newPlaceholder')} visible={visible} onToggle={toggle} onSubmit={submit} />
+            <Field id="change-password-new" label={tr('password.new')} value={pw.form.next} onChange={v => pw.set('next', v)} placeholder={tr('password.newPlaceholder')} visible={visible} busy={pw.busy} onToggle={toggle} onSubmit={submit} />
             <View style={styles.hintRow} testID="change-password-strength">
               <Ionicons name={pw.hint === 'ok' ? 'checkmark-circle' : pw.hint === 'rule' ? 'information-circle-outline' : 'alert-circle'} size={14} color={pw.hint === 'ok' ? colors.accent : pw.hint === 'rule' ? colors.textMuted : colors.failed} />
               <Text style={[styles.hint, hintTone]} testID="change-password-strength-text">{strengthHintText(pw.hint, pw.form.next)}</Text>
             </View>
           </View>
           <View>
-            <Field id="change-password-confirm" label={tr('password.confirm')} value={pw.form.confirm} onChange={v => pw.set('confirm', v)} placeholder={tr('password.confirmPlaceholder')} visible={visible} onToggle={toggle} onSubmit={submit} />
+            <Field id="change-password-confirm" label={tr('password.confirm')} value={pw.form.confirm} onChange={v => pw.set('confirm', v)} placeholder={tr('password.confirmPlaceholder')} visible={visible} busy={pw.busy} onToggle={toggle} onSubmit={submit} />
             {pw.confirmMatches !== null ? (
               <View style={styles.hintRow} testID="change-password-match">
                 <Ionicons name={pw.confirmMatches ? 'checkmark-circle' : 'alert-circle'} size={14} color={pw.confirmMatches ? colors.accent : colors.failed} />
@@ -158,8 +176,8 @@ const makeStyles = () => StyleSheet.create({
   label: { color: colors.text, fontSize: 13, fontWeight: '600' },
   inputShell: { flexDirection: 'row', alignItems: 'center', height: 38, borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.inputBg, paddingLeft: 12, paddingRight: 6 },
   inputShellFocused: { borderColor: colors.accent },
-  inputWrap: { flex: 1, minWidth: 0, height: '100%', justifyContent: 'center' },
-  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 0, height: '100%', ...passwordInputPlatformStyle(Platform.OS), ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) } as any,
+  inputWrap: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, height: '100%', overflow: 'hidden' },
+  input: { minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 0, height: '100%', ...passwordInputPlatformStyle(Platform.OS), ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) } as any,
   eye: { width: 28, height: 28, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item },
   hintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, maxWidth: 380 },
   hint: { fontSize: 12, lineHeight: 16, flexShrink: 1 },
