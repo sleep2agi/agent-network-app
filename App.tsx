@@ -4,6 +4,7 @@ import ProfileCardHost from './src/ProfileCardHost';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
 import { StudioAppearance, useStudioAppearance, useStudioPalette } from './src/studio-appearance';
+import type { MobileStudioVisit } from './src/StudioScreen';
 const StudioScreen = lazy(() => import('./src/StudioScreen'));
 import { createDefaultStudioExternalAdapters } from './src/studio-model';
 import { HttpAddressHint } from './src/HttpAddressHint';
@@ -243,12 +244,12 @@ const MOBILE_RAIL_TABS = [
 ] as const;
 
 // Keep the same data source, access checks, and lazy loading as desktop.
-function MobileStudio({ cfg, team }: { cfg: HubConfig; team: { current: string | null } }) {
+function MobileStudio({ cfg, visit }: { cfg: HubConfig; visit: MobileStudioVisit }) {
   const { palette, toggle } = useStudioAppearance();
   return (
     <StudioAppearance.Provider value={palette}>
       <Suspense fallback={<ActivityIndicator style={{ flex: 1 }} color={palette.cyan} />}>
-        <StudioScreen cfg={cfg} onToggleAppearance={toggle} mobileTeam={team} />
+        <StudioScreen cfg={cfg} onToggleAppearance={toggle} mobileVisit={visit} />
       </Suspense>
     </StudioAppearance.Provider>
   );
@@ -644,8 +645,8 @@ function AppRoot() {
   const navChrome = navChromeFor(layout, screen.name, inPageLeaf);
   const navActive = screen.name === 'studio' && layout === 'phone' ? 'org' : navActiveKey(screen.name);
   // The UI-density key below can remount the screen on fold. Remember just the
-  // department ID for this visit, above that key and scoped to one login.
-  const studioTeam = useMemo(() => ({ current: null as string | null }),
+  // team and pane for this visit, above that key and scoped to one login.
+  const studioVisit = useMemo<MobileStudioVisit>(() => ({ current: null }),
     [screen.name, cfg?.serverUrl, cfg?.profileId, cfg?.networkId, cfg?.username, cfg?.token]);
   const railShown = navChrome === 'rail';
   // Vincent 2026-10-24 (Xiaomi foldable, Hub 设置):「跟那个桌面端它不太一样」— on a wide window the rail
@@ -1510,7 +1511,7 @@ function AppRoot() {
                   ) : screen.name === 'scheduled' ? (
                     <ScheduledTasksScreen key={screen.open ? `scheduled:${screen.open.seq}` : 'scheduled'} cfg={cfg} open={screen.open} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} />
                   ) : androidStudio && screen.name === 'studio' ? (
-                    <MobileStudio cfg={cfg} team={studioTeam} />
+                    <MobileStudio cfg={cfg} visit={studioVisit} />
                   ) : screen.name === 'org' ? (
                     <OrgWorkspace cfg={cfg} phone={layout === 'phone'}
                       onOpenStudio={androidStudio ? () => setScreen({ name: 'studio' }) : undefined}

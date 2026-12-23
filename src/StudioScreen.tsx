@@ -50,9 +50,12 @@ import { radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
 import { useStudioData } from './use-studio-data';
 
+type StudioPane = 'map' | 'board' | 'activity';
+export type MobileStudioVisit = { current: { orgId: string; pane: StudioPane } | null };
+
 export interface StudioScreenProps {
   onToggleAppearance?: () => void;
-  mobileTeam?: { current: string | null };
+  mobileVisit?: MobileStudioVisit;
   cfg: HubConfig;
   externalAdapters?: readonly StudioExternalAdapter[];
   onSelectMember?: (member: StudioMember | null) => void;
@@ -62,7 +65,7 @@ export interface StudioScreenProps {
 const StudioProjectBoard = memo(ProjectBoard);
 const StudioRightHud = memo(RightHud);
 
-export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance, mobileTeam }: StudioScreenProps) {
+export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance, mobileVisit }: StudioScreenProps) {
   const P = useStudioPalette();
   // Publish before paint. Only leaving Studio clears the override, never a
   // palette change or opening/closing the nested screen preview.
@@ -75,7 +78,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const compactBar = size.width < 480;
   const barInset = compactBar ? spacing.sm : spacing.md;
-  const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
+  const [pane, setPane] = useState<StudioPane>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | 'people' | null>(null);
   const [searchX, setSearchX] = useState(126);
   const [shortSearch, setShortSearch] = useState(false);
@@ -117,18 +120,27 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // No cached staff, tasks or permissions are carried across a remount.
   const restored = useRef(false);
   useLayoutEffect(() => {
-    if (!mobileTeam || data.loading || !data.orgData) return;
+    if (!mobileVisit || data.loading || !data.orgData) return;
+    const saved = mobileVisit.current;
+    const orgId = data.selectedOrgId;
     if (!restored.current) {
-      restored.current = true;
-      const id = mobileTeam.current;
-      if (id && data.selectedOrgId === STUDIO_ALL_ORG_ID && data.orgOptions.some(option => option.id === id)) {
+      if (saved && orgId === STUDIO_ALL_ORG_ID && saved.orgId !== orgId &&
+          data.orgOptions.some(option => option.id === saved.orgId)) {
         pendingDrillRef.current = true;
-        data.setSelectedOrgId(id);
+        data.setSelectedOrgId(saved.orgId);
+        return; // Wait for the saved team before restoring its pane.
+      }
+      restored.current = true;
+      if (saved?.orgId === orgId) {
+        setPane(saved.pane);
         return;
       }
     }
-    mobileTeam.current = data.selectedOrgId === STUDIO_ALL_ORG_ID ? null : data.selectedOrgId;
-  }, [mobileTeam, data.loading, data.orgData, data.orgOptions, data.selectedOrgId, data.setSelectedOrgId]);
+    // A different team (including fallback on access loss) starts on the map.
+    const nextPane = saved && saved.orgId !== orgId ? 'map' : pane;
+    if (nextPane !== pane) setPane(nextPane);
+    mobileVisit.current = { orgId, pane: nextPane };
+  }, [mobileVisit, pane, data.loading, data.orgData, data.orgOptions, data.selectedOrgId, data.setSelectedOrgId]);
 
   const orgTitle = data.selectedOrg.displayAlias ?? data.selectedOrg.name;
   const displayOrg = useMemo(() => {
@@ -153,11 +165,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     setBoardFilter('all');
     setPreviewPageId(null);
     setTopSearch('');
-    setPane('map');
+    if (!mobileVisit) setPane('map');
     setGraphMode(isDrill ? 'full' : null);
     setShowResults(false);
     onSelectMember?.(null);
-  }, [data.selectedOrgId, onSelectMember]);
+  }, [data.selectedOrgId, onSelectMember, mobileVisit]);
 
   useEffect(() => {
     setBoardAnchor(0);
