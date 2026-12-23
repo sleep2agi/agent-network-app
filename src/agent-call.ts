@@ -18,7 +18,8 @@ export function callDelivery(task: HubTask, diagnostic?: TaskDiagnostic | null):
 
 // Reserve header space before deciding which quota and context badges fit.
 // Detached windows use an icon so they keep their draggable titlebar.
-export function callEntryLayout(desktop: boolean, popout: boolean, width: number, gap: number, labelWidth: number) {
+export function callEntryLayout(desktop: boolean, popout: boolean, width: number, gap: number, labelWidth: number, show = true) {
+  if (!show) return { labeled: false, button: 0, remaining: Math.max(1, width) };
   const labeled = desktop && !popout && width >= 740 + labelWidth + gap;
   const button = labeled ? labelWidth : desktop ? 36 : PHONE_HEADER_TOUCH_MIN;
   return { labeled, button, remaining: Math.max(1, width - button - gap) };

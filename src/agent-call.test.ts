@@ -11,6 +11,8 @@ assert.deepEqual(callEntryLayout(true, false, 920, 12, 98), { labeled: true, but
 assert.deepEqual(callEntryLayout(true, true, 920, 12, 98), { labeled: false, button: 36, remaining: 872 });
 assert.deepEqual(callEntryLayout(true, false, 420, 12, 98), { labeled: false, button: 36, remaining: 372 });
 assert.equal(callEntryLayout(true, false, 860, 12, 128).labeled, false);
+assert.deepEqual(callEntryLayout(false, false, 390, 12, 98, false), { labeled: false, button: 0, remaining: 390 });
+assert.deepEqual(callEntryLayout(true, false, 920, 12, 98, false), { labeled: false, button: 0, remaining: 920 });
 
 setLanguagePreference('zh');
 assert.equal(callCommand('确认发送。'), 'confirm');

@@ -28,3 +28,7 @@ export const SHOW_BOLT_ENTRY = false;
 // 2026-11-18 admin「右侧是不是可以再加一个边侧栏」→ 重新打开,并改成停靠(ChatScreen 按
 // chatToolRailReserve 留出右边距),不再浮在气泡上,上面「压住气泡」的顾虑不存在了。
 export const SHOW_CHAT_TOOL_RAIL = true;
+
+/** Top-right chat-header phone/call entry button (`testID="chat-header-call"`).
+ *  Hidden per #6660 while the mobile bottom `+` panel (`composer-plus-call`) stays enabled. */
+export const SHOW_HEADER_CALL_ENTRY = false;
