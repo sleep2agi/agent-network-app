@@ -31,7 +31,16 @@ import {
   type NodeConfigRead,
   type OpenCodeCatalogPoll,
 } from './api';
-import { catalogErrorText, isOpenCodeV2Node, mergeReportedVariants, peerCatalogWithVariants, reportedCatalogWithVariants } from './opencode-v2-model-list';
+import {
+  CATALOG_FALLBACK_TIMEOUT_MS,
+  CATALOG_TOTAL_TIMEOUT_MS,
+  catalogErrorText,
+  catalogStateOf,
+  isOpenCodeV2Node,
+  mergeReportedVariants,
+  peerCatalogWithVariants,
+  reportedCatalogWithVariants,
+} from './opencode-v2-model-list';
 import {
   acpModelChoices,
   acpModelErrorText,
@@ -494,7 +503,7 @@ export default function ComposerModelPalette({
   useEffect(() => {
     if (!node) { setCatalog({ snapshot: null, loading: true, error: null }); return; }
     let live = true;
-    if (!isOpenCodeV2Node(node)) {
+    if (!isOpenCodeV2Node(node) || catalogStateOf(node) === 'unsupported_runtime') {
       setCatalog({ snapshot: null, loading: false, error: catalogErrorText('not_opencode_v2') });
       return () => { live = false; };
     }
@@ -539,9 +548,13 @@ export default function ComposerModelPalette({
         return;
       }
       // admin 2026-11-11（天马总运维截图）：手动启动、旧版本的节点既没人代读也没自报，面板只剩一段红字，
-      // 连换模型都做不到。先用同 runtime 其他节点自报的清单兜底，并写明来源；都没有才显示原因。
-      void fetchHubNodes(cfgRef.current).then(result => {
+      // 连换模型都做不到。先用同 runtime 其他节点自报的清单兜底，并写明来源；都没有或超时才显示原因。
+      void raceCatalogTimeout(fetchHubNodes(cfgRef.current), CATALOG_FALLBACK_TIMEOUT_MS).then(result => {
         if (!live) return;
+        if (!result) {
+          setCatalog({ snapshot: null, loading: false, error: catalogErrorText(error) });
+          return;
+        }
         const peers = peerCatalogWithVariants(result.nodes, { runtime: node.runtime, excludeNodeId: node.node_id });
         if (peers.models.length) {
           setCatalog({ snapshot: { models: peers.models } as PaletteCatalogSnapshot, loading: false, error: null });
@@ -560,21 +573,26 @@ export default function ComposerModelPalette({
       return () => { live = false; };
     }
     void (async () => {
-      // #4976 —— 面板不允许「永久转圈」：排队和每一次轮询都套一层超时，异常也归到
+      // #4976 —— 面板不允许「永久转圈」：排队、每次轮询与总墙钟都套上限，异常也归到
       // 可读终态（节点清单没有 → unavailable 原因 + 重试入口），别让 UI 停在 loading。
+      const deadline = Date.now() + CATALOG_TOTAL_TIMEOUT_MS;
       let queued: OpenCodeCatalogPoll | null = null;
       try {
-        queued = await raceCatalogTimeout(queueOpenCodeCatalog(cfgRef.current, { nodeId: node.node_id, daemonNodeId }), CATALOG_QUEUE_TIMEOUT_MS);
+        queued = await raceCatalogTimeout(queueOpenCodeCatalog(cfgRef.current, { nodeId: node.node_id, daemonNodeId }), Math.min(CATALOG_QUEUE_TIMEOUT_MS, Math.max(1, deadline - Date.now())));
       } catch { queued = null; }
       if (!live) return;
       if (!queued) { failWith('unavailable'); return; }
       if (!queued.ok) { failWith(queued.error); return; }
       for (let i = 0; i < CATALOG_MAX_POLLS; i++) {
-        await new Promise(resolve => setTimeout(resolve, CATALOG_POLL_MS));
+        const waitLeft = deadline - Date.now();
+        if (waitLeft <= 0) break;
+        await new Promise(resolve => setTimeout(resolve, Math.min(CATALOG_POLL_MS, waitLeft)));
         if (!live) return;
+        const pollLeft = deadline - Date.now();
+        if (pollLeft <= 0) break;
         let polled: OpenCodeCatalogPoll | null = null;
         try {
-          polled = await raceCatalogTimeout(pollOpenCodeCatalog(cfgRef.current, queued.request_id), CATALOG_POLL_TIMEOUT_MS);
+          polled = await raceCatalogTimeout(pollOpenCodeCatalog(cfgRef.current, queued.request_id), Math.min(CATALOG_POLL_TIMEOUT_MS, pollLeft));
         } catch { polled = null; }
         if (!live) return;
         if (!polled) { failWith('unavailable'); return; }
@@ -595,7 +613,7 @@ export default function ComposerModelPalette({
       if (live) failWith('unavailable');
     })();
     return () => { live = false; };
-  }, [catalogAttempt, catalogCacheScope, node?.node_id, node?.runtime, node?.lifecycle_daemon_node_id, node?.adoption?.status, node?.adoption?.daemon_node_id, (node?.opencode_catalog ?? []).join('|'), (node?.opencode_catalog_variants ?? []).join('|'), cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token]);
+  }, [catalogAttempt, catalogCacheScope, node?.node_id, node?.runtime, node?.opencode_catalog_state, node?.lifecycle_daemon_node_id, node?.adoption?.status, node?.adoption?.daemon_node_id, (node?.opencode_catalog ?? []).join('|'), (node?.opencode_catalog_variants ?? []).join('|'), cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token]);
 
   const view = paletteView({
     snapshot: catalog.snapshot,

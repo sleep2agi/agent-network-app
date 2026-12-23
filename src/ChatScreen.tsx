@@ -208,7 +208,13 @@ import {
   type VariantWriteState,
 } from './composer-variant-state';
 import { buildConfigPatch, variantAfterModelSwitch, variantValueError, variantWritable, type VariantChoices } from './node-variant-patch';
-import { isOpenCodeV2Node, mergeReportedVariants, reportedCatalogWithVariants } from './opencode-v2-model-list';
+import {
+  CATALOG_NODE_LOOKUP_TIMEOUT_MS,
+  isOpenCodeV2Node,
+  mergeReportedVariants,
+  raceCatalogTimeout,
+  reportedCatalogWithVariants,
+} from './opencode-v2-model-list';
 import { nodeProviderDaemon } from './node-provider-target';
 import {
   clearScopedCatalogCache,
@@ -3963,8 +3969,16 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     (async () => {
       try {
-        const { matches } = await fetchHubNode(cfg, { nodeId: wanted });
+        const lookupBound = typeof CATALOG_NODE_LOOKUP_TIMEOUT_MS === 'number' ? CATALOG_NODE_LOOKUP_TIMEOUT_MS : 10_000;
+        const fetched = typeof raceCatalogTimeout === 'function'
+          ? await raceCatalogTimeout(fetchHubNode(cfg, { nodeId: wanted }), lookupBound)
+          : await fetchHubNode(cfg, { nodeId: wanted });
         if (!live) return;
+        if (!fetched) {
+          setSwitchState({ kind: 'error', message: t('chat.modelPicker.loadingNodeError') });
+          return;
+        }
+        const { matches } = fetched;
         // fetchHubNode(cfg, { nodeId }) 严格按当前账号/network 与 node_id 唯一匹配（兼容旧 Hub 0.9.5 客户端过滤）。
         if (matches.length !== 1) {
           setSwitchState({ kind: 'unsupported', message: matches.length === 0 ? t('chat.forkNodeMissing') : t('chat.forkNodeAmbiguous', { count: matches.length }) });

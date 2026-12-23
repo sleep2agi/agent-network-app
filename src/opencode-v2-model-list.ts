@@ -474,3 +474,93 @@ export function catalogNoticeFor(input: { v2: boolean; state: OpenCodeCatalogSta
   }
   return { ...notice, retry: false };
 }
+
+// #4976 —— 模型目录读取有界超时上限（排队 / 单次轮询 / 总墙钟 / 回退查询 / 节点查询）。
+// 所有分支必须在固定上限内落入可读终态，严禁永久停在「正在读取…」。
+export const CATALOG_POLL_INTERVAL_MS = 1_000;
+export const CATALOG_MAX_POLL_ATTEMPTS = 15;
+export const CATALOG_QUEUE_TIMEOUT_DEFAULT_MS = 8_000;
+export const CATALOG_POLL_TIMEOUT_DEFAULT_MS = 6_000;
+export const CATALOG_TOTAL_TIMEOUT_MS = 15_000;
+export const CATALOG_FALLBACK_TIMEOUT_MS = 5_000;
+export const CATALOG_NODE_LOOKUP_TIMEOUT_MS = 10_000;
+
+/** 超时或异常返回 null，始终在 finally 清理 timer 防泄漏。 */
+export async function raceCatalogTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  const bound = Math.max(1, Math.floor(ms));
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), bound); }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export type BoundedCatalogPollResponse<TSnapshot = OpenCodeCatalogSnapshot> =
+  | { ok: true; status: 'pending'; request_id: string }
+  | { ok: true; status: 'ready'; request_id: string; snapshot: TSnapshot }
+  | { ok: false; error: string; unsupported?: true };
+
+export type BoundedCatalogLoadResult<TSnapshot = OpenCodeCatalogSnapshot> =
+  | { ok: true; snapshot: TSnapshot }
+  | { ok: false; cancelled: true }
+  | { ok: false; error: string; cancelled?: false };
+
+/**
+ * #4976 —— OpenCode V2 模型目录有界轮询状态机（纯逻辑，供 NodeModelSection 等多入口共用）：
+ * 1) 排队请求、每次轮询均受单步上限 + 总墙钟 deadline 双重约束；
+ * 2) 任意抛出异常 / 永久挂起 / 超出轮询或总时长均落入 `{ ok: false, error: 'unavailable' }` 终态；
+ * 3) 切节点或卸载时通过 `isLive()` 立即退出，避免旧节点迟到响应串台。
+ */
+export async function loadOpenCodeCatalogBounded<TSnapshot = OpenCodeCatalogSnapshot>(opts: {
+  queue: () => Promise<BoundedCatalogPollResponse<TSnapshot>>;
+  poll: (requestId: string) => Promise<BoundedCatalogPollResponse<TSnapshot>>;
+  isLive?: () => boolean;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  queueTimeoutMs?: number;
+  pollTimeoutMs?: number;
+  totalTimeoutMs?: number;
+  pollIntervalMs?: number;
+  maxPolls?: number;
+}): Promise<BoundedCatalogLoadResult<TSnapshot>> {
+  const isLive = opts.isLive ?? (() => true);
+  const now = opts.now ?? (() => Date.now());
+  const sleep = opts.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const queueTimeoutMs = opts.queueTimeoutMs ?? CATALOG_QUEUE_TIMEOUT_DEFAULT_MS;
+  const pollTimeoutMs = opts.pollTimeoutMs ?? CATALOG_POLL_TIMEOUT_DEFAULT_MS;
+  const totalTimeoutMs = opts.totalTimeoutMs ?? CATALOG_TOTAL_TIMEOUT_MS;
+  const pollIntervalMs = opts.pollIntervalMs ?? CATALOG_POLL_INTERVAL_MS;
+  const maxPolls = opts.maxPolls ?? CATALOG_MAX_POLL_ATTEMPTS;
+
+  const deadline = now() + Math.max(1, totalTimeoutMs);
+  const queueBudget = Math.min(queueTimeoutMs, Math.max(1, deadline - now()));
+  const queued = await raceCatalogTimeout(Promise.resolve().then(() => opts.queue()), queueBudget);
+  if (!isLive()) return { ok: false, cancelled: true };
+  if (!queued) return { ok: false, error: 'unavailable' };
+  if (!queued.ok) return { ok: false, error: queued.error || 'unavailable' };
+  if (queued.status === 'ready') return { ok: true, snapshot: queued.snapshot };
+
+  for (let i = 0; i < maxPolls; i++) {
+    const remainingBeforeWait = deadline - now();
+    if (remainingBeforeWait <= 0) break;
+    await sleep(Math.min(pollIntervalMs, remainingBeforeWait));
+    if (!isLive()) return { ok: false, cancelled: true };
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    const polled = await raceCatalogTimeout(
+      Promise.resolve().then(() => opts.poll(queued.request_id)),
+      Math.min(pollTimeoutMs, remaining),
+    );
+    if (!isLive()) return { ok: false, cancelled: true };
+    if (!polled) return { ok: false, error: 'unavailable' };
+    if (!polled.ok) return { ok: false, error: polled.error || 'unavailable' };
+    if (polled.status === 'ready') return { ok: true, snapshot: polled.snapshot };
+  }
+  return isLive() ? { ok: false, error: 'unavailable' } : { ok: false, cancelled: true };
+}
