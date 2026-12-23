@@ -189,6 +189,12 @@ const sampleOk: AgyQuotaSnapshot = {
 // 5. Compact badge formatting — ONLY when status==='ok' && weekly_remaining_pct !== null
 {
   const badgeZh = formatAgyQuotaBadge(sampleOk, { lang: 'zh', nowMs: NOW_MS });
+  for (const lang of ['zh', 'en'] as const) {
+    const opts = { lang, nowMs: NOW_MS, showModelInfo: false };
+    const summaries = [formatAgyQuotaBadge(sampleOk, opts), formatAgyQuotaHeaderSummary(sampleOk, opts)];
+    ck('model display off keeps quota but removes active model group from tooltips and accessibility labels ' + lang,
+      summaries.every(b => !!b && b.tooltip.includes('64%') && !b.tooltip.includes('Claude')));
+  }
   const badgeCompactZh = formatAgyQuotaBadge(sampleOk, { compact: true, lang: 'zh', nowMs: NOW_MS });
   const badgeCompactEn = formatAgyQuotaBadge(sampleOk, { compact: true, lang: 'en', nowMs: NOW_MS });
   const badgeEn = formatAgyQuotaBadge(sampleOk, { lang: 'en', nowMs: NOW_MS });

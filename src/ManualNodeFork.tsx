@@ -5,6 +5,7 @@ import { fetchHostSupervisors, type HostSupervisorDaemon, type HubConfig } from 
 import { randomHex6 } from './create-node-workdir';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import { adoptScopeKey, getAdoptOp, subscribeAdoptOp } from './node-adoption';
 import {
   canCloneLocally, forkHosts, forkWorkdir, localCloneCommand, manualForkModelValid, manualForkName, suggestManualForkName,
@@ -33,6 +34,7 @@ interface Props {
 type Mode = 'template' | 'local' | 'host';
 export default function ManualNodeFork({ cfg, source, aliases, hostname, projectDir, onChat, onClose, children }: Props) {
   const { t } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   useSyncExternalStore(onThemeChange, themeVisualKey);
   const key = adoptScopeKey(cfg, source.nodeId);
   const op = useSyncExternalStore(subscribeManualFork, () => manualForkOperation(key));
@@ -146,7 +148,7 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={title} numberOfLines={1}>{source.alias}</Text>
-        <Text style={detail} numberOfLines={2} selectable>{runtime} · {source.model || t('manualFork.runtimeDefault')}</Text>
+        <Text style={detail} numberOfLines={2} selectable>{showModelInfo ? `${runtime} · ${source.model || t('manualFork.runtimeDefault')}` : runtime}</Text>
       </View>
     </View>
     {!adopting && <View style={[row, { gap: 2, backgroundColor: colors.subtleFill, padding: 3, borderRadius: radius.control }]}>

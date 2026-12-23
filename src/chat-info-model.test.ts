@@ -23,6 +23,16 @@ const check = (cond: boolean, msg: string) => { assert.ok(cond, msg); ck++; cons
 const base: ChatInfoInput = { alias: '示例-A', canOpenNode: true, hasRulesTarget: true, skillsCapable: true, secretsCapable: true };
 const keys = (i: ChatInfoInput) => chatInfoGroups(i).map(g => g.map(r => r.key));
 const flat = (i: ChatInfoInput) => chatInfoGroups(i).flat();
+{
+  const withModel = { ...base, modelSummary: 'private-model', codexModelSource: { detail: 'private-source' } };
+  check(flat(withModel).find(r => r.key === 'section:model')?.detail === 'private-model', 'model summary is visible by default');
+  for (const canOpenNode of [true, false]) {
+    const groups = chatInfoGroups({ ...withModel, canOpenNode, showModelInfo: false });
+    check(groups.every(g => g.length > 0) && !groups.flat().some(r => r.key === 'codexModelSource' || r.detail?.includes('private-')),
+      'hidden model leaves no source, summary, or empty section (node access = ' + canOpenNode + ')');
+    check(groups.flat().some(r => r.key === 'section:model') === canOpenNode, 'retains existing access to runtime settings');
+  }
+}
 
 // ── rows ─────────────────────────────────────────────────────────────────────────────────
 {

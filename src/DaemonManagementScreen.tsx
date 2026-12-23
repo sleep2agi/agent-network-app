@@ -10,6 +10,8 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
+import ModelInfoHidden from './ModelInfoHidden';
 import { useGlassChrome } from './glass-chrome';
 import { mobileGlowActive } from './glow-mode';
 import './i18n-chat';
@@ -138,6 +140,7 @@ export default function DaemonManagementScreen({
   onCreate?: (daemon: HostSupervisorDaemon) => void;
 }) {
   useTranslation();
+  const showModelInfo = useShowModelInfo();
   const glass = useGlassChrome();
   const pointer = pointerUi(desktop);
   const [width, setWidth] = useState(0);
@@ -782,9 +785,9 @@ export default function DaemonManagementScreen({
     </ScrollView>
   ) : pendingSection === 'provider' ? (
     <ScrollView style={screenStyles.content} contentContainerStyle={screenStyles.contentInner} keyboardShouldPersistTaps="handled">
-      <DaemonProvidersPane cfg={cfg} alias={alias} daemonId={daemon?.node_id}
+      {showModelInfo ? <DaemonProvidersPane cfg={cfg} alias={alias} daemonId={daemon?.node_id}
         daemonVersion={daemonSession?.node_id === daemon?.node_id ? daemonSession?.version : undefined}
-        offline={isDaemonOffline(daemonStatus)} />
+        offline={isDaemonOffline(daemonStatus)} /> : <ModelInfoHidden page />}
     </ScrollView>
   ) : pendingSection === 'tokens' ? (
     <ScrollView style={screenStyles.content} contentContainerStyle={screenStyles.contentInner} keyboardShouldPersistTaps="handled">

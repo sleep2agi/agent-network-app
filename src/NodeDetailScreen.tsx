@@ -68,6 +68,8 @@ import { nodeCreatorBadge } from './node-lineage';
 import { APP_VERSION } from './version';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
+import './i18n-settings';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-backend-pending';
 import { adoptionError, isAdopted } from './node-adoption';
 import { layoutGeneration, releaseOnUnmount, takeHandoff } from './layout-handoff';
@@ -403,6 +405,8 @@ export default function NodeDetailScreen({
   const agyScope = useMemo(() => ({}), [effectiveCfg, effectiveNodeId, alias]);
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   const [codexSourcePickerOpen, setCodexSourcePickerOpen] = useState(false);
+  const showModelInfo = useShowModelInfo();
+  useEffect(() => { if (!showModelInfo) setCodexSourcePickerOpen(false); }, [showModelInfo]);
   const [codexSourcePickerFocus, setCodexSourcePickerFocus] = useState<'default' | 'alternatives'>('default');
   const codexSourceScopeKey = useMemo(
     () => (effectiveNodeId ? codexModelSourceScopeKey(effectiveCfg, effectiveNodeId) : ''),
@@ -931,7 +935,7 @@ export default function NodeDetailScreen({
   void machineAliasTick;
   const machineName = machineAliasLabel(node?.hostname ?? s.hostname, machineAliasFor(cfg, node?.hostname ?? s.hostname) ?? null);
   const facts: NodeInfoFact[] = [
-    ...nodeInfoFacts(s, node, cfg.serverUrl, hubStorage),
+    ...nodeInfoFacts(s, node, cfg.serverUrl, hubStorage, showModelInfo),
     ...(machineName ? [{ label: '机器', value: machineName }] : []),
     { label: '所属部门', value: department ?? (hasDepartments && node ? '未分配' : undefined) },
     { label: '最后更新', value: formatTime(s.updated_at) },
@@ -1077,7 +1081,7 @@ export default function NodeDetailScreen({
       node?.opencode_mode ? `mode=${node.opencode_mode}` : null,
       node?.runtime ? `runtime=${node.runtime}` : null,
       s.version ? `agent=${s.version}` : null,
-      node?.model ? `model=${node.model}` : null,
+      showModelInfo && node?.model ? `model=${node.model}` : null,
       gen === 'v1'
         ? 'catalog=n/a(v1)'
         : node && Array.isArray(node.opencode_catalog) && node.opencode_catalog.length > 0
@@ -1094,7 +1098,7 @@ export default function NodeDetailScreen({
   const currentMode = themeMode();
   const rawRuntimeForHeader = node?.runtime ?? s.runtime ?? (facts.find(f => f.label === 'Runtime')?.value ?? null);
   const rawModelForHeader = node?.model ?? s.model ?? (facts.find(f => f.label === '模型')?.value ?? null);
-  const identitySubline = formatNodeIdentitySubline({ runtime: rawRuntimeForHeader, model: rawModelForHeader });
+  const identitySubline = formatNodeIdentitySubline({ runtime: rawRuntimeForHeader, model: showModelInfo ? rawModelForHeader : null });
   const statusLabel = formatNodeStatusLabel(s.status, online);
   const statusTextColor = pickAccessibleColor(colors.textSecondary, colors.bg, 4.5, colors.text);
   const statusDotColor = pickAccessibleColor(chipColor, colors.bg, 3, colors.text);
@@ -1805,7 +1809,7 @@ export default function NodeDetailScreen({
       <View>
         <SectionTitle
           title="模型与运行时"
-          hint={resolveNodeHotConfig({ node, session: s, v2: node ? isOpenCodeV2Node(node) : false }).sectionHint(readOnly)}
+          hint={showModelInfo ? resolveNodeHotConfig({ node, session: s, v2: node ? isOpenCodeV2Node(node) : false }).sectionHint(readOnly) : t('settings.modelDisplay.hidden')}
         />
         <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
           {runtimeFacts.map(fact => <FactCell key={fact.label} fact={fact} columns={factColumns} />)}
@@ -1839,7 +1843,7 @@ export default function NodeDetailScreen({
           </Pressable>
         ) : null}
         {/* #6198 —— Codex 模型来源行（位于模型上方，覆盖 codex-app-server 与 codex-app-server-sdk，复用同一选择器与切回入口）。 */}
-        {node && codexSourceProjection.isCodex && effectiveNodeId ? (
+        {showModelInfo && node && codexSourceProjection.isCodex && effectiveNodeId ? (
           <CodexModelSourceRowCard
             projection={codexSourceProjection}
             effectiveModel={codexDisplayedModel}
@@ -1888,8 +1892,8 @@ export default function NodeDetailScreen({
           quota={codexQuota}
           agyQuota={agyQuota}
           variant="card"
-          modelSource={codexSourceProjection}
-          fallbackBanner={codexFallbackBanner}
+          modelSource={showModelInfo ? codexSourceProjection : null}
+          fallbackBanner={showModelInfo ? codexFallbackBanner : null}
           onOpenFallbackPicker={() => {
             setCodexSourcePickerFocus('alternatives');
             setCodexSourcePickerOpen(true);
@@ -1911,10 +1915,10 @@ export default function NodeDetailScreen({
         />
         {/* #6045 / #6054 —— 模型与运行时 Tab 复用极简 Token 用量卡片与微图表。 */}
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
-        {node && daemonProviderNodeRuntime(node.runtime) ? (
+        {showModelInfo && node && daemonProviderNodeRuntime(node.runtime) ? (
           <NodeDaemonProviderSection cfg={cfg} node={node} onManageBinding={() => setActiveSection('overview')} />
         ) : null}
-        {!readOnly && node && isOpenCodeV2Node(node) ? (
+        {showModelInfo && !readOnly && node && isOpenCodeV2Node(node) ? (
           <View testID="node-detail-opencode-v2-provider" style={{ marginTop: spacing.lg, gap: spacing.xs }}>
             <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>OpenCode V2 Provider</Text>
             <OpenCodeV2ProviderPanel
@@ -1931,7 +1935,7 @@ export default function NodeDetailScreen({
             <NodeCodexReasoningSection cfg={cfg} node={node} />
           </>
         ) : null}
-        {!readOnly && node && isCodexRuntime(node.runtime) && !daemonProviderNodeRuntime(node.runtime) ? (
+        {showModelInfo && !readOnly && node && isCodexRuntime(node.runtime) && !daemonProviderNodeRuntime(node.runtime) ? (
           <NodeCodexProviderSection runtimeId={node.runtime} serverUrl={cfg.serverUrl} />
         ) : null}
       </View>
@@ -2232,7 +2236,7 @@ export default function NodeDetailScreen({
         />
       ) : null}
       {/* #6198 — Codex 官方账号 ↔ 全局 Provider 共享选择器（与 ChatInfo / 聊天底栏共用同一组件与状态机）。 */}
-      {codexSourceProjection.isCodex && effectiveNodeId ? (
+      {showModelInfo && codexSourceProjection.isCodex && effectiveNodeId ? (
         <CodexModelSourcePicker
           visible={codexSourcePickerOpen}
           desktop={desktop}

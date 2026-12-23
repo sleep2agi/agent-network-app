@@ -339,7 +339,7 @@ export interface HeaderChipItem {
 }
 
 /** 头部卡片名字下面那一排小标签（带类型，便于引擎胶囊展示品牌 LOGO）。 */
-export function headerChipItems(facts: readonly NodeInfoFact[]): HeaderChipItem[] {
+export function headerChipItems(facts: readonly NodeInfoFact[], showModelInfo = true): HeaderChipItem[] {
   const get = (label: string) => facts.find(f => f.label === label)?.value?.trim() || '';
   const engine = get('Runtime');
   const model = get('模型');
@@ -347,15 +347,15 @@ export function headerChipItems(facts: readonly NodeInfoFact[]): HeaderChipItem[
   const host = get('Hostname') || get('服务器');
   const out: HeaderChipItem[] = [];
   if (engine) out.push({ kind: 'engine', value: engine });
-  if (model) out.push({ kind: 'model', value: model });
+  if (showModelInfo && model) out.push({ kind: 'model', value: model });
   if (version) out.push({ kind: 'version', value: `v${version.replace(/^v/, '')}` });
   if (host) out.push({ kind: 'host', value: host });
   return out;
 }
 
 /** 头部卡片名字下面那一排小标签:运行时 · 模型 · 版本 · 主机,缺的不显示。 */
-export function headerChips(facts: readonly NodeInfoFact[]): string[] {
-  return headerChipItems(facts).map(c => c.value);
+export function headerChips(facts: readonly NodeInfoFact[], showModelInfo = true): string[] {
+  return headerChipItems(facts, showModelInfo).map(c => c.value);
 }
 
 /** 「所属部门」那一行:从根到这个部门的完整路径,如「天马 / 研发 / 客户端」(admin 2026-11-10:

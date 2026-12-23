@@ -40,6 +40,9 @@ const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').r
   ck('搜「提示音」只剩通知类', r.length === 1 && r[0].key === 'notifications');
   ck('且只剩那一行', r[0].rows.length === 1 && r[0].rows[0].key === 'sound');
 
+  for (const q of ['模型显示', '隐藏模型', '模型名称', '模型标识', '隐私', '演示', 'model', 'model display', 'hide model', 'privacy', 'Show model info']) {
+    ck(`外观能搜到模型显示: ${q}`, visibleRowKeys(q, filterSettings(q, {}))?.has('appearance.modelDisplay') === true);
+  }
   const kw = filterSettings('dark', { localHub: true });
   ck('英文关键词也能搜到主题', kw.length === 1 && kw[0].key === 'appearance' && kw[0].rows[0].key === 'theme');
 

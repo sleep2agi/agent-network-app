@@ -4,6 +4,8 @@ import { Ionicons } from './icons';
 import { Text } from './ui-text';
 import { colors, radius } from './theme';
 import { t } from './i18n';
+import ModelInfoHidden from './ModelInfoHidden';
+import { useShowModelInfo } from './model-display-prefs';
 import { createDashboardRequestId, type HubConfig } from './api';
 import type { Requirement } from './requirements-model';
 import { taskScopeKey, updateTaskItems } from './task-board-store';
@@ -39,6 +41,7 @@ export default function GuidedSetupScreen(props: GuideProps) {
 }
 
 function GuidedSetupFlow(props: GuideProps) {
+  const showModelInfo = useShowModelInfo();
   const { cfg, onClose } = props;
   const scope = useMemo(() => ({ ...cfg }), [cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token, cfg.username]);
   const [choice, setModel] = useState<SetupModel | null | undefined>(props.preferTemplates ? null : undefined);
@@ -58,6 +61,7 @@ function GuidedSetupFlow(props: GuideProps) {
   const { busy, error, setError, run, cancel } = useSetupJob();
   const scroll = useRef<ScrollView>(null);
   const normalized = model && normalizeModel(model);
+  const templateOnly = !showModelInfo && (!normalized || needsKey(normalized));
   const locked = !!busy || !!requestId;
 
   function go(to: number) {
@@ -102,6 +106,7 @@ function GuidedSetupFlow(props: GuideProps) {
   function next() {
     if (busy) return;
     if (!step) {
+      if (templateOnly) { setModel(null); go(1); return; }
       if (model && !normalized) { setError('setup.invalid'); return; }
       if (normalized && needsKey(normalized)) { setError('setup.keyRequired'); return; }
       if (model) setModel(normalized);
@@ -157,7 +162,12 @@ function GuidedSetupFlow(props: GuideProps) {
       </View>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}>
         <View style={[column, { gap: 13, paddingVertical: 12, paddingBottom: 24 }]}>
-          {step === 0 ? <>
+          {step === 0 && !showModelInfo ? <>
+            <Heading>{t(templateOnly ? 'setup.none' : 'settings.modelDisplay.ready')}</Heading>
+            <ModelInfoHidden />
+            {templateOnly ? <Note>{t('setup.noKey')}</Note> :
+              <Action id="skip" label={t('setup.none')} onPress={() => { setModel(null); go(1); }} />}
+          </> : step === 0 ? <>
             <SetupModelFields model={model} reload={catalog.reload} manager={showProviderTools ? catalog.manager : null}
               directory={showProviderTools ? catalog.directory : catalog.directory ?? undefined}
               networkId={scope.networkId ?? ''} onManage={openTool} onChange={value => { setModel(value); setError(''); }}
@@ -177,11 +187,13 @@ function GuidedSetupFlow(props: GuideProps) {
                 detail={t('setup.' + r + '.goal')} selected={recipe === r}
                 onPress={() => { if (!busy) { setRecipe(r); setGoal(t('setup.' + r + '.goal')); setError(''); } }} />)}
             </View>
-            {normalized && <Note>{t(normalized.saved?.viaHub ? 'setup.viaHub' : 'setup.toHost', { host: new URL(normalized.baseUrl).host })}</Note>}
+            {normalized && <Note>{t(normalized.saved?.viaHub ? 'setup.viaHub' : 'setup.toHost', {
+              host: showModelInfo ? new URL(normalized.baseUrl).host : t('settings.modelDisplay.service'),
+            })}</Note>}
           </> : plan && <>
             <Heading>{t('setup.reviewTitle')}</Heading>
             <Panel>
-              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.accent }}>{ai ? t('setup.ai') + '  ·  ' + normalized?.model : t('setup.manual')}</Text>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.accent }}>{ai ? [t('setup.ai'), showModelInfo && normalized?.model].filter(Boolean).join(' · ') : t('setup.manual')}</Text>
               <Note>{plan.goal}</Note>
             </Panel>
             <Field id="title" title={t('setup.title')} value={plan.title} maxLength={80} editable={!locked}
@@ -209,7 +221,7 @@ function GuidedSetupFlow(props: GuideProps) {
           {step === 1 && normalized && !!error && !!goal.trim() && !containsCredential(goal, normalized.key)
             && <Action id="fallback" label={t('setup.template')} onPress={chooseTemplate} />}
           {busy === 'plan' && <Action id="cancel" label={t('setup.cancel')} onPress={cancel} />}
-          <Action primary id="next" onPress={next} busy={!!busy} label={t(!step && !model ? 'setup.pickExample' : 'setup.' + primary)} />
+          <Action primary id="next" onPress={next} busy={!!busy} label={t(!step && (templateOnly || !model) ? 'setup.pickExample' : 'setup.' + primary)} />
         </View>
       </View>
     </KeyboardAvoidingView>

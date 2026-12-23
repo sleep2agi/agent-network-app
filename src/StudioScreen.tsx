@@ -6,6 +6,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDime
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-studio';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
@@ -103,7 +104,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     () => externalAdapters ?? createDefaultStudioExternalAdapters(cfg),
     [externalAdapters, cfg.serverUrl, cfg.token, cfg.networkId],
   );
-  const data = useStudioData(cfg, { allLabel, externalAdapters: effectiveAdapters });
+  const showModelInfo = useShowModelInfo();
+  const data = useStudioData(cfg, { allLabel, externalAdapters: effectiveAdapters, showModelInfo });
 
   const filteredOrgs = useMemo(
     () => filterStudioOrgOptions(data.orgOptions, orgQuery),

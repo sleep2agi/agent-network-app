@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
+import { useShowModelInfo } from './model-display-prefs';
 
 import {
   describeVariantOutcome,
@@ -99,7 +100,14 @@ async function reportedModelList(cfg: HubConfig, nodeId: string): Promise<string
   }
 }
 
-export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiveConfig }: { cfg: HubConfig; node: HubNode; runtimeVersion?: string | null; onEffectiveConfig?: (value: NodeConfigRead | null) => void }) {
+type Props = { cfg: HubConfig; node: HubNode; runtimeVersion?: string | null; onEffectiveConfig?: (value: NodeConfigRead | null) => void };
+
+export default function NodeModelSection(props: Props) {
+  // The parent keeps runtime facts and the Settings → Appearance hint visible.
+  return useShowModelInfo() ? <ModelEditor {...props} /> : null;
+}
+
+function ModelEditor({ cfg, node, runtimeVersion, onEffectiveConfig }: Props) {
   const scope = useMemo(() => ({}), [cfg, node.node_id]);
   const currentScope = useRef<object | null>(scope);
   currentScope.current = scope;

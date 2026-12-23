@@ -143,17 +143,17 @@ export function canStartStoppedSource(
   return true;
 }
 
-export function sourceMatches(c: SourceCandidate, query: string): boolean {
+export function sourceMatches(c: SourceCandidate, query: string, showModelInfo = true): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return `${c.node.alias} ${c.node.node_id} ${c.workdir ?? ''} ${c.node.model ?? ''}`.toLowerCase().includes(q);
+  return `${c.node.alias} ${c.node.node_id} ${c.workdir ?? ''} ${showModelInfo ? c.node.model ?? '' : ''}`.toLowerCase().includes(q);
 }
 
 /** 行的第二行：工作目录最后一段 · 模型；没有就省略那一段。 */
-export function sourceDetail(c: SourceCandidate): string {
+export function sourceDetail(c: SourceCandidate, showModelInfo = true): string {
   const dir = c.workdir ? c.workdir.split('/').filter(Boolean).pop() ?? c.workdir : null;
   const stateLabel = c.availability === 'starting' ? '正在启动' : !c.active ? '已停止' : null;
-  return [dir, c.node.model, stateLabel].filter(Boolean).join(' · ');
+  return [dir, showModelInfo && c.node.model, stateLabel].filter(Boolean).join(' · ');
 }
 
 /** 入口副标题的五种状态（#6151 A）。纯函数：给一组来源候选，返回该显示哪一句。 */

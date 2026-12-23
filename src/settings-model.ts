@@ -89,6 +89,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     rows: [
       { key: 'theme', label: '主题', keywords: ['深色', '浅色', '暗色', '跟随系统', '系统', '自动', '主题风格', '风格', '配色', '极简中性', '暖光', '发光', '冷雾蓝', '松烟绿', '石墨紫', 'dark', 'light', 'system', 'auto', 'theme', 'style', 'neutral', 'warm', 'glow', 'mist', 'sage', 'dusk'] },
       { key: 'language', label: '语言', keywords: ['language', '中文', 'english', 'system', '跟随系统'] },
+      { key: 'modelDisplay', label: '模型显示', keywords: ['模型', '模型显示', '隐藏模型', '模型名称', '模型标识', '隐私', '演示', 'model', 'model display', 'hide model', 'privacy', 'show model info'] },
       // 字体大小 / 界面密度(src/ui-scale.ts)。「图标大小」是 Vincent 的原话,归在界面密度里。
       { key: 'fontSize', label: '字体大小', keywords: ['字号', '文字大小', '字体', '大字', '字号大小', '界面缩放', '放大', '缩小', 'zoom', 'font', 'font size', 'text size'] },
       { key: 'density', label: '界面密度', keywords: ['图标大小', '图标', '紧凑', '更紧凑', '宽松', '间距', '行高', '头像大小', 'density', 'icon', 'compact', 'spacing'] },

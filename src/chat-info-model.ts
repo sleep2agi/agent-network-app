@@ -115,6 +115,7 @@ export interface ChatInfoRow {
 }
 
 export interface ChatInfoInput {
+  showModelInfo?: boolean;
   alias: string;
   /** 有「设置」入口(onOpenNodeSettings)—— 头像行和节点分区行都靠它。 */
   canOpenNode: boolean;
@@ -158,6 +159,7 @@ export interface ChatInfoInput {
  * 头像行打开节点页「概览」;「危险操作」只读页本来就没有,这里也不给。
  */
 export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
+  const source = input.showModelInfo === false ? null : input.codexModelSource;
   const groups: ChatInfoRow[][] = [];
   if (input.canOpenNode) {
     const head: ChatInfoRow[] = [{ key: 'node', kind: 'profile', label: input.alias, section: 'overview' }];
@@ -166,14 +168,14 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
     if (input.department) head.push({ key: 'department', kind: 'link', label: '所属部门', detail: input.department.editable === false ? `${input.department.label}（只读）` : input.department.label });
     if (input.agyLogin) head.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail, agySignedIn: input.agyLogin.state === 'logged_in' });
     if (input.codexLogin) head.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
-    if (input.codexModelSource) head.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: input.codexModelSource.detail });
+    if (source) head.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: source.detail });
     if (input.grokLogin) head.push({ key: 'grokLogin', kind: 'link', label: 'Grok 账号', detail: input.grokLogin.detail });
     groups.push(head);
-  } else if (input.agyLogin || input.codexLogin || input.codexModelSource || input.grokLogin) {
+  } else if (input.agyLogin || input.codexLogin || source || input.grokLogin) {
     const authRows: ChatInfoRow[] = [];
     if (input.agyLogin) authRows.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail, agySignedIn: input.agyLogin.state === 'logged_in' });
     if (input.codexLogin) authRows.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
-    if (input.codexModelSource) authRows.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: input.codexModelSource.detail });
+    if (source) authRows.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: source.detail });
     if (input.grokLogin) authRows.push({ key: 'grokLogin', kind: 'link', label: 'Grok 账号', detail: input.grokLogin.detail });
     groups.push(authRows);
   }
@@ -192,7 +194,7 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
 
   if (input.canOpenNode) {
     const visible = visibleNodeSections({ readOnly: true, hasRulesTarget: input.hasRulesTarget, skillsCapable: input.skillsCapable, secretsCapable: input.secretsCapable, permissionsAllowed: input.permissionsAllowed === true });
-    const modelDetail = input.modelSummary?.trim() || undefined;
+    const modelDetail = input.showModelInfo === false ? undefined : input.modelSummary?.trim() || undefined;
     const sections = NODE_SECTIONS
       .filter(s => s.key !== 'overview' && s.key !== 'danger' && visible.includes(s.key))
       .map((s): ChatInfoRow => ({

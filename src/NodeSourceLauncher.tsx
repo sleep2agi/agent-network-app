@@ -12,6 +12,7 @@ import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { type HubConfig, type HubNode } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-node-source';
 import {
   canStartStoppedSource,
@@ -65,6 +66,7 @@ export default function NodeSourceLauncher({
   onOpenNode,
 }: NodeSourceLauncherProps) {
   const { t } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   const [themeRev, setThemeRev] = useState(0);
   useEffect(() => onThemeChange(() => setThemeRev(n => n + 1)), []);
   const styles = useMemo(makePaletteStyles, [themeRev]);
@@ -217,7 +219,7 @@ export default function NodeSourceLauncher({
     || (primaryStopped ? (primaryStopped.alias || primaryStopped.node_id) : (daemonLabel || daemonNodeId));
   const canStartPrimary = primaryStopped ? canStartStoppedSource(primaryStopped, daemonOnline) : false;
 
-  const filteredSources = sources.filter(c => sourceMatches(c, query));
+  const filteredSources = sources.filter(c => sourceMatches(c, query, showModelInfo));
   const showSourceSearch = mode === 'switch_source' && shouldShowPaletteSearch(sources.length, query);
 
   const headerTitle = mode === 'switch_source'
@@ -403,7 +405,7 @@ export default function NodeSourceLauncher({
             <PaletteSearch
               value={query}
               onChangeText={setQuery}
-              placeholder={t('sourceLauncher.searchSource')}
+              placeholder={t(showModelInfo ? 'sourceLauncher.searchSource' : 'sourceLauncher.searchSourceLabel')}
               accessibilityLabel={t('sourceLauncher.searchSourceLabel')}
               testID="create-source-search"
               autoFocus={Platform.OS === 'web'}
@@ -435,7 +437,7 @@ export default function NodeSourceLauncher({
                     testID={`create-source-${c.node.node_id}`}
                     label={c.node.alias || c.node.node_id}
                     accessibilityLabel={c.node.alias || c.node.node_id}
-                    detail={sourceDetail(c) || c.node.node_id}
+                    detail={sourceDetail(c, showModelInfo) || c.node.node_id}
                     current={effectiveSource?.node.node_id === c.node.node_id}
                     disabled={!c.active}
                     onPress={() => {

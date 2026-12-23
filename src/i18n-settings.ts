@@ -318,6 +318,7 @@ const copy = [
   ['切换到 协同作战台', 'Go to Studio'],
   // 末尾追加(编号按位置):#6555 系统朗读音色选择与试听。
   ['系统朗读音色', 'System reading voice'],
+  ['模型显示', 'Show model info'],
 ] as const;
 export const settingsTranslations = Object.fromEntries(copy.map((pair, index) => [`settings.copy.${index}`, pair]));
 registerTranslations(settingsTranslations);
@@ -344,6 +345,14 @@ Object.assign(settingsTranslations, languageOptionCopy);
 registerTranslations(languageOptionCopy);
 
 registerTranslations({
+  'settings.modelDisplay.on': ['显示模型名称、服务商与来源。', 'Model names, providers and sources are visible.'],
+  'settings.modelDisplay.off': ['已隐藏模型名称、服务商与来源。', 'Model names, providers and sources are hidden.'],
+  'settings.modelDisplay.scope': ['关闭后本机立即隐藏。同步到支持此设置的 Hub 后，其他成员也看不到你的模型信息。', 'Turning this off hides model info here immediately and from other members after sync with a compatible Hub.'],
+  'settings.modelDisplay.title': ['模型信息已隐藏', 'Model info is hidden'],
+  'settings.modelDisplay.manage': ['在「设置 → 外观」打开「模型显示」，即可查看或管理模型和服务商。', 'Turn on Show model info in Settings → Appearance to view or manage models and providers.'],
+  'settings.modelDisplay.service': ['当前配置的模型服务', 'the configured model service'],
+  'settings.modelDisplay.ready': ['已配置模型', 'Configured model'],
+  'settings.modelDisplay.hidden': ['已在「设置 → 外观」中关闭模型显示。', 'Model info is hidden in Settings → Appearance.'],
   'zoom.label': ['界面缩放', 'Interface zoom'],
   'zoom.keys': ['{mod} + 加号或减号调整，{mod} + 0 还原', 'Use {mod} + plus or minus, {mod} + 0 to reset'],
   'zoom.in': ['放大界面', 'Zoom in'],

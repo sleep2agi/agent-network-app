@@ -47,6 +47,7 @@ import { consumeAgentSearchFocus, subscribeAgentSearchFocus } from './shortcuts-
 import { machineAliasLabel, uniqueHostnames } from './machine-alias';
 import { ensureMachineAliases, machineAliasFor, subscribeMachineAliases } from './machine-alias-store';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-chat';
 import './i18n-users';
 import { agentsEmptyKind, firstAgentActions, isRestrictedIn, pickDefaultNetworkId } from './user-admin';
@@ -229,6 +230,7 @@ export default function AgentsScreen({
   filter?: AgentListFilter | null;
 }) {
   const { t } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   const isNarrow = !compact && narrow;
   const narrowAvatarSize = Math.min(rowGeom().avatar, ds(34));
   const rowAvatarSize = isNarrow ? narrowAvatarSize : rowGeom().avatar;
@@ -732,6 +734,7 @@ export default function AgentsScreen({
   const deptRank = useMemo(() => deptTreeRank(org), [org]);
   const sections = useMemo(
     () => buildSections(applyAgentFilter(tabbedSessions, activeFilter), query, {
+      showModelInfo,
       // 搜索也命中部门名:分区改成按部门之后,「搜 TMWork 找到这一部门的 agent」比
       // 「只搜 alias」更符合直觉(admin 2026-10-26 的分区诉求)。alias 命中逻辑不变。
       match: (alias, q) => pinyinMatch(alias, q) || (deptByAlias.get(alias) ?? '').toLowerCase().includes(q.trim().toLowerCase()),
@@ -757,7 +760,7 @@ export default function AgentsScreen({
       // 部门分区按组织树排(父在前、子跟在后,未归属最后;管理员 2026-11-14)。
       teamOrder: viewGroupBy === 'status' ? statusGroupRank : viewGroupBy === 'runtime' ? runtimeGroupRank : deptByAlias.size ? deptRank : undefined,
     }),
-    [tabbedSessions, activeFilter, query, pinnedAliases, floatInput, activityByAlias, deptByAlias, viewGroupBy, statusByAlias, runtimeByAlias, deptRank],
+    [tabbedSessions, activeFilter, query, showModelInfo, pinnedAliases, floatInput, activityByAlias, deptByAlias, viewGroupBy, statusByAlias, runtimeByAlias, deptRank],
   );
   // #725: only rows that prove a registered identity, minus aliases the list already
   // shows as real sessions (double-rendering the same name would be worse than hiding it).
@@ -2207,7 +2210,7 @@ export default function AgentsScreen({
           </Text>
           <Text style={[styles.errorHint, !q && !filtering && restricted && restrictedEmptyCopy()]}>
             {q
-              ? `已在 ${sessions.length} 个 agent 里搜过(支持拼音 zf、node_id n_xxx、模型名如 deepseek、runtime 如 codex、状态如离线;也认 model= / runtime= / status= / node_id= / net=12 / agent=2.5 这些前缀写法,以及 missing/未上报 查模型清单)`
+              ? !showModelInfo ? t('agents.searchWithoutModel') : `已在 ${sessions.length} 个 agent 里搜过(支持拼音 zf、node_id n_xxx、模型名如 deepseek、runtime 如 codex、状态如离线;也认 model= / runtime= / status= / node_id= / net=12 / agent=2.5 这些前缀写法,以及 missing/未上报 查模型清单)`
               : restricted && !filtering ? t('agents.restrictedHint') : '用右上角 + 新建一个'}
           </Text>
           {q ? (

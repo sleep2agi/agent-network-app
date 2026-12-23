@@ -177,6 +177,7 @@ import { localizedChatHeader as formatChatHeader } from './i18n-chat-time';
 import { canShowPermissionSection } from './node-permission-model';
 import { descriptionForNode } from './node-description';
 import AvatarStatusRing from './AvatarStatusRing';
+import { useShowModelInfo } from './model-display-prefs';
 import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, formatCodexChatInfoDetail, formatGrokChatInfoDetail, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, shouldShowCodexChatBanner, shouldShowGrokChatBanner, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
 import { friendlySharedRuntimeName } from './hub-skills';
 import { activeComposerModelValue, composerModelShortLabel, composerVariantPillA11y, composerVariantPillHasChevron, composerVariantPillText, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
@@ -719,6 +720,7 @@ export const trimChatConversationCache = (keepConversations = 6): void => {
 
 export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false, onOpenHubProviders }: Props) {
   useTranslation();
+  const showModelInfo = useShowModelInfo();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
   const plugin = useDecisionPlugin(cfg);
@@ -3601,6 +3603,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setModelSheetOpenRaw(resolved);
   }, [modelSheetOpen]);
   useEffect(() => {
+    if (!showModelInfo) {
+      setModelSheetOpen(false);
+      setCodexSourcePickerOpen(false);
+    }
+  }, [showModelInfo, setModelSheetOpen]);
+  useEffect(() => {
     if (modelSheetOpen) setVariantPickerOpen(false);
   }, [modelSheetOpen]);
   // 切换：复用现有节点设置路径（fetchNodeConfig / updateNodeConfig(baseRevision) / 回读）。
@@ -4301,7 +4309,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     return null;
   }, [activeModelWrite, activeAgentWrite, knownCatalogProviders]);
   // 模型未确认态（含 OpenCode V2 已受理未确认）优先于「上次读取」显示，确保双端均有只读刷新入口且绝不双行叠加。
-  const showModelInlineNotice = !!modelInlineNotice && (
+  const showModelInlineNotice = showModelInfo && !!modelInlineNotice && (
     modelInlineNotice.kind === 'unconfirmed'
     || !showVariantControl
     || !variantInlineNotice
@@ -6048,6 +6056,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const compactCodexComposerFallback = (paneWidth > 0 ? paneWidth : windowWidth) <= 340 || uiScale().fontMultiplier >= 1.15;
 
   const infoGroups = chatInfoGroups({
+    showModelInfo,
     alias,
     canOpenNode: !!onOpenNodeSettings,
     pin: onTogglePin ? { value: pinned } : null,
@@ -6138,11 +6147,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       testID={`chat-provider-error-${keySuffix}`}
       diagnosis={diag}
       availableWidth={providerNoticeWidth}
-      onSwitchModel={controlSession?.node_id || targetNode ? () => setModelSheetOpen(true) : undefined}
-      onOpenProviders={onOpenHubProviders}
+      onSwitchModel={showModelInfo && (controlSession?.node_id || targetNode) ? () => setModelSheetOpen(true) : undefined}
+      onOpenProviders={showModelInfo ? onOpenHubProviders : undefined}
       onOpenNodeSettings={onOpenNodeSettings}
     >
-      {details}
+      {showModelInfo ? details : null}
     </ChatProviderNotice>
   );
 
@@ -6159,7 +6168,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       || !!wantedNodeId
       || (authorizedTarget.scope === scopeToken && authorizedTarget.status === 'loading')
     );
-  const modelPaletteNode = modelSheetOpen ? (
+  const modelPaletteNode = showModelInfo && modelSheetOpen ? (
     <ComposerModelPalette
       key={`${cfg.profileId ?? cfg.serverUrl}|${cfg.networkId ?? ''}|${alias}|${wantedNodeId ?? 'none'}`}
       cfg={cfg}
@@ -6774,7 +6783,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const providerDiag = !replyOutgoing && !secretCard && (item.result || item.reply)
               ? detectChatItemProviderError(item) : null;
             const cleanedReply = stripRenderedAttachmentBoilerplate(stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0), replyRenderedNames);
-            const failure = providerDiag ? providerFailureParts(cleanedReply, item.status === 'failed' || item.status === 'error') : null;
+            const failure = providerDiag ? providerFailureParts(cleanedReply, !showModelInfo || item.status === 'failed' || item.status === 'error') : null;
+            // Only redact a recognized runtime error header, never a user's words or partial output.
+            const replyText = !showModelInfo && providerDiag && failure
+              ? failure.partial || t(providerDiag.titleKey)
+              : item.result ?? item.reply ?? '';
             // 2026-09-17 Vincent:「Agent 节点回复人类也要这个引用啊」—— 回复没自带引用行时,
             // 挂一条指向它所回的那条请求的引用条,点击定位原文。
             const replyQuote = replyQuoted.quote ? null : replyQuoteFor(item, currentUsername, byTaskId);
@@ -6914,14 +6927,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       })()}
                       <Pressable
                         {...(pointer ? ({ dataSet: { messageKey: msgKey(item), messagePart: 'reply' }, onMouseEnter: () => setHoverKey(`${msgKey(item)}:reply`), onMouseLeave: () => setHoverKey(null) } as any) : {})}
-                        onLongPress={pointer ? undefined : () => openSelect(`${msgKey(item)}:reply`, { item, text: item.result ?? item.reply ?? '', author: alias }, 'reply')}
+                        onLongPress={pointer ? undefined : () => openSelect(`${msgKey(item)}:reply`, { item, text: replyText, author: alias }, 'reply')}
                         delayLongPress={300}
                         accessible={providerDiag ? false : undefined}
                         style={styles.replyPressable}
                       >
                         <View style={[styles.bubble, styles.replyBubble, styles.replyBubbleDesktop, failure && !failure.partial && !replyViews.length && styles.providerReply]} ref={bubbleRef(`${msgKey(item)}:reply`)}>
                           {pointer && hoverKey === `${msgKey(item)}:reply` ? (
-                            <MessageHoverActions side="reply" styles={styles} onCopy={() => void copyMessage(item.result ?? item.reply ?? '')} onMore={at => openMenuAt(at, { item, text: item.result ?? item.reply ?? '', author: alias })} />
+                            <MessageHoverActions side="reply" styles={styles} onCopy={() => void copyMessage(replyText)} onMore={at => openMenuAt(at, { item, text: replyText, author: alias })} />
                           ) : null}
                           {(() => {
                             const replyBody = failure?.partial ?? cleanedReply;
@@ -7489,7 +7502,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         ) : null}
         {modelPaletteOverlay}
         {variantPickerModal}
-        {codexFallbackBanner && codexNodeId ? (
+        {showModelInfo && codexFallbackBanner && codexNodeId ? (
           <CodexQuotaFallbackBar
             banner={codexFallbackBanner}
             compact={compactCodexComposerFallback}
@@ -7538,7 +7551,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             <Pressable accessibilityLabel={t('chat.addFile')} testID="composer-desktop-plus" style={({ pressed }) => [styles.desktopToolButton, pressed && { opacity: 0.6 }]} onPress={onPlusPress} hitSlop={6}>
                 <Ionicons name="add-circle-outline" size={24} color={colors.textSecondary} />
             </Pressable>
-                <Pressable
+                {showModelInfo ? <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={modelEntryLabel}
                   testID="composer-model-entry"
@@ -7559,7 +7572,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
                     </View>
                   )}
-                </Pressable>
+                </Pressable> : null}
                 {showVariantControl ? (
                 <Pressable
                   accessibilityRole="button"
@@ -7748,7 +7761,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
       {modelPaletteOverlay}
       {variantPickerModal}
-      {codexFallbackBanner && codexNodeId ? (
+      {showModelInfo && codexFallbackBanner && codexNodeId ? (
         <CodexQuotaFallbackBar
           banner={codexFallbackBanner}
           compact={compactCodexComposerFallback}
@@ -7761,7 +7774,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           两颗外层按钮均 ≥44×44 且绝不相叠；优先保思考档位完整，模型过长中截，大字不足优雅换行。 */}
       <View style={styles.composerModelRow} testID="composer-model-row">
         <View style={styles.composerModelLeft}>
-          <Pressable
+          {showModelInfo ? <Pressable
             accessibilityRole="button"
             accessibilityLabel={modelEntryLabel}
             onPress={toggleModelPalette}
@@ -7778,7 +7791,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               {persistentBadge}
               <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
             </View>
-          </Pressable>
+          </Pressable> : null}
           {showVariantControl ? (
           <Pressable
             accessibilityRole="button"
@@ -8005,8 +8018,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         autoExpandCodexQuota={codexQuotaAutoExpand}
         onCodexQuotaAutoExpanded={() => setCodexQuotaAutoExpand(false)}
         onRefreshCodexQuota={refreshCodexQuota}
-        codexModelSource={codexSourceProjection}
-        codexFallbackBanner={codexFallbackBanner}
+        codexModelSource={showModelInfo ? codexSourceProjection : null}
+        codexFallbackBanner={showModelInfo ? codexFallbackBanner : null}
         onOpenCodexFallbackPicker={() => openCodexSourcePicker('alternatives', '[data-testid="chat-info-codex-quota-fallback-bar"]')}
         onSwitchCodexToOfficial={handleSwitchCodexToOfficial}
         codexOfficialExhausted={codexOfficialExhausted}
@@ -8140,7 +8153,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           }}
         />
       ) : null}
-      {codexSourceProjection.isCodex && codexNodeId ? (
+      {showModelInfo && codexSourceProjection.isCodex && codexNodeId ? (
         <CodexModelSourcePicker
           visible={codexSourcePickerOpen}
           desktop={desktop}

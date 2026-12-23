@@ -353,6 +353,11 @@ export function compareStudioMembersByGrade(
     || a.nodeId.localeCompare(b.nodeId);
 }
 
+/** Apply only to view data, never to the live node or external adapter caches. */
+export function studioDisplayMembers(members: StudioMember[], showModelInfo: boolean): StudioMember[] {
+  return showModelInfo ? members : members.map(member => ({ ...member, model: null }));
+}
+
 /** Merge Hub nodes + live status sessions and filter by the selected organization subtree. */
 export function normalizeStudioMembers(
   nodes: readonly HubNode[],

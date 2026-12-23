@@ -13,6 +13,7 @@ import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, w
 import { shadowOnly } from './elevation';
 import { ds, uiScale } from './ui-scale';
 import { useTranslation } from './i18n-react';
+import { useShowModelInfo } from './model-display-prefs';
 import './i18n-chat';
 import { fullTextTitleRef } from './full-text-title';
 import {
@@ -224,6 +225,7 @@ export default function AgyQuotaCard({
   testID?: string;
 }) {
   const { t, language } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   const [, setThemeTick] = useState(0);
   const [panelExpanded, setPanelExpanded] = useState(false);
   const [panelKbFocused, setPanelKbFocused] = useState(false);
@@ -267,7 +269,7 @@ export default function AgyQuotaCard({
     setExpandedSecondary(prev => ({ ...prev, [name]: !prev[name] }));
   };
 
-  const primaryLabel = primary ? shortenAgyGroupName(primary.name) : null;
+  const primaryLabel = showModelInfo && primary ? shortenAgyGroupName(primary.name) : null;
   const loginAction = onRelogin ?? onOpenLogin;
   const headerReloginLabel = reloginLabel ?? t(parsed.status === 'needs_login' ? 'agy.quota.relogin' : 'agy.quota.switchAccount');
   const needsLoginActionLabel = reloginLabel ?? t(onRelogin ? 'agy.quota.relogin' : 'agy.quota.openLogin');
@@ -282,7 +284,7 @@ export default function AgyQuotaCard({
           flat={flat}
         />
       </View>
-      {secondary.map((group, sIdx) => {
+      {showModelInfo && secondary.map((group, sIdx) => {
         const groupIndex = sIdx + 1;
         const isOpen = expandedSecondary[group.name] === true;
         const collapsed = formatAgyQuotaCollapsedGroup(group, language);
@@ -501,9 +503,9 @@ export default function AgyQuotaCard({
     }
 
     const panelSummary = compactSummary
-      ? formatAgyQuotaBadge(parsed, { compact: true, lang: language })
-      : (formatAgyQuotaHeaderSummary(parsed, { lang: language })
-        ?? formatAgyQuotaBadge(parsed, { compact: true, lang: language }));
+      ? formatAgyQuotaBadge(parsed, { compact: true, lang: language, showModelInfo })
+      : (formatAgyQuotaHeaderSummary(parsed, { lang: language, showModelInfo })
+        ?? formatAgyQuotaBadge(parsed, { compact: true, lang: language, showModelInfo }));
     const dotColor = panelSummary ? panelQuotaDotColor(panelSummary.tone) : null;
     const summaryTextColor = panelSummary
       ? panelQuotaTextColor(panelSummary.tone, colors.textSecondary)
@@ -760,10 +762,11 @@ export function AgyQuotaBadge({
   testID?: string;
 }) {
   const { language } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const badge = formatAgyQuotaBadge(quota, { compact, lang: language });
+  const badge = formatAgyQuotaBadge(quota, { compact, lang: language, showModelInfo });
   if (!badge) return null;
 
   const dotColor = quotaToneColor(badge.tone);
@@ -812,10 +815,11 @@ export function AgyQuotaSummaryPill({
   testID?: string;
 }) {
   const { language } = useTranslation();
+  const showModelInfo = useShowModelInfo();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const summary = formatAgyQuotaHeaderSummary(quota, { lang: language });
+  const summary = formatAgyQuotaHeaderSummary(quota, { lang: language, showModelInfo });
   if (!summary) return null;
 
   const dotColor = quotaToneColor(summary.tone);

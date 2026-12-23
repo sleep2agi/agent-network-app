@@ -173,7 +173,7 @@ for (const text of falsePositiveTexts) {
     chatSrc.includes('detectChatItemProviderError')
       && chatSrc.includes('classifyChatProviderError')
       && chatSrc.includes('<ChatProviderNotice')
-      && chatSrc.includes('onOpenProviders={onOpenHubProviders}')
+      && chatSrc.includes('onOpenProviders={showModelInfo ? onOpenHubProviders : undefined}')
       && notice.includes('chat-provider-error-action')
       && notice.includes('chat-provider-error-hub-link')
       && notice.includes('chat-provider-error-toggle')

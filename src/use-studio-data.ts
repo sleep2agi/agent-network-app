@@ -23,6 +23,7 @@ import {
   buildStudioOrgOptions,
   computeStudioMetrics,
   normalizeStudioMembers,
+  studioDisplayMembers,
   normalizeStudioRequirements,
   type StudioExternalAdapter,
   type StudioExternalAdapterStatus,
@@ -42,6 +43,7 @@ const INITIAL_RETRY_MS = 2_500;
 
 export interface UseStudioDataOptions {
   allLabel: string;
+  showModelInfo?: boolean;
   pollMs?: number;
   externalAdapters?: readonly StudioExternalAdapter[];
 }
@@ -582,6 +584,11 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     if (selectedOrgId !== STUDIO_ALL_ORG_ID) setExternalRefreshTick(t => t + 1);
   }, [loadBase, selectedOrgId]);
 
+  const showModelInfo = opts.showModelInfo !== false;
+  const visibleMembers = useMemo(() => studioDisplayMembers(members, showModelInfo), [members, showModelInfo]);
+  const visibleExternal = useMemo(() => showModelInfo || !externalSnapshot?.members ? externalSnapshot
+    : { ...externalSnapshot, members: studioDisplayMembers(externalSnapshot.members, false) }, [externalSnapshot, showModelInfo]);
+
   return {
     execution: externalSnapshot?.hasTeamFeed || execution?.network_id !== resolvedNetworkId
       ? null : scopeExecution(execution, selectedOrgId === STUDIO_ALL_ORG_ID ? undefined : members),
@@ -591,12 +598,12 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     orgOptions,
     selectedOrg,
     orgData,
-    members,
+    members: visibleMembers,
     requirements,
     liveFlowEvents: flow?.events ?? [],
     liveFlowEdges: flow?.edges ?? [],
     metrics,
-    externalSnapshot,
+    externalSnapshot: visibleExternal,
     externalStatus,
     retryExternal,
     loading,
