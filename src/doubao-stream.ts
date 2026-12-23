@@ -29,9 +29,12 @@ import {
 export const STREAM_CONNECT_TIMEOUT_MS = 5000;
 /** 松手后等终稿的上限;超过就回退极速版(拿全部录音重识别一次)。 */
 export const STREAM_FINAL_TIMEOUT_MS = 3000;
+/** 活跃推流期间发出音频包后服务端无任何响应的超时上限(如锁屏切网/NAT半开),超时立即 fail 回退 HTTP 识别。 */
+export const STREAM_STALL_TIMEOUT_MS = 8000;
 
 export type WsLike = {
   binaryType?: string;
+  readyState?: number;
   send(data: ArrayBuffer | Uint8Array): void;
   close(code?: number, reason?: string): void;
   onopen: ((ev: unknown) => void) | null;
@@ -78,6 +81,7 @@ export type StreamOptions = {
   onInterim?: (text: string) => void;
   connectTimeoutMs?: number;
   finalTimeoutMs?: number;
+  stallTimeoutMs?: number;
   timers?: Timers;
   requestId?: string;
 };
@@ -148,6 +152,7 @@ export class StreamingAsrSession {
   private failure: { failure: StreamFailure; upstream?: string } | null = null;
   private connectTimer: unknown = null;
   private finalTimer: unknown = null;
+  private stallTimer: unknown = null;
   private resolveFinish: ((o: StreamOutcome) => void) | null = null;
   private lastSent = false;
   private readonly timers: Timers;
@@ -167,7 +172,12 @@ export class StreamingAsrSession {
       this.sendFrame(encodeFullClientRequest(buildStreamParams(), 1));
     };
     ws.onmessage = ev => this.onFrame(ev.data);
-    ws.onerror = () => { /* 各端 error 之后都会再发 close(带原因),在 close 里定性 */ };
+    ws.onerror = () => {
+      if (!this.live()) return;
+      // 握手前等待 onclose 带回 401/403 精确状态码;已进入活跃推流后一旦出错立即失败收口,
+      // 避免锁屏切网或半开连接拖延 onclose 导致整句识别超时卡死。
+      if (this.acked) this.fail('closed');
+    };
     ws.onclose = ev => {
       if (!this.live()) return;
       const c = classifyClose({ acked: this.acked, reason: ev?.reason });
@@ -200,6 +210,7 @@ export class StreamingAsrSession {
     if (this._phase === 'done') return Promise.resolve({ ok: true, text: (this.finalText ?? this._interim).trim() });
     if (this._phase === 'finishing') return new Promise(r => { const prev = this.resolveFinish; this.resolveFinish = o => { prev?.(o); r(o); }; });
     this._phase = 'finishing';
+    this.clearStallTimer();
     const p = new Promise<StreamOutcome>(r => { this.resolveFinish = r; });
     this.finalTimer = this.timers.set(() => { this.finalTimer = null; this.fail('final_timeout'); }, this.opts.finalTimeoutMs ?? STREAM_FINAL_TIMEOUT_MS);
     if (this.acked) this.sendLast();
@@ -218,9 +229,28 @@ export class StreamingAsrSession {
 
   private live(): boolean { return this._phase === 'connecting' || this._phase === 'streaming' || this._phase === 'finishing'; }
 
+  private armStallTimer(): void {
+    if (this._phase !== 'streaming' || this.stallTimer !== null) return;
+    const ms = this.opts.stallTimeoutMs ?? STREAM_STALL_TIMEOUT_MS;
+    if (ms <= 0) return;
+    this.stallTimer = this.timers.set(() => {
+      this.stallTimer = null;
+      if (this._phase === 'streaming') this.fail('closed', 'stall_timeout');
+    }, ms);
+  }
+
+  private clearStallTimer(): void {
+    if (this.stallTimer !== null) {
+      this.timers.clear(this.stallTimer);
+      this.stallTimer = null;
+    }
+  }
+
   private emitPacket(pkt: Int16Array): void {
-    if (this.acked) this.sendFrame(encodeAudioRequest(pkt, this.seq++, false));
-    else this.queue.push(pkt);
+    if (this.acked) {
+      this.sendFrame(encodeAudioRequest(pkt, this.seq++, false));
+      this.armStallTimer();
+    } else this.queue.push(pkt);
   }
 
   private sendLast(): void {
@@ -231,11 +261,17 @@ export class StreamingAsrSession {
   }
 
   private sendFrame(bytes: Uint8Array): void {
-    try { this.ws?.send(bytes); } catch { this.fail(this.acked ? 'closed' : 'connect_failed'); }
+    const ws = this.ws;
+    if (!ws || (typeof ws.readyState === 'number' && ws.readyState >= 2)) {
+      this.fail(this.acked ? 'closed' : 'connect_failed');
+      return;
+    }
+    try { ws.send(bytes); } catch { this.fail(this.acked ? 'closed' : 'connect_failed'); }
   }
 
   private onFrame(data: unknown): void {
     if (!this.live()) return;
+    this.clearStallTimer();
     let bytes: Uint8Array | null = null;
     if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
     else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -248,7 +284,11 @@ export class StreamingAsrSession {
       if (this.connectTimer !== null) { this.timers.clear(this.connectTimer); this.connectTimer = null; }
       if (this._phase === 'connecting') this._phase = 'streaming';
       const q = this.queue; this.queue = [];
-      for (const pkt of q) this.sendFrame(encodeAudioRequest(pkt, this.seq++, false));
+      for (const pkt of q) {
+        if (!this.live()) return;
+        this.sendFrame(encodeAudioRequest(pkt, this.seq++, false));
+      }
+      if (q.length > 0 && this._phase === 'streaming') this.armStallTimer();
       if (this._phase === 'finishing') this.sendLast();
     }
     if (f.text !== null && f.text !== this._interim) {
@@ -284,6 +324,7 @@ export class StreamingAsrSession {
   private teardown(): void {
     if (this.connectTimer !== null) { this.timers.clear(this.connectTimer); this.connectTimer = null; }
     if (this.finalTimer !== null) { this.timers.clear(this.finalTimer); this.finalTimer = null; }
+    this.clearStallTimer();
     const ws = this.ws; this.ws = null;
     if (ws) {
       ws.onopen = null; ws.onmessage = null; ws.onerror = null; ws.onclose = null;

@@ -189,18 +189,25 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-retry').click();
         await id('call-start').click();
         await id('call-hangup').waitFor();
+        // #6657: background / hidden window must keep an active voice call alive instead of pausing it.
         await page.evaluate(() => {
           Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
           document.dispatchEvent(new Event('visibilitychange'));
         });
-        await page.waitForFunction(() => window.micTrack.readyState === 'ended');
+        await page.waitForTimeout(200);
+        assert.equal(await page.evaluate(() => window.micTrack.readyState), 'live');
+        assert.equal(await id('call-hangup').isVisible(), true);
+        assert.equal(await panel.getByText('通话已暂停').count(), 0);
         await page.evaluate(() => {
           delete document.visibilityState;
           document.dispatchEvent(new Event('visibilitychange'));
         });
-        await panel.getByText('通话已暂停').waitFor();
+        await page.waitForTimeout(100);
+        assert.equal(await page.evaluate(() => window.micTrack.readyState), 'live');
+        assert.equal(await id('call-hangup').isVisible(), true);
         await capture('paused');
-        await id('call-close').click();
+        await id('call-hangup').click();
+        await page.waitForFunction(() => window.micTrack.readyState === 'ended');
       } else if (auto) {
         const say = text => page.evaluate(text => { window.callTest.nextText = text; window.talk(); }, text);
         const text = auto === 'queue'

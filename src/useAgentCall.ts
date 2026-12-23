@@ -6,7 +6,7 @@ import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInsp
 import { getHubVoiceSnapshot, refreshHubVoiceConfig, subscribeHubVoice } from './hub-voice';
 import { subscribeVoiceCredentials } from './voice-credentials';
 import { loadPrimarySpeakerOnly, loadSpeakerProfile } from './voice-prefs';
-import { chatForeground, useChatForeground } from './chat-foreground';
+import { chatForeground, subscribeChatForeground, useChatForeground } from './chat-foreground';
 import { getCallSpeech, type CallSpeech } from './call-media';
 import { CallSession, initialLive, type LiveView } from './call-session';
 import type { CallExit } from './agent-call';
@@ -65,6 +65,24 @@ export function canResumeCall(cfg: HubConfig, alias: string, desktop: boolean, n
     target.cfg.username === cfg.username && target.cfg.networkId === cfg.networkId && target.cfg.token === cfg.token;
 }
 
+type NativeCallOptions = {
+  onInterrupted?: (paused: boolean) => void;
+  alias?: string;
+};
+type OpenNativeCallCompat = (
+  onData: (samples: Int16Array, rate: number, echoCancellation: boolean) => void,
+  onEnded: () => void,
+  realtime?: boolean,
+  options?: NativeCallOptions,
+) => ReturnType<typeof openNativeCall>;
+
+function notifyDesktopCallActive(active: boolean, alias?: string) {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('set_desktop_call_active', { active, alias: active ? (alias ?? null) : null }))
+    .catch(() => {});
+}
+
 function release(call: Connection) {
   // Strictly stop in-flight TTS/media players and close session before tearing
   // down native CallCapture / AVAudioSession and releasing the audio lock.
@@ -72,6 +90,7 @@ function release(call: Connection) {
   call.session?.close();
   call.audio.abort();
   call.unlock();
+  notifyDesktopCallActive(false);
 }
 
 const AudioCtx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -101,7 +120,16 @@ async function connectAudio(call: Connection) {
     if (signal.aborted || !permission.granted) return;
     let useExpo = Platform.OS === 'android' && !androidCallAvailable;
     if (!useExpo) {
-      const device = openNativeCall((pcm, rate, aec) => feed(pcm, rate, 1, aec), interrupted, false);
+      const openCall = openNativeCall as unknown as OpenNativeCallCompat;
+      const device = openCall(
+        (pcm, rate, aec) => feed(pcm, rate, 1, aec),
+        interrupted,
+        false,
+        {
+          onInterrupted: (paused: boolean) => { call.session?.setAudioInterrupted(paused); },
+          alias: call.target.alias,
+        },
+      );
       onStop(() => device.stop());
       const route = await device.ready;
       if (signal.aborted) return;
@@ -132,7 +160,26 @@ async function connectAudio(call: Connection) {
     const track = stream.getAudioTracks()[0];
     track?.addEventListener('ended', interrupted, { once: true });
     const ctx = new AudioCtx();
-    onStop(() => { void ctx.close().catch(() => {}); });
+    const resumeCaptureCtx = () => {
+      if (signal.aborted) return;
+      const state = ctx.state as string;
+      if (state === 'suspended' || state === 'interrupted') {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    const onStateChange = () => { resumeCaptureCtx(); };
+    ctx.addEventListener?.('statechange', onStateChange);
+    const offForeground = subscribeChatForeground(() => {
+      if (chatForeground()) resumeCaptureCtx();
+    });
+    const onWindowFocus = () => { resumeCaptureCtx(); };
+    if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
+    onStop(() => {
+      ctx.removeEventListener?.('statechange', onStateChange);
+      offForeground();
+      if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
+      void ctx.close().catch(() => {});
+    });
     const source = ctx.createMediaStreamSource(stream);
     const node = ctx.createScriptProcessor(1024, 1, 1);
     onStop(() => { node.onaudioprocess = null; node.disconnect(); source.disconnect(); });
@@ -140,15 +187,17 @@ async function connectAudio(call: Connection) {
       track?.getSettings?.().echoCancellation === true);
     source.connect(node);
     node.connect(ctx.destination);
-    if (ctx.state === 'suspended') await ctx.resume();
+    if ((ctx.state as string) === 'suspended' || (ctx.state as string) === 'interrupted') {
+      await ctx.resume().catch(() => {});
+    }
     mic = track?.label;
   }
-  const current = () => !signal.aborted && chatForeground() && speech.current();
+  const current = () => !signal.aborted && speech.current();
   if (!current()) return;
   call.session = new CallSession(call.target, speech, call.ready.net, {
     show: view => { const previous = call.view; call.view = view; call.owner.show(view, previous); },
     end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
-  }, false, mic, output);
+  }, false, mic, output, { isForeground: chatForeground });
 }
 
 let inUse = false;
@@ -277,7 +326,7 @@ export function useAgentCall(props: CallProps) {
       ready.current = { speech, nodeId: found, net };
       setStage('ready');
     };
-    if (handoff && canResumeCall(cfg, alias, desktop, nodeId) && chatForeground() && handoff.call.ready.speech.current()) {
+    if (handoff && canResumeCall(cfg, alias, desktop, nodeId) && handoff.call.ready.speech.current()) {
       const call = active.current = handoff.call;
       handlers.current.onCollapse(handoff.collapsed);
       handoff = undefined;
@@ -297,7 +346,7 @@ export function useAgentCall(props: CallProps) {
       off();
       personal();
       const call = active.current;
-      if (call?.view.since && chatForeground()) {
+      if (call?.view.since) {
         handoff = { call, layout, desktop, collapsed: handlers.current.collapsed };
         active.current = null;
         // Layout effects claim the stream before the next microtask. If the
@@ -312,8 +361,7 @@ export function useAgentCall(props: CallProps) {
 
   useEffect(() => {
     if (nodeId && ready.current && ready.current.nodeId !== nodeId) end();
-    else if (!foreground && active.current) pause();
-  }, [foreground, nodeId, stage]);
+  }, [nodeId, stage]);
 
   async function start(manual = false) {
     const data = ready.current;
@@ -331,10 +379,11 @@ export function useAgentCall(props: CallProps) {
       owner, ready: data, audio: new AbortController(), unlock, view: initialLive,
     };
     active.current = call;
+    notifyDesktopCallActive(true, alias);
     await connectAudio(call).catch(() => {});
     if (manual && call.session) call.session.setManual(true);
     if (generation !== counter.current || call.session) return;
-    if (!chatForeground() || !data.speech.current()) pause();
+    if (!data.speech.current()) pause();
     else owner.lost();
   }
 
