@@ -173,6 +173,18 @@ ck('基础名片贴头像，无需预留 680px', beside.top === 210 && beside.le
 const bottomLeft = computeProfilePopoverPosition({ ...basicCard, anchorRect: { x: 1010, y: 680, width: 34, height: 34 } });
 ck('右下角翻转后实测高度留在安全区', bottomLeft.placement === 'left' && bottomLeft.top + basicCard.cardHeight === 692);
 
+const compact = (cardHeight: number) => computeProfilePopoverPosition({
+  viewportWidth: 660, viewportHeight: 570, margin: 8, cardWidth: 360, cardHeight,
+  anchorRect: { x: 12, y: 440, width: 36, height: 36 },
+});
+ck('发送者预览贴近头像，不为未加载的详情预留空白', compact(82).top === 424 && compact(82).left === 58);
+ck('部门和托管名片加载后重新避让底边', compact(420).top + 420 === 562);
+const narrow = computeProfilePopoverPosition({
+  viewportWidth: 310, viewportHeight: 260, margin: 8, cardWidth: 262, cardHeight: 220,
+  anchorRect: { x: 250, y: 210, width: 36, height: 36 },
+});
+ck('窄窗按实测宽高夹紧名片', narrow.left + narrow.width <= 302 && narrow.top + 220 <= 252);
+
 // 锚点提取
 ck('extractAnchorRect 支持显式 rect / DOM currentTarget / pageX 回退',
   extractAnchorRect({ x: 10, y: 20, width: 30, height: 30 })?.x === 10

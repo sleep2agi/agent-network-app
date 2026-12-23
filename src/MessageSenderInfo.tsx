@@ -4,7 +4,7 @@ import AliasAvatar from './AliasAvatar';
 import ChatInfoPanel from './ChatInfoPanel';
 import { ProfileCard } from './ProfileCard';
 import { fetchProfileCard, resultToView } from './profile-card-api';
-import type { ProfileCardView } from './profile-card-model';
+import type { ProfileCardView, ProfileCardAnchorRect } from './profile-card-model';
 import { fetchMessageAvatarData } from './message-avatar-data';
 import { messageAvatarTarget, type MessageAvatarTarget } from './message-avatar-target';
 import type { ChatInfoPresentation } from './chat-info-model';
@@ -15,10 +15,12 @@ import './i18n-users';
 type Loaded = { target: MessageAvatarTarget; name: string; role: string; department: string };
 
 /** A separate read scope prevents another sender's card from inheriting chat actions. */
-export default function MessageSenderInfo({ cfg, networkId, author, currentAlias, presentation, paneWidth, headerHeight, onClose, onMessage }: {
+export default function MessageSenderInfo({ cfg, networkId, author, previewAlias, anchor, currentAlias, presentation, paneWidth, headerHeight, onClose, onMessage }: {
   cfg: HubConfig;
   networkId: string;
   author: { nodeId?: string; userId?: string; label?: string };
+  previewAlias: string;
+  anchor: ProfileCardAnchorRect | null;
   currentAlias: string;
   presentation: ChatInfoPresentation;
   paneWidth: number;
@@ -53,15 +55,20 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
       const member = target.kind === 'user' ? data.members.find(u => u.user_id === target.userId) : undefined;
       const node = target.kind === 'node' ? data.nodes.find(n => n.node_id === target.nodeId) : undefined;
       const name = target.kind === 'node' ? node?.node_name || target.alias : member?.display_name || target.username;
-      const placement = target.kind === 'user' ? data.org?.members.find(m => m.user_id === target.userId) : undefined;
-      const departmentId = target.kind === 'node' ? node?.department_id : placement?.department_id;
-      const department = departmentId ? data.org?.departments.find(d => d.id === departmentId)?.name : undefined;
-      // Missing metadata is unknown, not evidence that a sender has no department.
       const userRole = member?.role || 'member';
       const role = target.kind === 'node' ? node?.role || 'Agent' : t(`users.role.${userRole}`);
-      setLoaded({
-        target, name, role,
-        department: department || t(departmentId === null ? 'chat.sender.noDepartment' : 'chat.sender.unknownDepartment'),
+      const basic = { target, name, role };
+      const needsOrg = target.kind === 'user' || !!node?.department_id;
+      const fallback = (id?: string | null) => t(id === null ? 'chat.sender.noDepartment' : 'chat.sender.unknownDepartment');
+      setLoaded({ ...basic, department: needsOrg ? t('chat.sender.departmentPending') : fallback(node?.department_id) });
+      if (!needsOrg) return;
+      return data.orgPromise.then(org => {
+        if (!active) return;
+        const departmentId = target.kind === 'node' ? node?.department_id
+          : org?.members.find(m => m.user_id === target.userId)?.department_id;
+        const department = departmentId ? org?.departments.find(d => d.id === departmentId)?.name : undefined;
+        // Missing metadata is unknown, not evidence that a sender has no department.
+        setLoaded({ ...basic, department: department || fallback(departmentId) });
       });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
@@ -91,15 +98,20 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
   const retry = failed
     ? { label: t('chat.modelPicker.retry'), onPress: () => setRetryTick(n => n + 1) }
     : undefined;
-  const name = loaded?.name || author.label || t('chat.sender.title');
+  // Only the directory can enable a chat jump. Never use a bubble's display hint to resolve a target.
+  const hint = author.label?.trim() || (author.nodeId || author.userId ? previewAlias.trim() : '');
+  const preview = hint === 'api' || hint === author.nodeId || hint === author.userId ? '' : hint;
+  const name = loaded?.name || preview || t('chat.sender.unknown');
   // Avatar lookup is keyed by alias/username, not the mutable display name.
   const avatarAlias = target?.kind === 'node' ? target.alias
-    : target?.kind === 'user' ? target.username : author.label || '';
+    : target?.kind === 'user' ? target.username : preview;
   return <ChatInfoPanel
     visible presentation={presentation} groups={[]} alias={name}
     paneWidth={paneWidth} headerHeight={headerHeight} onClose={onClose} onRow={() => {}}
     identity={{
-      avatar: <AliasAvatar alias={avatarAlias} size={56} />, name,
+      anchor, name,
+      avatar: avatarAlias ? <AliasAvatar alias={avatarAlias} size={48} /> : null,
+      loading: !loaded && !failed,
       handle: loaded && avatarAlias !== name ? avatarAlias : undefined,
       current: target?.kind === 'node' && target.alias === currentAlias,
       facts: loaded ? {
