@@ -229,7 +229,7 @@ import ComposerModelPalette from './ComposerModelPalette';
 import ComposerVariantPicker from './ComposerVariantPicker';
 import ComposerStopButton from './ComposerStopButton';
 import ComposerInjectButton from './ComposerInjectButton';
-import { idleInterrupt, interruptable, interruptAfterSend, replyProvesInterrupted, hasFreshInterruptReply, statusFlipProvesInterrupted, ackProvesInterrupted, activeInterruptTaskId, taskSettledProvesInterrupted, hasActiveInboundTurn, isStopSuppressed, effectiveTurnStatus, composerTurnBarLayout, INTERRUPT_CONFIRM_MS, INTERRUPT_EXIT_GRACE_MS, INTERRUPT_POLL_MS, INTERRUPT_CLEAR_MS, LATE_EVIDENCE_MS, POST_STOP_SUPPRESS_MS, type InterruptState, type StopSuppression } from './turn-interrupt';
+import { idleInterrupt, interruptable, interruptAfterSend, replyProvesInterrupted, hasFreshInterruptReply, findFreshInterruptFailure, classifyInterruptFailure, statusFlipProvesInterrupted, ackProvesInterrupted, activeInterruptTaskId, taskSettledProvesInterrupted, hasActiveInboundTurn, isStopSuppressed, effectiveTurnStatus, composerTurnBarLayout, INTERRUPT_CONFIRM_MS, INTERRUPT_EXIT_GRACE_MS, INTERRUPT_STOP_TIMEOUT_MS, INTERRUPT_POLL_MS, INTERRUPT_CLEAR_MS, LATE_EVIDENCE_MS, POST_STOP_SUPPRESS_MS, type InterruptState, type StopSuppression } from './turn-interrupt';
 import { interruptThenConfirm, shouldInterruptBeforeSend } from './turn-steer';
 import { agentSentRow, firstPaintRows, isOutgoingRow, mergeConversationSides, outgoingReplyAuthor, cachedOutgoing, type OutgoingCache } from './chat-outgoing';
 import { canSteer, steerThenConfirm, STEER_ACK_WINDOW_MS } from './steer-delivery';
@@ -3221,7 +3221,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         if (verdict !== 'confirmed') {
           setComposerNotice(
             verdict === 'unsupported' ? t('chat.steer.unsupported')
-              : verdict === 'failed' ? t('chat.steer.failed', { message: detail ?? '' })
+              : verdict === 'failed' ? t('chat.steer.failed', { message: t(classifyInterruptFailure(detail)) })
                 : t('chat.steer.unconfirmed'),
           );
           return;
@@ -3361,6 +3361,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
    *  之后再也等不到第二次翻转 ⇒ 界面永远停在「节点未确认」。 */
   const interruptBaselineRef = useRef('');
   const interruptTaskIdRef = useRef('');
+  const interruptAckedRef = useRef(false);
   const interruptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 点击时刻：迟到凭据只在这个时间点之后 LATE_EVIDENCE_MS 内算数（否则会把自然结束当成停止成功）。 */
   const interruptSentAtRef = useRef(0);
@@ -4076,37 +4077,67 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     void refreshSessionStatus();
     scheduleQuickStatusRefresh(1500);
   }, [foreground, hasActiveTurnTask, refreshSessionStatus, scheduleQuickStatusRefresh]);
-  // #4591 —— 点「停止」：先记下此刻的消息集合与活跃任务（回执只认之后新出现的），发控制消息，
-  // 再用 1.5s 快轮询等真凭据（窗口 INTERRUPT_CONFIRM_MS，迟到凭据上限 LATE_EVIDENCE_MS）。
-  // 详细超时/失败提示走输入框上方 composerNotice，不把一长串灰字焊在工具栏按钮里。
+  // #4591 / #4937 —— 点「停止」：立即切入「正在停止…」防连点态，覆盖 15–20s 收尾窗口（INTERRUPT_STOP_TIMEOUT_MS）
+  // 并以 1.5s 快轮询等真凭据（节点回执 / 状态翻 idle / 基线任务终态或收到回复）；
+  // 节点明确拒绝（no_active_turn / no_endpoint / no_session）或超时/网络异常时立即解除转圈并展示双语可读原因。
+  const clearInterruptTimer = () => {
+    if (interruptTimerRef.current) {
+      clearTimeout(interruptTimerRef.current);
+      interruptTimerRef.current = null;
+    }
+  };
   const pressInterrupt = () => {
     if (!turnCaps.interrupt || interruptBusy || !interruptable(turnStatus)) return;
+    const startedKey = visibleConversationKeyRef.current;
     interruptSeenRef.current = new Set(messages.map(interruptIdOf));
     interruptSentAtRef.current = Date.now();
     interruptBaselineRef.current = sessionStatus ?? '';
     interruptTaskIdRef.current = activeInterruptTaskId(messages, alias);
+    interruptAckedRef.current = false;
     setInterrupt({ phase: 'sending', detail: null });
-    if (interruptTimerRef.current) clearTimeout(interruptTimerRef.current);
+    clearInterruptTimer();
+
+    const failInterrupt = (rawReason: string | null | undefined, unsupported = false) => {
+      clearInterruptTimer();
+      const reasonKey = classifyInterruptFailure(rawReason);
+      const isUnsupported = unsupported || reasonKey === 'chat.interrupt.reason.not_supported';
+      const next = interruptAfterSend({ sent: isUnsupported ? 'unsupported' : 'failed', confirmed: false, timedOut: false, detail: rawReason ?? null });
+      setInterrupt(next);
+      setComposerNotice(isUnsupported ? t('chat.interrupt.unsupported') : t(reasonKey));
+      if (reasonKey === 'chat.interrupt.reason.no_active_turn') void refreshSessionStatus();
+    };
+
+    const startWaitingTimeout = () => {
+      clearInterruptTimer();
+      interruptTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
+        setInterrupt(prev => {
+          if (prev.phase !== 'waiting') return prev;
+          setComposerNotice(t('chat.interrupt.unconfirmed'));
+          return interruptAfterSend({ sent: 'ok', confirmed: false, timedOut: true });
+        });
+      }, INTERRUPT_STOP_TIMEOUT_MS);
+    };
 
     const runHubInterrupt = () => {
       void interruptTurn(cfg, alias).then(res => {
+        if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
         if (!res.ok) {
-          const next = interruptAfterSend({ sent: res.unsupported ? 'unsupported' : 'failed', confirmed: false, timedOut: false, detail: res.error });
-          setInterrupt(next);
-          setComposerNotice(next.phase === 'unsupported' ? t('chat.interrupt.unsupported') : t('chat.interrupt.failed', { message: next.detail ?? '' }));
+          failInterrupt(res.error, res.unsupported);
           return;
         }
         // Hub 只给 accepted；只有 interrupted===true 才算截断凭据。
         const confirmed = ackProvesInterrupted(res.payload);
-        setInterrupt(interruptAfterSend({ sent: 'ok', confirmed, timedOut: false }));
-        if (confirmed) return;
-        interruptTimerRef.current = setTimeout(() => {
-          setInterrupt(prev => {
-            if (prev.phase !== 'waiting') return prev;
-            setComposerNotice(t('chat.interrupt.unconfirmed'));
-            return interruptAfterSend({ sent: 'ok', confirmed: false, timedOut: true });
-          });
-        }, INTERRUPT_CONFIRM_MS);
+        if (confirmed) {
+          clearInterruptTimer();
+          setInterrupt(interruptAfterSend({ sent: 'ok', confirmed: true, timedOut: false }));
+          return;
+        }
+        setInterrupt(interruptAfterSend({ sent: 'ok', confirmed: false, timedOut: false }));
+        startWaitingTimeout();
+      }).catch(err => {
+        if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
+        failInterrupt(err instanceof Error ? err.message : 'network');
       });
     };
 
@@ -4116,14 +4147,23 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         ? interruptLocalIpc(cfg, localProcessNodeId, targetTaskId)
         : stopLocalIpc(cfg, localProcessNodeId, targetTaskId);
       void call.then(res => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
         if (res.ok && res.interrupted) {
+          clearInterruptTimer();
           setInterrupt(interruptAfterSend({ sent: 'ok', confirmed: true, timedOut: false }));
           setProcessControlHint(null);
           return;
         }
         const code = res.ok ? (res.reason ?? 'not_supported') : (res.reason ?? res.code);
         setProcessControlHint(describeProcessControlDegrade(code));
+        if (classifyInterruptFailure(code) === 'chat.interrupt.reason.no_active_turn') {
+          failInterrupt(code);
+          return;
+        }
+        runHubInterrupt();
+      }).catch(() => {
+        if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
+        setProcessControlHint(describeProcessControlDegrade('disconnected'));
         runHubInterrupt();
       });
       return;
@@ -4131,7 +4171,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
 
     runHubInterrupt();
   };
-  useEffect(() => () => { if (interruptTimerRef.current) clearTimeout(interruptTimerRef.current); }, []);
+  useEffect(() => () => { clearInterruptTimer(); }, []);
   // 点完停止后不等 30s 常规状态轮询：以 INTERRUPT_POLL_MS 快查节点状态与原活跃任务终态，1–2s 内就能确认停止。
   useEffect(() => {
     if (!foreground) return;
@@ -4152,6 +4192,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       try {
         const taskData = await fetchTasks(cfg, { to_name: alias, limit: 10, skipStats: true });
         if (live && taskSettledProvesInterrupted(trackedTaskId, taskData.tasks ?? [])) {
+          clearInterruptTimer();
           setInterrupt({ phase: 'interrupted', detail: null });
         }
       } catch {
@@ -4162,20 +4203,43 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const timer = setInterval(() => { void probe(); }, INTERRUPT_POLL_MS);
     return () => { live = false; clearTimeout(first); clearInterval(timer); };
   }, [cfg, alias, foreground, interrupt.phase]);
-  // 真凭据之一：节点回执（`interrupt {"ok":true,"interrupted":true}`）作为新消息出现，或原活跃任务进入终态。
+  // 真凭据之一：节点回执（`interrupt {"ok":true,"interrupted":true}` / 明确拒因）作为新消息出现，或原活跃任务进入终态/收到回复。
   useEffect(() => {
     // unconfirmed 之后仍要继续听：超过窗口才到的真凭据（回执 / 状态翻转 / 任务终态）照样把状态升回来，
     // 否则用户只会停在一句「未确认」上，而其实早就停了。
     if (interrupt.phase !== 'waiting' && interrupt.phase !== 'unconfirmed') return;
     if (interrupt.phase === 'unconfirmed' && !lateEvidenceAllowed()) return;
     const seen = interruptSeenRef.current;
-    if (
-      hasFreshInterruptReply(messages, seen, interruptIdOf, interruptSentAtRef.current)
-      || taskSettledProvesInterrupted(interruptTaskIdRef.current, messages)
-    ) {
+    if (taskSettledProvesInterrupted(interruptTaskIdRef.current, messages)) {
+      clearInterruptTimer();
       setInterrupt({ phase: 'interrupted', detail: null });
+      return;
     }
-  }, [messages, interrupt.phase]);
+    if (hasFreshInterruptReply(messages, seen, interruptIdOf, interruptSentAtRef.current)) {
+      // 慢退出 runtime（如 antigravity-acp）先回 interrupted:true 后仍需 9–16s 收尾：
+      // 若会话仍在 working 且基线任务未终态，则在 waiting 态提示「等待收尾」，等翻 idle / 任务落终态再转「已停止」。
+      if (interrupt.phase === 'waiting' && interruptable(sessionStatus) && !!interruptTaskIdRef.current) {
+        if (!interruptAckedRef.current) {
+          interruptAckedRef.current = true;
+          setComposerNotice(t('chat.interrupt.teardown'));
+          void refreshSessionStatus();
+        }
+        return;
+      }
+      clearInterruptTimer();
+      setInterrupt({ phase: 'interrupted', detail: null });
+      return;
+    }
+    const failureReason = findFreshInterruptFailure(messages, seen, interruptIdOf, interruptSentAtRef.current);
+    if (failureReason) {
+      clearInterruptTimer();
+      const reasonKey = classifyInterruptFailure(failureReason);
+      const isUnsupported = reasonKey === 'chat.interrupt.reason.not_supported';
+      setInterrupt(interruptAfterSend({ sent: isUnsupported ? 'unsupported' : 'failed', confirmed: false, timedOut: false, detail: failureReason }));
+      setComposerNotice(isUnsupported ? t('chat.interrupt.unsupported') : t(reasonKey));
+      if (reasonKey === 'chat.interrupt.reason.no_active_turn') void refreshSessionStatus();
+    }
+  }, [messages, interrupt.phase, sessionStatus, refreshSessionStatus]);
   // 真凭据之二：会话状态从「在飞」翻走（回合真的结束）。只在刚发过停止时才算。
   useEffect(() => {
     // 若点击时因 30s 状态轮询滞后 sessionStatus 还是 idle（靠 hasActiveTurnTask 触发了停止），
@@ -4186,7 +4250,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // 跟「点击那一刻」比，而不是跟上一拍比：停止很快时状态会在工具回执回来前就翻掉，
     // 那一拍如果被当成「上一拍」就会把唯一一次证据吃掉（真机 chuqi 报的「明明停了却显示未确认」就是这个）。
     if (!(interrupt.phase === 'waiting' || (interrupt.phase === 'unconfirmed' && lateEvidenceAllowed()))) return;
-    if (statusFlipProvesInterrupted(interruptBaselineRef.current, sessionStatus)) {
+    if (statusFlipProvesInterrupted(interruptBaselineRef.current, sessionStatus) || (interruptAckedRef.current && !interruptable(sessionStatus) && (sessionStatus ?? '').trim() !== '')) {
+      clearInterruptTimer();
       setInterrupt({ phase: 'interrupted', detail: null });
     }
   }, [sessionStatus, interrupt.phase]);
@@ -4249,7 +4314,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [nodeDescription, setNodeDescription] = useState<string>('');
   const [promptPending, setPromptPending] = useState<ParsedPromptPending | null>(null);
   useEffect(() => {
-    if (interruptTimerRef.current) clearTimeout(interruptTimerRef.current);
+    clearInterruptTimer();
     if (quickStatusTimerRef.current) clearTimeout(quickStatusTimerRef.current);
     quickStatusTimerRef.current = null;
     prevActiveTurnRef.current = null;
@@ -4259,6 +4324,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     interruptSeenRef.current = new Set();
     interruptSentAtRef.current = 0;
     interruptBaselineRef.current = '';
+    interruptAckedRef.current = false;
     setInterrupt(idleInterrupt());
     setComposerNotice(null);
     interruptTaskIdRef.current = '';
