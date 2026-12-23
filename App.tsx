@@ -2116,13 +2116,14 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
   // 动作完全不同,不许合并成一句「登录失败」)。error=null 即无错。
   const [failKind, setFailKind] = useState<LoginFailureKind | null>(null);
   const [failDetail, setFailDetail] = useState('');
+  const [failRetryAfterMs, setFailRetryAfterMs] = useState<number | undefined>(undefined);
 
   const [focused, setFocused] = useState<'address' | 'username' | 'password' | 'display'>();
   const usernameInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
   const ready = !!serverUrl.trim() && !!username.trim() && !!password && !busy;
-  const failure = failKind && loginFailureCopy(failKind, en);
-  const resetFailure = () => { setFailKind(null); setFailDetail(''); setError(''); };
+  const failure = failKind && loginFailureCopy(failKind, en, failRetryAfterMs);
+  const resetFailure = () => { setFailKind(null); setFailDetail(''); setFailRetryAfterMs(undefined); setError(''); };
 
   const submit = async () => {
     if (!ready) return;
@@ -2157,7 +2158,9 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
         setError(`无法保存登录状态：${saveError instanceof Error ? saveError.message : String(saveError)}`);
       }
     } else {
-      setFailKind(result.kind); setFailDetail(result.error);
+      setFailKind(result.kind);
+      setFailDetail(result.error);
+      setFailRetryAfterMs(result.retryAfterMs);
     }
     setBusy(false);
   };

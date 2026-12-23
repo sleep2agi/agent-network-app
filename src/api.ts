@@ -358,7 +358,7 @@ const withTimeout = (run: (signal: AbortSignal) => Promise<Response>, timeoutMs 
 // 只挂在 get()(全部轮询读)上;写路径有各自显式失败 UI,不进此口径。
 import { readEpoch, readStatusCountsAsFailure, reportReadFailure, reportReadSuccess } from './connectivity';
 import { conditionalHeaders, getConditionalParsed, readConditionalText, setConditionalParsed } from './conditional-get';
-import { classifyLoginFailure, type LoginFailureKind } from './login-flow';
+import { classifyLoginFailure, parseRetryAfterMs, type LoginFailureKind } from './login-flow';
 import { isTokenExpiredBody } from './login-sessions';
 import { LEGACY_SESSION_ID } from './session-registry';
 
@@ -5078,7 +5078,10 @@ export const login = async (
   password: string,
   /** 这台设备在 hub「登录设备」里的名字(login-sessions.ts clientLabelForLogin);旧 hub 忽略。 */
   clientLabel?: string,
-): Promise<{ ok: true; cfg: HubConfig; mustChangePassword: boolean } | { ok: false; error: string; kind: LoginFailureKind }> => {
+): Promise<
+  | { ok: true; cfg: HubConfig; mustChangePassword: boolean }
+  | { ok: false; error: string; kind: LoginFailureKind; errorCode?: string; retryAfterMs?: number }
+> => {
   try {
     const res = await withTimeout(signal =>
       appFetch(`${serverUrl}/api/auth/login`, {
@@ -5088,11 +5091,21 @@ export const login = async (
         body: JSON.stringify({ username, password, ...(clientLabel ? { client_label: clientLabel } : {}) }),
       }),
     );
+    const retryAfterHeader = res.headers?.get?.('retry-after') ?? res.headers?.get?.('Retry-After') ?? null;
     // Vincent hit this against a half-open port: connection succeeds but
     // the body is empty, and res.json() throws a cryptic JSON parse
     // error. Read text first so we can say what actually went wrong.
     const text = await res.text();
     if (!text.trim()) {
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(undefined, retryAfterHeader);
+        return {
+          ok: false,
+          kind: 'rate-limited',
+          error: 'HTTP 429',
+          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+        };
+      }
       // review-fix(通信龙 #34):响应形状不对=不是 hub → server-error,与 HTTP 状态码无关
       // (401+空体的常见真身是 basic-auth nginx——判 bad-credentials 会诱导用户反复重打密码)。
       return { ok: false, kind: 'server-error', error: 'Hub 无响应内容 — 检查地址和端口（Hub 默认 9999）' };
@@ -5101,10 +5114,29 @@ export const login = async (
     try {
       data = JSON.parse(text);
     } catch {
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(undefined, retryAfterHeader);
+        return {
+          ok: false,
+          kind: 'rate-limited',
+          error: 'HTTP 429',
+          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+        };
+      }
       // 同上:非 JSON 体(HTML 401 页等)= 不是 hub → server-error(kind 必须与本行文案同向)。
       return { ok: false, kind: 'server-error', error: `Hub 返回了非 JSON 内容（HTTP ${res.status}）— 确认地址指向 Hub` };
     }
-    if (!data?.ok) return { ok: false, kind: classifyLoginFailure(false, res.status), error: String(data?.error ?? `HTTP ${res.status}`) };
+    if (!data?.ok) {
+      const errorCode = typeof data?.error === 'string' ? data.error.trim() : undefined;
+      const retryAfterMs = parseRetryAfterMs(data?.retry_after_ms, retryAfterHeader);
+      return {
+        ok: false,
+        kind: classifyLoginFailure(false, res.status, errorCode),
+        error: String(data?.error ?? `HTTP ${res.status}`),
+        ...(errorCode ? { errorCode } : {}),
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      };
+    }
     const token = data.token ?? data.user_token ?? data.access_token;
     if (!token) return { ok: false, kind: 'server-error', error: 'login ok but no token in response' };
     const networkId = await fetchNetworkId({ serverUrl, token });
