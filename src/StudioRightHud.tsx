@@ -73,6 +73,7 @@ export interface StudioRightHudProps {
   team?: { id: string; name: string } | null;
   teamNames?: ReadonlyMap<string, string>;
   peers?: readonly { id: string; name: string }[];
+  quickPeers?: readonly { id: string; name: string }[];
   onEnterTeam?: (id: string) => void;
   topology: StudioTopologyLayout;
   requirements: readonly StudioRequirementItem[];
@@ -254,6 +255,7 @@ export default function StudioRightHud({
   team,
   teamNames,
   peers = [],
+  quickPeers = [],
   onEnterTeam,
   topology,
   requirements,
@@ -609,6 +611,34 @@ export default function StudioRightHud({
   const compactCard = readingRail
     ? { paddingTop: roomy ? 20 : 15, paddingBottom: roomy ? 14 : 10, gap: 8, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
     : { ...glassCardStyle, paddingVertical: 12, gap: 8 };
+  const switcher = (rows: typeof peers, quick = false) => rows.length > 0 && onEnterTeam ? (
+    <View testID={quick ? 'studio-quick-teams' : 'studio-other-teams'}
+      accessibilityLabel={t('studio.otherGroups')}
+      style={quick ? { marginTop: 12 } : compactCard}>
+      {!quick && <Text style={titleStyle}>{t('studio.otherGroups')}</Text>}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 3 }}>
+        {rows.map(group => {
+          const active = group.id === team?.id;
+          return (
+            <Pressable key={group.id} testID={`studio-peer-${group.id}`} accessibilityRole="button"
+              disabled={active} accessibilityLabel={group.name} accessibilityState={{ selected: active, disabled: active }}
+              onPress={() => onEnterTeam(group.id)}
+              style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                width: '49%', gap: 4, flexDirection: 'row', alignItems: 'center', minHeight: wide ? 36 : 44,
+                borderWidth: 1, borderColor: focused ? W.activeBorder : 'transparent', paddingHorizontal: 9,
+                backgroundColor: active ? W.activeBg : pressed || hovered ? P.cardHoverBg : 'transparent',
+                borderRadius: radius.item,
+              })}>
+              <Text numberOfLines={1} style={{ flex: 1, color: active ? W.accent : W.label,
+                fontSize: 13, fontWeight: active ? '600' : '500' }}>{group.name}</Text>
+              <Ionicons name={active ? 'checkmark' : 'chevron-forward'} size={14} color={active ? W.accent : P.textMuted} />
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  ) : null;
+
   const working = !externalSnapshot && active.length > 0 ? (
     <View testID="studio-working-now" style={compactCard}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
@@ -858,6 +888,7 @@ export default function StudioRightHud({
       </View>
       )}
 
+      {switcher(quickPeers, true)}
       {working}
       {!externalSnapshot && visibleFeed.length > 0 ? stream : null}
 
@@ -926,31 +957,7 @@ export default function StudioRightHud({
       </View>
       )}
 
-      {peers.length > 1 && onEnterTeam && (
-        <View testID="studio-other-teams" style={compactCard}>
-          <Text style={titleStyle}>{t('studio.otherGroups')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 3 }}>
-            {peers.map(group => {
-              const active = group.id === team?.id;
-              return (
-                <Pressable key={group.id} testID={`studio-peer-${group.id}`} accessibilityRole="button"
-                  disabled={active} accessibilityLabel={group.name} accessibilityState={{ selected: active, disabled: active }}
-                  onPress={() => onEnterTeam(group.id)}
-                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                    width: '49%', gap: 4, flexDirection: 'row', alignItems: 'center', minHeight: wide ? 36 : 44,
-                    borderWidth: 1, borderColor: focused ? W.activeBorder : 'transparent', paddingHorizontal: 9,
-                    backgroundColor: active ? W.activeBg : pressed || hovered ? P.cardHoverBg : 'transparent',
-                    borderRadius: radius.item,
-                  })}>
-                  <Text numberOfLines={1} style={{ flex: 1, color: active ? W.accent : W.label,
-                    fontSize: 13, fontWeight: active ? '600' : '500' }}>{group.name}</Text>
-                  <Ionicons name={active ? 'checkmark' : 'chevron-forward'} size={14} color={active ? W.accent : P.textMuted} />
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-      )}
+      {switcher(peers)}
 
       {/* Card 3: Real Live Dual-Screen Output (MES mode) / Explicit Status / Refined 2x2 Org & Service Status Cards */}
       {dualScreens.length > 0 ? (

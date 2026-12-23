@@ -1,14 +1,17 @@
 import type { StudioCanvasGroup, StudioCanvasNode } from './studio-canvas-model';
 import type { StudioOrgOption, StudioMember } from './studio-model';
+import { placeStudioSiblings, studioGatewayPair } from './studio-team-presentation';
 import type { OrgData } from './org-model';
 
 export function findStudioTeams(options: readonly StudioOrgOption[], query: string, current: string) {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const rank = (name: string) => name === q ? 0 : name.startsWith(q) ? 1 : 2;
+  const score = (team: StudioOrgOption) => Math.min(rank(team.name.toLowerCase()),
+    team.displayAlias ? rank(team.displayAlias.toLowerCase()) : 2);
   // A parent's name is present in every descendant path. Don't bury the parent in those hits.
-  return options.filter(t => !t.isAll && t.id !== current && t.name.toLowerCase().includes(q))
-    .sort((a, b) => rank(a.name.toLowerCase()) - rank(b.name.toLowerCase()) || a.depth - b.depth)
+  return options.filter(t => !t.isAll && t.id !== current && (t.name.toLowerCase().includes(q) || t.displayAlias?.toLowerCase().includes(q)))
+    .sort((a, b) => score(a) - score(b) || a.depth - b.depth)
     .slice(0, 4);
 }
 
@@ -30,8 +33,15 @@ export function studioTeamLinks(org: OrgData | null, current: string, groups: re
       if (byName.length === 1) groupTargets.set(group.id, byName[0].id);
     }
   }
-  const peers = !children.length && parent ? departments.filter(d => d.parent_id === parent.id) : [];
-  return { parent, groupTargets, peers };
+  const pair = studioGatewayPair(departments);
+  const siblings = parent ? departments.filter(d => d.parent_id === parent.id)
+    .map(d => d.id === pair?.gateway ? { ...d, name: pair.caption } : d) : [];
+  placeStudioSiblings(siblings, pair);
+  const quickPeers = pair && (current === pair.work || current === pair.gateway)
+    ? siblings.filter(d => d.id === pair.work || d.id === pair.gateway) : [];
+  // Keep the full list on leaf teams without repeating the shortcuts.
+  const peers = !children.length && siblings.length > 1 ? siblings.filter(d => !quickPeers.includes(d)) : [];
+  return { parent, groupTargets, peers, quickPeers };
 }
 
 export function studioMemberLabel(member: Pick<StudioMember, 'displayName' | 'alias'>) {

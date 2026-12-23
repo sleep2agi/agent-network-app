@@ -1,3 +1,4 @@
+import { placeStudioSiblings, studioGatewayPair } from './studio-team-presentation';
 import type { OrgData } from './org-model';
 import { compareStudioMembersByGrade, type StudioMember } from './studio-model';
 
@@ -37,6 +38,14 @@ export function studioOrganization(org: OrgData | null, members: readonly Studio
     const parent = teams.get(parents.get(id) ?? '');
     if (!parent || teamPath(parent).includes(team)) roots.push(team);
     else { team.parent = parent; parent.children.push(team); }
+  }
+  const pair = studioGatewayPair(org?.departments ?? []);
+  if (pair) {
+    const gateway = teams.get(pair.gateway);
+    if (gateway?.parent) {
+      gateway.name = pair.caption;
+      placeStudioSiblings(gateway.parent.children, pair);
+    }
   }
   for (const member of members) {
     if (!member.nodeId || placements.has(member.nodeId)) continue;

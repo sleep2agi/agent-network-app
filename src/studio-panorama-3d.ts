@@ -1,6 +1,7 @@
 // Studio panorama. Each point corresponds to one employee.
 // Grade sets point size. Live handoffs are distinct from reporting lines.
 // Projection and hit testing share the positions used by both renderers.
+import { studioGatewayPair } from './studio-team-presentation';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { Department, OrgData } from './org-model';
@@ -725,6 +726,7 @@ export function buildPanorama3DScene(input: {
   maxArcs?: number;
 }): Panorama3DScene {
   const ungroupedLabel = input.ungroupedLabel?.trim() || '未分组';
+  const pair = studioGatewayPair(input.orgData?.departments ?? []);
   const rawBuckets = resolve3LevelOrgBuckets(input.members, input.orgData, ungroupedLabel);
   const ungroupedBucket = rawBuckets.find(b => b.isUngrouped) ?? null;
   const groupedBuckets = rawBuckets.filter(b => !b.isUngrouped);
@@ -884,7 +886,7 @@ export function buildPanorama3DScene(input: {
     const commanderNodeId = lead?.nodeId ?? null;
     const commanderName = lead?.displayName || lead?.alias || bucket.name;
 
-    const cleanName = sanitizeTeamDisplayName(bucket.name);
+    const cleanName = pair?.gateway === bucket.id ? pair.caption : sanitizeTeamDisplayName(bucket.name);
     const displayCount = subCount;
     const prefix = bucket.orgLevel === 3 ? '↳ ' : '';
 
@@ -1135,6 +1137,19 @@ export function buildPanorama3DScene(input: {
       });
     }
 
+    // Use the closest sibling position before projecting children. Only coordinates
+    // change, so team IDs, size rankings, drill targets and membership stay intact.
+    if (pair) {
+      const work = allPlaced.find(p => p.b.id === pair.work);
+      const gateway = allPlaced.find(p => p.b.id === pair.gateway);
+      if (work && gateway) {
+        const distance = (p: typeof work) => Math.hypot(p.x - work.x, p.y - work.y);
+        const near = allPlaced.reduce((best, p) =>
+          p !== work && distance(p) < distance(best) ? p : best, gateway);
+        [gateway.x, near.x] = [near.x, gateway.x];
+        [gateway.y, near.y] = [near.y, gateway.y];
+      }
+    }
     const l2Count = allPlaced.length;
     for (let pIdx = 0; pIdx < l2Count; pIdx++) {
       const parent = allPlaced[pIdx];
@@ -2303,7 +2318,7 @@ export function buildPanoramaClusterSummary(input: {
     anchorY: proj?.y ?? input.frame?.stageCenter.y ?? 0,
     clusterR: proj?.r ?? 36,
     orgLevel: tm.orgLevel,
-    displayName: sanitizeTeamDisplayName(tm.name),
+    displayName: tm.orgLevel === 2 ? tm.cleanName : sanitizeTeamDisplayName(tm.name),
     parentDisplayName: tm.parentTeamName ? sanitizeTeamDisplayName(tm.parentTeamName) : null,
     commanderName: tm.commanderName,
     commanderGrade: tm.commanderGrade,

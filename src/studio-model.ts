@@ -2,6 +2,7 @@
 // for the independent desktop Studio command center.
 // 100% pure real-time LIVE endpoints ONLY.
 // Zero react-native imports for direct deterministic Bun unit tests.
+import { placeStudioSiblings, studioGatewayPair } from './studio-team-presentation';
 import { appFetch } from './app-fetch';
 import {
   currentStudioFrames, mergeStudioEvents, readStudioDocument, readStudioEvents, studioWallTime, type StudioDocument,
@@ -19,6 +20,7 @@ export const DEFAULT_STUDIO_MES_API_PREFIX = '/api/studio/mes';
 export type StudioMemberStatus = 'working' | 'online' | 'idle' | 'offline';
 
 export interface StudioOrgOption {
+  displayAlias?: string;
   id: string;
   name: string;
   pathLabel: string;
@@ -245,10 +247,12 @@ export function buildStudioOrgOptions(
     if (d.parent_id) childCountById.set(d.parent_id, (childCountById.get(d.parent_id) ?? 0) + 1);
   }
 
+  const pair = studioGatewayPair(depts);
   const ordered: StudioOrgOption[] = [];
   const visited = new Set<string>();
   const walk = (parentId: string | null, depth: number) => {
     const kids = depts.filter(d => (d.parent_id ?? null) === parentId).sort(byDeptOrder);
+    placeStudioSiblings(kids, pair);
     for (const d of kids) {
       if (visited.has(d.id)) continue;
       visited.add(d.id);
@@ -257,6 +261,7 @@ export function buildStudioOrgOptions(
       const base = { id: d.id, name: d.name, pathLabel, isAll: false };
       ordered.push({
         ...base,
+        ...(pair?.gateway === d.id ? { displayAlias: pair.caption } : {}),
         depth,
         memberCount: d.member_count ?? 0,
         childCount: childCountById.get(d.id) ?? 0,
@@ -301,7 +306,7 @@ export function filterStudioOrgOptions(
   const q = query.trim().toLowerCase();
   if (!q) return [...options];
   return options.filter(
-    o => o.name.toLowerCase().includes(q) || o.pathLabel.toLowerCase().includes(q) || o.id.toLowerCase().includes(q),
+    o => o.name.toLowerCase().includes(q) || o.displayAlias?.toLowerCase().includes(q) || o.pathLabel.toLowerCase().includes(q) || o.id.toLowerCase().includes(q),
   );
 }
 

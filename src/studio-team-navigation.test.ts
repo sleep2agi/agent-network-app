@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildStudioOrgOptions, createDefaultStudioExternalAdapters, createHttpStudioAdapter } from './studio-model';
+import { studioOrganization } from './studio-organization';
+import { filterStudioOrgOptions, buildStudioOrgOptions, createDefaultStudioExternalAdapters, createHttpStudioAdapter } from './studio-model';
 import { findStudioTeams, studioTeamLinks, studioMapNames, studioRoleLines } from './studio-team-navigation';
 import type { StudioCanvasGroup } from './studio-canvas-model';
 import type { OrgData } from './org-model';
@@ -21,6 +22,33 @@ assert.deepEqual(findStudioTeams(opts, ' mes ', 'div').map(t => t.id), ['plant']
 assert.equal(findStudioTeams(opts, 'MES', 'plant').length, 0);
 assert.equal(findStudioTeams(opts, '  ', 'line').length, 0);
 assert.equal(findStudioTeams(opts, 'QA', 'plant').length, 2);
+// A product caption must resolve the visible department, including in the switcher.
+const paired: OrgData = { ...org, departments: org.departments.map((d, i) =>
+  ({ ...d, name: ['TMAI', 'TMWork', '开发组', '测试组', 'TMAI网关团队'][i] })) };
+const pairedOptions = buildStudioOrgOptions(paired, { allLabel: 'All' });
+for (const query of ['大模型网关', 'TMAI网关团队']) {
+  assert.deepEqual(findStudioTeams(pairedOptions, query, 'div').map(t => t.id), ['other']);
+  assert.deepEqual(filterStudioOrgOptions(pairedOptions, query).map(t => t.id), ['other']);
+}
+assert.equal(pairedOptions.find(t => t.id === 'other')?.pathLabel, 'TMAI / TMAI网关团队');
+assert.deepEqual(studioTeamLinks(paired, 'plant', []).quickPeers.map(t => t.name), ['TMWork', '大模型网关']);
+const more = { ...paired, departments: [...paired.departments, { ...paired.departments[4], id: 'infra', name: '基建' }] };
+const back = studioTeamLinks(more, 'other', []);
+assert.deepEqual(back.quickPeers.map(t => t.id), ['plant', 'other']);
+assert.deepEqual(back.peers.map(t => t.id), ['infra']);
+assert.deepEqual(studioTeamLinks(more, 'infra', []).quickPeers, []);
+assert.equal(findStudioTeams([{ ...pairedOptions[1], id: 'also', name: '新大模型网关' }, ...pairedOptions],
+  '大模型网关', 'plant')[0].id, 'other');
+const tree = studioOrganization(paired, [], 'Other');
+assert.equal(tree.teams.get('other')?.name, '大模型网关');
+assert.deepEqual(tree.teams.get('div')?.children.map(t => t.id), ['plant', 'other']);
+const changed = (id: string, name: string) => ({ ...paired, departments: paired.departments.map(d => d.id === id ? { ...d, name } : d) });
+for (const separate of [changed('div', 'Factory'), changed('plant', 'TMWork云'), {
+  ...paired, departments: [...paired.departments, { ...paired.departments[4], id: 'duplicate' }],
+}]) {
+  assert(!buildStudioOrgOptions(separate, { allLabel: 'All' }).some(t => t.displayAlias));
+  assert.equal(studioTeamLinks(separate, 'plant', []).quickPeers.length, 0);
+}
 const custom = createHttpStudioAdapter({ id: 'scoped', baseUrl: 'https://hub.example.org', matchPattern: /Factory/ });
 assert(custom.matchDepartment(opts.find(t => t.id === 'qa')!));
 
