@@ -399,8 +399,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
         if (phone) assert.equal(await id('call-cut').count(), 0);
         else assert.equal(await id('call-cut').isDisabled(), true);
-        assert.equal(await call.getAttribute('aria-label'), tr('展开字幕', 'Expand captions'));
-        await call.click();
+        assert.equal(await id('call-toggle').getAttribute('aria-label'), tr('展开字幕', 'Expand captions'));
+        await id('call-toggle').click();
         await id('call-caption').waitFor();
         assert.equal(await page.evaluate(() => window.micTrack.readyState), 'live');
         await page.evaluate(() => window.talk());

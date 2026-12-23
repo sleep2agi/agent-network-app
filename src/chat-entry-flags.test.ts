@@ -57,6 +57,7 @@ check(chat.includes('sendTask(cfg, alias, outgoing, attachments, priority,'), 'p
   check(count('{SHOW_HEADER_CALL_ENTRY ? (') === 1, 'top-right chat-header-call button is gated by SHOW_HEADER_CALL_ENTRY');
   check(at > 0 && chat.lastIndexOf('{SHOW_HEADER_CALL_ENTRY ? (', at) > chat.lastIndexOf(') : null}', at), 'chat-header-call sits inside SHOW_HEADER_CALL_ENTRY block');
   check(chat.includes('callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), SHOW_HEADER_CALL_ENTRY)'), 'callEntryLayout reclaims header width when SHOW_HEADER_CALL_ENTRY is false');
+  check(chat.includes('callEntry.button > 0 && !moreInToolRail ? spacing.md : 0'), 'trailingWidth only adds inter-button gap when both call button and header more button are rendered');
 }
 
 console.log(`chat entry flags: ${ck}/${ck} checks passed`);

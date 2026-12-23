@@ -1894,7 +1894,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const centerHeaderIdentity = popoutHeaderCentersIdentity(windowChrome);
   const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100), SHOW_HEADER_CALL_ENTRY);
   const headerContentWidth = callEntry.remaining;
-  const trailingWidth = callEntry.button + (moreInToolRail ? 0 : HEADER_MORE_WIDTH + spacing.md);
+  const trailingWidth =
+    (callEntry.button > 0 ? callEntry.button : 0) +
+    (!moreInToolRail ? HEADER_MORE_WIDTH : 0) +
+    (callEntry.button > 0 && !moreInToolRail ? spacing.md : 0);
   const centerHeaderBalance = popoutHeaderCenterBalanceRight(
     windowChrome,
     spacing.lg,

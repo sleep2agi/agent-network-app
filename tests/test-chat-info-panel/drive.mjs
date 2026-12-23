@@ -134,8 +134,9 @@ for (const L of LAYOUTS) {
     await page.screenshot({ path: `${OUT}/${tag}-1-header.png`, clip: { x: Math.max(0, hb.x), y: Math.max(0, hb.y), width: Math.min(hb.w, L.w), height: hb.h } });
     await page.screenshot({ path: `${OUT}/${tag}-1-chat.png` });
     // The model selector belongs to the title. Keep the exact action order on each platform.
+    // Top-right header call entry is hidden (#6660); mobile keeps call in the bottom '+' panel.
     const rightActions = hm.rightActions.filter(name => name !== '选择模型');
-    const expectedActions = ['语音通话', '聊天信息'];
+    const expectedActions = ['聊天信息'];
     check(tag, 'header actions match platform and end with ⋯', JSON.stringify(rightActions) === JSON.stringify(expectedActions), JSON.stringify(hm.rightActions));
     check(tag, '⋯ vertically centred with the name block (±1px)', Math.abs(hm.moreCy - hm.titleCy) <= 1 && Math.abs(hm.iconCy - hm.titleCy) <= 1, `button Δ=${r1(hm.moreCy - hm.titleCy)} icon Δ=${r1(hm.iconCy - hm.titleCy)}`);
     check(tag, 'right padding (to the ⋯ button) equals left padding (±1px)', Math.abs(hm.padLeft - hm.padRight) <= 1, `L=${r1(hm.padLeft)} R=${r1(hm.padRight)} first=${hm.firstChild}`);
