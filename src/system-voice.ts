@@ -85,7 +85,7 @@ async function listNativeSystemVoices(refresh = false): Promise<SystemVoiceEntry
           quality: typeof v.quality === 'string' ? v.quality : undefined,
         },
       })).filter(e => !!e.info.id);
-      nativeVoiceCache = entries;
+      if (entries.length > 0) nativeVoiceCache = entries;
       return entries;
     } catch { return []; }
   })();
@@ -93,6 +93,11 @@ async function listNativeSystemVoices(refresh = false): Promise<SystemVoiceEntry
   try { return await load; } finally {
     if (nativeVoiceInflight === load) nativeVoiceInflight = null;
   }
+}
+
+export function __resetNativeVoiceCacheForTest(): void {
+  nativeVoiceCache = null;
+  nativeVoiceInflight = null;
 }
 
 export function listSystemVoices(options?: { waitMs?: number; refresh?: boolean }): Promise<SystemVoiceEntry[]> {

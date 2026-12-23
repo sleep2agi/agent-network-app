@@ -18,7 +18,8 @@ import type { PlayableClip } from './sentence-tts-queue';
 import { formatCallSystemOutputLabel } from './system-voice-rank';
 import { resolveSystemVoice } from './system-voice';
 import {
-  canUsePersonalDoubaoTts, DoubaoTtsError, markPersonalDoubaoTtsUnavailable, synthesizeDoubaoTts,
+  allowPersonalDoubaoTtsReprobeOnNewCall, canUsePersonalDoubaoTts, DoubaoTtsError,
+  markPersonalDoubaoTtsUnavailable, synthesizeDoubaoTts,
 } from './doubao-tts';
 import './i18n-hub-voice';
 
@@ -62,6 +63,7 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
   if (!current()) return null;
   const uiLang = currentLanguage() === 'zh' ? 'zh' : 'en';
   const language = uiLang === 'zh' ? 'zh-CN' : 'en-US';
+  if (!tts && personal) allowPersonalDoubaoTtsReprobeOnNewCall(personal);
   const personalTts = !tts && personal && canUsePersonalDoubaoTts(personal) ? personal : null;
   const resolvedSystem = tts || personalTts ? null : await resolveSystemVoice(language).catch(() => null);
   return {
@@ -146,6 +148,148 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
   };
 }
 
+export const PLAY_CLIP_ACTIVE_TIMEOUT_MS = 30_000;
+export const WEB_SPEECH_START_WATCHDOG_MS = 2500;
+
+export function computeSpeechActiveTimeoutMs(text: string): number {
+  return Math.min(28_000, Math.max(8_000, text.length * 450));
+}
+
+// Strong-ref active Web SpeechSynthesisUtterance instances so Chromium/WebKit GC
+// never drops them mid-utterance and swallows `onend`.
+export const activeWebUtterances = new Set<SpeechSynthesisUtterance>();
+
+export type WebSpeechEngineLike = {
+  speaking?: boolean;
+  pending?: boolean;
+  paused?: boolean;
+  speak(utterance: SpeechSynthesisUtterance): void;
+  cancel(): void;
+  resume?(): void;
+};
+
+/**
+ * Self-healing Web speechSynthesis playback (#6650):
+ * - Clears wedged queues (`speaking || pending` -> `cancel()`) and resumes paused engines before speaking;
+ * - Holds strong module-level ref to active utterance against GC;
+ * - Runs a 2.5s `onstart` watchdog that performs one `cancel() + resume()` retry if speech never starts.
+ */
+export function speakWebSystemVoice(
+  engine: WebSpeechEngineLike,
+  UtteranceCtor: typeof SpeechSynthesisUtterance,
+  opts: {
+    text: string;
+    language: string;
+    webVoice?: SpeechSynthesisVoice;
+    isStopped: () => boolean;
+    onStart: () => void;
+    onFinish: (failed: boolean) => void;
+    startTimeoutMs?: number;
+  },
+): () => void {
+  let started = false;
+  let retried = false;
+  let generation = 0;
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+  let currentPhrase: SpeechSynthesisUtterance | undefined;
+
+  const clearStartTimer = () => {
+    if (startTimer !== undefined) {
+      clearTimeout(startTimer);
+      startTimer = undefined;
+    }
+  };
+  const releasePhrase = (phrase?: SpeechSynthesisUtterance) => {
+    const target = phrase ?? currentPhrase;
+    if (!target) return;
+    target.onstart = null;
+    target.onend = null;
+    target.onerror = null;
+    activeWebUtterances.delete(target);
+    if (target === currentPhrase) currentPhrase = undefined;
+  };
+  const cleanup = () => {
+    generation++;
+    clearStartTimer();
+    releasePhrase();
+    try { engine.cancel(); } catch { /* ignore */ }
+  };
+
+  const run = () => {
+    if (opts.isStopped()) return;
+    const gen = ++generation;
+    clearStartTimer();
+    releasePhrase();
+    try {
+      if (engine.speaking || engine.pending) engine.cancel();
+      if (engine.paused) engine.resume?.();
+    } catch { /* ignore engine pre-heal errors */ }
+
+    const phrase = new UtteranceCtor(opts.text);
+    phrase.lang = opts.language;
+    if (opts.webVoice) phrase.voice = opts.webVoice;
+    currentPhrase = phrase;
+    activeWebUtterances.add(phrase);
+
+    const retryOrFail = () => {
+      if (gen !== generation || opts.isStopped() || started) return;
+      clearStartTimer();
+      releasePhrase(phrase);
+      if (!retried) {
+        retried = true;
+        try { engine.cancel(); } catch { /* ignore */ }
+        try { engine.resume?.(); } catch { /* ignore */ }
+        run();
+        return;
+      }
+      opts.onFinish(true);
+    };
+
+    startTimer = setTimeout(retryOrFail, opts.startTimeoutMs ?? WEB_SPEECH_START_WATCHDOG_MS);
+
+    phrase.onstart = () => {
+      if (gen !== generation || opts.isStopped()) return;
+      started = true;
+      clearStartTimer();
+      opts.onStart();
+    };
+    phrase.onend = () => {
+      if (gen !== generation || opts.isStopped()) return;
+      clearStartTimer();
+      releasePhrase(phrase);
+      if (!started && !retried) {
+        retried = true;
+        try { engine.cancel(); } catch { /* ignore */ }
+        try { engine.resume?.(); } catch { /* ignore */ }
+        run();
+        return;
+      }
+      opts.onFinish(!started);
+    };
+    phrase.onerror = () => {
+      if (gen !== generation || opts.isStopped()) return;
+      clearStartTimer();
+      releasePhrase(phrase);
+      if (!started && !retried) {
+        retried = true;
+        try { engine.cancel(); } catch { /* ignore */ }
+        try { engine.resume?.(); } catch { /* ignore */ }
+        run();
+        return;
+      }
+      opts.onFinish(true);
+    };
+    try {
+      engine.speak(phrase);
+    } catch {
+      retryOrFail();
+    }
+  };
+
+  run();
+  return cleanup;
+}
+
 function playClipOnce(audio: string, signal: AbortSignal, playing: () => void): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const id = 'anet-call';
@@ -168,7 +312,7 @@ function playClipOnce(audio: string, signal: AbortSignal, playing: () => void): 
       if (stopped || started) return;
       started = true;
       clearTimeout(timeout);
-      timeout = setTimeout(() => finish(true), 55000);
+      timeout = setTimeout(() => finish(true), PLAY_CLIP_ACTIVE_TIMEOUT_MS);
       playing();
     };
     if (signal.aborted) { cancel(); return; }
@@ -311,7 +455,7 @@ function speakOnce(
       if (stopped || started) return;
       started = true;
       clearTimeout(timeout);
-      timeout = setTimeout(() => finish(true), 55000);
+      timeout = setTimeout(() => finish(true), computeSpeechActiveTimeoutMs(text));
       playing();
     };
     if (signal.aborted) { cancel(); return; }
@@ -325,14 +469,14 @@ function speakOnce(
         if (!engine || typeof SpeechSynthesisUtterance === 'undefined') throw Error('no_speaker');
         const resolved = await resolveSystemVoice(language);
         if (stopped) return;
-        const phrase = new SpeechSynthesisUtterance(text);
-        phrase.lang = resolved.voice?.lang || language;
-        if (resolved.webVoice) phrase.voice = resolved.webVoice;
-        phrase.onstart = start;
-        phrase.onend = () => { endSystem = undefined; finish(!started); };
-        phrase.onerror = () => finish(true);
-        endSystem = () => engine.cancel();
-        engine.speak(phrase);
+        endSystem = speakWebSystemVoice(engine, SpeechSynthesisUtterance, {
+          text,
+          language: resolved.voice?.lang || language,
+          webVoice: resolved.webVoice,
+          isStopped: () => stopped,
+          onStart: start,
+          onFinish: failed => { endSystem = undefined; finish(failed); },
+        });
       } else {
         const [speech, resolved] = await Promise.all([import('expo-speech'), resolveSystemVoice(language)]);
         if (stopped) return;
