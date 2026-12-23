@@ -54,7 +54,10 @@ ck('录音中的提示:Enter 完成 · Esc 取消', B.barHint('recording') === '
   const bar = read('src/DesktopVoiceBar.tsx');
   ck('录音条:红点 / 电平 / 计时 / 取消 / 完成 都在;Enter / Esc 在 window 捕获阶段', ['voice-bar-dot', 'voice-bar-level', 'voice-bar-elapsed', 'voice-bar-cancel', 'voice-bar-done'].every(id => bar.includes(`testID="${id}"`)) && bar.includes("win.addEventListener('keydown', onKey, true)"));
   ck('录音条没有遮罩、没有手势提示', !/rgba\(0,\s*0,\s*0/.test(bar) && !/上滑|松开/.test(bar));
-  ck('桌面 🎤 与录音条按钮不抢输入框焦点(mousedown preventDefault)', (bar.match(/\{\.\.\.keepInputFocus\}/g) ?? []).length === 3);
+  ck('桌面 🎤 与录音条按钮不抢输入框焦点(mousedown preventDefault)', (bar.match(/\{\.\.\.keepInputFocus\}/g) ?? []).length === 4);
+  ck('桌面听写只能主动展开，收起复用这一句，确认后仍交回原草稿',
+    bar.includes('testID="voice-bar-expand"') && bar.includes('const [expanded, setExpanded] = useState(false)') &&
+    bar.includes('onShrink={() => setExpanded(false)} onDone={onDone} onCancel={onCancel}') && !bar.includes('useVoiceInput('));
 }
 
 console.log(`\n${p}/${t} passed`);

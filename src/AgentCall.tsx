@@ -244,7 +244,9 @@ export default function AgentCall(props: CallProps & {
     visionRef.current?.stopAll();
     c.end();
   };
-  useImperativeHandle(props.endRef, () => endCall);
+  // ChatScreen handles Escape in capture. The fullscreen view handles its own
+  // Escape (close menu, task drawer or minimize), so it must not hang up too.
+  useImperativeHandle(props.endRef, () => () => { if (viewMode === 'bar') endCall(); });
   const [{ width, height: panelHeight }, setPanelSize] = useState({ width: 0, height: 0 });
   const { height } = useWindowDimensions();
   const wide = props.desktop && width >= 610;
@@ -374,7 +376,8 @@ export default function AgentCall(props: CallProps & {
     (visionState.activeKind && c.speech?.canHubVision === false && visionBridgeRef.current?.canLocalVision?.() !== true
       ? t('call.vision.hubUnsupported') : null);
   const expandBtn = (
-    <Action id="expand-fullscreen" icon="expand-outline" tone="plain"
+    <Action id="expand-fullscreen" icon="expand-outline" tone={props.desktop ? 'selected' : 'plain'}
+      label={props.desktop && (stage === 'live' ? width >= 720 : width >= 380) && t('voice.expand')}
       title={t('call.fullscreen.expand')} onPress={() => switchViewMode('fullscreen')} />
   );
   const stopQueueTask = async (item: CallQueueItem) => {

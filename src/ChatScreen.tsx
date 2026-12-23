@@ -2201,7 +2201,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       if (!shortcut && !escape) return;
       if (callOpen) {
         // The call owns this microphone. Do not also start dictation.
-        if (escape && !e.defaultPrevented) { e.preventDefault(); endCall.current?.(); }
+        if (escape && !e.defaultPrevented) { e.preventDefault(); if (!e.repeat) endCall.current?.(); }
         if (shortcut) { e.preventDefault(); e.stopPropagation(); }
         return;
       }
@@ -7596,7 +7596,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           />
           {/* 桌面语音(desktop-voice-bar-model.ts):录音中这一行整行换成录音条,不用手机的按住说话浮层。 */}
           {voiceSurface(desktop) === 'inlineBar' && showVoiceBar(voice.state.phase) ? (
-            <DesktopVoiceBar voice={voice} onDone={desktopVoiceDone} onCancel={desktopVoiceCancel} hint={kbdVoice ? t(voice.state.phase === 'transcribing' ? 'voice.transcribing' : voice.state.phase === 'starting' ? 'voice.preparing' : kbdVoice.mode === 'hold' ? 'voice.releaseKeys' : 'voice.pressKeys', { keys: comboChips(kbdVoice.combo, isMacKeyboard()).join(isMacKeyboard() ? '' : '+') }) : undefined} />
+            <DesktopVoiceBar voice={voice} onDone={desktopVoiceDone} onCancel={desktopVoiceCancel} target={alias} hint={kbdVoice ? t(voice.state.phase === 'transcribing' ? 'voice.transcribing' : voice.state.phase === 'starting' ? 'voice.preparing' : kbdVoice.mode === 'hold' ? 'voice.releaseKeys' : 'voice.pressKeys', { keys: comboChips(kbdVoice.combo, isMacKeyboard()).join(isMacKeyboard() ? '' : '+') }) : undefined} />
           ) : (
           <View style={styles.desktopToolbar} onLayout={event => setDesktopToolbarTop(event.nativeEvent.layout.y)}>
             {/* admin 2026-11-19「下面的交互都做好一点」：附件、模型、思考档位归到左边一组（同一种圆角 chip，带图标和悬停态）；
