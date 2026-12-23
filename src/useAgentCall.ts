@@ -39,6 +39,7 @@ type Ready = { nodeId: string; speech: CallSpeech; net: CallTransport };
 type Connection = {
   target: CallTarget;
   ready: Ready;
+  pushToTalk: boolean;
   audio: AbortController;
   unlock(): void;
   session?: CallSession;
@@ -204,7 +205,9 @@ async function connectAudio(call: Connection) {
       call.owner.show(call.view, previous);
     },
     end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
-  }, false, mic, output, { isForeground: chatForeground, taskQueueSources: createCallQueueSources(call.target) });
+  }, false, mic, output, {
+    isForeground: chatForeground, taskQueueSources: createCallQueueSources(call.target), pushToTalk: call.pushToTalk,
+  });
 }
 
 let inUse = false;
@@ -321,9 +324,10 @@ export function useAgentCall(props: CallProps) {
         ]).finally(() => clearTimeout(timer));
         if (generation !== counter.current) return;
       }
-      void loadPrimarySpeakerOnly().catch(() => {});
-      void loadSpeakerProfile().catch(() => {});
-      const speech = await getCallSpeech(cfg);
+      // Resolve the local speaker filter before the very first utterance.
+      const [speech] = await Promise.all([
+        getCallSpeech(cfg), loadPrimarySpeakerOnly().catch(() => false), loadSpeakerProfile().catch(() => null),
+      ]);
       if (generation !== counter.current) return;
       if (!speech) { setStage('needAsr'); return; }
       const found = await net.identify();
@@ -374,7 +378,7 @@ export function useAgentCall(props: CallProps) {
     active.current?.session?.setForeground(foreground);
   }, [foreground]);
 
-  async function start(manual = false) {
+  async function start(manual = false, pushToTalk = false) {
     const data = ready.current;
     if (!data || stage !== 'ready' || !foreground || active.current) return;
     if (!data.speech.current()) { end(); return; }
@@ -387,7 +391,7 @@ export function useAgentCall(props: CallProps) {
     if (!unlock) { setStage('inUse'); return; }
     const call: Connection = {
       target: { cfg: { ...cfg }, alias, nodeId: data.nodeId },
-      owner, ready: data, audio: new AbortController(), unlock, view: initialLive,
+      owner, ready: data, pushToTalk, audio: new AbortController(), unlock, view: initialLive,
     };
     active.current = call;
     notifyDesktopCallActive(true, alias);

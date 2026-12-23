@@ -1,6 +1,7 @@
 import { registerTranslations } from './i18n';
 
 registerTranslations({
+  'call.holdHint': ['按住说话，松开后核对指令再发送。', 'Hold to talk. Release to review a task before sending.'],
   'call.standard': ['标准通话', 'Standard'],
   'call.options': ['通话选项', 'Call options'],
   'call.details': ['任务详情', 'Task details'],

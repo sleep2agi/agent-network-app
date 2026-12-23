@@ -28,6 +28,8 @@ export type LiveView = {
   androidBackground?: 'ready' | 'notice' | 'foreground';
   since: number;
   muted: boolean;
+  pushToTalk?: boolean;
+  holding?: boolean;
   handsFree?: boolean;
   quiet: boolean;
   input: 'listening' | 'capturing' | 'recognizing' | 'sending';
@@ -122,6 +124,7 @@ export class CallSession {
   private lastReply = '';
   private replies: string[] = [];
   private resumeReplies?: ReturnType<typeof setTimeout>;
+  private holdSince = 0;
   private grace?: ReturnType<typeof setTimeout>;
   private transcribeTimer?: ReturnType<typeof setTimeout>;
   private readonly asrFinishTimeoutMs: number;
@@ -154,6 +157,7 @@ export class CallSession {
 
   setForeground(foreground: boolean) {
     if (this.closed) return;
+    if (!foreground) this.cancelHold();
     this.taskQueue.setSyncPaused(!foreground);
   }
 
@@ -169,6 +173,7 @@ export class CallSession {
       return;
     }
     this.audioInterrupted = next;
+    if (next) this.cancelHold();
     if (!next) {
       this.lastFrame = Date.now();
     }
@@ -186,6 +191,7 @@ export class CallSession {
       realtimeRetryDelayMs?: number;
       taskQueueSources?: CallTaskQueueSources;
       defaultViewMode?: CallQueueViewMode;
+      pushToTalk?: boolean;
     }) {
     this.asrFinishTimeoutMs = Math.max(1, opts?.asrFinishTimeoutMs ?? ASR_FINISH_TIMEOUT_MS);
     this.isForeground = opts?.isForeground ?? (() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
@@ -197,6 +203,7 @@ export class CallSession {
       this.view.manual = true;
       this.view.realtime = true;
     }
+    if (opts?.pushToTalk) this.view.pushToTalk = true;
     this.view.mic = mic;
     this.view.device = device;
     // Grok owns both audio directions. Only standard calls use the Hub sentence queue.
@@ -225,6 +232,11 @@ export class CallSession {
       const fg = this.isForeground();
       this.taskQueue.setSyncPaused(!fg);
       if (this.audioInterrupted) return;
+      // A lost touch-end must not leave the recognizer listening to the room.
+      if (this.view.holding && (!fg || Date.now() - this.holdSince >= 25_000)) {
+        this.cancelHold();
+        if (fg) this.patch({ caption: t('call.tooLong') });
+      }
       const maxGap = fg ? this.foregroundLostMs : this.backgroundLostMs;
       if (Date.now() - this.lastFrame > maxGap) this.events.lost();
     }, guardIntervalMs);
@@ -332,10 +344,17 @@ export class CallSession {
       this.patch({ since: this.lastFrame });
       this.taskQueue.start(this.lastFrame);
       this.taskQueue.setSyncPaused(!this.isForeground());
-      if (this.view.realtime) this.tell(t('call.grokWelcome'), true);
+      if (this.view.pushToTalk) this.tell(t('call.holdHint'));
+      else if (this.view.realtime) this.tell(t('call.grokWelcome'), true);
       else this.tell(this.welcomeCaption());
     }
     if (this.view.muted || this.view.input === 'recognizing' || this.view.input === 'sending') return;
+    if (this.view.pushToTalk) {
+      if (!this.view.holding) return;
+      if (this.audioInterrupted || !this.isForeground()) { this.cancelHold(); return; }
+      this.gate.feed(pcm, rate, channels, false, true);
+      return;
+    }
     const halfDuplexBuffering = !this.echoCancellation && this.view.output === 'buffering' &&
       this.bufferingSince > 0 && this.lastFrame - this.bufferingSince < HALF_DUPLEX_BUFFERING_GUARD_MS;
     if (this.lastFrame < this.quietUntil || (!this.echoCancellation && this.view.output === 'speaking') || halfDuplexBuffering) return;
@@ -430,9 +449,12 @@ export class CallSession {
       // A retake is dictation, even if the new words are “confirm send” or
       // “hang up”. Keep the original task/turn binding through recognition.
       if (this.replacing) {
-        if (callCommand(text) === 'cancel') this.cancelRetake();
+        if (!this.view.pushToTalk && callCommand(text) === 'cancel') this.cancelRetake();
         else if (text) this.review(text, this.view.followUp);
         else this.cancelRetake(true);
+      } else if (text && this.view.pushToTalk) {
+        // A nearby voice saying “send” or “hang up” is never a control.
+        this.review(text, this.atStart);
       } else if (text) this.onFinal(text, this.atStart);
       else this.patch({ caption: t('call.unheard') });
     } catch (err) {
@@ -501,6 +523,37 @@ export class CallSession {
     }));
   }
 
+  setPushToTalk(enabled: boolean) {
+    if (this.closed || this.view.input === 'sending' || !!this.view.pushToTalk === enabled) return;
+    if (this.replacing) this.cancelRetake();
+    this.resetInput();
+    this.patch({ pushToTalk: enabled, holding: false, caption: enabled
+      ? t('call.holdHint') : this.view.realtime ? t('call.grokWelcome') : this.welcomeCaption() });
+  }
+
+  startHold() {
+    const v = this.view;
+    if (this.closed || !v.pushToTalk || v.holding || v.muted || v.input !== 'listening' ||
+        v.stopTarget || (v.pending && !this.replacing) || this.audioInterrupted || !this.isForeground()) return;
+    this.cut(false);
+    this.holdSince = Date.now();
+    this.gate.startHold();
+    this.patch({ holding: true, heard: '' });
+  }
+
+  finishHold() {
+    if (!this.view.holding || this.closed) return;
+    if (this.audioInterrupted || !this.isForeground()) { this.cancelHold(); return; }
+    this.patch({ holding: false });
+    if (!this.gate.finishHold()) this.patch({ caption: t('call.unheard') });
+  }
+
+  cancelHold() {
+    if (!this.view.holding || this.closed) return;
+    if (this.replacing) this.cancelRetake();
+    else this.resetInput();
+  }
+
   setManual(manual: boolean) {
     if (this.view.realtime) return;
     this.pauseSend();
@@ -520,7 +573,7 @@ export class CallSession {
     if (pending.length > 4000) return this.tell(t('call.overLimit'));
     // Only a final, non-command transcript can start an automatic send.
     // In particular a literal control phrase dictated in a retake stays put.
-    if (this.view.realtime || this.view.manual || callCommand(pending) !== 'text') return;
+    if (this.view.pushToTalk || this.view.realtime || this.view.manual || callCommand(pending) !== 'text') return;
     // Hub /api/voice/realtime is conversational with server-side async dispatch,
     // so hands-free turns always send at 0ms even while background tasks run.
     if (this.canUseRealtime()) {
@@ -906,7 +959,7 @@ export class CallSession {
   }
 
   private playNext() {
-    if (this.closed || this.playback || this.ttsQueue?.isActive || this.realtimeCtrl || this.resumeReplies ||
+    if (this.closed || this.playback || this.ttsQueue?.isActive || this.realtimeCtrl || this.resumeReplies || this.view.holding ||
         this.view.thinking || this.view.pending || this.view.stopTarget || this.view.input !== 'listening') return;
     const next = this.replies.shift();
     if (next) this.tell(next, true);
@@ -915,7 +968,7 @@ export class CallSession {
   private tell(text: string, aloud = false) {
     if (this.closed || !text) return;
     this.patch({ caption: text });
-    if (!aloud || this.view.quiet || this.recognition || !this.speech.current()) return;
+    if (!aloud || this.view.holding || this.view.quiet || this.recognition || !this.speech.current()) return;
     this.cut();
     const player = this.playback = new AbortController();
     this.patch({ playbackFailed: false, output: 'buffering' });
@@ -1000,7 +1053,7 @@ export class CallSession {
     this.pauseSend();
     clearTimeout(this.transcribeTimer);
     this.transcribeTimer = undefined;
-    if (!drain) this.gate.reset();
+    if (!drain || this.view.pushToTalk) this.gate.reset();
     if (this.liveInput) {
       if (this.playback) this.cut();
       else { this.liveInput.cancel(); this.liveInput = undefined; }
@@ -1008,7 +1061,7 @@ export class CallSession {
     const turn = this.recognition;
     this.recognition = undefined;
     turn?.cancel();
-    if (this.view.input !== 'sending') this.patch({ input: 'listening', heard: '' });
+    if (this.view.input !== 'sending') this.patch({ input: 'listening', heard: '', holding: false });
   }
 
   close() {

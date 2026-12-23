@@ -1384,3 +1384,98 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   errSess.close();
   console.log('PASS call: #6678 actionable secret-free ASR error captions (401/403/timeout/network/rate_limited/fallback)');
 }
+
+// A second person can sound like a valid speaker. No audio from outside
+// the physical press enters recognition, and only a tap dispatches a task.
+{
+  let state!: LiveView;
+  let recognized = '检查夜班的工单';
+  let recordings = 0, finishes = 0, cancelled = 0, ended = 0;
+  const sent: string[] = [];
+  const frames: number[] = [];
+  const focus = new CallSession(target, { ...speech, listen: () => {
+    recordings++;
+    return {
+      push: frame => { frames.push(frame[0]); },
+      finish: async () => { finishes++; return recognized; },
+      cancel: () => { cancelled++; },
+    };
+  } }, { ...transport, send: async text => { sent.push(text); return { ok: true, task_id: 'task' }; } },
+  { show: v => { state = v; }, end: () => { ended++; }, lost: () => assert.fail(), refresh: () => {} }, true);
+  const play = (level: number, ticks = 20) => focus.feed(signal(ticks, level), 16000, 1);
+  try {
+    focus.setPushToTalk(true);
+    play(8000, 60);
+    play(0, 45);
+    assert.equal(recordings, 0, 'neighbour speaking before press');
+    focus.startHold();
+    play(3200);
+    play(0, 35);
+    play(4800);
+    assert.equal(recordings, 1);
+    assert.equal(finishes, 0, 'a pause does not split a held command');
+    focus.finishHold();
+    focus.finishHold();
+    play(8000, 30);
+    await Promise.resolve();
+    assert.equal(finishes, 1);
+    assert.ok(frames.includes(3200) && frames.includes(4800) && !frames.includes(8000));
+    assert.equal(state.pending, recognized);
+    assert.equal(state.sendAt, undefined);
+    play(5000);
+    play(0, 35);
+    assert.deepEqual(sent, []);
+    assert.equal(recordings, 1);
+    focus.retake();
+    focus.startHold();
+    play(4500);
+    focus.setForeground(false);
+    focus.finishHold();
+    focus.setForeground(true);
+    assert.equal(state.pending, recognized, 'interrupted retake preserves the draft');
+    assert.equal(cancelled, 1);
+    await focus.confirm();
+    assert.deepEqual(sent, [recognized]);
+    for (const word of ['挂断电话', '确认发送']) {
+      recognized = word;
+      focus.startHold();
+      play(3800);
+      focus.finishHold();
+      await Promise.resolve();
+      assert.equal(state.pending, word);
+      assert.equal(ended, 0);
+      assert.equal(state.sendAt, undefined);
+      focus.dismiss();
+    }
+    for (const abort of [() => focus.setAudioInterrupted(true), () => focus.mute(), () => focus.cancelHold()]) {
+      focus.startHold();
+      play(3700);
+      abort();
+      focus.finishHold();
+      focus.setAudioInterrupted(false);
+      if (state.muted) focus.mute();
+      assert.ok(!state.holding && !state.pending);
+      assert.equal(state.input, 'listening');
+    }
+    focus.startHold();
+    play(0, 12);
+    focus.finishHold();
+    assert.equal(state.caption, t('call.unheard'));
+    focus.startHold();
+    play(3900, 1260);
+    focus.finishHold();
+    play(7000);
+    assert.equal(state.caption, t('call.tooLong'));
+    assert.equal(finishes, 3);
+    assert.equal(sent.length, 1);
+    focus.setPushToTalk(false);
+    focus.setManual(true);
+    recognized = '回到正常模式';
+    play(0, 46);
+    play(4000);
+    play(0, 45);
+    await Promise.resolve();
+    assert.equal(state.pending, recognized);
+  } finally { focus.close(); }
+}
+console.log('PASS held voice input: crowd exclusion, release boundary, tap required, interruption and overflow');

@@ -35,7 +35,22 @@ export class CallAudioGate {
     // overflow latch is cleared only by an observed stretch of silence.
   }
 
-  feed(pcm: Int16Array, rate: number, channels: number, playing = false) {
+  // A fresh physical press is an explicit turn boundary. Never reuse
+  // the ambient pre-roll or a learned crowd noise floor for a held turn.
+  startHold() {
+    this.reset();
+    this.clipped = false;
+    this.noise = 60;
+  }
+
+  finishHold() {
+    const active = this.frames > 0;
+    this.reset();
+    if (active) this.events.end();
+    return active;
+  }
+
+  feed(pcm: Int16Array, rate: number, channels: number, playing = false, held = false) {
     if (!pcm.length || !Number.isFinite(rate) || rate < 8000 || channels < 1) return;
     const mono = toStreamPcm(pcm, rate, channels);
     const input = new Int16Array(this.pending.length + mono.length);
@@ -45,12 +60,12 @@ export class CallAudioGate {
     while (i + FRAME <= input.length) {
       const frame = input.slice(i, i + FRAME);
       i += FRAME;
-      if (this.process(frame, playing)) return;
+      if (this.process(frame, playing, held)) return;
     }
     this.pending = input.slice(i);
   }
 
-  private process(frame: Int16Array, playing: boolean): boolean {
+  private process(frame: Int16Array, playing: boolean, held: boolean): boolean {
     const stats = analyzeAudioFrame(frame);
     const rms = stats.rms;
     const rmsPass = rms >= Math.max(playing ? 1150 : 265, this.noise * (this.frames ? 1.8 : 3.1));
@@ -86,7 +101,7 @@ export class CallAudioGate {
     } else {
       this.frames++;
       this.events.pcm(frame);
-      if (this.silence >= END_SILENCE) {
+      if (!held && this.silence >= END_SILENCE) {
         this.reset();
         this.events.end();
         return true;
