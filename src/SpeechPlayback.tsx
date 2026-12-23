@@ -9,13 +9,20 @@ import {
   playWebHtmlAudio,
   unlockWebSpeechAudio,
 } from './call-speaker';
-import { runSpeechModel } from './hub-speech-api';
+import {
+  readSpeechErrorCode,
+  runSpeechModel,
+  speechPlaybackErrorKey,
+  type SpeechPlaybackErrorCode,
+} from './hub-speech-api';
 import { captureSpeech, getHubVoiceSnapshot, speechForAccount, subscribeHubVoice } from './hub-voice';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-voice';
+import { openExternal } from './open-external';
 import { colors, radius } from './theme';
 import { Text } from './ui-text';
+import { VOLC_CONSOLE_URL } from './voice-credentials-model';
 
 type Playback = { stop: () => void };
 
@@ -157,14 +164,16 @@ export function SpeechPlayback({ cfg, text, inset = 0 }: { cfg: HubConfig; text:
   const revision = accessible ? grant.revision : '';
   const active = useRef<AbortController | null>(null);
   const [phase, setPhase] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle');
+  const [errorCode, setErrorCode] = useState<SpeechPlaybackErrorCode | null>(null);
   const halt = () => {
     const job = active.current;
     active.current = null;
     job?.abort();
     releaseAudioPlayback(id);
   };
-  const stop = () => { halt(); setPhase('idle'); };
+  const stop = () => { halt(); setErrorCode(null); setPhase('idle'); };
   useEffect(() => {
+    setErrorCode(null);
     setPhase('idle');
     return halt;
   }, [text, revision, cfg.serverUrl, cfg.token, cfg.networkId, cfg.profileId]);
@@ -175,23 +184,27 @@ export function SpeechPlayback({ cfg, text, inset = 0 }: { cfg: HubConfig; text:
     const session = captureSpeech('tts');
     if (!session || !speechForAccount(cfg) || session.grant.revision !== revision || active.current) return;
     const request = new AbortController();
-    const finish = (failed: boolean) => {
+    const finish = (failed: boolean, code: SpeechPlaybackErrorCode | null = null) => {
       if (request !== active.current) return;
-      halt(); setPhase(failed ? 'error' : 'idle');
+      halt();
+      setErrorCode(failed ? code : null);
+      setPhase(failed ? 'error' : 'idle');
     };
     active.current = request;
     claimAudioPlayback(id, stop);
+    setErrorCode(null);
     setPhase('loading');
     try {
       const data = await runSpeechModel(session, text.trim(), request.signal);
-      const playback = await playSpeech(data, request.signal, finish);
+      const playback = await playSpeech(data, request.signal, failed => finish(failed));
       if (playback && active.current === request) setPhase('playing');
-    } catch { finish(true); }
+    } catch (error) { finish(true, readSpeechErrorCode(error)); }
   }
   const tooLong = text.trim().length > 1200;
   const busy = phase === 'loading' || phase === 'playing';
   const label = t(phase === 'loading' ? 'speech.cancel' : busy ? 'speech.stop' : 'speech.listen');
   const disabled = !busy && (!text.trim() || tooLong);
+  const showVolcConsoleLink = !tooLong && phase === 'error' && errorCode === 'provider_not_enabled';
   return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: inset, paddingVertical: 8 }}>
     <Pressable testID="speech-play" accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
       onPress={busy ? stop : () => void start()}
@@ -200,9 +213,21 @@ export function SpeechPlayback({ cfg, text, inset = 0 }: { cfg: HubConfig; text:
       <Ionicons name={busy ? 'stop' : 'volume-high-outline'} size={17} color={colors.accent} />
       <Text style={{ color: colors.accent, fontWeight: '600', fontSize: 14 }}>{label}</Text>
     </Pressable>
-    <Text testID="speech-disclosure" accessibilityLiveRegion="polite"
-      style={{ flex: 1, lineHeight: 17, fontSize: 12, color: phase === 'error' || tooLong ? colors.failed : colors.textSecondary }}>
-      {tooLong ? t('speech.long') : phase === 'error' ? t('speech.failed') : t('speech.ai', { host: grant.host })}
-    </Text>
+    <View style={{ flex: 1, gap: 4 }}>
+      <Text testID="speech-disclosure" accessibilityLiveRegion="polite"
+        style={{ lineHeight: 17, fontSize: 12, color: phase === 'error' || tooLong ? colors.failed : colors.textSecondary }}>
+        {tooLong ? t('speech.long') : phase === 'error' ? t(speechPlaybackErrorKey(errorCode)) : t('speech.ai', { host: grant.host })}
+      </Text>
+      {showVolcConsoleLink ? (
+        <Pressable testID="speech-open-volc-console" accessibilityRole="link"
+          accessibilityLabel={t('speech.openVolcConsole')}
+          onPress={() => { void openExternal(VOLC_CONSOLE_URL).catch(() => {}); }}
+          style={({ pressed }) => ({ alignSelf: 'flex-start', paddingVertical: 2, opacity: pressed ? 0.65 : 1 })}>
+          <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>
+            {t('speech.openVolcConsole')}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
   </View>;
 }

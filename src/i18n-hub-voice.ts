@@ -121,6 +121,15 @@ registerTranslations({
   'speech.load': ['正在读取语音配置…', 'Loading voice settings…'],
   'speech.retry': ['重新加载', 'Reload'],
   'speech.failed': ['语音服务不可用，请检查模型、接口与授权。', 'Voice service unavailable. Check the model, endpoint and access.'],
+  'speech.provider_not_enabled': [
+    '火山引擎尚未开通豆包语音合成大模型（403），请前往火山引擎控制台「开通管理」开通后重试。',
+    'Volcengine Doubao TTS model is not enabled (403). Enable it under Activation Management in Volcengine Console and retry.',
+  ],
+  'speech.provider_auth': [
+    '语音服务密钥鉴权失败（401），请检查 API Key 或 App ID / Access Token。',
+    'Voice service authentication failed (401). Check your API Key or App ID / Access Token.',
+  ],
+  'speech.openVolcConsole': ['打开火山引擎控制台 ›', 'Open Volcengine Console ›'],
   'speech.unsupported': ['当前 Hub 未提供语音模型，请先升级 Hub。', 'Update this Hub to configure voice models.'],
   'speech.permission_denied': ['当前账号没有此权限，请联系网络管理员。', 'Access denied. Contact your network admin.'],
   'speech.voice_changed': ['配置已变化，请重新加载。', 'Settings have changed. Reload to continue.'],
