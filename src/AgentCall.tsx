@@ -12,6 +12,8 @@ import { callAboutKey, callHint, canSummarizeCall, type CallExit } from './agent
 import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, isTauriDesktopRuntime, type VisionState } from './call-vision';
 import { createDesktopCallVisionBridge } from './call-vision-bridge';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
+import AgentCallFullscreen from './AgentCallFullscreen';
+import type { CallQueueViewMode } from './call-task-queue';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
@@ -138,12 +140,29 @@ export function CallOutcome({ state }: { state: CallExit['state'] }) {
   );
 }
 
-export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }) {
+export default function AgentCall(props: CallProps & { endRef: Ref<() => void>; runtime?: string | null; model?: string }) {
   const { t } = useTranslation();
   const c = useAgentCall(props);
   const { stage, live, session } = c;
   const [beforeStart, setBeforeStart] = useState(false);
+  const [viewMode, setViewModeState] = useState<CallQueueViewMode>(() => (props.desktop ? 'bar' : 'fullscreen'));
+  const syncedSession = useRef<typeof session>(undefined);
   const manual = session ? live.manual : beforeStart;
+  const switchViewMode = (next: CallQueueViewMode) => {
+    setViewModeState(next);
+    session?.taskQueue.setViewMode(next);
+  };
+  useEffect(() => {
+    if (!session) { syncedSession.current = undefined; return; }
+    if (syncedSession.current !== session) {
+      syncedSession.current = session;
+      session.taskQueue.setViewMode(viewMode);
+      return;
+    }
+    if (live.taskQueue && live.taskQueue.viewMode !== viewMode) {
+      setViewModeState(live.taskQueue.viewMode);
+    }
+  }, [session, live.taskQueue?.viewMode]);
   const { collapsed, onCollapse: collapse } = props;
   const desktopVisionEnabled = isDesktopVisionAvailable(props.desktop);
   const visionRef = useRef<CallVisionController | null>(null);
@@ -337,6 +356,32 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   </> : null;
   const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
     style={[s.body, foreground, inlineHint && s.fill]}>{captionText}</Text>;
+  const visionNoticeText = live.visionNotice ||
+    (visionState.activeKind && c.speech?.canHubVision === false && visionBridgeRef.current?.canLocalVision?.() !== true
+      ? t('call.vision.hubUnsupported') : null);
+  const expandBtn = (
+    <Action id="expand-fullscreen" icon="expand-outline" tone="plain"
+      title={t('call.fullscreen.expand')} onPress={() => switchViewMode('fullscreen')} />
+  );
+  if (viewMode === 'fullscreen') {
+    return (
+      <AgentCallFullscreen
+        desktop={props.desktop} alias={props.alias} runtime={props.runtime} model={props.model}
+        stage={stage} live={live} session={session} level={level} statusKey={status}
+        captionText={captionText} about={about} titleKey={title} primaryKey={primary}
+        manual={manual} canSend={!!c.speech?.canSend} speechInput={c.speech?.input} speechOutput={c.speech?.output}
+        systemSettings={systemSettings} hasSettings={!!props.onSettings} actionLabel={action}
+        pending={pending} retaking={retaking} stopping={stopping} draftOnly={draftOnly} busy={busy}
+        playing={playing} speaking={speaking} canTalk={canTalk}
+        desktopVisionEnabled={desktopVisionEnabled} visionCtrl={visionCtrl} visionState={visionState}
+        visionNotice={visionNoticeText} localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
+        onMinimize={() => switchViewMode('bar')} onEnd={endCall} onStart={() => void c.start(manual)}
+        onRetry={c.retry} onSettings={c.settings}
+        onToggleManual={() => { setBeforeStart(!manual); session?.setManual(!manual); }}
+        onEditDraft={c.edit}
+      />
+    );
+  }
   return (
     <View testID="agent-call" onLayout={e => setPanelSize(e.nativeEvent.layout)}
       style={[{ maxHeight: Math.max(160, height - 174), flexShrink: 1,
@@ -359,6 +404,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
               {ready && <Text style={[s.meta, secondary]} numberOfLines={1}>{t('call.title')}</Text>}
             </View>
           </>}
+          {expandBtn}
           {close}
         </View>
         {!wait && <View style={[s.intro, wide && !short && s.indent]}>
@@ -414,6 +460,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
             {showOptions && <Action id="options" icon="options-outline" expanded={optionsOpen && !collapsed}
               title={t('call.options')} tone={optionsOpen && !collapsed ? 'selected' : 'plain'}
               onPress={() => { setOptionsOpen(collapsed || !optionsOpen); if (collapsed) collapse(false); }} />}
+            {expandBtn}
             {(!phone || playing) && <Action id="cut" icon="pause" title={t(canTalk ? 'call.talkNow' : 'call.pause')} disabled={!playing}
               label={canTalk && (smallCut ? t('call.talkShort') : true)} textOnly={smallCut && canTalk}
               tone={playing ? 'selected' : 'normal'} onPress={() => session?.talkNow()} />}
