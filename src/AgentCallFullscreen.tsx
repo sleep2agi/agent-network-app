@@ -10,6 +10,7 @@ import {
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import type { HubConfig } from './api';
 import MobileCallVideo from './MobileCallVideo';
+import { HeldMic, PickupSwitch } from './CallPickup';
 import AliasAvatar from './AliasAvatar';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueuePanel, CallSpotlightCard } from './CallTaskQueueViews';
@@ -58,6 +59,8 @@ export interface AgentCallFullscreenProps {
   titleKey: string;
   primaryKey: string;
   manual: boolean;
+  hold: boolean;
+  onToggleHold(): void;
   canSend: boolean;
   speechInput?: string;
   speechOutput?: string;
@@ -256,18 +259,23 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
 
   // Reserve room for the caption, lock-screen hint and the complete current
   // task above the dock. Keep the large portrait when there are no tasks.
-  const availableHeight = height - safe.paddingTop - safe.paddingBottom;
+  const availableHeight = height - safe.paddingTop - safe.paddingBottom -
+    (ready || (p.hold && isLive && !hasConfirmOverlay) ? 46 : 0);
+  const compactSetup = ready && availableHeight < 590;
+  const sideActions = landscape && queueLayout === 'spotlight';
   const showSummary = !withVideo && isLive && !p.desktop && !landscape && queueLayout === 'spotlight' &&
     !hasConfirmOverlay && !!p.live.taskQueue?.items.length;
   const tightSummary = showSummary && availableHeight < 715;
   const summaryPill = showSummary && availableHeight < 542;
   const stagePortraitSize = queueLayout === 'split_board' ? Math.min(portraitSize, 200)
-    : ready && wantsVideo ? Math.max(88, Math.min(176, availableHeight - 450))
+    : sideActions && hasConfirmOverlay ? 86
+    : ready ? Math.max(74, Math.min(wantsVideo ? 176 : portraitSize, availableHeight - (wantsVideo ? 450 : 398)))
+    : p.hold && isLive && !landscape ? Math.min(portraitSize, Math.max(74, availableHeight - (hasConfirmOverlay ? 500 : 412)))
     : tightSummary ? Math.min(portraitSize, Math.max(82, availableHeight - (detail ? 506 : 480))) : portraitSize;
 
   const identity = (
     <View style={st.identity}>
-      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary || (ready && wantsVideo)) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
+      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary || compactSetup || (ready && wantsVideo)) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
       {!!detail && <Text testID="call-fs-detail" style={[st.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text>}
     </View>
   );
@@ -317,7 +325,9 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               </Text>
               <Ionicons name="chevron-forward" size={15} color={colors.textSecondary} />
             </Pressable>
-            {p.canSend && (
+            {isLive && <PickupSwitch enabled={p.hold} disabled={p.live.input === 'sending'}
+              toggle={() => { p.onToggleHold(); setMoreOpen(false); }} />}
+            {p.canSend && !p.hold && (
               <Pressable testID="call-fs-manual" accessibilityRole="switch" accessibilityState={{ checked: p.manual }}
                 onPress={p.onToggleManual} style={st.menuRow}>
                 <Text style={[st.menuText, { color: colors.text }]}>{t('call.manual')}</Text>
@@ -407,12 +417,12 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           </View>
         ) : (
           <View testID={queueLayout === 'split_board' ? 'call-fs-split-board' : 'call-fs-main'} style={[st.mainWrap, queueLayout === 'split_board' && st.splitWrap]}>
-            <ScrollView style={st.scroll} contentContainerStyle={[st.stage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={st.scroll} contentContainerStyle={[st.stage, compactSetup && st.tightStage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {(!landscape || queueLayout === 'split_board') && identity}
               {!withVideo && <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
                 {landscape && queueLayout !== 'split_board' && identity}
-                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>
+                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || compactSetup || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>
                   {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
                 </Text>
                 {isLive && !withVideo && p.live.androidBackground && (
@@ -448,7 +458,8 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
 
               {/* Pre-call ready / error / connecting action card */}
               {!isLive && !waiting && (
-                <View testID="call-fs-precall" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View testID="call-fs-precall" style={[st.actionCard, sideActions && st.sideCard, (compactSetup || sideActions) && st.tightCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  {ready && <PickupSwitch enabled={p.hold} toggle={p.onToggleHold} />}
                   {ready && wantsVideo && <Text style={[st.meta, { color: colors.text }]}>{p.mobileVideoBlocked || t('call.video.info')}</Text>}
                   {ready && !wantsVideo && !!p.speechInput && (
                     <Text numberOfLines={1} style={[st.meta, { color: colors.textSecondary }]}>
@@ -473,7 +484,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
 
               {/* Live manual confirmation / retake / stop confirmation inline bar */}
               {hasConfirmOverlay && (
-                <View testID="call-fs-confirm-bar" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View testID="call-fs-confirm-bar" style={[st.actionCard, sideActions && st.sideCard, (compactSetup || sideActions) && st.tightCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                   <View style={st.inlineRow}>
                     {p.stopping ? <>
                       <Pressable testID="call-fs-stop-cancel" accessibilityRole="button" onPress={() => p.session?.cancelStop()}
@@ -574,6 +585,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           </View>
         )}
 
+        {isLive && p.hold && <HeldMic live={p.live} session={p.session} />}
         {/* Bottom 64pt dock: Phone = 4 buttons; Desktop = 5 buttons (adds Vision 2-in-1). Single row 320-1920px. */}
         <View testID="call-fs-dock" style={[st.dock, p.desktop && st.dockDesktop]}>
           <DockDisc testID="call-fs-mute" discSize={discSize} icon={p.live.muted ? 'mic-off' : 'mic-outline'}
@@ -621,6 +633,7 @@ const makeStyles = () => StyleSheet.create({
   visionWrap: { marginTop: 6, width: '100%', maxWidth: 520, alignSelf: 'center' },
   visionOverlayWrap: { width: '100%', maxWidth: 520, marginTop: 8 },
   stage: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, gap: 8 },
+  tightStage: { gap: 4, paddingVertical: 4 },
   landscape: { flexDirection: 'row', paddingVertical: 0, gap: 16 },
   identity: { alignItems: 'center', maxWidth: '100%' },
   name: { fontSize: 28, fontWeight: '600', textAlign: 'center', maxWidth: '100%' },
@@ -637,8 +650,10 @@ const makeStyles = () => StyleSheet.create({
   alert: { fontSize: 13, fontWeight: '500', textAlign: 'center' },
   actionCard: { width: '100%', maxWidth: 420, borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 10, alignItems: 'center' },
   meta: { fontSize: 12 },
+  sideCard: { width: '50%' },
+  tightCard: { padding: 8, gap: 4 },
   inlineRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill },
   pillText: { fontSize: 14, fontWeight: '600' },
   dock: { flexDirection: 'row', flexWrap: 'nowrap', width: '100%', maxWidth: 380, alignSelf: 'center', justifyContent: 'space-between', paddingTop: 8, paddingBottom: 4 },
   dockDesktop: { maxWidth: 460 },

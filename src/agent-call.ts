@@ -194,7 +194,7 @@ export function callWelcomeKey(opts: {
 // errors and the reason a submission is held visible in the original caption.
 export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean) {
   if (view.stopTarget) return 'call.stopReview';
-  if (view.retake === 'active') return 'call.retakeHint';
+  if (view.retake === 'active') return view.pushToTalk ? 'call.holdHint' : 'call.retakeHint';
   if (view.input !== 'listening') return;
   if (view.pending) {
     if (view.retake === 'failed' && !view.muted) return 'call.retakeFailed';
@@ -203,9 +203,10 @@ export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean
       view.followUp !== undefined && !view.task?.terminal ? 'call.willQueue' : 'call.willSend';
     if (view.muted) return 'call.mutedReview';
     // A voice command that interrupts playback cannot confirm a submission.
-    if (view.realtime || view.output !== 'idle' || !voiceConfirmationAllowed(view.pending)) return 'call.tapHint';
+    if (view.pushToTalk || view.realtime || view.output !== 'idle' || !voiceConfirmationAllowed(view.pending)) return 'call.tapHint';
     return 'call.confirmHint';
   }
+  if (view.pushToTalk) return;
   if (view.task && !view.task.terminal && view.caption === view.task.status) {
     if (view.muted) return 'call.mutedProgress';
     if (view.output !== 'idle') return 'call.turnHint';
