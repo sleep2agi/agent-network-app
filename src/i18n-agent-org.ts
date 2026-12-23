@@ -61,6 +61,8 @@ export const agentOrgTranslations = {
   'nodeDepartment.row': ['所属部门', 'Department'],
   'nodeDepartment.title': ['调整所属部门', 'Change department'],
   'nodeDepartment.unassigned': ['未归属', 'Unassigned'],
+  'nodeDepartment.unassignedSubtitle': ['不放进任何部门', 'Do not place in any department'],
+  'nodeDepartment.readonlySuffix': ['（只读）', ' (Read-only)'],
   'nodeDepartment.saved': ['已更新所属部门', 'Department updated'],
   'nodeDepartment.readonlyHint': ['只有管理员或部门负责人能调整；这里只读', 'Read-only: only an admin or department head can change this'],
   'nodeDepartment.noDepartments': ['这个网络还没有部门，先去「组织与权限」建一个', 'This network has no departments yet — create one in Organization'],

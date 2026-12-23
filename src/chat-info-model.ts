@@ -110,6 +110,10 @@ export interface ChatInfoRow {
   section?: NodeSectionKey;
   /** 右侧附注(例如「所属部门」的路径 / 未归属)。#4863 */
   detail?: string;
+  /** #4863 —— 只读态时隐藏右侧跳转箭头，并把原因通过 note 展示在行下方。 */
+  readonly?: boolean;
+  /** 行下方补充说明（例如无权限时的只读原因或保存反馈）。 */
+  note?: string;
   /** Show account identity and the switch action separately, even on narrow screens. */
   agySignedIn?: boolean;
 }
@@ -141,7 +145,7 @@ export interface ChatInfoInput {
    *  admin 2026-11-17 截图：聊天信息里没有权限入口 —— 以前这里根本没传这个位。 */
   permissionsAllowed?: boolean;
   /** #4863 —— 「所属部门」行。**未归属时必须给 `{ label: '未归属' }`**（这一行不能消失）。 */
-  department?: { label: string; editable?: boolean } | null;
+  department?: { label: string; editable?: boolean; readonlySuffix?: string; note?: string | null } | null;
   /** agy（antigravity-acp）节点登录状态与一键触发 `agy acp --login` 切号入口（仅 agy_login_capable === true 时传入）。 */
   agyLogin?: { state: AgyLoginDisplayState; detail: string } | null;
   /** #6173 —— Codex 节点登录状态与一键 Device Code 登录/切号入口（仅 codex_login_capable === true 时传入）。 */
@@ -165,7 +169,19 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
     const head: ChatInfoRow[] = [{ key: 'node', kind: 'profile', label: input.alias, section: 'overview' }];
     // #4863 —— 「所属部门」紧跟头像行：**未归属也显示**（label 已是「未归属」）。
     // admin 2026-11-15：节点在「未归属」组时在节点里找不到改归属的入口，就是因为这一行不存在。
-    if (input.department) head.push({ key: 'department', kind: 'link', label: '所属部门', detail: input.department.editable === false ? `${input.department.label}（只读）` : input.department.label });
+    if (input.department) {
+      const readonly = input.department.editable === false;
+      const suffix = input.department.readonlySuffix ?? '（只读）';
+      const note = input.department.note?.trim() || undefined;
+      head.push({
+        key: 'department',
+        kind: 'link',
+        label: '所属部门',
+        detail: readonly ? `${input.department.label}${suffix}` : input.department.label,
+        ...(readonly ? { readonly: true } : {}),
+        ...(note ? { note } : {}),
+      });
+    }
     if (input.agyLogin) head.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail, agySignedIn: input.agyLogin.state === 'logged_in' });
     if (input.codexLogin) head.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
     if (source) head.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: source.detail });

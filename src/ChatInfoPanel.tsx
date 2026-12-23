@@ -753,31 +753,38 @@ function Row({
     );
   }
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={() => onRow(row)}
-      style={({ pressed, focused }: any) => [styles.row, WEB_PRESSABLE_RESET, focused && styles.focusedRow, pressed && styles.pressed]}
-      testID={testID}
-      {...({ dataSet: { rowKind: 'link' } } as any)}
-    >
-      <View style={[styles.iconBadge, iconBadgeStyle]}>
-        <Ionicons name={visual.icon as any} size={16} color={iconColor} />
-      </View>
-      <Text style={styles.label} numberOfLines={1} testID={`${testID}-label`}>{label}</Text>
-      {row.detail ? (
-        // #4863 / #5993 / #6173 / #6175 —— 右侧附注：「所属部门」路径、「模型与运行时」当前模型、「Codex / Grok 账号」脱敏账号与状态等。
-        <Text
-          style={styles.detail}
-          numberOfLines={1}
-          ellipsizeMode={row.key === 'grokLogin' ? 'middle' : row.key === 'codexLogin' ? 'middle' : 'tail'}
-          testID={`${testID}-detail`}
-        >
-          {row.detail}
+    <View>
+      <Pressable
+        accessibilityRole={row.readonly ? 'text' : 'button'}
+        accessibilityLabel={row.note ? `${label}，${row.detail ?? ''}，${row.note}` : label}
+        onPress={() => onRow(row)}
+        style={({ pressed, focused }: any) => [styles.row, WEB_PRESSABLE_RESET, focused && styles.focusedRow, !row.readonly && pressed && styles.pressed]}
+        testID={testID}
+        {...({ dataSet: { rowKind: 'link' } } as any)}
+      >
+        <View style={[styles.iconBadge, iconBadgeStyle]}>
+          <Ionicons name={visual.icon as any} size={16} color={iconColor} />
+        </View>
+        <Text style={styles.label} numberOfLines={1} testID={`${testID}-label`}>{label}</Text>
+        {row.detail ? (
+          // #4863 / #5993 / #6173 / #6175 —— 右侧附注：「所属部门」路径、「模型与运行时」当前模型、「Codex / Grok 账号」脱敏账号与状态等。
+          <Text
+            style={styles.detail}
+            numberOfLines={1}
+            ellipsizeMode={row.key === 'grokLogin' ? 'middle' : row.key === 'codexLogin' ? 'middle' : 'tail'}
+            testID={`${testID}-detail`}
+          >
+            {row.detail}
+          </Text>
+        ) : null}
+        {row.readonly ? null : <Ionicons name="chevron-forward" size={16} color={colors.textMuted} testID={`${testID}-chevron`} />}
+      </Pressable>
+      {row.note ? (
+        <Text style={styles.rowNote} testID={`${testID}-note`} accessibilityLiveRegion="polite">
+          {row.note}
         </Text>
       ) : null}
-      <Ionicons name="chevron-forward" size={16} color={colors.textMuted} testID={`${testID}-chevron`} />
-    </Pressable>
+    </View>
   );
 }
 
@@ -894,6 +901,15 @@ const makeStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    backgroundColor: colors.card,
+  },
+  rowNote: {
+    color: colors.textMuted,
+    fontSize: type.caption,
+    lineHeight: 17,
+    paddingLeft: spacing.md + 2 + 28 + spacing.md,
+    paddingRight: spacing.md + 2,
+    paddingBottom: spacing.sm + 2,
     backgroundColor: colors.card,
   },
   pressed: { backgroundColor: colors.groupedRowPressed },

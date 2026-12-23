@@ -32,7 +32,12 @@ export default function NodeDepartmentPicker({
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   // 选项层用逐部门事实（通信欧 11-15 定）：不可管的部门灰掉并给原因，别让人白点。
-  const options = useMemo(() => departmentOptions(org), [org]);
+  const unassignedLabel = t('nodeDepartment.unassigned');
+  const unassignedSubtitle = t('nodeDepartment.unassignedSubtitle');
+  const options = useMemo(
+    () => departmentOptions(org, { unassignedLabel, unassignedSubtitle }),
+    [org, unassignedLabel, unassignedSubtitle],
+  );
 
   const pick = async (id: string | null) => {
     if (busy) return;
