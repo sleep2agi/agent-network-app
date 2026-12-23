@@ -60,9 +60,10 @@ export function endpointKeepoutBoxes(node: StudioCanvasNode): StudioBox[] {
   return boxes;
 }
 
-const gap = 14;
+const defaultGap = 14;
 const margin = 12;
 const header = 26;
+const minNodeHeight = 76;
 const columnsFor = (count: number) => count < 2 ? 1 : count <= 4 ? 2 : 3;
 export const studioPortrait = (height: number) => Math.min(62, Math.max(36, height - (height >= 108 ? 54 : 41)));
 
@@ -353,7 +354,7 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
 } {
   const { groups, hub } = source;
   if (!groups.length || source.allNodes.length > 24 || !width || !height) {
-    return { scene: source, cols: 0, rows: 0, colGap: gap, rowGap: gap, groupColMap: new Map() };
+    return { scene: source, cols: 0, rows: 0, colGap: defaultGap, rowGap: defaultGap, groupColMap: new Map() };
   }
   // A team of peers should occupy the work area, even without a commander.
   // Route real handoffs against the same node bounds as larger teams.
@@ -378,10 +379,24 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
     return {
       scene: { ...source, canvasWidth: groupW + 2 * margin, canvasHeight: groupH + 2 * margin, allNodes: nodes,
         groups: [{ ...group, x: margin, y: margin, width: groupW, height: groupH, nodes }] },
-      cols: 1, rows: 1, colGap: gap, rowGap: gap, groupColMap: new Map([[group.id, 0]]),
+      cols: 1, rows: 1, colGap: defaultGap, rowGap: defaultGap, groupColMap: new Map([[group.id, 0]]),
     };
   }
-  const cols = groups.length < 3 ? 1 : Math.min(4, Math.ceil(groups.length / 2));
+  // On a portrait cover screen the lead already takes up much of the width.
+  // Stack the remaining groups only if every row of people still fits.
+  const coverGap = 6;
+  const coverFrame = header + 4;
+  let stacked = false;
+  if (hub && groups.length >= 3 && width < 500 && height > width) {
+    const minGroupsHeight = groups.reduce((total, group) => {
+      const lines = Math.max(1, Math.ceil(group.nodes.length / columnsFor(group.nodes.length)));
+      return total + coverFrame + lines * minNodeHeight + (lines - 1) * coverGap;
+    }, 0);
+    stacked = minGroupsHeight + 2 * margin + (groups.length - 1) * coverGap <= height;
+  }
+  const gap = stacked ? coverGap : defaultGap;
+  const frame = stacked ? coverFrame : header + 6;
+  const cols = groups.length < 3 || stacked ? 1 : Math.min(4, Math.ceil(groups.length / 2));
   const rows = Math.ceil(groups.length / cols);
 
   // Generous inter-column deep-space corridors on desktop viewports (break the cramped 4x2 brick wall!)
@@ -391,7 +406,7 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
     : cols <= 2
       ? Math.min(116, Math.max(68, Math.round(width * 0.092)))
       : Math.min(46, Math.max(26, Math.round(width * 0.032)));
-  const rowGap = rows >= 2 && height >= 500
+  const rowGap = !stacked && rows >= 2 && height >= 500
     ? (height >= 640 ? 86 : 74)
     : gap;
   const hubGap = !spacious
@@ -403,14 +418,14 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
   const hubWidth = !hub ? 0 : Math.min(204, Math.max(122, Math.floor(width * 0.156)));
   const hubSpace = hub ? hubWidth + hubGap : 0;
   const usableWidth = width - 2 * margin - hubSpace - (cols - 1) * colGap - cols * 12;
-  const usableHeight = height - 2 * margin - (rows - 1) * rowGap - rows * (header + 6);
+  const usableHeight = height - 2 * margin - (rows - 1) * rowGap - rows * frame;
   // A single department can use the full stage. Keep the multi-group grid
   // (and its handoff corridors) intact, and never squeeze names to add a column.
   const memberColumns = (count: number) => {
     const base = columnsFor(count);
     if (groups.length !== 1 || count <= 9) return base;
     const capacity = Math.floor((usableWidth + gap) / (104 + gap));
-    const rowsThatFit = Math.max(1, Math.floor((usableHeight + gap) / (76 + gap)));
+    const rowsThatFit = Math.max(1, Math.floor((usableHeight + gap) / (minNodeHeight + gap)));
     const preferred = Math.max(Math.ceil(Math.sqrt(count)), Math.ceil(count / rowsThatFit));
     return Math.max(base, Math.min(capacity, preferred, 6));
   };
@@ -434,9 +449,9 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
 
   const sum = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
   const nodeW = Math.max(56, Math.min(126, Math.floor((usableWidth + cols * gap) / sum(widths)) - gap));
-  const nodeH = Math.max(76, Math.min(122, Math.floor((usableHeight + rows * gap) / sum(heights)) - gap));
+  const nodeH = Math.max(minNodeHeight, Math.min(122, Math.floor((usableHeight + rows * gap) / sum(heights)) - gap));
   const colWidths = widths.map(n => 12 + n * nodeW + (n - 1) * gap);
-  const rowHeights = heights.map(n => header + 6 + n * nodeH + (n - 1) * gap);
+  const rowHeights = heights.map(n => frame + n * nodeH + (n - 1) * gap);
   const contentH = Math.max(hub ? 302 : 0, sum(rowHeights) + rowGap * (rows - 1));
   const canvasWidth = 2 * margin + hubSpace + sum(colWidths) + (cols - 1) * colGap;
   const canvasHeight = 2 * margin + contentH;
@@ -478,7 +493,8 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
   const allNodes = packed.flatMap(g => g.nodes);
   let commander = null;
   if (hub) {
-    const y = margin + Math.floor((contentH - 302) / 2);
+    // Align with the first row so its handoff can clear names and headers.
+    const y = stacked ? margin : margin + Math.floor((contentH - 302) / 2);
     const box = { x: margin, y, width: hubWidth, height: 302 };
     const node = { ...hub.node, ...box, cx: margin + hubWidth / 2, cy: y + 68 };
     allNodes.push(node);
@@ -612,9 +628,12 @@ export function studioStage(
 
   // Fallback for compact viewports (< 500px height or single-row layout)
   if (callouts.length === 0 && hub) {
+    // The first slot moves below a top-aligned lead on a cover screen.
+    const below = hub.y + hub.height + 12;
+    const toastBelow = cols === 1 && rows >= 3 && Boolean(resolvedToastLink);
     const slots = [
-      { y: hub.y - 60, link: resolvedToastLink, kind: 'toast' as const },
-      { y: hub.y + hub.height + 12, link: resolvedPreviewLink, kind: 'preview' as const },
+      { y: toastBelow ? below : hub.y - 60, link: resolvedToastLink, kind: 'toast' as const },
+      { y: toastBelow ? below + 60 : below, link: resolvedPreviewLink, kind: 'preview' as const },
     ];
     for (const slot of slots) {
       if (!slot.link && !(slot.kind === 'preview' && options?.hasNeutralPreview)) continue;
