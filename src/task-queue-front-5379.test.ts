@@ -230,13 +230,12 @@ const cfg: HubConfig = {
 // ── 8) 源码接线守卫 ─────────────────────────────────────────────────────────
 {
   const apiSrc = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
-  const noticeSrc = readFileSync(new URL('./TaskExecutionNotice.tsx', import.meta.url), 'utf8');
   const chatSrc = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
 
   assert.ok(apiSrc.includes('export async function bumpTaskToFront(') && /\/api\/tasks\/\$\{encodeURIComponent\([^)]+\)\}\/front/.test(apiSrc),
     'api.ts must export bumpTaskToFront calling POST /api/tasks/:id/front');
-  assert.ok(noticeSrc.includes("queueFrontState?.mode === 'front'") && noticeSrc.includes("queueFrontState?.mode === 'bumpable'"),
-    'TaskExecutionNotice must render moved-to-front and bumpable states');
+  assert.ok(chatSrc.includes("queueFrontState.mode === 'front'") && chatSrc.includes("queueFrontState.mode === 'bumpable'"),
+    'ChatScreen must render moved-to-front and bumpable states');
   assert.ok(chatSrc.includes('readTaskQueueFront(') && chatSrc.includes('bumpTaskToFront(') && chatSrc.includes('stableFrontClientRequestId('),
     'ChatScreen must wire readTaskQueueFront, stableFrontClientRequestId, and bumpTaskToFront');
 }

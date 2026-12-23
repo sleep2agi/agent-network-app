@@ -7282,9 +7282,44 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     );
                     const queueFrontState = readTaskQueueFront(item, optimisticFrontIds);
                     const canBumpFront = !selectionMode && !item._localId && !item._proactive && !!item.task_id;
+                    const queueFrontBusy = !!(item.task_id && bumpingTaskIds[item.task_id]);
+                    const showQueueFrontStatus = queueFrontState.mode === 'front'
+                      || (queueFrontState.mode === 'bumpable' && canBumpFront);
                     return (
                       <>
-                        <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} queueFrontState={queueFrontState} queueFrontBusy={!!(item.task_id && bumpingTaskIds[item.task_id])} onBumpToFront={canBumpFront && item.task_id ? () => { void bumpQueuedTaskToFront(item.task_id!); } : undefined} />
+                        {showQueueFrontStatus ? (
+                          queueFrontState.mode === 'front' ? (
+                            <View testID="chat-waiting-stage-queued" style={{ alignItems: 'flex-end', marginTop: 3 }}>
+                              <Text testID="chat-queue-front-status" numberOfLines={2} style={{ color: colors.textSecondary, fontSize: 11, textAlign: 'right' }}>
+                                {t('chat.queueFront.movedToFront')}
+                              </Text>
+                            </View>
+                          ) : (
+                            <View testID="chat-waiting-stage-queued" style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', marginTop: 3 }}>
+                              <Text style={{ color: colors.textSecondary, fontSize: 11, textAlign: 'right' }}>
+                                {`${t('chat.queueFront.busyPrefix')} · `}
+                              </Text>
+                              <Pressable
+                                testID={`chat-queue-front-btn-${item.task_id ?? 'row'}`}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('chat.queueFront.actionA11y')}
+                                disabled={queueFrontBusy}
+                                onPress={() => { if (item.task_id) void bumpQueuedTaskToFront(item.task_id); }}
+                                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                                style={({ pressed }) => [
+                                  queueFrontBusy && { opacity: 0.55 },
+                                  pressed && !queueFrontBusy && { opacity: 0.65 },
+                                ]}
+                              >
+                                <Text style={{ color: colors.accent, fontSize: 11, fontWeight: weight.strong }}>
+                                  {t(queueFrontBusy ? 'chat.queueFront.bumping' : 'chat.queueFront.action')}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          )
+                        ) : (
+                          <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
+                        )}
                         {isLatestRow && item.task_id && latestWaitingState?.runtimeName === 'OpenCode'
                           && ['delivered', 'queued', 'submitted', 'awaiting'].includes(latestWaitingState.stage) ? (
                           <ChatReceiptCheck key={JSON.stringify([localChatScope, rowKey, latestWaitingState.stage, item.status])}
