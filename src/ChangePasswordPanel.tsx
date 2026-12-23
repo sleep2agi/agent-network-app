@@ -3,9 +3,10 @@
 //
 // 桌面的画法照桌面表单的习惯:标签在输入框上方、一列 360 宽;新密码下面一行实时强度提示,确认框下面一行是否一致;
 // 错误在按钮上方;按钮在右下角(取消 · 修改密码),Enter 提交。颜色只用主题色(accent)与错误红(failed)。
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
+import { clampPasswordSelection, passwordInputPlatformStyle, passwordRevealInputProps, type PasswordRevealSelection } from './password-input-props';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing } from './theme';
 import { t as tr } from './i18n';
@@ -26,31 +27,61 @@ function Field({ id, label, value, onChange, placeholder, visible, onToggle, onS
   autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
+  const inputRef = useRef<TextInput>(null);
+  const selectionRef = useRef<PasswordRevealSelection | null>(null);
+  const restoreFocusRef = useRef(false);
+  const revealProps = passwordRevealInputProps(Platform.OS, visible, id);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const target = clampPasswordSelection(selectionRef.current, value.length);
+    const frame = requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      setFocused(true);
+      input.setSelection?.(target.start, target.end);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visible]);
   return (
     <View style={styles.field} testID={`${id}-field`}>
       <Text style={styles.label} testID={`${id}-label`}>{label}</Text>
       <View style={[styles.inputShell, focused && styles.inputShellFocused]} testID={`${id}-shell`}>
-        <TextInput
-          testID={id}
-          accessibilityLabel={label}
-          value={value}
-          onChangeText={onChange}
-          placeholder={placeholder}
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry={!visible}
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoFocus={autoFocus}
-          textContentType="password"
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onSubmitEditing={onSubmit}
-          style={styles.input}
-        />
+        <View style={styles.inputWrap}>
+          <TextInput
+            key={revealProps.inputKey}
+            ref={inputRef}
+            testID={id}
+            accessibilityLabel={label}
+            value={value}
+            onChangeText={onChange}
+            placeholder={placeholder}
+            placeholderTextColor={colors.textMuted}
+            secureTextEntry={!visible}
+            autoCapitalize={revealProps.autoCapitalize}
+            autoCorrect={revealProps.autoCorrect}
+            spellCheck={revealProps.spellCheck}
+            multiline={revealProps.multiline}
+            scrollEnabled={revealProps.scrollEnabled}
+            textAlign={revealProps.textAlign}
+            keyboardType={revealProps.keyboardType}
+            autoFocus={autoFocus}
+            textContentType="password"
+            onFocus={() => setFocused(true)}
+            onBlur={() => { if (!restoreFocusRef.current) setFocused(false); }}
+            onSelectionChange={event => { selectionRef.current = event.nativeEvent.selection; }}
+            onSubmitEditing={onSubmit}
+            style={styles.input}
+          />
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={visible ? tr('password.hide') : tr('password.show')}
-          onPress={onToggle}
+          onPress={() => {
+            if (Platform.OS === 'android' && focused) restoreFocusRef.current = true;
+            onToggle();
+          }}
           hitSlop={6}
           style={({ hovered }: any) => [styles.eye, hovered && { opacity: 0.7 }]}
           testID={`${id}-eye`}
@@ -127,8 +158,9 @@ const makeStyles = () => StyleSheet.create({
   label: { color: colors.text, fontSize: 13, fontWeight: '600' },
   inputShell: { flexDirection: 'row', alignItems: 'center', height: 38, borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.inputBg, paddingLeft: 12, paddingRight: 6 },
   inputShellFocused: { borderColor: colors.accent },
-  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 0, height: '100%', outlineStyle: 'none' } as any,
-  eye: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item },
+  inputWrap: { flex: 1, minWidth: 0, height: '100%', justifyContent: 'center' },
+  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 0, height: '100%', ...passwordInputPlatformStyle(Platform.OS), ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) } as any,
+  eye: { width: 28, height: 28, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item },
   hintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, maxWidth: 380 },
   hint: { fontSize: 12, lineHeight: 16, flexShrink: 1 },
   hintOk: { color: colors.accent },
