@@ -10,7 +10,9 @@ import {
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import AliasAvatar from './AliasAvatar';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
+import { CallQueuePanel, CallSpotlightCard } from './CallTaskQueueViews';
 import type { CallSession, LiveView } from './call-session';
+import { resolveCallQueueLayout, type CallQueueItem } from './call-task-queue';
 import type { CallVisionController, VisionState } from './call-vision';
 import { useChatForeground } from './chat-foreground';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
@@ -75,6 +77,9 @@ export interface AgentCallFullscreenProps {
   onSettings(): void;
   onToggleManual(): void;
   onEditDraft(): void;
+  onStopTask(item: CallQueueItem): Promise<void> | void;
+  onLocateTask(taskId: string): void;
+  onOpenTargetChat(targetAlias: string): void;
 }
 
 function LiveTimer({ since, live }: { since: number; live: boolean }) {
@@ -179,6 +184,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const foreground = useChatForeground();
   const [moreOpen, setMoreOpen] = useState(false);
   const [visionMenuOpen, setVisionMenuOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<'queue' | 'vision'>('queue');
 
   useEffect(() => {
     if (Platform.OS === 'web' && isHarmonyShell()) return registerHarmonyBackHandler(() => { p.onMinimize(); return true; });
@@ -190,11 +196,12 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
       if (e.key !== 'Escape') return;
       if (moreOpen) { setMoreOpen(false); return; }
       if (visionMenuOpen) { setVisionMenuOpen(false); return; }
+      if (p.live.taskQueue?.queueDrawerOpen) { p.session?.taskQueue.setQueueDrawerOpen(false); return; }
       p.onMinimize();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [moreOpen, visionMenuOpen, p.onMinimize]);
+  }, [moreOpen, visionMenuOpen, p.live.taskQueue?.queueDrawerOpen, p.session, p.onMinimize]);
 
   const isLive = p.stage === 'live';
   const ready = p.stage === 'ready';
@@ -207,11 +214,17 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const detail = [p.runtime, p.model].filter(Boolean).join(' · ');
   const activeTaskCount = p.live.taskQueue?.summary.activeCount ?? (p.live.task && !p.live.task.terminal ? 1 : 0);
   const queueDrawerOpen = p.live.taskQueue?.queueDrawerOpen === true;
+  const queueLayout = isLive ? resolveCallQueueLayout({ desktop: p.desktop, width, height, drawerOpen: queueDrawerOpen }) : 'spotlight';
   const screenActive = p.visionState.activeKind === 'screen' || p.visionState.activeKind === 'window';
   const cameraActive = p.visionState.activeKind === 'camera';
   const visionActive = screenActive || cameraActive;
+  const hasVisionOverlay = p.desktopVisionEnabled && !!p.visionCtrl && (visionActive || p.visionState.pickerOpen || !!p.visionState.error);
+  const compactSplitRight = queueLayout === 'split_board' && hasVisionOverlay && height < 640;
+  const compactPortraitSize = Math.max(88, Math.min(132, Math.round(height * 0.17)));
   const quietPortrait = !foreground || !isLive || p.live.muted;
   const primaryHandler = ready ? p.onStart : setup && p.hasSettings ? p.onSettings : p.onRetry;
+  const closeQueueDrawer = () => p.session?.taskQueue.setQueueDrawerOpen(false);
+  const hasConfirmOverlay = isLive && (p.pending || p.retaking || p.stopping);
 
   const identity = (
     <View style={st.identity}>
@@ -285,93 +298,177 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           </View>
         )}
 
-        <ScrollView style={st.scroll} contentContainerStyle={[st.stage, landscape && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {!landscape && identity}
-          <VoicePortrait alias={p.alias} size={portraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
-          <View style={[st.captionBox, landscape && st.sideCaption]} accessibilityLiveRegion="polite">
-            {landscape && identity}
-            <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, landscape && st.smallWords]}>
-              {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
-            </Text>
-            {isLive && p.live.playbackFailed && (
-              <Text testID="call-fs-playback-error" style={[st.alert, { color: colors.failed }]}>{t('call.playbackError')}</Text>
-            )}
-          </View>
-
-          {p.desktopVisionEnabled && p.visionCtrl && (p.visionState.activeKind || p.visionState.pickerOpen || p.visionState.error) && (
-            <View style={st.visionOverlayWrap}>
-              <CallVisionOverlay state={p.visionState} controller={p.visionCtrl} notice={p.visionNotice} />
-            </View>
-          )}
-
-          {/* Pre-call ready / error / connecting action card */}
-          {!isLive && !waiting && (
-            <View testID="call-fs-precall" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              {ready && !!p.speechInput && (
-                <Text numberOfLines={1} style={[st.meta, { color: colors.textSecondary }]}>
-                  {t('call.input')} · {p.speechInput} · {t('call.output')} · {p.speechOutput}
+        {queueLayout === 'phone_drawer' ? (
+          <View testID="call-fs-phone-drawer" style={st.drawerContainer}>
+            {/* Top 40%: compact breathing portrait + live caption + quick interrupt */}
+            <View testID="call-fs-drawer-top" style={st.drawerTop}>
+              <VoicePortrait alias={p.alias} size={compactPortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
+              <View style={st.drawerTopMeta} accessibilityLiveRegion="polite">
+                <Text numberOfLines={1} style={[st.drawerAlias, { color: colors.text }]}>{p.alias}</Text>
+                <Text testID="call-fullscreen-caption" numberOfLines={2} style={[st.drawerCaption, { color: colors.textSecondary }]}>
+                  {p.live.heard || p.live.pending || p.captionText}
                 </Text>
-              )}
-              <View style={st.inlineRow}>
-                {p.systemSettings && (
-                  <Pressable testID="call-fs-permissions" accessibilityRole="button" onPress={() => void Linking.openSettings().catch(() => {})}
-                    style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                    <Text style={[st.pillText, { color: colors.text }]}>{t('call.permissions')}</Text>
+                {p.canTalk && (
+                  <Pressable testID="call-fs-drawer-cut" accessibilityRole="button" onPress={() => p.session?.talkNow()}
+                    style={[st.miniCutBtn, { backgroundColor: colors.tonalBg }]}>
+                    <Ionicons name="pause" size={13} color={colors.accent} />
+                    <Text style={[st.miniCutText, { color: colors.accent }]}>{t('call.talkShort')}</Text>
                   </Pressable>
                 )}
-                <Pressable testID={ready ? 'call-fs-start' : 'call-fs-primary'} accessibilityRole="button" onPress={primaryHandler}
-                  style={[st.pill, { backgroundColor: colors.solidBrand }]}>
-                  <Ionicons name={ready ? 'call' : setup && p.hasSettings ? 'options-outline' : 'refresh'} size={16} color={colors.onSolid} />
-                  <Text style={[st.pillText, { color: colors.onSolid }]}>{t(p.primaryKey)}</Text>
-                </Pressable>
               </View>
             </View>
-          )}
+            {/* Bottom 60%: grouped 5-element task queue drawer */}
+            <View testID="call-fs-drawer-sheet" style={st.drawerSheet}>
+              <CallQueuePanel
+                snapshot={p.live.taskQueue}
+                onClose={closeQueueDrawer}
+                onStopTask={p.onStopTask}
+                onLocateTask={p.onLocateTask}
+                onOpenTargetChat={p.onOpenTargetChat}
+              />
+            </View>
+          </View>
+        ) : (
+          <View testID={queueLayout === 'split_board' ? 'call-fs-split-board' : 'call-fs-main'} style={[st.mainWrap, queueLayout === 'split_board' && st.splitWrap]}>
+            <ScrollView style={st.scroll} contentContainerStyle={[st.stage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {(!landscape || queueLayout === 'split_board') && identity}
+              <VoicePortrait alias={p.alias} size={queueLayout === 'split_board' ? Math.min(portraitSize, 200) : portraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
+              <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
+                {landscape && queueLayout !== 'split_board' && identity}
+                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || queueLayout === 'split_board') && st.smallWords]}>
+                  {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
+                </Text>
+                {isLive && p.live.playbackFailed && (
+                  <Text testID="call-fs-playback-error" style={[st.alert, { color: colors.failed }]}>{t('call.playbackError')}</Text>
+                )}
+              </View>
 
-          {/* Live manual confirmation / retake / stop confirmation inline bar */}
-          {isLive && (p.pending || p.retaking || p.stopping) && (
-            <View testID="call-fs-confirm-bar" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={st.inlineRow}>
-                {p.stopping ? <>
-                  <Pressable testID="call-fs-stop-cancel" accessibilityRole="button" onPress={() => p.session?.cancelStop()}
-                    style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                    <Text style={[st.pillText, { color: colors.text }]}>{t('call.stopCancel')}</Text>
-                  </Pressable>
-                  <Pressable testID="call-fs-stop-confirm" accessibilityRole="button" disabled={p.busy} onPress={() => void p.session?.confirmStop()}
-                    style={[st.pill, { borderColor: colors.failed, borderWidth: 1 }]}>
-                    <Text style={[st.pillText, { color: colors.failed }]}>{t('call.stopTask')}</Text>
-                  </Pressable>
-                </> : p.retaking ? (
-                  <Pressable testID="call-fs-retake-cancel" accessibilityRole="button" onPress={() => p.session?.cancelRetake()}
-                    style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                    <Text style={[st.pillText, { color: colors.text }]}>{t('call.retakeCancel')}</Text>
-                  </Pressable>
-                ) : <>
-                  <Pressable testID="call-fs-discard" accessibilityRole="button" onPress={() => p.session?.dismiss()}
-                    style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                    <Text style={[st.pillText, { color: colors.text }]}>{t('call.discard')}</Text>
-                  </Pressable>
-                  <Pressable testID="call-fs-retake" accessibilityRole="button" disabled={p.busy || p.live.muted} onPress={() => p.session?.retake()}
-                    style={[st.pill, { backgroundColor: colors.tonalBg }]}>
-                    <Text style={[st.pillText, { color: colors.accent }]}>{t(width < 360 ? 'call.retakeShort' : 'call.retake')}</Text>
-                  </Pressable>
-                  {p.draftOnly ? (
-                    <Pressable testID="call-fs-edit" accessibilityRole="button" onPress={p.onEditDraft}
-                      style={[st.pill, { backgroundColor: colors.solidBrand }]}>
-                      <Text style={[st.pillText, { color: colors.onSolid }]}>{t('call.toDraftShort')}</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable testID="call-fs-send" accessibilityRole="button" disabled={p.live.input !== 'listening'} onPress={() => void p.session?.confirm()}
-                      style={[st.pill, { backgroundColor: colors.solidBrand }]}>
-                      <Ionicons name="arrow-up" size={16} color={colors.onSolid} />
-                      <Text style={[st.pillText, { color: colors.onSolid }]}>{p.actionLabel}</Text>
-                    </Pressable>
+              {queueLayout === 'spotlight' && hasVisionOverlay && p.visionCtrl && (
+                <View style={st.visionOverlayWrap}>
+                  <CallVisionOverlay state={p.visionState} controller={p.visionCtrl} notice={p.visionNotice} />
+                </View>
+              )}
+
+              {/* Active Task Spotlight (hidden when 0 tasks; yields to confirmation bar as 1-line pill when manual confirming) */}
+              {isLive && queueLayout === 'spotlight' && !hasConfirmOverlay && (
+                <CallSpotlightCard
+                  snapshot={p.live.taskQueue}
+                  onOpenQueue={() => p.session?.taskQueue.setQueueDrawerOpen(true)}
+                  onStep={d => p.session?.taskQueue.stepSpotlight(d)}
+                />
+              )}
+
+              {/* Pre-call ready / error / connecting action card */}
+              {!isLive && !waiting && (
+                <View testID="call-fs-precall" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  {ready && !!p.speechInput && (
+                    <Text numberOfLines={1} style={[st.meta, { color: colors.textSecondary }]}>
+                      {t('call.input')} · {p.speechInput} · {t('call.output')} · {p.speechOutput}
+                    </Text>
                   )}
-                </>}
+                  <View style={st.inlineRow}>
+                    {p.systemSettings && (
+                      <Pressable testID="call-fs-permissions" accessibilityRole="button" onPress={() => void Linking.openSettings().catch(() => {})}
+                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.permissions')}</Text>
+                      </Pressable>
+                    )}
+                    <Pressable testID={ready ? 'call-fs-start' : 'call-fs-primary'} accessibilityRole="button" onPress={primaryHandler}
+                      style={[st.pill, { backgroundColor: colors.solidBrand }]}>
+                      <Ionicons name={ready ? 'call' : setup && p.hasSettings ? 'options-outline' : 'refresh'} size={16} color={colors.onSolid} />
+                      <Text style={[st.pillText, { color: colors.onSolid }]}>{t(p.primaryKey)}</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+
+              {/* Live manual confirmation / retake / stop confirmation inline bar */}
+              {hasConfirmOverlay && (
+                <View testID="call-fs-confirm-bar" style={[st.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <View style={st.inlineRow}>
+                    {p.stopping ? <>
+                      <Pressable testID="call-fs-stop-cancel" accessibilityRole="button" onPress={() => p.session?.cancelStop()}
+                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.stopCancel')}</Text>
+                      </Pressable>
+                      <Pressable testID="call-fs-stop-confirm" accessibilityRole="button" disabled={p.busy} onPress={() => void p.session?.confirmStop()}
+                        style={[st.pill, { borderColor: colors.failed, borderWidth: 1 }]}>
+                        <Text style={[st.pillText, { color: colors.failed }]}>{t('call.stopTask')}</Text>
+                      </Pressable>
+                    </> : p.retaking ? (
+                      <Pressable testID="call-fs-retake-cancel" accessibilityRole="button" onPress={() => p.session?.cancelRetake()}
+                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.retakeCancel')}</Text>
+                      </Pressable>
+                    ) : <>
+                      <Pressable testID="call-fs-discard" accessibilityRole="button" onPress={() => p.session?.dismiss()}
+                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.discard')}</Text>
+                      </Pressable>
+                      <Pressable testID="call-fs-retake" accessibilityRole="button" disabled={p.busy || p.live.muted} onPress={() => p.session?.retake()}
+                        style={[st.pill, { backgroundColor: colors.tonalBg }]}>
+                        <Text style={[st.pillText, { color: colors.accent }]}>{t(width < 360 ? 'call.retakeShort' : 'call.retake')}</Text>
+                      </Pressable>
+                      {p.draftOnly ? (
+                        <Pressable testID="call-fs-edit" accessibilityRole="button" onPress={p.onEditDraft}
+                          style={[st.pill, { backgroundColor: colors.solidBrand }]}>
+                          <Text style={[st.pillText, { color: colors.onSolid }]}>{t('call.toDraftShort')}</Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable testID="call-fs-send" accessibilityRole="button" disabled={p.live.input !== 'listening'} onPress={() => void p.session?.confirm()}
+                          style={[st.pill, { backgroundColor: colors.solidBrand }]}>
+                          <Ionicons name="arrow-up" size={16} color={colors.onSolid} />
+                          <Text style={[st.pillText, { color: colors.onSolid }]}>{p.actionLabel}</Text>
+                        </Pressable>
+                      )}
+                    </>}
+                  </View>
+                </View>
+              )}
+
+              {isLive && queueLayout === 'spotlight' && hasConfirmOverlay && (
+                <CallSpotlightCard
+                  snapshot={p.live.taskQueue}
+                  compactPill
+                  onOpenQueue={() => p.session?.taskQueue.setQueueDrawerOpen(true)}
+                  onStep={d => p.session?.taskQueue.stepSpotlight(d)}
+                />
+              )}
+            </ScrollView>
+
+            {/* Right column in desktop/landscape split mode: Vision preview above + Task Queue below (or Tab switch on short screens) */}
+            {queueLayout === 'split_board' && (
+              <View testID="call-fs-right-board" style={st.rightBoard}>
+                {compactSplitRight && (
+                  <View testID="call-fs-right-tabs" style={[st.tabRow, { backgroundColor: colors.subtleFill }]}>
+                    <Pressable testID="call-fs-tab-queue" accessibilityRole="tab" accessibilityState={{ selected: rightTab === 'queue' }}
+                      onPress={() => setRightTab('queue')} style={[st.tabBtn, rightTab === 'queue' && { backgroundColor: colors.card }]}>
+                      <Text style={[st.tabText, { color: rightTab === 'queue' ? colors.accent : colors.textSecondary }]}>{`${t('call.queue.tabQueue')}${activeTaskCount > 0 ? ` (${activeTaskCount})` : ''}`}</Text>
+                    </Pressable>
+                    <Pressable testID="call-fs-tab-vision" accessibilityRole="tab" accessibilityState={{ selected: rightTab === 'vision' }}
+                      onPress={() => setRightTab('vision')} style={[st.tabBtn, rightTab === 'vision' && { backgroundColor: colors.card }]}>
+                      <Text style={[st.tabText, { color: rightTab === 'vision' ? colors.accent : colors.textSecondary }]}>{t('call.queue.tabVision')}</Text>
+                    </Pressable>
+                  </View>
+                )}
+                {hasVisionOverlay && p.visionCtrl && (!compactSplitRight || rightTab === 'vision') && (
+                  <View testID="call-fs-right-vision" style={st.rightVisionSlot}>
+                    <CallVisionOverlay state={p.visionState} controller={p.visionCtrl} notice={p.visionNotice} />
+                  </View>
+                )}
+                {(!compactSplitRight || rightTab === 'queue') && (
+                  <CallQueuePanel
+                    snapshot={p.live.taskQueue}
+                    onClose={closeQueueDrawer}
+                    onStopTask={p.onStopTask}
+                    onLocateTask={p.onLocateTask}
+                    onOpenTargetChat={p.onOpenTargetChat}
+                  />
+                )}
               </View>
-            </View>
-          )}
-        </ScrollView>
+            )}
+          </View>
+        )}
 
         {visionMenuOpen && p.desktopVisionEnabled && p.visionCtrl && (
           <View testID="call-fs-vision-menu" style={[st.visionPopover, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -457,6 +554,21 @@ const makeStyles = () => StyleSheet.create({
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 20, height: 20, borderRadius: radius.pill, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   dockLabel: { fontSize: 12, textAlign: 'center' },
+  mainWrap: { flex: 1, minHeight: 0 },
+  splitWrap: { flexDirection: 'row', gap: 14, paddingTop: 6 },
+  rightBoard: { flex: 1, maxWidth: 440, minHeight: 0, gap: 8 },
+  rightVisionSlot: { width: '100%' },
+  tabRow: { flexDirection: 'row', borderRadius: radius.control, padding: 3, gap: 4 },
+  tabBtn: { flex: 1, minHeight: 32, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
+  tabText: { fontSize: 12, fontWeight: '600' },
+  drawerContainer: { flex: 1, minHeight: 0, gap: 8, paddingTop: 4 },
+  drawerTop: { flex: 4, minHeight: 96, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 8 },
+  drawerTopMeta: { flex: 1, minWidth: 0, gap: 5 },
+  drawerAlias: { fontSize: 17, fontWeight: '600' },
+  drawerCaption: { fontSize: 14, lineHeight: 20 },
+  miniCutBtn: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill },
+  miniCutText: { fontSize: 12, fontWeight: '600' },
+  drawerSheet: { flex: 6, minHeight: 0 },
 });
 let st = makeStyles();
 onThemeChange(() => { st = makeStyles(); });

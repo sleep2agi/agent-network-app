@@ -12,8 +12,10 @@ import { callAboutKey, callHint, canSummarizeCall, type CallExit } from './agent
 import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, isTauriDesktopRuntime, type VisionState } from './call-vision';
 import { createDesktopCallVisionBridge } from './call-vision-bridge';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
+import { CallQueueBarCapsule } from './CallTaskQueueViews';
 import AgentCallFullscreen from './AgentCallFullscreen';
-import type { CallQueueViewMode } from './call-task-queue';
+import { controlVoiceTask, createDashboardRequestId, fetchTaskInspection, recallTask } from './api';
+import type { CallQueueItem, CallQueueViewMode } from './call-task-queue';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
@@ -140,7 +142,13 @@ export function CallOutcome({ state }: { state: CallExit['state'] }) {
   );
 }
 
-export default function AgentCall(props: CallProps & { endRef: Ref<() => void>; runtime?: string | null; model?: string }) {
+export default function AgentCall(props: CallProps & {
+  endRef: Ref<() => void>;
+  runtime?: string | null;
+  model?: string;
+  onLocateTask?: (taskId: string) => void;
+  onOpenTargetChat?: (targetAlias: string) => void;
+}) {
   const { t } = useTranslation();
   const c = useAgentCall(props);
   const { stage, live, session } = c;
@@ -363,6 +371,44 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void>; 
     <Action id="expand-fullscreen" icon="expand-outline" tone="plain"
       title={t('call.fullscreen.expand')} onPress={() => switchViewMode('fullscreen')} />
   );
+  const stopQueueTask = async (item: CallQueueItem) => {
+    if (item.direction !== 'inbound' || !item.taskId) return;
+    let stopped = false;
+    if (item.status === 'working' && c.nodeId) {
+      const inspected = await fetchTaskInspection(props.cfg, item.taskId).catch(() => ({ task: null, diagnostic: null }));
+      const turnId = inspected.task?.turn_id;
+      const threadId = inspected.task?.thread_id;
+      if (turnId && threadId) {
+        const res = await controlVoiceTask(props.cfg, {
+          task_id: item.taskId,
+          node_id: c.nodeId,
+          thread_id: threadId,
+          turn_id: turnId,
+          operation: 'interrupt',
+          request_id: createDashboardRequestId(),
+          text: '',
+        }, new AbortController().signal).catch(() => 'unknown' as const);
+        if (res === 'applied') stopped = true;
+      }
+    }
+    if (!stopped) {
+      const recalled = await recallTask(props.cfg, item.taskId).catch(() => ({ ok: false as const }));
+      if (recalled.ok) stopped = true;
+    }
+    if (stopped) {
+      session?.taskQueue.ingestTaskCompleted(item.taskId, 'error');
+      props.onRefresh();
+    }
+    void session?.taskQueue.reconcileNow();
+  };
+  const locateQueueTask = (taskId: string) => {
+    switchViewMode('bar');
+    props.onLocateTask?.(taskId);
+  };
+  const openQueueTargetChat = (targetAlias: string) => {
+    switchViewMode('bar');
+    props.onOpenTargetChat?.(targetAlias);
+  };
   if (viewMode === 'fullscreen') {
     return (
       <AgentCallFullscreen
@@ -379,6 +425,9 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void>; 
         onRetry={c.retry} onSettings={c.settings}
         onToggleManual={() => { setBeforeStart(!manual); session?.setManual(!manual); }}
         onEditDraft={c.edit}
+        onStopTask={stopQueueTask}
+        onLocateTask={locateQueueTask}
+        onOpenTargetChat={openQueueTargetChat}
       />
     );
   }
@@ -475,6 +524,17 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void>; 
             <Action id="hangup" icon="call" tone="danger" title={t('chat.call.end')} onPress={endCall} />
           </View>
         </View>
+        {live.taskQueue && live.taskQueue.items.length > 0 && (
+          <View style={[wide && !beside && s.detailWide]}>
+            <CallQueueBarCapsule
+              snapshot={live.taskQueue}
+              onPress={() => {
+                session?.taskQueue.setQueueDrawerOpen(true);
+                switchViewMode('fullscreen');
+              }}
+            />
+          </View>
+        )}
         {desktopVisionEnabled && visionCtrl && visionState.activeKind && (
           <View style={[wide && !beside && s.detailWide]}>
             <CallVisionIndicator
