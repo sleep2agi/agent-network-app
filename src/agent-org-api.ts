@@ -22,7 +22,7 @@ export type DirectoryPage = {
   agentDepartmentSupported: boolean;
 };
 
-function agentOf(value: unknown): OrgAgent | null {
+function agentOf(value: unknown, fallbackNetworkId?: string): OrgAgent | null {
   if (!value || typeof value !== 'object') return null;
   const row = value as Record<string, unknown>;
   if (typeof row.node_id !== 'string' || !row.node_id.trim()) return null;
@@ -31,24 +31,35 @@ function agentOf(value: unknown): OrgAgent | null {
   let departmentId: string | null | undefined;
   if (row.department_id === null) departmentId = null;
   else if (typeof row.department_id === 'string' && row.department_id.trim()) departmentId = row.department_id.trim();
-  // #2596 —— Hub .162 起目录行带 updated_at / lifecycle_state（同 /api/nodes 的投影）。
-  // 老 Hub 没有这两格 ⇒ undefined ⇒ placeAgents 保持旧行为（不去重、不过滤）。
+  // #2596 / #2965 —— Hub 目录行带 updated_at / lifecycle_state / created_at / last_seen_at / session_count / network_id。
+  // 老 Hub 没有这些格 ⇒ undefined ⇒ placeAgents 保持旧行为（不去重、不过滤）。
   const agent: OrgAgent = departmentId === undefined
     ? { nodeId: row.node_id, alias }
     : { nodeId: row.node_id, alias, departmentId };
+  const rowNet = typeof row.network_id === 'string' && row.network_id.trim() ? row.network_id.trim() : undefined;
+  const effectiveNet = rowNet ?? (fallbackNetworkId?.trim() || undefined);
+  if (effectiveNet) agent.networkId = effectiveNet;
   if (typeof row.updated_at === 'string' && row.updated_at.trim()) agent.updatedAt = row.updated_at.trim();
   else if (row.updated_at === null) agent.updatedAt = null;
+  if (typeof row.created_at === 'string' && row.created_at.trim()) agent.createdAt = row.created_at.trim();
+  else if (row.created_at === null) agent.createdAt = null;
+  if (typeof row.last_seen_at === 'string' && row.last_seen_at.trim()) agent.lastSeenAt = row.last_seen_at.trim();
+  else if (row.last_seen_at === null) agent.lastSeenAt = null;
   if (typeof row.lifecycle_state === 'string' && row.lifecycle_state.trim()) agent.lifecycleState = row.lifecycle_state.trim();
   else if (row.lifecycle_state === null) agent.lifecycleState = null;
+  const rawSessions = row.session_count ?? row.sessions_count ?? row.active_sessions;
+  if (typeof rawSessions === 'number' && Number.isFinite(rawSessions) && rawSessions >= 0) {
+    agent.sessionCount = Math.trunc(rawSessions);
+  }
   return agent;
 }
 
-function agentsOf(value: unknown): OrgAgent[] {
+function agentsOf(value: unknown, fallbackNetworkId?: string): OrgAgent[] {
   if (!Array.isArray(value)) return [];
   const out: OrgAgent[] = [];
   const seen = new Set<string>();
   for (const item of value) {
-    const agent = agentOf(item);
+    const agent = agentOf(item, fallbackNetworkId);
     if (!agent || seen.has(agent.nodeId)) continue;
     seen.add(agent.nodeId);
     out.push(agent);
@@ -56,7 +67,7 @@ function agentsOf(value: unknown): OrgAgent[] {
   return out;
 }
 
-function personOf(value: unknown): DirectoryPerson | null {
+function personOf(value: unknown, fallbackNetworkId?: string): DirectoryPerson | null {
   if (!value || typeof value !== 'object') return null;
   const row = value as Record<string, unknown>;
   if (typeof row.user_id !== 'string' || !row.user_id.trim()) return null;
@@ -76,18 +87,18 @@ function personOf(value: unknown): DirectoryPerson | null {
     displayName: typeof row.display_name === 'string' ? row.display_name : '',
     departmentId,
     departmentName,
-    agents: agentsOf(row.agents),
+    agents: agentsOf(row.agents, fallbackNetworkId),
   };
 }
 
 /** 缺字段、垃圾项丢掉,不把整页判死。 */
-export function parseDirectoryPage(json: unknown): DirectoryPage {
+export function parseDirectoryPage(json: unknown, fallbackNetworkId?: string): DirectoryPage {
   if (!json || typeof json !== 'object') return { people: [], unowned: [], hasMore: false, nextOffset: null, agentDepartmentSupported: false };
   const row = json as Record<string, unknown>;
-  const people = Array.isArray(row.people) ? row.people.flatMap(item => { const person = personOf(item); return person ? [person] : []; }) : [];
+  const people = Array.isArray(row.people) ? row.people.flatMap(item => { const person = personOf(item, fallbackNetworkId); return person ? [person] : []; }) : [];
   return {
     people,
-    unowned: agentsOf(row.agents_without_owner),
+    unowned: agentsOf(row.agents_without_owner, fallbackNetworkId),
     hasMore: row.has_more === true,
     nextOffset: typeof row.next_offset === 'number' && Number.isFinite(row.next_offset) ? row.next_offset : null,
     agentDepartmentSupported: row.agent_department_supported === true,
@@ -131,7 +142,7 @@ async function readDirectory(cfg: HubConfig, networkId: string): Promise<Directo
     if (res.status === 404 || res.status === 405) throw new Error(`directory HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300) throw new Error(`directory HTTP ${res.status}`);
     if (res.body && typeof res.body === 'object' && (res.body as { ok?: unknown }).ok === false) throw new Error('directory not ok');
-    const parsed = parseDirectoryPage(res.body);
+    const parsed = parseDirectoryPage(res.body, networkId);
     if (offset === 0) { unowned = parsed.unowned; agentDepartmentSupported = parsed.agentDepartmentSupported; }
     for (const person of parsed.people) {
       if (person.departmentId && person.departmentName && !deptNames.has(person.departmentId)) deptNames.set(person.departmentId, person.departmentName);

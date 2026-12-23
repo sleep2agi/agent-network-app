@@ -14,9 +14,24 @@ import { subtreeIds } from './org-model';
 export type OrgAgent = {
   nodeId: string;
   alias: string;
+  networkId?: string | null;
   departmentId?: string | null;
+  createdAt?: string | null;
   updatedAt?: string | null;
+  lastSeenAt?: string | null;
   lifecycleState?: string | null;
+  sessionCount?: number | null;
+};
+
+/** #2965 —— 同 (network_id, alias) 下被折叠的历史 / 0 会话注册行摘要（只读展示，绝不删除服务端数据）。 */
+export type PriorAgentRegistration = {
+  nodeId: string;
+  networkId?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  lastSeenAt?: string | null;
+  lifecycleState?: string | null;
+  sessionCount?: number | null;
 };
 export type OrgOwner = {
   userId: string;
@@ -50,15 +65,22 @@ export type DemoMove = { nodeId: string; departmentId: string | null };
 export type PlacedAgent = {
   nodeId: string;
   alias: string;
+  networkId?: string | null;
   ownerUserId: string | null;
   ownerName: string | null;
   sourceDepartmentId: string | null;
   departmentId: string | null;
   demo: boolean;
+  /** Hub 的 `created_at`（原样，ISO / SQLite 串）；老 Hub 为 null。 */
+  createdAt?: string | null;
   /** Hub 的 `updated_at`（原样，ISO 串）；老 Hub 为 null。 */
   updatedAt?: string | null;
+  /** Hub 的 `last_seen_at`（原样，ISO 串）；老 Hub 为 null。 */
+  lastSeenAt?: string | null;
   /** Hub 的 `lifecycle_state`（`active` / `stopped` / …）；老 Hub 为 undefined。 */
   lifecycleState?: string | null;
+  /** Hub 投影的活跃会话数（0 表示从未上线/无活跃会话）；老 Hub 为 null/undefined。 */
+  sessionCount?: number | null;
   /**
    * #2596 —— 与这一行**同 alias**、但被合并掉的其它 nodeId（按活跃度降序）。
    *
@@ -66,6 +88,8 @@ export type PlacedAgent = {
    * 静默隐藏会让人以为“我的节点不见了”。保留 id 才能让界面说“另有 N 个同名节点”。
    */
   duplicateNodeIds?: string[];
+  /** #2965 —— 同 (network_id, alias) 下被折叠的历史注册明细（供 UI 展开查看 node_id / 创建时间 / 会话状态）。 */
+  priorRegistrations?: PriorAgentRegistration[];
 };
 
 /** #2596 —— 同 alias 去重 + 近 N 天过滤的开关。两者都只在 Hub 给出 `updatedAt` 时生效。 */
@@ -89,22 +113,38 @@ export function staleDays(agent: Pick<OrgAgent, 'updatedAt'>, now: number = Date
   return days > STALE_DAYS ? days : null;
 }
 
-/** `updated_at` 可能是 "2026-10-26 14:01:21"（SQLite）或 ISO；解析不了返回 null。 */
-export function agentUpdatedMs(agent: Pick<OrgAgent, 'updatedAt'>): number | null {
-  const raw = (agent.updatedAt ?? '').trim();
-  if (!raw) return null;
-  const sqliteish = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? raw.replace(' ', 'T') + 'Z' : raw;
+/** 解析 SQLite（"2026-10-26 14:01:21"）或 ISO 时间串为毫秒；解析不了返回 null。 */
+export function agentTimeMs(raw: string | null | undefined): number | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  const sqliteish = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed) ? trimmed.replace(' ', 'T') + 'Z' : trimmed;
   const ms = Date.parse(sqliteish);
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** `updated_at` 可能是 "2026-10-26 14:01:21"（SQLite）或 ISO；解析不了返回 null。 */
+export function agentUpdatedMs(agent: Pick<OrgAgent, 'updatedAt' | 'lastSeenAt'>): number | null {
+  const lastSeen = agentTimeMs(agent.lastSeenAt);
+  const updated = agentTimeMs(agent.updatedAt);
+  if (lastSeen !== null && updated !== null) return Math.max(lastSeen, updated);
+  return lastSeen ?? updated;
+}
+
 /**
- * #2596 —— 同一 alias 的多行按“谁还活着”排序：
- *   1. 有 `updatedAt` 且更新 ⇒ 更靠前；
- *   2. 都没有 `updatedAt` ⇒ `lifecycle_state === 'active'` 优先；
- *   3. 仍相同 ⇒ nodeId 字典序（**稳定**，避免每次渲染顺序抖动）。
+ * #2596 / #2965 —— 同 (network_id, alias) 多行按“谁是主活节点”排序：
+ *   1. 有活跃会话（sessionCount > 0）绝对优先于 0 会话历史注册；
+ *   2. 有 `lastSeenAt` / `updatedAt` 且更新 ⇒ 更靠前；
+ *   3. `lifecycle_state === 'active'` 优先；
+ *   4. 同为 0 会话/未上线时，`createdAt` 更新者优先；
+ *   5. 仍相同 ⇒ nodeId 字典序（稳定，避免每次渲染抖动）。
  */
 export function compareAgentLiveness(a: OrgAgent, b: OrgAgent): number {
+  const aHasSess = typeof a.sessionCount === 'number' && a.sessionCount > 0 ? 1 : 0;
+  const bHasSess = typeof b.sessionCount === 'number' && b.sessionCount > 0 ? 1 : 0;
+  if (aHasSess !== bHasSess) return bHasSess - aHasSess;
+  if (aHasSess && bHasSess && (a.sessionCount ?? 0) !== (b.sessionCount ?? 0)) {
+    return (b.sessionCount ?? 0) - (a.sessionCount ?? 0);
+  }
   const am = agentUpdatedMs(a);
   const bm = agentUpdatedMs(b);
   if (am !== null && bm !== null && am !== bm) return bm - am;
@@ -113,6 +153,11 @@ export function compareAgentLiveness(a: OrgAgent, b: OrgAgent): number {
   const aActive = (a.lifecycleState ?? '') === 'active' ? 1 : 0;
   const bActive = (b.lifecycleState ?? '') === 'active' ? 1 : 0;
   if (aActive !== bActive) return bActive - aActive;
+  const ac = agentTimeMs(a.createdAt);
+  const bc = agentTimeMs(b.createdAt);
+  if (ac !== null && bc !== null && ac !== bc) return bc - ac;
+  if (ac !== null && bc === null) return -1;
+  if (ac === null && bc !== null) return 1;
   return a.nodeId.localeCompare(b.nodeId);
 }
 
@@ -153,13 +198,17 @@ export function placeAgents(data: AgentOrgData, moves: readonly DemoMove[], opti
     byNode.set(nodeId, {
       nodeId,
       alias: agent.alias.trim() || nodeId,
+      networkId: agent.networkId ?? null,
       ownerUserId: owner?.userId ?? null,
       ownerName: owner ? ownerLabel(owner) : null,
       sourceDepartmentId: source,
       departmentId: source,
       demo: false,
+      createdAt: agent.createdAt ?? null,
       updatedAt: agent.updatedAt ?? null,
+      lastSeenAt: agent.lastSeenAt ?? null,
       lifecycleState: agent.lifecycleState ?? null,
+      sessionCount: agent.sessionCount ?? null,
     });
   };
   for (const owner of data.owners) for (const agent of owner.agents) add(agent, owner);
@@ -172,22 +221,43 @@ export function placeAgents(data: AgentOrgData, moves: readonly DemoMove[], opti
     row.demo = next !== row.sourceDepartmentId;
   }
 
-  // #2596 ① — 同 alias 折叠。只在**至少一条有 updatedAt** 时才折叠：
-  // 否则老 Hub 上“同名不同 node”是唯一信息，折掉就看不见了。
+  // #2596 / #2965 ① — 按 (network_id, alias) 折叠同名多 node 行（不同 network_id 严格隔离，绝不跨网误并）。
+  // 仅当至少一条具备活跃度/注册元数据（updatedAt/lastSeenAt/createdAt/sessionCount/networkId）时折叠，
+  // 保留老 Hub（无任何时间戳与注册元数据时）的向后兼容行为。
   const rows = [...byNode.values()];
-  const byAlias = new Map<string, PlacedAgent[]>();
+  const byNetAlias = new Map<string, PlacedAgent[]>();
   for (const row of rows) {
-    const key = row.alias.toLocaleLowerCase();
-    const list = byAlias.get(key);
-    if (list) list.push(row); else byAlias.set(key, [row]);
+    const netKey = (row.networkId ?? '').trim().toLocaleLowerCase();
+    const key = `${netKey}\u0000${row.alias.toLocaleLowerCase()}`;
+    const list = byNetAlias.get(key);
+    if (list) list.push(row); else byNetAlias.set(key, [row]);
   }
   const kept: PlacedAgent[] = [];
-  for (const list of byAlias.values()) {
+  for (const list of byNetAlias.values()) {
     if (list.length === 1) { kept.push(list[0]); continue; }
-    if (!list.some(row => agentUpdatedMs(row) !== null)) { kept.push(...list); continue; }
+    const hasRegistrationMeta = list.some(row =>
+      agentUpdatedMs(row) !== null
+      || agentTimeMs(row.createdAt) !== null
+      || typeof row.sessionCount === 'number'
+      || !!(row.networkId && row.networkId.trim()),
+    );
+    if (!hasRegistrationMeta) { kept.push(...list); continue; }
     const sorted = [...list].sort(compareAgentLiveness);
     const winner = sorted[0];
-    kept.push({ ...winner, duplicateNodeIds: sorted.slice(1).map(row => row.nodeId) });
+    const priorRows = sorted.slice(1);
+    kept.push({
+      ...winner,
+      duplicateNodeIds: priorRows.map(row => row.nodeId),
+      priorRegistrations: priorRows.map(row => ({
+        nodeId: row.nodeId,
+        networkId: row.networkId ?? null,
+        createdAt: row.createdAt ?? null,
+        updatedAt: row.updatedAt ?? null,
+        lastSeenAt: row.lastSeenAt ?? null,
+        lifecycleState: row.lifecycleState ?? null,
+        sessionCount: row.sessionCount ?? null,
+      })),
+    });
   }
 
   // #2596 ② — 近 N 天过滤。没有 updatedAt 的行**一律保留**（向后兼容）：
@@ -241,3 +311,44 @@ export function orgTree(data: Pick<AgentOrgData, 'departments'>): OrgData {
 }
 
 export const showUnassigned = (count: number) => count > 0;
+
+/** #2965 —— 搜索匹配聚合后的 Agent：匹配 alias / ownerName / 主 nodeId / 任一折叠历史注册 nodeId。 */
+export function matchesPlacedAgentQuery(agent: PlacedAgent, rawQuery: string): boolean {
+  const needle = rawQuery.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  if (`${agent.alias} ${agent.ownerName ?? ''} ${agent.nodeId}`.toLocaleLowerCase().includes(needle)) return true;
+  return (agent.priorRegistrations ?? []).some(r => r.nodeId.toLocaleLowerCase().includes(needle));
+}
+
+function shortDate(raw: string | null | undefined): string | null {
+  const ms = agentTimeMs(raw);
+  if (ms === null) return null;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+/** #2965 —— 格式化单条折叠历史注册的可读摘要（创建时间 + 会话/上线状态），由调用方传入双语译文。 */
+export function formatPriorRegistrationMeta(
+  reg: PriorAgentRegistration,
+  labels: {
+    zeroSessions: string;
+    sessionsCount: (count: number) => string;
+    neverOnline: string;
+    createdAt: (date: string) => string;
+    lastSeen: (date: string) => string;
+  },
+): string {
+  const parts: string[] = [];
+  const created = shortDate(reg.createdAt);
+  if (created) parts.push(labels.createdAt(created));
+  const seen = shortDate(reg.lastSeenAt ?? reg.updatedAt);
+  if (typeof reg.sessionCount === 'number') {
+    parts.push(reg.sessionCount > 0 ? labels.sessionsCount(reg.sessionCount) : labels.zeroSessions);
+  } else if (!seen) {
+    parts.push(labels.zeroSessions);
+  }
+  if (seen) parts.push(labels.lastSeen(seen));
+  else parts.push(labels.neverOnline);
+  return parts.join(' · ');
+}
