@@ -15,6 +15,7 @@ import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueueBarCapsule } from './CallTaskQueueViews';
 import { CallVoicePickerPanel, useCallVoicePickerState } from './CallVoicePicker';
 import AgentCallFullscreen from './AgentCallFullscreen';
+import { HeldMic, PickupSwitch } from './CallPickup';
 import { controlVoiceTask, createDashboardRequestId, fetchTaskInspection, recallTask } from './api';
 import { getHubVoiceSnapshot } from './hub-voice';
 import type { CallQueueItem, CallQueueViewMode } from './call-task-queue';
@@ -160,6 +161,13 @@ export default function AgentCall(props: CallProps & {
   const [viewMode, setViewModeState] = useState<CallQueueViewMode>(() => (props.desktop ? 'bar' : 'fullscreen'));
   const syncedSession = useRef<typeof session>(undefined);
   const manual = session ? live.manual : beforeStart;
+  const [holdAtStart, setHoldAtStart] = useState(false);
+  const hold = session ? !!live.pushToTalk : holdAtStart;
+  const toggleHold = () => {
+    if (live.input === 'sending') return;
+    session?.setPushToTalk(!hold);
+    setHoldAtStart(!hold);
+  };
   const switchViewMode = (next: CallQueueViewMode) => {
     setViewModeState(next);
     session?.taskQueue.setViewMode(next);
@@ -279,9 +287,11 @@ export default function AgentCall(props: CallProps & {
   const canTalk = playing && !live.muted && live.input === 'listening';
   const smallCut = !wide || collapsed || uiScale().fontMultiplier > 1.2;
   const level = live.input === 'capturing' && !live.muted && !playing && !motion.reduced ? c.level : 0;
-  const micStatus = live.muted ? 'chat.call.muted' : live.input === 'listening' ? 'chat.call.listening' : 'call.' + live.input;
+  const micStatus = live.muted ? 'chat.call.muted' : live.holding ? 'call.capturing' :
+    hold && live.pending && !live.retake && live.input === 'listening' ? 'call.holdReview' :
+    hold && live.input === 'listening' ? 'call.holdIdle' : live.input === 'listening' ? 'chat.call.listening' : 'call.' + live.input;
   const retaking = live.retake === 'active';
-  const status = speaking && live.handsFree && canTalk && width >= 375 ? 'call.speakOver' :
+  const status = speaking && !hold && live.handsFree && canTalk && width >= 375 ? 'call.speakOver' :
     speaking ? 'chat.call.speaking' : playing ? 'call.buffering' :
     thinking ? 'call.stage.thinking' :
     retaking && live.input !== 'recognizing' ? 'call.retaking' : micStatus;
@@ -327,13 +337,14 @@ export default function AgentCall(props: CallProps & {
   const chip = { backgroundColor: colors.tonalBg };
   const systemSettings = stage === 'unsupported' && (Platform.OS === 'ios' || Platform.OS === 'android');
   const compactSetup = ready && short;
-  const about = t(ready ? callAboutKey({
+  const about = ready && hold ? t('call.holdHint') : t(ready ? callAboutKey({
     canSend: !!c.speech?.canSend,
     canRealtime: c.speech?.canRealtime,
     manual,
     compact: compactSetup,
   }) : help, { name: props.alias });
-  const confirmation = c.speech?.canSend && (
+  const pickup = <PickupSwitch enabled={hold} toggle={toggleHold} disabled={live.input === 'sending'} />;
+  const confirmation = !hold && c.speech?.canSend && (
     <Pressable testID="call-manual" accessibilityRole="switch" accessibilityLabel={t('call.manual')}
       accessibilityState={{ checked: manual }} aria-checked={manual} style={[s.tight, { minHeight: 44 }]}
       onPress={() => { setBeforeStart(!manual); session?.setManual(!manual); }}>
@@ -433,13 +444,14 @@ export default function AgentCall(props: CallProps & {
         desktop={props.desktop} alias={props.alias} runtime={props.runtime} model={props.model}
         stage={stage} live={live} session={session} level={level} statusKey={status}
         captionText={captionText} about={about} titleKey={title} primaryKey={primary}
+        hold={hold} onToggleHold={toggleHold}
         manual={manual} canSend={!!c.speech?.canSend} speechInput={c.speech?.input} speechOutput={c.speech?.output}
         systemSettings={systemSettings} hasSettings={!!props.onSettings} actionLabel={action}
         pending={pending} retaking={retaking} stopping={stopping} draftOnly={draftOnly} busy={busy}
         playing={playing} speaking={speaking} canTalk={canTalk}
         desktopVisionEnabled={desktopVisionEnabled} visionCtrl={visionCtrl} visionState={visionState}
         visionNotice={visionNoticeText} localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
-        onMinimize={() => { props.onVideoHandled?.(); switchViewMode('bar'); }} onEnd={endCall} onStart={() => void c.start(manual)}
+        onMinimize={() => { props.onVideoHandled?.(); switchViewMode('bar'); }} onEnd={endCall} onStart={() => void c.start(manual, hold)}
         onRetry={c.retry} onSettings={c.settings}
         onToggleManual={() => { setBeforeStart(!manual); session?.setManual(!manual); }}
         onEditDraft={c.edit}
@@ -477,7 +489,7 @@ export default function AgentCall(props: CallProps & {
         </View>
         {!wait && <View style={[s.intro, wide && !short && s.indent]}>
           {!compactSetup && <Text testID="call-about" style={[s.body, secondary]}>{about}</Text>}
-          {ready && !short && confirmation}
+          {ready && <View style={[s.row, s.wrap]}>{pickup}{!short && confirmation}</View>}
           <View style={[s.actions, !ready && s.wrap]}>
             {compactSetup && confirmation}
             {ready && <View style={[s.sources, s.fill]}>
@@ -489,7 +501,7 @@ export default function AgentCall(props: CallProps & {
             {ready && props.onSettings && <Action id="settings" icon="options-outline" title={t('call.setup')} onPress={c.settings} />}
             <Action id={ready ? 'start' : setup && props.onSettings ? 'setup' : 'retry'} label tone="primary"
               icon={ready ? 'call' : setup && props.onSettings ? 'options-outline' : 'refresh'}
-              title={t(primary)} onPress={ready ? () => void c.start(manual) : setup && props.onSettings ? c.settings : c.retry} />
+              title={t(primary)} onPress={ready ? () => void c.start(manual, hold) : setup && props.onSettings ? c.settings : c.retry} />
           </View>
         </View>}
       </ScrollView> : <>
@@ -546,6 +558,7 @@ export default function AgentCall(props: CallProps & {
             <Action id="hangup" icon="call" tone="danger" title={t('chat.call.end')} onPress={endCall} />
           </View>
         </View>
+        {hold && <HeldMic session={session} live={live} />}
         {live.taskQueue && live.taskQueue.items.length > 0 && (
           <View style={[wide && !beside && s.detailWide]}>
             <CallQueueBarCapsule
@@ -570,6 +583,7 @@ export default function AgentCall(props: CallProps & {
           <ScrollView testID="call-details" keyboardShouldPersistTaps="handled" bounces={false}
             style={[s.scroll, beside && s.sideText]}
             contentContainerStyle={[s.details, wide && !beside && s.detailWide, (phone || short) && s.closeGap]}>
+            {!concise && !stopping && !pending && !short && !wide && pickup}
             {showVisionInlineButtons && <View style={s.tools}>{visionButtons}</View>}
             {desktopVisionEnabled && visionCtrl && (
               <CallVisionOverlay
@@ -672,6 +686,7 @@ export default function AgentCall(props: CallProps & {
                 {!draftOnly && <Action id="send" icon="arrow-up" label tone="primary" disabled={live.input !== 'listening'}
                   title={action} onPress={() => void session?.confirm()} />}
               </> : <>
+                {(wide || short) && pickup}
                 {confirmation}
                 {!playing && session?.canReplay && <Action id="replay" label={actionWidth >= 420 || (phone && actionWidth >= 365)} icon="play-outline"
                   tone="plain" title={t('call.replay')} onPress={() => session.replay()} />}

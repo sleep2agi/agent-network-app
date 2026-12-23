@@ -1,6 +1,11 @@
 import { registerTranslations } from './i18n';
 
 registerTranslations({
+  'call.noisy': ['嘈杂环境 · 按住说话', 'Hold to talk in noise'],
+  'call.hold': ['按住说话', 'Hold to talk'],
+  'call.holdReview': ['等待核对', 'Review your words'],
+  'call.holdIdle': ['等待说话', 'Ready to talk'],
+  'call.holdRelease': ['松开后核对', 'Release to review'],
   'call.holdHint': ['按住说话，松开后核对指令再发送。', 'Hold to talk. Release to review a task before sending.'],
   'call.standard': ['标准通话', 'Standard'],
   'call.options': ['通话选项', 'Call options'],

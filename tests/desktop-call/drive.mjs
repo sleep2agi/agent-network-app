@@ -160,6 +160,62 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       assert.equal(await call.getAttribute('aria-label'), tr('语音通话', 'Voice call'));
       await call.click();
     }
+    if (process.argv.includes('--hold')) {
+      const control = key => id((mobile ? 'call-fs-' : 'call-') + key);
+      const reachable = async button => {
+        await button.waitFor();
+        const b = await button.boundingBox();
+        assert.ok(b && b.height >= 44 && b.width >= 44 && b.y >= 0 && b.y + b.height <= height &&
+          b.x >= 0 && b.x + b.width <= width, name + ': unreachable ' + JSON.stringify(b));
+        assert.ok(await button.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return [r.top + 2, r.bottom - 2].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+        }), name + ': control covered by the dock');
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      };
+      const pickup = id('call-hold-mode');
+      const mic = id('call-hold-button');
+      await reachable(pickup);
+      await pickup.click();
+      await reachable(control('start'));
+      await capture('ready');
+      assert.equal(await page.evaluate(() => window.callTest.mic), 0);
+      await control('start').click();
+      await reachable(mic);
+      const speak = async () => {
+        await page.evaluate(() => window.talk());
+        // 400 ms synthetic speech + the VAD's normal end of utterance window.
+        await page.waitForTimeout(1150);
+      };
+      const untouched = async () => assert.deepEqual(await page.evaluate(() => {
+        const t = window.callTest;
+        return [t.transcribed.length, t.controls.length, t.send.length];
+      }), [0, 0, 0]);
+      await speak();
+      await untouched();
+      const touch = mobile && await context.newCDPSession(page);
+      const pt = await reachable(mic);
+      if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] });
+      else { await page.mouse.move(pt.x, pt.y); await page.mouse.down(); }
+      await speak();
+      await untouched();
+      await capture('holding');
+      if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else await page.mouse.up();
+      await reachable(control('send'));
+      if (mobile) {
+        const caption = await id('call-fullscreen-caption').boundingBox();
+        assert.ok(caption && caption.width > 120, name + ': transcript squeezed ' + JSON.stringify(caption));
+      }
+      await capture('draft');
+      assert.deepEqual(await page.evaluate(() => [window.callTest.transcribed.length, window.callTest.send.length]), [1, 0]);
+      await control('send').click();
+      await page.waitForFunction(() => window.callTest.send.length === 1);
+      await control('hangup').click();
+      assert.deepEqual(errors, []);
+      console.log(name + ': no ambient pickup, one draft on release and one explicit send');
+      return;
+    }
     await panel.waitFor();
     if (setup) {
       await panel.getByText('还没启用语音识别').waitFor();
@@ -491,7 +547,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
   } finally { await context.close(); }
 }
 
-try {
+async function standardCases() {
   await run('auto-queue', 375, 812, { mobile: true, theme: 'dark', auto: 'queue' });
   await run('auto-steer', 1280, 840, { auto: 'steer' });
   await run('auto-undo', 700, 812, { mobile: true, auto: 'undo' });
@@ -511,6 +567,15 @@ try {
   await run('short-popout', 520, 385, { popout: true, theme: 'dark' });
   await run('fold-retake', 375, 812, { mobile: true, multiline: true, fold: true });
   await run('lost-ack', 840, 640, { lost: true });
+}
+
+try {
+  if (process.argv.includes('--hold')) {
+    await run('hold-window', 1100, 760);
+    await run('hold-phone', 390, 844, { mobile: true });
+    await run('hold-small', 320, 568, { mobile: true, theme: 'dark' });
+    await run('hold-landscape', 667, 375, { mobile: true });
+  } else await standardCases();
 } finally {
   await browser.close();
   web.close();
