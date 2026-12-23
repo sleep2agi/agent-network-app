@@ -151,7 +151,7 @@ import {
 import UnreadBadgeFixtureScreen, { readWebFixture } from './src/UnreadBadgeFixtureScreen';
 import NotifySettingsFixtureScreen, { readNotifyFixture } from './src/NotifySettingsFixtureScreen';
 import UpdatePromptFixtureScreen, { readUpdatePromptFixture } from './src/UpdatePromptFixtureScreen';
-import { chooseAppLayout, isCompactListPaneWidth, LIST_PANE_DEFAULT_WIDTH, paneSelectionFor, resolveTwoPanePref, twoPaneListWidth, twoPaneOrientationBucket, withUpdatedTwoPanePref, type TwoPanePrefsByBucket } from './src/wide-layout';
+import { chooseAppLayout, isAndroidLike, isCompactListPaneWidth, LIST_PANE_DEFAULT_WIDTH, paneSelectionFor, resolveTwoPanePref, twoPaneListWidth, twoPaneOrientationBucket, withUpdatedTwoPanePref, type TwoPanePrefsByBucket } from './src/wide-layout';
 import TwoPaneDivider from './src/TwoPaneDivider';
 import { mobileGlowActive } from './src/glow-mode';
 import { GlassChromeProvider } from './src/glass-chrome';
@@ -234,11 +234,25 @@ const MOBILE_TABS = [
 
 // Vincent 2026-09-29 「左侧加回去」: the unfolded left rail has 任务 (list + board). It has room
 // for 服务器 too, so the rail keeps it; only the phone bottom bar dropped it.
+const androidStudio = isAndroidLike(Platform.OS, Platform.OS === 'web' ? globalThis.navigator?.userAgent : '');
 const MOBILE_RAIL_TABS = [
   ...MOBILE_TABS.slice(0, 4),
+  ...(androidStudio ? [{ key: 'studio', label: 'nav.room', icon: 'pulse-outline', iconActive: 'pulse' }] : []),
   { key: 'server', label: 'nav.server', icon: 'server-outline', iconActive: 'server' },
   MOBILE_TABS[4],
 ] as const;
+
+// Keep the same data source, access checks, and lazy loading as desktop.
+function MobileStudio({ cfg, team }: { cfg: HubConfig; team: { current: string | null } }) {
+  const { palette, toggle } = useStudioAppearance();
+  return (
+    <StudioAppearance.Provider value={palette}>
+      <Suspense fallback={<ActivityIndicator style={{ flex: 1 }} color={palette.cyan} />}>
+        <StudioScreen cfg={cfg} onToggleAppearance={toggle} mobileTeam={team} />
+      </Suspense>
+    </StudioAppearance.Provider>
+  );
+}
 
 const DESKTOP_MAIN_TABS = DESKTOP_TABS.filter(tab => tab.key !== 'settings');
 const DESKTOP_SETTINGS_TAB = DESKTOP_TABS.find(tab => tab.key === 'settings')!;
@@ -628,7 +642,11 @@ function AppRoot() {
   const [settingsSubPage, setSettingsSubPage] = useState(false);
   const inPageLeaf = phoneInPageLeaf(screen.name, settingsSubPage);
   const navChrome = navChromeFor(layout, screen.name, inPageLeaf);
-  const navActive = navActiveKey(screen.name);
+  const navActive = screen.name === 'studio' && layout === 'phone' ? 'org' : navActiveKey(screen.name);
+  // The UI-density key below can remount the screen on fold. Remember just the
+  // department ID for this visit, above that key and scoped to one login.
+  const studioTeam = useMemo(() => ({ current: null as string | null }),
+    [screen.name, cfg?.serverUrl, cfg?.profileId, cfg?.networkId, cfg?.username, cfg?.token]);
   const railShown = navChrome === 'rail';
   // Vincent 2026-10-24 (Xiaomi foldable, Hub 设置):「跟那个桌面端它不太一样」— on a wide window the rail
   // drops its labels and takes the desktop's 64 dp box (src/nav-chrome.ts railIconsOnly).
@@ -942,6 +960,10 @@ function AppRoot() {
     if (Platform.OS === 'web') installHarmonyBackHandlerShim(BackHandler);
     const sub = BackHandler.addEventListener('hardwareBackPress', markHarmonyRootBackHandler(() => {
       if (screen.name === 'guidedSetup') return false; // Handled by the guide (including cancel/back).
+      if (androidStudio && screen.name === 'studio') {
+        setScreen({ name: 'org' });
+        return true;
+      }
       // taskDetail is a full-screen leaf under the tasks tab — hardware
       // back should return to the tasks list, not skip past it back to
       // agents (that would lose the user's place in the task list).
@@ -1487,8 +1509,11 @@ function AppRoot() {
                     />
                   ) : screen.name === 'scheduled' ? (
                     <ScheduledTasksScreen key={screen.open ? `scheduled:${screen.open.seq}` : 'scheduled'} cfg={cfg} open={screen.open} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} />
+                  ) : androidStudio && screen.name === 'studio' ? (
+                    <MobileStudio cfg={cfg} team={studioTeam} />
                   ) : screen.name === 'org' ? (
                     <OrgWorkspace cfg={cfg} phone={layout === 'phone'}
+                      onOpenStudio={androidStudio ? () => setScreen({ name: 'studio' }) : undefined}
                       onChangePassword={cfg.profileId === LOCAL_HUB_PROFILE_ID ? undefined : () => { requestSettingsDetail('changePassword'); setScreen({ name: 'settings' }); }}
                       onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
                   ) : screen.name === 'messages' ? (

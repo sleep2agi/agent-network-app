@@ -52,6 +52,7 @@ import { useStudioData } from './use-studio-data';
 
 export interface StudioScreenProps {
   onToggleAppearance?: () => void;
+  mobileTeam?: { current: string | null };
   cfg: HubConfig;
   externalAdapters?: readonly StudioExternalAdapter[];
   onSelectMember?: (member: StudioMember | null) => void;
@@ -61,7 +62,7 @@ export interface StudioScreenProps {
 const StudioProjectBoard = memo(ProjectBoard);
 const StudioRightHud = memo(RightHud);
 
-export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance }: StudioScreenProps) {
+export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance, mobileTeam }: StudioScreenProps) {
   const P = useStudioPalette();
   // Publish before paint. Only leaving Studio clears the override, never a
   // palette change or opening/closing the nested screen preview.
@@ -111,6 +112,23 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   );
   const showModelInfo = useShowModelInfo();
   const data = useStudioData(cfg, { allLabel, externalAdapters: effectiveAdapters, showModelInfo });
+
+  // Restore after the Hub has returned the departments visible to this user.
+  // No cached staff, tasks or permissions are carried across a remount.
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!mobileTeam || data.loading || !data.orgData) return;
+    if (!restored.current) {
+      restored.current = true;
+      const id = mobileTeam.current;
+      if (id && data.selectedOrgId === STUDIO_ALL_ORG_ID && data.orgOptions.some(option => option.id === id)) {
+        pendingDrillRef.current = true;
+        data.setSelectedOrgId(id);
+        return;
+      }
+    }
+    mobileTeam.current = data.selectedOrgId === STUDIO_ALL_ORG_ID ? null : data.selectedOrgId;
+  }, [mobileTeam, data.loading, data.orgData, data.orgOptions, data.selectedOrgId, data.setSelectedOrgId]);
 
   const orgTitle = data.selectedOrg.displayAlias ?? data.selectedOrg.name;
   const displayOrg = useMemo(() => {

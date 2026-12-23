@@ -1,16 +1,19 @@
 // Walk the real Studio screen with a synthetic three-level organization and a restricted parent feed.
 import assert from 'node:assert/strict';
-import { serveExport, initScript, findChromium, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
+import { ANDROID_UA, serveExport, initScript, findChromium, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || findChromium(), headless: true });
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: TEST_LOCALE, hasTouch: true });
-  const id = key => page.getByTestId(key);
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.setDefaultTimeout(8000);
+  if (process.argv.includes('--fold')) await checkFoldable();
+  else await checkDesktop();
+} finally {
+  await browser.close();
+  web.close();
+}
+
+async function seedStudio(page) {
   await page.addInitScript(initScript, { theme: 'dark' });
   await page.addInitScript(() => {
     if (window === window.top) localStorage.setItem('theme_mode_v1', 'dark');
@@ -57,6 +60,15 @@ try {
       if (url.pathname === '/api/org/live-flow') return { ok: true, events: window.liveTransfers, edges: [] };
     };
   });
+}
+
+async function checkDesktop() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: TEST_LOCALE, hasTouch: true });
+  const id = key => page.getByTestId(key);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(8000);
+  await seedStudio(page);
   await page.goto(web.url + '?safeAreaSim=0,0,0,0');
   await page.waitForFunction(() => !!window.__anetLayoutSweep);
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
@@ -520,7 +532,64 @@ try {
   assert.equal(await page.evaluate(() => window.stopWatching()), 0, 'do not build the full network in the outgoing team');
   assert.deepEqual(errors, []);
   console.log('PASS Studio locate, open, child-only members, inspector, sibling, parent, home and keyboard entry');
-} finally {
-  await browser.close();
-  web.close();
+}
+
+// WEB_DIR=<expo web export> node tests/studio-teams-6518/drive.mjs --fold
+// Use touch events and the public navigation instead of forcing a Studio route.
+async function checkFoldable() {
+  const page = await browser.newPage({ viewport: { width: 772, height: 730 }, locale: TEST_LOCALE,
+    hasTouch: true, isMobile: true, userAgent: ANDROID_UA });
+  const id = key => page.getByTestId(key);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(8500);
+  await seedStudio(page);
+  await page.goto(web.url + '?safeAreaSim=26,0,16,0');
+  await id('nav-rail-studio').tap();
+  await id('studio-panorama-canvas').waitFor();
+  const hit = id('panorama-stage-hit');
+  const rect = await hit.boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  const pinch = (type, gap) => cdp.send('Input.dispatchTouchEvent', { type,
+    touchPoints: gap ? [-1, 1].map((sign, i) => ({
+      x: rect.x + rect.width / 2 + sign * gap, y: rect.y + rect.height / 2, id: i + 1,
+    })) : [],
+  });
+  await pinch('touchStart', 65);
+  await pinch('touchMove', 86);
+  await pinch('touchMove', 106);
+  await pinch('touchEnd', 0);
+  const stage = id('panorama-zoom-stage');
+  await stage.filter({ hasText: /1[3-8]\d%/ }).waitFor();
+  // Let the last pointer update paint before measuring the zoom control for the next tap.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await id('panorama-fit').tap();
+  await stage.filter({ hasText: '100%' }).waitFor();
+  assert.equal(await id('panorama-dept-drawer').count(), 0, 'lifting two fingers is not a tap');
+  const plant = await id('panorama-team-anchor-plant').boundingBox();
+  await page.touchscreen.tap(plant.x + plant.width / 2, plant.y + plant.height / 2);
+  await id('panorama-enter-topology').tap();
+  const selected = id('studio-org-switcher').filter({ hasText: 'MES' });
+  await selected.waitFor();
+  await page.waitForFunction(() => window.teamScopes.includes('plant'));
+  for (const [width, height] of [[365, 814], [700, 726], [930, 783], [772, 730]]) {
+    await page.setViewportSize({ width, height });
+    await id(width < 700 ? 'mobile-tab-org' : 'nav-rail-studio').waitFor();
+    await selected.waitFor();
+    for (const [pane, zone] of [['activity', 'hud'], ['board', 'board'], ['map', 'canvas']]) {
+      const tab = id('studio-tab-' + pane);
+      await tab.tap();
+      await id('studio-' + zone + '-zone').waitFor();
+    }
+    await selected.waitFor();
+  }
+  await id('studio-back-panorama').tap();
+  await id('studio-panorama-canvas').waitFor();
+  await page.setViewportSize({ width: 640, height: 753 });
+  await id('mobile-tab-org').tap();
+  await id('org-open-studio').tap();
+  await id('studio-panorama-canvas').waitFor();
+  assert.equal(await selected.count(), 0, 'leaving the room ends the saved selection');
+  assert.deepEqual(errors, []);
+  console.log('PASS Android viewport: rail, pinch, team, fold/unfold, panes and narrow Org entry');
 }
