@@ -1,22 +1,31 @@
 import ExpoModulesCore
 
 // Expo 56 AudioStream.start sets .record even if setAudioModeAsync requested
-// .playAndRecord. Keep dictation on that stream and own only foreground calls.
+// .playAndRecord. Keep dictation on that stream and own active voice calls
+// across foreground, background, and lock-screen transitions (#6658).
 public final class AnetCallAudioModule: Module {
   private let capture = CallCapture()
 
+  private func wireCaptureCallbacks() {
+    self.capture.onInterrupted = { [weak self] id, paused in
+      self?.sendEvent("onCallInterrupted", ["id": id, "paused": paused])
+    }
+  }
+
   public func definition() -> ModuleDefinition {
     Name("AnetCallAudio")
-    Events("onCallSamples", "onCallEnded", "onCallPlayed")
+    Events("onCallSamples", "onCallPlayed", "onCallEnded", "onCallInterrupted")
 
     AsyncFunction("start") { (id: String) -> [String: String] in
-      try self.capture.start(id) { [weak self] event, body in
+      self.wireCaptureCallbacks()
+      return try self.capture.start(id) { [weak self] event, body in
         self?.sendEvent(event, body)
       }
     }.runOnQueue(.main)
 
     AsyncFunction("startRealtime") { (id: String) -> [String: String] in
-      try self.capture.start(id, realtime: true) { [weak self] event, body in
+      self.wireCaptureCallbacks()
+      return try self.capture.start(id, realtime: true) { [weak self] event, body in
         self?.sendEvent(event, body)
       }
     }.runOnQueue(.main)
@@ -35,7 +44,9 @@ public final class AnetCallAudioModule: Module {
       self.capture.stop(id)
     }.runOnQueue(.main)
 
-    OnAppEntersBackground { self.capture.close() }
-    OnDestroy { self.capture.close() }
+    OnDestroy {
+      self.capture.onInterrupted = nil
+      self.capture.close()
+    }
   }
 }

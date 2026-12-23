@@ -6,20 +6,152 @@ final class CallCapture {
   private static let externalOutputPorts: Set<AVAudioSession.Port> = [
     .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .airPlay, .carAudio, .usbAudio
   ]
+  var onInterrupted: ((String, Bool) -> Void)?
   private var active: String?
   private var engine: AVAudioEngine?
   private var speaker: AVAudioPlayerNode?
   private var generation = 0
+  private var interrupted = false
   private var observers: [NSObjectProtocol] = []
+
+  private func hasExternalOutputRoute(_ session: AVAudioSession) -> Bool {
+    session.currentRoute.outputs.contains {
+      Self.externalOutputPorts.contains($0.portType)
+    }
+  }
 
   private func preferSpeakerIfNoExternalRoute(_ session: AVAudioSession) {
     let outputs = session.currentRoute.outputs
-    let hasExternal = outputs.contains {
-      Self.externalOutputPorts.contains($0.portType)
-    }
+    let hasExternal = hasExternalOutputRoute(session)
     let alreadySpeaker = outputs.contains { $0.portType == .builtInSpeaker }
     if !hasExternal && !alreadySpeaker {
       try? session.overrideOutputAudioPort(.speaker)
+    } else if hasExternal && alreadySpeaker {
+      try? session.overrideOutputAudioPort(.none)
+    }
+  }
+
+  private func installInputTap(
+    id: String,
+    graph: AVAudioEngine,
+    session: AVAudioSession,
+    emit: @escaping (String, [String: Any?]) -> Void
+  ) throws {
+    let mic = graph.inputNode
+    // Voice processing is optional. Report the effective state, not the request.
+    try? mic.setVoiceProcessingEnabled(true)
+    mic.removeTap(onBus: 0)
+    let format = mic.outputFormat(forBus: 0)
+    guard format.sampleRate >= 8000, format.channelCount > 0,
+          format.commonFormat == .pcmFormatFloat32,
+          !format.isInterleaved || format.channelCount == 1 else { throw CaptureError.invalidFormat }
+    let rate = format.sampleRate
+    mic.installTap(onBus: 0, bufferSize: AVAudioFrameCount(rate * 0.04), format: format) {
+      [weak self] buffer, _ in
+      guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { return }
+      // Copy one channel before the engine recycles its buffer. Encoding and
+      // event delivery happen off the audio thread, never to disk.
+      let bytes = Data(bytes: samples, count: Int(buffer.frameLength) * MemoryLayout<Float>.size)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.active == id, !self.interrupted, let engine = self.engine else { return }
+        // A player or a route change can reconfigure the shared session.
+        // Sample this off the render thread and fail closed on bypass.
+        let input = engine.inputNode
+        let processed = engine.isRunning && session.category == .playAndRecord &&
+          session.mode == .voiceChat && input.isVoiceProcessingEnabled &&
+          !input.isVoiceProcessingBypassed
+        emit("onCallSamples", ["id": id, "pcm": bytes.base64EncodedString(),
+                               "rate": rate, "echoCancellation": processed])
+      }
+    }
+  }
+
+  private func handleInterruption(
+    id: String,
+    session: AVAudioSession,
+    note: Notification,
+    emit: @escaping (String, [String: Any?]) -> Void,
+    end: @escaping () -> Void
+  ) {
+    guard active == id,
+          let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+    if type == AVAudioSession.InterruptionType.began.rawValue {
+      interrupted = true
+      speaker?.pause()
+      onInterrupted?(id, true)
+    } else if type == AVAudioSession.InterruptionType.ended.rawValue {
+      resumeAfterInterruption(id: id, session: session, attempt: 0, emit: emit, end: end)
+    }
+  }
+
+  private func resumeAfterInterruption(
+    id: String,
+    session: AVAudioSession,
+    attempt: Int,
+    emit: @escaping (String, [String: Any?]) -> Void,
+    end: @escaping () -> Void
+  ) {
+    guard active == id else { return }
+    do {
+      try session.setActive(true)
+      preferSpeakerIfNoExternalRoute(session)
+      if let graph = engine, !graph.isRunning {
+        do {
+          try graph.start()
+        } catch {
+          try installInputTap(id: id, graph: graph, session: session, emit: emit)
+          try graph.start()
+        }
+      }
+      // Drop pre-interruption stale audio buffers and safely resume the player node.
+      generation += 1
+      speaker?.stop()
+      if let player = speaker, engine?.isRunning == true {
+        player.play()
+      }
+      interrupted = false
+      onInterrupted?(id, false)
+    } catch {
+      if attempt < 2 {
+        let delay: TimeInterval = attempt == 0 ? 0.3 : 0.6
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+          self?.resumeAfterInterruption(id: id, session: session, attempt: attempt + 1, emit: emit, end: end)
+        }
+      } else {
+        end()
+      }
+    }
+  }
+
+  private func handleRouteChange(
+    id: String,
+    session: AVAudioSession,
+    note: Notification,
+    emit: @escaping (String, [String: Any?]) -> Void
+  ) {
+    guard active == id,
+          let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
+    if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
+       reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue {
+      if reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue,
+         hasExternalOutputRoute(session) {
+        try? session.overrideOutputAudioPort(.none)
+      }
+      self.preferSpeakerIfNoExternalRoute(session)
+      if !interrupted, let graph = engine, !graph.isRunning {
+        do {
+          try graph.start()
+        } catch {
+          try? installInputTap(id: id, graph: graph, session: session, emit: emit)
+          try? graph.start()
+        }
+        if let player = speaker, graph.isRunning, !player.isPlaying {
+          player.play()
+        }
+      }
+    } else if reason == AVAudioSession.RouteChangeReason.categoryChange.rawValue ||
+              reason == AVAudioSession.RouteChangeReason.override.rawValue {
+      self.preferSpeakerIfNoExternalRoute(session)
     }
   }
 
@@ -28,8 +160,11 @@ final class CallCapture {
     guard !id.isEmpty, active == nil, session.recordPermission == .granted,
           session.isInputAvailable else { throw CaptureError.unavailable }
     active = id
+    interrupted = false
     do {
-      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
+      // Keep .playAndRecord + .voiceChat + speaker/Bluetooth active across lock screen and mute
+      // (JS mute drops mic frames without stopping AVAudioEngine so iOS won't suspend after 30s).
+      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP]
       #if compiler(>=6.2)
       options.insert(.allowBluetoothHFP)
       #else
@@ -39,32 +174,7 @@ final class CallCapture {
       try session.setActive(true)
       preferSpeakerIfNoExternalRoute(session)
       let graph = AVAudioEngine()
-      let mic = graph.inputNode
-      // Voice processing is optional. Report the effective state, not the request.
-      try? mic.setVoiceProcessingEnabled(true)
-      let format = mic.outputFormat(forBus: 0)
-      guard format.sampleRate >= 8000, format.channelCount > 0,
-            format.commonFormat == .pcmFormatFloat32,
-            !format.isInterleaved || format.channelCount == 1 else { throw CaptureError.invalidFormat }
-      let rate = format.sampleRate
-      mic.installTap(onBus: 0, bufferSize: AVAudioFrameCount(rate * 0.04), format: format) {
-        [weak self] buffer, _ in
-        guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { return }
-        // Copy one channel before the engine recycles its buffer. Encoding and
-        // event delivery happen off the audio thread, never to disk.
-        let bytes = Data(bytes: samples, count: Int(buffer.frameLength) * MemoryLayout<Float>.size)
-        DispatchQueue.main.async { [weak self] in
-          guard let self, self.active == id, let engine = self.engine else { return }
-          // A player or a route change can reconfigure the shared session.
-          // Sample this off the render thread and fail closed on bypass.
-          let input = engine.inputNode
-          let processed = engine.isRunning && session.category == .playAndRecord &&
-            session.mode == .voiceChat && input.isVoiceProcessingEnabled &&
-            !input.isVoiceProcessingBypassed
-          emit("onCallSamples", ["id": id, "pcm": bytes.base64EncodedString(),
-                                 "rate": rate, "echoCancellation": processed])
-        }
-      }
+      try installInputTap(id: id, graph: graph, session: session, emit: emit)
       engine = graph
       if realtime {
         guard let output = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else {
@@ -85,20 +195,23 @@ final class CallCapture {
         emit("onCallEnded", ["id": id])
       }
       observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
-        object: session, queue: .main) { note in
-          if let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-             type == AVAudioSession.InterruptionType.began.rawValue { end() }
+        object: session, queue: .main) { [weak self] note in
+          self?.handleInterruption(id: id, session: session, note: note, emit: emit, end: end)
         })
       observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification,
         object: session, queue: .main) { [weak self] note in
-          guard let self, self.active == id,
-                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
-          if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
-             reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue {
-            end()
-          } else if reason == AVAudioSession.RouteChangeReason.categoryChange.rawValue ||
-                    reason == AVAudioSession.RouteChangeReason.override.rawValue {
-            self.preferSpeakerIfNoExternalRoute(session)
+          self?.handleRouteChange(id: id, session: session, note: note, emit: emit)
+        })
+      observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange,
+        object: graph, queue: .main) { [weak self] _ in
+          guard let self, self.active == id, !self.interrupted, let currentGraph = self.engine else { return }
+          self.preferSpeakerIfNoExternalRoute(session)
+          try? self.installInputTap(id: id, graph: currentGraph, session: session, emit: emit)
+          if !currentGraph.isRunning {
+            try? currentGraph.start()
+          }
+          if let player = self.speaker, currentGraph.isRunning, !player.isPlaying {
+            player.play()
           }
         })
       return ["input": session.currentRoute.inputs.first?.portName ?? "",
@@ -112,7 +225,15 @@ final class CallCapture {
   // Use the same play-and-record engine as the mic. The player's mixer
   // resamples to the current route. Report device playback, not scheduling.
   func play(_ id: String, pcm: String, played: @escaping () -> Void) throws {
-    guard active == id, let player = speaker, engine?.isRunning == true,
+    guard active == id else { throw CaptureError.unavailable }
+    if interrupted {
+      DispatchQueue.main.async { played() }
+      return
+    }
+    if let graph = engine, !graph.isRunning {
+      try? graph.start()
+    }
+    guard let player = speaker, engine?.isRunning == true,
           let bytes = Data(base64Encoded: pcm), !bytes.isEmpty, bytes.count <= 196608, bytes.count % 2 == 0,
           let audio = AVAudioPCMBuffer(pcmFormat: player.outputFormat(forBus: 0),
                                        frameCapacity: AVAudioFrameCount(bytes.count / 2)),
@@ -143,6 +264,7 @@ final class CallCapture {
   func stop(_ id: String) {
     guard active == id else { return }
     clear(id)
+    interrupted = false
     speaker = nil
     active = nil
     for observer in observers { NotificationCenter.default.removeObserver(observer) }

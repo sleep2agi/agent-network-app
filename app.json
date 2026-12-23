@@ -16,6 +16,9 @@
         "NSPhotoLibraryAddUsageDescription": "允许把图片和视频保存到相册",
         "LSApplicationQueriesSchemes": [
           "itms-beta"
+        ],
+        "UIBackgroundModes": [
+          "audio"
         ]
       }
     },
@@ -60,8 +63,8 @@
         {
           "microphonePermission": "ANet 使用麦克风进行语音输入和通话。所选语音服务会处理你的语音。标准通话可自动发送指令，Grok Voice 通话需点按确认。",
           "recordAudioAndroid": true,
-          "enableBackgroundRecording": false,
-          "enableBackgroundPlayback": false
+          "enableBackgroundRecording": true,
+          "enableBackgroundPlayback": true
         }
       ],
       "./plugins/with-no-aps-environment",
@@ -93,6 +96,8 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.WAKE_LOCK",
         "android.permission.ACCESS_NOTIFICATION_POLICY"
       ]
