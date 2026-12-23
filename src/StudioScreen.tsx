@@ -112,6 +112,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const showModelInfo = useShowModelInfo();
   const data = useStudioData(cfg, { allLabel, externalAdapters: effectiveAdapters, showModelInfo });
 
+  const orgTitle = data.selectedOrg.displayAlias ?? data.selectedOrg.name;
+  const displayOrg = useMemo(() => {
+    const org = data.orgData;
+    const alias = data.selectedOrg.displayAlias;
+    if (!org || !alias) return org;
+    return { ...org, departments: org.departments.map(d =>
+      d.id === data.selectedOrgId ? { ...d, name: alias } : d) };
+  }, [data.orgData, data.selectedOrgId, data.selectedOrg.displayAlias]);
+
   const filteredOrgs = useMemo(
     () => filterStudioOrgOptions(data.orgOptions, orgQuery),
     [data.orgOptions, orgQuery],
@@ -155,7 +164,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       members: data.members,
       requirements: data.requirements,
       metrics: data.metrics,
-      orgData: data.orgData,
+      orgData: displayOrg,
       selectedOrgId: data.selectedOrgId,
       liveFlowEvents: data.liveFlowEvents,
       liveFlowEdges: data.liveFlowEdges,
@@ -166,7 +175,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       data.members,
       data.requirements,
       data.metrics,
-      data.orgData,
+      displayOrg,
       data.selectedOrgId,
       data.liveFlowEvents,
       data.liveFlowEdges,
@@ -197,11 +206,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const queryText = showPanorama ? panoramaSearch : topSearch;
   const setQueryText = showPanorama ? setPanoramaSearch : setTopSearch;
   const teamNames = useMemo(() => new Map(data.orgOptions.filter(option => !option.isAll)
-    .map(option => [option.id, option.name])), [data.orgOptions]);
+    .map(option => [option.id, option.displayAlias ?? option.name])), [data.orgOptions]);
   const teamMatches = useMemo(() => findStudioTeams(data.orgOptions, queryText, data.selectedOrgId),
     [data.orgOptions, queryText, data.selectedOrgId]);
-  const { parent, groupTargets, peers } = useMemo(() => studioTeamLinks(data.orgData, data.selectedOrgId, topology.groups),
+  const { parent, groupTargets, peers, quickPeers } = useMemo(() => studioTeamLinks(data.orgData, data.selectedOrgId, topology.groups),
     [data.orgData, data.selectedOrgId, topology.groups]);
+  const compactPeer = !wide && size.width >= 620 && quickPeers.find(peer => peer.id !== data.selectedOrgId);
   const searchHighlightNodeId = useMemo(
     () => (topSearch.trim() ? resolveTopSearchNodeId(topSearch, topology) : null),
     [topSearch, topology],
@@ -356,7 +366,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // Use the board for progress, and keep the actual queue count in reach even
   // with no tasks on the board. Do not infer it from employee availability.
   const executionCount = data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
-    team={isAllOrg ? null : data.selectedOrg.name} />;
+    team={isAllOrg ? null : orgTitle} />;
   const allViewToggle = isAllOrg && !data.externalSnapshot && topology.allNodes.length > 0 && !data.loading ? (
     <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? {
       gap: size.width < 1050 ? 1 : 5,
@@ -494,10 +504,21 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           >
             {(!compactBar || isAllOrg) && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
             <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
-              {data.selectedOrg.name}
+              {orgTitle}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
           </Pressable>
+          {compactPeer && (
+            <Pressable testID="studio-compact-peer" accessibilityRole="button"
+              accessibilityLabel={t('studio.enterGroup', { group: compactPeer.name })}
+              onPress={() => openTeam(compactPeer.id)}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6,
+                paddingHorizontal: 8, height: 34, borderRadius: radius.item,
+                backgroundColor: pressed ? P.cardHoverBg : 'transparent' })}>
+              <Ionicons name="swap-horizontal-outline" size={15} color={P.textSecondary} />
+              <Text numberOfLines={1} style={{ color: P.cyan, fontSize: 13 }}>{compactPeer.name}</Text>
+            </Pressable>
+          )}
           {wide && allViewToggle && <View style={{ width: 1, height: 18, backgroundColor: P.border }} />}
           {wide && allViewToggle}
           {wide && mapControls}
@@ -645,12 +666,13 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               <View key={team.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: P.cyanSoft,
                 gap: 6, paddingHorizontal: 10, borderRadius: radius.item, marginBottom: 3 }}>
                 <Pressable testID={showOrg ? `studio-locate-team-${team.id}` : `studio-enter-team-${team.id}`} accessibilityRole="button"
-                  accessibilityLabel={showOrg ? t('studio.locateTeam') + ' ' + team.pathLabel : t('studio.enterGroup', { group: team.pathLabel })}
+                  accessibilityLabel={showOrg ? t('studio.locateTeam') + ' ' + (team.displayAlias ?? team.pathLabel)
+                    : t('studio.enterGroup', { group: team.displayAlias ?? team.pathLabel })}
                   onPress={() => selectTeamResult(team.id)}
                   style={{ flex: 1, alignItems: 'center', flexDirection: 'row', paddingVertical: 9, gap: 9 }}>
                   <Ionicons name="git-network-outline" size={18} color={P.cyan} />
                   <View style={{ flex: 1, gap: 3 }}>
-                    <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{team.name}</Text>
+                    <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{team.displayAlias ?? team.name}</Text>
                     <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11 }}>{team.pathLabel}</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={14} color={P.cyan} />
@@ -769,7 +791,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 >
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text style={{ color: P.textBright, fontSize: 13, fontWeight: selected ? '600' : '500' }} numberOfLines={1}>
-                      {opt.pathLabel}
+                      {opt.displayAlias ? opt.displayAlias + ' · ' + opt.pathLabel : opt.pathLabel}
                     </Text>
                     <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
                       {t('studio.orgMembersMeta', { count: opt.memberCount, groups: opt.childCount })}
@@ -1076,7 +1098,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   onChangeRows={wide && showPanorama && boardRows === 2 ? setPanoramaRows : undefined}
                   expanded={!wide}
                   testID="studio-board-zone"
-                  orgName={data.selectedOrg.name}
+                  orgName={orgTitle}
                   items={boardItems}
                   members={data.members}
                   externalSnapshot={data.externalSnapshot}
@@ -1098,6 +1120,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               team={isAllOrg ? null : data.selectedOrg}
               teamNames={teamNames}
               peers={peers}
+              quickPeers={quickPeers}
               onEnterTeam={openTeam}
               width={side}
               previewSize={!wide || size.height < 830 ? 3 : size.height < 1000 ? 4 : 5}

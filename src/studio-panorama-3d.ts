@@ -1,6 +1,7 @@
 // Studio panorama. Each point corresponds to one employee.
 // Grade sets point size. Live handoffs are distinct from reporting lines.
 // Projection and hit testing share the positions used by both renderers.
+import { studioGatewayPair } from './studio-team-presentation';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { Department, OrgData } from './org-model';
@@ -89,6 +90,7 @@ export interface Panorama3DTeamNode {
   id: string;
   name: string;
   cleanName: string;
+  paired?: boolean;
   displayCount: number;
   displayLabel: string;
   parentId: string | null;
@@ -725,6 +727,7 @@ export function buildPanorama3DScene(input: {
   maxArcs?: number;
 }): Panorama3DScene {
   const ungroupedLabel = input.ungroupedLabel?.trim() || '未分组';
+  const pair = studioGatewayPair(input.orgData?.departments ?? []);
   const rawBuckets = resolve3LevelOrgBuckets(input.members, input.orgData, ungroupedLabel);
   const ungroupedBucket = rawBuckets.find(b => b.isUngrouped) ?? null;
   const groupedBuckets = rawBuckets.filter(b => !b.isUngrouped);
@@ -884,13 +887,14 @@ export function buildPanorama3DScene(input: {
     const commanderNodeId = lead?.nodeId ?? null;
     const commanderName = lead?.displayName || lead?.alias || bucket.name;
 
-    const cleanName = sanitizeTeamDisplayName(bucket.name);
+    const cleanName = pair?.gateway === bucket.id ? pair.caption : sanitizeTeamDisplayName(bucket.name);
     const displayCount = subCount;
     const prefix = bucket.orgLevel === 3 ? '↳ ' : '';
 
     const teamNode: Panorama3DTeamNode = {
       id: bucket.id,
       name: bucket.name,
+      paired: !!pair && (pair.work === bucket.id || pair.gateway === bucket.id),
       cleanName: `${prefix}${cleanName}`,
       displayCount,
       displayLabel: `${prefix}${cleanName} ${displayCount}`,
@@ -1066,7 +1070,10 @@ export function buildPanorama3DScene(input: {
     { x: -0.66, y: 0.50 },   // #7 TM知识库 9
     { x: -0.50, y: -0.54 },  // #8 TM安全 8
     { x: -1.04, y: 0.40 },   // #9 TMAI评测运维 8
-    { x: 0.06, y: 0.54 },    // #10 TMAI网关 6
+    // Leave room between the linked teams and the outer rows of unassigned staff
+    // for a full, clickable caption on short windows.
+    pair && majorGroups[0]?.buckets.some(b => b.id === pair.work)
+      ? { x: -0.08, y: 0.50 } : { x: 0.06, y: 0.54 },
     { x: -0.92, y: -0.44 },  // #11 TM云盘 4
   ];
 
@@ -1135,6 +1142,19 @@ export function buildPanorama3DScene(input: {
       });
     }
 
+    // Use the closest sibling position before projecting children. Only coordinates
+    // change, so team IDs, size rankings, drill targets and membership stay intact.
+    if (pair) {
+      const work = allPlaced.find(p => p.b.id === pair.work);
+      const gateway = allPlaced.find(p => p.b.id === pair.gateway);
+      if (work && gateway) {
+        const distance = (p: typeof work) => Math.hypot(p.x - work.x, p.y - work.y);
+        const near = allPlaced.reduce((best, p) =>
+          p !== work && distance(p) < distance(best) ? p : best, gateway);
+        [gateway.x, near.x] = [near.x, gateway.x];
+        [gateway.y, near.y] = [near.y, gateway.y];
+      }
+    }
     const l2Count = allPlaced.length;
     for (let pIdx = 0; pIdx < l2Count; pIdx++) {
       const parent = allPlaced[pIdx];
@@ -1795,6 +1815,7 @@ export function projectPanorama3DFrame(input: {
     const fA = focusedSubtreeTeamIds.has(a.team.id) ? 0 : 1;
     const fB = focusedSubtreeTeamIds.has(b.team.id) ? 0 : 1;
     if (fA !== fB) return fA - fB;
+    if (!!a.team.paired !== !!b.team.paired) return a.team.paired ? -1 : 1;
     const prioA = a.team.orgLevel === 2 ? 0 : a.team.orgLevel === 3 ? 1 : 2;
     const prioB = b.team.orgLevel === 2 ? 0 : b.team.orgLevel === 3 ? 1 : 2;
     return prioA - prioB || b.team.subtreeCount - a.team.subtreeCount || a.team.rank - b.team.rank;
@@ -2303,7 +2324,7 @@ export function buildPanoramaClusterSummary(input: {
     anchorY: proj?.y ?? input.frame?.stageCenter.y ?? 0,
     clusterR: proj?.r ?? 36,
     orgLevel: tm.orgLevel,
-    displayName: sanitizeTeamDisplayName(tm.name),
+    displayName: tm.orgLevel === 2 ? tm.cleanName : sanitizeTeamDisplayName(tm.name),
     parentDisplayName: tm.parentTeamName ? sanitizeTeamDisplayName(tm.parentTeamName) : null,
     commanderName: tm.commanderName,
     commanderGrade: tm.commanderGrade,
