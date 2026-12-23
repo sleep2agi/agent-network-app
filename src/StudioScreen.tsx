@@ -1,7 +1,7 @@
 // #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
-import { useStudioPalette } from './studio-appearance';
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { setActiveStudioChromePalette, useStudioPalette } from './studio-appearance';
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
@@ -63,6 +63,11 @@ const StudioRightHud = memo(RightHud);
 
 export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance }: StudioScreenProps) {
   const P = useStudioPalette();
+  // Publish before paint. Only leaving Studio clears the override, never a
+  // palette change or opening/closing the nested screen preview.
+  useLayoutEffect(() => { setActiveStudioChromePalette(P); }, [P]);
+  useLayoutEffect(() => () => setActiveStudioChromePalette(null), []);
+
   const { t } = useTranslation();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
