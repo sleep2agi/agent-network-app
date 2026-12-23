@@ -51,7 +51,21 @@ import {
 import { variantOutcomeOf } from './variant-outcome';
 import { suggestedModels } from './runtime-catalog';
 import { isAgyRuntime } from './acp-model-edit';
-import { catalogStatusLine, catalogErrorText, isOpenCodeV2Node, modelIdsFromCatalog, peerCatalogSources, reportedCatalogModels, reportsCatalogSince, catalogStateOf, catalogNoticeFor, canRetryCatalog } from './opencode-v2-model-list';
+import {
+  CATALOG_FALLBACK_TIMEOUT_MS,
+  catalogStatusLine,
+  catalogErrorText,
+  isOpenCodeV2Node,
+  loadOpenCodeCatalogBounded,
+  modelIdsFromCatalog,
+  peerCatalogSources,
+  raceCatalogTimeout,
+  reportedCatalogModels,
+  reportsCatalogSince,
+  catalogStateOf,
+  catalogNoticeFor,
+  canRetryCatalog,
+} from './opencode-v2-model-list';
 import { opencodeFlagsOf,
   generationOf,
 } from './node-info';
@@ -81,8 +95,9 @@ import { colors, spacing, radius } from './theme';
  */
 async function peerModelList(cfg: HubConfig, node: HubNode): Promise<{ models: string[]; nodes: number }> {
   try {
-    const { nodes } = await fetchHubNodes(cfg);
-    return peerCatalogSources(nodes as { node_id?: string; runtime?: string | null; opencode_catalog?: string[] | null }[] | null, {
+    const res = await raceCatalogTimeout(fetchHubNodes(cfg), CATALOG_FALLBACK_TIMEOUT_MS);
+    if (!res) return { models: [], nodes: 0 };
+    return peerCatalogSources(res.nodes as { node_id?: string; runtime?: string | null; opencode_catalog?: string[] | null }[] | null, {
       runtime: node.runtime,
       excludeNodeId: node.node_id,
     });
@@ -93,8 +108,9 @@ async function peerModelList(cfg: HubConfig, node: HubNode): Promise<{ models: s
 
 async function reportedModelList(cfg: HubConfig, nodeId: string): Promise<string[]> {
   try {
-    const { nodes } = await fetchHubNodes(cfg);
-    return reportedCatalogModels((nodes ?? []).find(n => n.node_id === nodeId)?.opencode_catalog);
+    const res = await raceCatalogTimeout(fetchHubNodes(cfg), CATALOG_FALLBACK_TIMEOUT_MS);
+    if (!res) return [];
+    return reportedCatalogModels((res.nodes ?? []).find(n => n.node_id === nodeId)?.opencode_catalog);
   } catch {
     return [];
   }
@@ -249,30 +265,25 @@ function ModelEditor({ cfg, node, runtimeVersion, onEffectiveConfig }: Props) {
     setPeerNodes(0);
     setV2Note('正在从 OpenCode V2 服务器读取模型列表…');
     void (async () => {
-      const queued = await queueOpenCodeCatalog(cfg, { nodeId: node.node_id, daemonNodeId: daemonId });
-      if (!live) return;
-      if (!queued.ok) { void fallback(catalogErrorText(queued.error)); return; }
-      for (let i = 0; i < 15; i++) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (!live) return;
-        const polled = await pollOpenCodeCatalog(cfg, queued.request_id);
-        if (!live) return;
-        if (!polled.ok) { void fallback(catalogErrorText(polled.error)); return; }
-        if (polled.status === 'ready') {
-          const ids = modelIdsFromCatalog(polled.snapshot);
-          setV2Models(ids);
-          // #4099：把目录里的 per-model variants 记下来（接口没给就是 undefined → UI 显示未知）
-          const map: Record<string, unknown> = {};
-          for (const m of (polled.snapshot as { models?: Array<{ providerId?: string; id?: string; variants?: unknown }> }).models ?? []) {
-            const key = `${m.providerId ?? ''}/${m.id ?? ''}`;
-            if (key && m.variants !== undefined) map[key] = m.variants;
-          }
-          setV2VariantMap(Object.keys(map).length ? map : null);
-          setV2Note(ids.length ? '列表来自这台机器上的 OpenCode V2 服务器，不是内置清单。' : 'OpenCode 服务器返回了空列表。仍可手输 provider/model。');
-          return;
-        }
+      // #4976：节点设置页同样走有界超时状态机（排队/轮询/总时长上限 + 异常兜底 + 切节点防串台），
+      // 严禁挂起或抛异常导致永久停留在「正在从 OpenCode V2 服务器读取模型列表…」。
+      const res = await loadOpenCodeCatalogBounded({
+        queue: () => queueOpenCodeCatalog(cfg, { nodeId: node.node_id, daemonNodeId: daemonId }),
+        poll: requestId => pollOpenCodeCatalog(cfg, requestId),
+        isLive: () => live,
+      });
+      if (!live || ('cancelled' in res && res.cancelled)) return;
+      if (!res.ok) { void fallback(catalogErrorText(res.error)); return; }
+      const ids = modelIdsFromCatalog(res.snapshot);
+      setV2Models(ids);
+      // #4099：把目录里的 per-model variants 记下来（接口没给就是 undefined → UI 显示未知）
+      const map: Record<string, unknown> = {};
+      for (const m of (res.snapshot as { models?: Array<{ providerId?: string; id?: string; variants?: unknown }> }).models ?? []) {
+        const key = `${m.providerId ?? ''}/${m.id ?? ''}`;
+        if (key && m.variants !== undefined) map[key] = m.variants;
       }
-      if (live) void fallback('OpenCode 服务器还没返回模型列表。');
+      setV2VariantMap(Object.keys(map).length ? map : null);
+      setV2Note(ids.length ? '列表来自这台机器上的 OpenCode V2 服务器，不是内置清单。' : 'OpenCode 服务器返回了空列表。仍可手输 provider/model。');
     })();
     return () => { live = false; if (retryTimer) clearTimeout(retryTimer); };
   }, [v2, cfg, node.node_id, node.lifecycle_daemon_node_id, node.adoption?.daemon_node_id, node.adoption?.status, catalogAttempt, catalogState]);
@@ -415,7 +426,7 @@ function ModelEditor({ cfg, node, runtimeVersion, onEffectiveConfig }: Props) {
   const groups = orderGroupsByCurrent(groupModelsByProvider(shownChips), currentModel);
   const hint = v2
     ? (usingPeerFallback ? v2Note
-      : usingBuiltinFallback ? '这台机器还没上报模型清单，下面是内置候选（可能滞后于实际可用模型）。'
+      : usingBuiltinFallback ? (v2Note || '这台机器还没上报模型清单，下面是内置候选（可能滞后于实际可用模型）。')
       : v2Note)
     : catalogHint(node.runtime);
   // 只在 V2 目录**读到了**的时候才谈「不在列表里」:目录为空/读不到 ⇒ 不知道,不乱报。
