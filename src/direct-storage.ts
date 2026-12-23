@@ -8,6 +8,236 @@ export const UPLOAD_BASE_DEADLINE_MS = 120_000;
 export const UPLOAD_MAX_DEADLINE_MS = 900_000;
 export const UPLOAD_CONSERVATIVE_BPS = 256 * 1024;
 
+export const UPLOAD_RETRY_MAX_ATTEMPTS = 3;
+export const UPLOAD_RETRY_BASE_DELAYS_MS = [350, 900] as const;
+
+export type UploadRetryDelayOption = number | ((retryIndex: number) => number);
+
+const TRANSIENT_UPLOAD_HTTP_STATUSES = new Set([408, 502, 503, 504]);
+
+export function isTransientUploadStatus(status: number): boolean {
+  return status === 0 || TRANSIENT_UPLOAD_HTTP_STATUSES.has(status);
+}
+
+export function isAbortUploadError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof Error && error.name === 'AbortError') return true;
+  const raw = typeof error === 'string'
+    ? error
+    : error instanceof Error
+      ? `${error.name}: ${error.message}`
+      : String(error ?? '');
+  const lower = raw.toLowerCase();
+  return lower.includes('request cancelled') || lower.includes('aborterror') || lower.includes('the user aborted');
+}
+
+export function isTransientUploadError(error: unknown, signal?: AbortSignal): boolean {
+  if (isAbortUploadError(error, signal)) return false;
+  const classified = classifyDirectPutError(error, signal);
+  if (classified.error === 'storage_put_local_ipc' || classified.abortLoop) return false;
+  return true;
+}
+
+function normalizeUploadMaxAttempts(maxAttempts?: number): number {
+  if (typeof maxAttempts !== 'number' || !Number.isFinite(maxAttempts)) return UPLOAD_RETRY_MAX_ATTEMPTS;
+  return Math.max(1, Math.min(5, Math.floor(maxAttempts)));
+}
+
+/**
+ * Jittered exponential backoff for transient upload gateway/network failures (#6676):
+ * - Retry #1: ~350ms (±20% jitter -> 280..420ms)
+ * - Retry #2: ~900ms (±20% jitter -> 720..1080ms)
+ * - Unit tests may inject `retryDelayMs: 0` or a custom callback for instant execution.
+ */
+export function computeUploadRetryDelayMs(
+  retryIndex: number,
+  retryDelayMs?: UploadRetryDelayOption,
+  random: () => number = Math.random,
+): number {
+  if (typeof retryDelayMs === 'function') {
+    const v = retryDelayMs(retryIndex);
+    return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+  }
+  if (typeof retryDelayMs === 'number') {
+    return Number.isFinite(retryDelayMs) && retryDelayMs > 0 ? Math.round(retryDelayMs) : 0;
+  }
+  const idx = Math.max(0, retryIndex - 1);
+  const base = idx < UPLOAD_RETRY_BASE_DELAYS_MS.length
+    ? UPLOAD_RETRY_BASE_DELAYS_MS[idx]
+    : Math.min(1800, Math.round(UPLOAD_RETRY_BASE_DELAYS_MS[UPLOAD_RETRY_BASE_DELAYS_MS.length - 1] * (2 ** (idx - UPLOAD_RETRY_BASE_DELAYS_MS.length + 1))));
+  const r = Number.isFinite(random()) ? Math.min(1, Math.max(0, random())) : 0.5;
+  return Math.max(1, Math.round(base * (0.8 + r * 0.4)));
+}
+
+async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (ms <= 0) return true;
+  return new Promise<boolean>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(false);
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function fetchWithTransientRetry(
+  fetchImpl: DirectFetchLike,
+  input: RequestInfo | URL,
+  init?: DirectFetchInit,
+  opts?: { maxAttempts?: number; retryDelayMs?: UploadRetryDelayOption; signal?: AbortSignal },
+): Promise<Response> {
+  const maxAttempts = normalizeUploadMaxAttempts(opts?.maxAttempts);
+  const signal = opts?.signal ?? init?.signal ?? undefined;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetchImpl(input, init);
+      if (!isTransientUploadStatus(res.status) || attempt >= maxAttempts || signal?.aborted) {
+        return res;
+      }
+      try { await res.body?.cancel?.(); } catch { /* ignore */ }
+    } catch (err) {
+      if (isAbortUploadError(err, signal) || !isTransientUploadError(err, signal) || attempt >= maxAttempts) {
+        throw err;
+      }
+      lastError = err;
+    }
+
+    const slept = await sleepWithAbort(computeUploadRetryDelayMs(attempt, opts?.retryDelayMs), signal);
+    if (!slept) {
+      if (lastError) throw lastError;
+      const abortErr = new Error('Request cancelled');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Upload request failed'));
+}
+
+export interface UploadHubStorageState {
+  loaded: boolean;
+  enabled: boolean;
+  configured: boolean;
+  scopeKey?: string;
+  provider?: string;
+}
+
+/**
+ * Ensure cold-start uploads refresh Hub external storage state before deciding whether to use
+ * S3/OSS direct upload (#6676). If Hub storage is still unloaded after refresh (e.g. transient
+ * network blip), default `shouldTryDirect` to true so lightweight `presign` can still route
+ * image bytes off the Hub tunnel.
+ */
+export async function resolveHubStorageForUpload<T extends UploadHubStorageState>(opts: {
+  getSnapshot: () => T;
+  refresh: () => Promise<T | null | undefined>;
+  knownSize: number;
+  expectedScopeKey?: string;
+  refreshTimeoutMs?: number;
+}): Promise<{ hubStorage: T; shouldTryDirect: boolean }> {
+  let hubStorage = opts.getSnapshot();
+  const scopeMismatch = Boolean(
+    opts.expectedScopeKey
+    && hubStorage.scopeKey
+    && hubStorage.scopeKey !== opts.expectedScopeKey,
+  );
+  if (!hubStorage.loaded || scopeMismatch) {
+    const refreshPromise = Promise.resolve()
+      .then(() => opts.refresh())
+      .catch(() => null);
+    let refreshed: T | null | undefined;
+    if (opts.refreshTimeoutMs && opts.refreshTimeoutMs > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      refreshed = await Promise.race([
+        refreshPromise,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), opts.refreshTimeoutMs);
+        }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+    } else {
+      refreshed = await refreshPromise;
+    }
+    const latest = opts.getSnapshot();
+    const latestMatchesScope = !opts.expectedScopeKey || !latest.scopeKey || latest.scopeKey === opts.expectedScopeKey;
+    if (latest.loaded && latestMatchesScope) {
+      hubStorage = latest;
+    } else if (refreshed?.loaded) {
+      hubStorage = refreshed;
+    } else {
+      hubStorage = latest;
+    }
+  }
+  const shouldTryDirect = hubStorage.enabled || !hubStorage.loaded || opts.knownSize > HUB_LOCAL_FALLBACK_MAX_BYTES;
+  return { hubStorage, shouldTryDirect };
+}
+
+export interface HubUploadAttemptResult {
+  status: number;
+  data: any;
+}
+
+/**
+ * Automatic jittered retry wrapper for fallback `POST /api/upload` (Web `appFetch` and Native
+ * `FileSystem.uploadAsync`). Retries only transient gateway/network failures (502/503/504/408/status 0
+ * or transient socket errors) up to `maxAttempts` (default 3); never retries 4xx/429, AbortError,
+ * or full deadline timeouts.
+ */
+export async function uploadHubWithRetry(opts: {
+  attemptUpload: (attempt: number) => Promise<HubUploadAttemptResult | null>;
+  timeoutMessage: string;
+  maxAttempts?: number;
+  retryDelayMs?: UploadRetryDelayOption;
+  signal?: AbortSignal;
+}): Promise<HubUploadAttemptResult> {
+  const maxAttempts = normalizeUploadMaxAttempts(opts.maxAttempts);
+  let lastResult: HubUploadAttemptResult | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await opts.attemptUpload(attempt);
+      if (!res) {
+        throw new Error(opts.timeoutMessage);
+      }
+      lastResult = res;
+      lastError = null;
+      if (res.data?.ok) return res;
+      if (!isTransientUploadStatus(res.status) || attempt >= maxAttempts) {
+        return res;
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === opts.timeoutMessage) {
+        throw err;
+      }
+      if (isAbortUploadError(err, opts.signal) || !isTransientUploadError(err, opts.signal) || attempt >= maxAttempts) {
+        throw err;
+      }
+      lastError = err;
+    }
+
+    const slept = await sleepWithAbort(computeUploadRetryDelayMs(attempt, opts.retryDelayMs), opts.signal);
+    if (!slept) {
+      if (lastError) throw lastError;
+      const abortErr = new Error('Request cancelled');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+  }
+
+  if (lastResult) return lastResult;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Upload failed'));
+}
+
 /**
  * Dynamic upload timeout budget aligned with Hub PRESIGN_TTL_SECONDS (900s):
  * - Base 120s for normal files;
@@ -202,33 +432,47 @@ export async function tryDirectUploadBytes(opts: {
   signal?: AbortSignal;
   /** Optional explicit PUT timeout hint (ms); defaults to computeUploadDeadlineMs(bytes.byteLength). */
   timeoutMs?: number;
+  /** Optional max attempts for transient 502/503/504/408/network retries (default 3). */
+  maxAttempts?: number;
+  /** Optional retry backoff delay override (ms or callback; tests pass 0 for instant execution). */
+  retryDelayMs?: UploadRetryDelayOption;
 }): Promise<DirectUploadResult> {
   const base = opts.serverUrl.replace(/\/+$/, '');
   const sha256 = await computeSha256Hex(opts.bytes);
+  const canFallbackHub = opts.bytes.byteLength <= HUB_LOCAL_FALLBACK_MAX_BYTES;
+  const maxAttempts = normalizeUploadMaxAttempts(opts.maxAttempts);
 
   let presignRes: Response;
   try {
-    presignRes = await opts.fetchImpl(`${base}/api/uploads/presign`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${opts.token}`,
-        'Content-Type': 'application/json',
+    presignRes = await fetchWithTransientRetry(
+      opts.fetchImpl,
+      `${base}/api/uploads/presign`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${opts.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: opts.name,
+          mime: opts.mime,
+          size: opts.bytes.byteLength,
+          sha256,
+          ...(opts.networkId ? { network_id: opts.networkId } : {}),
+          ...(opts.purpose ? { purpose: opts.purpose } : {}),
+        }),
+        signal: opts.signal,
       },
-      body: JSON.stringify({
-        name: opts.name,
-        mime: opts.mime,
-        size: opts.bytes.byteLength,
-        sha256,
-        ...(opts.networkId ? { network_id: opts.networkId } : {}),
-        ...(opts.purpose ? { purpose: opts.purpose } : {}),
-      }),
-      signal: opts.signal,
-    });
-  } catch {
-    return { kind: 'fallback_hub' };
+      { maxAttempts, retryDelayMs: opts.retryDelayMs, signal: opts.signal },
+    );
+  } catch (err) {
+    if (isAbortUploadError(err, opts.signal)) {
+      return { kind: 'error', error: 'storage_presign_aborted', message: '上传已取消' };
+    }
+    return canFallbackHub
+      ? { kind: 'fallback_hub' }
+      : { kind: 'error', error: 'storage_presign_network', message: '请求外部存储预签名失败' };
   }
-
-  const canFallbackHub = opts.bytes.byteLength <= HUB_LOCAL_FALLBACK_MAX_BYTES;
 
   if (presignRes.status === 404 || presignRes.status === 405 || presignRes.status === 501) {
     return { kind: 'fallback_hub' };
@@ -288,51 +532,74 @@ export async function tryDirectUploadBytes(opts: {
     }
 
     let putOk = false;
+    let abortedByUser = false;
     let lastErr: DirectUploadResult = { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
     const putTimeoutMs = opts.timeoutMs ?? computeUploadDeadlineMs(opts.bytes.byteLength);
-    for (const cand of candidates) {
-      if (opts.isPlainBrowser && hasForbiddenBrowserHeader(cand.headers)) {
-        if (canFallbackHub) return { kind: 'fallback_hub', corsFallback: true };
-        return {
-          kind: 'error',
-          error: 'browser_cookie_forbidden',
-          message: '浏览器环境无法直传超过 12MB 的 ModelScope 文件，请使用桌面客户端或切换为私有阿里云 OSS / AWS S3',
-        };
-      }
-      try {
-        const putRes = await opts.fetchImpl(cand.url, {
-          method: cand.method,
-          headers: cand.headers,
-          // Pass Uint8Array directly to avoid duplicating 100MB+ buffers through `new Blob([new Uint8Array(...)])`.
-          body: opts.bytes as unknown as BodyInit,
-          signal: opts.signal,
-          timeoutMs: putTimeoutMs,
-        });
-        if (!putRes.ok) {
-          lastErr = { kind: 'error', error: `storage_put_${putRes.status}`, message: `直传存储失败（HTTP ${putRes.status}）` };
-          continue;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let sawTransient = false;
+      let stopRetry = false;
+      for (const cand of candidates) {
+        if (opts.isPlainBrowser && hasForbiddenBrowserHeader(cand.headers)) {
+          if (canFallbackHub) return { kind: 'fallback_hub', corsFallback: true };
+          return {
+            kind: 'error',
+            error: 'browser_cookie_forbidden',
+            message: '浏览器环境无法直传超过 12MB 的 ModelScope 文件，请使用桌面客户端或切换为私有阿里云 OSS / AWS S3',
+          };
         }
-        const ct = (putRes.headers.get('Content-Type') || '').toLowerCase();
-        let rejected = false;
-        if (ct.includes('application/json')) {
-          const j: any = await putRes.json().catch(() => null);
-          if ((typeof j?.Code === 'number' && j.Code !== 200) || j?.Success === false || j?.success === false) {
-            lastErr = { kind: 'error', error: 'storage_put_rejected', message: String(j?.Message || '直传存储被拒绝') };
-            rejected = true;
+        try {
+          const putRes = await opts.fetchImpl(cand.url, {
+            method: cand.method,
+            headers: cand.headers,
+            // Pass Uint8Array directly to avoid duplicating 100MB+ buffers through `new Blob([new Uint8Array(...)])`.
+            body: opts.bytes as unknown as BodyInit,
+            signal: opts.signal,
+            timeoutMs: putTimeoutMs,
+          });
+          if (!putRes.ok) {
+            lastErr = { kind: 'error', error: `storage_put_${putRes.status}`, message: `直传存储失败（HTTP ${putRes.status}）` };
+            try { await putRes.body?.cancel?.(); } catch { /* ignore */ }
+            if (isTransientUploadStatus(putRes.status)) sawTransient = true;
+            continue;
           }
+          const ct = (putRes.headers.get('Content-Type') || '').toLowerCase();
+          let rejected = false;
+          if (ct.includes('application/json')) {
+            const j: any = await putRes.json().catch(() => null);
+            if ((typeof j?.Code === 'number' && j.Code !== 200) || j?.Success === false || j?.success === false) {
+              lastErr = { kind: 'error', error: 'storage_put_rejected', message: String(j?.Message || '直传存储被拒绝') };
+              rejected = true;
+            }
+          }
+          if (!rejected) {
+            putOk = true;
+            break;
+          }
+        } catch (err) {
+          const classified = classifyDirectPutError(err, opts.signal);
+          lastErr = { kind: 'error', error: classified.error, message: classified.message };
+          if (isAbortUploadError(err, opts.signal)) {
+            abortedByUser = true;
+            stopRetry = true;
+            break;
+          }
+          if (classified.abortLoop) {
+            stopRetry = true;
+            break;
+          }
+          if (isTransientUploadError(err, opts.signal)) sawTransient = true;
         }
-        if (!rejected) {
-          putOk = true;
-          break;
-        }
-      } catch (err) {
-        const classified = classifyDirectPutError(err, opts.signal);
-        lastErr = { kind: 'error', error: classified.error, message: classified.message };
-        if (classified.abortLoop) break;
+      }
+      if (putOk || stopRetry || !sawTransient || attempt >= maxAttempts) break;
+      const slept = await sleepWithAbort(computeUploadRetryDelayMs(attempt, opts.retryDelayMs), opts.signal);
+      if (!slept) {
+        abortedByUser = true;
+        lastErr = { kind: 'error', error: 'storage_put_timeout', message: '直传外部存储超时或已取消，请检查上行网络后重试' };
+        break;
       }
     }
     if (!putOk) {
-      if (canFallbackHub && !opts.signal?.aborted) {
+      if (canFallbackHub && !opts.signal?.aborted && !abortedByUser) {
         return opts.isPlainBrowser
           ? { kind: 'fallback_hub', corsFallback: true }
           : { kind: 'fallback_hub', degradedFallback: true };
@@ -343,16 +610,24 @@ export async function tryDirectUploadBytes(opts: {
 
   let completeRes: Response;
   try {
-    completeRes = await opts.fetchImpl(`${base}/api/uploads/complete`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${opts.token}`,
-        'Content-Type': 'application/json',
+    completeRes = await fetchWithTransientRetry(
+      opts.fetchImpl,
+      `${base}/api/uploads/complete`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${opts.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ file_id: presignBody.file_id }),
+        signal: opts.signal,
       },
-      body: JSON.stringify({ file_id: presignBody.file_id }),
-      signal: opts.signal,
-    });
-  } catch {
+      { maxAttempts, retryDelayMs: opts.retryDelayMs, signal: opts.signal },
+    );
+  } catch (err) {
+    if (isAbortUploadError(err, opts.signal)) {
+      return { kind: 'error', error: 'storage_complete_aborted', message: '上传已取消' };
+    }
     if (canFallbackHub) return { kind: 'fallback_hub', degradedFallback: true };
     return { kind: 'error', error: 'storage_complete_network', message: '完成直传确认失败' };
   }
@@ -398,25 +673,40 @@ export async function tryNativeDirectUpload(opts: {
   timeoutMessage: string;
   fetchImpl: DirectFetchLike;
   putFile: (url: string, headers: Record<string, string>) => Promise<{ status: number } | null>;
+  signal?: AbortSignal;
+  /** Optional max attempts for transient 502/503/504/408/network retries (default 3). */
+  maxAttempts?: number;
+  /** Optional retry backoff delay override (ms or callback; tests pass 0 for instant execution). */
+  retryDelayMs?: UploadRetryDelayOption;
 }): Promise<DirectUploadResult> {
   const base = opts.serverUrl.replace(/\/+$/, '');
   const canFallbackHub = opts.size <= HUB_LOCAL_FALLBACK_MAX_BYTES;
+  const maxAttempts = normalizeUploadMaxAttempts(opts.maxAttempts);
 
   let presignRes: Response;
   try {
-    presignRes = await opts.fetchImpl(`${base}/api/uploads/presign`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: opts.name,
-        mime: opts.mime,
-        size: opts.size,
-        ...(opts.sha256 ? { sha256: opts.sha256 } : {}),
-        ...(opts.networkId ? { network_id: opts.networkId } : {}),
-        ...(opts.purpose ? { purpose: opts.purpose } : {}),
-      }),
-    });
-  } catch {
+    presignRes = await fetchWithTransientRetry(
+      opts.fetchImpl,
+      `${base}/api/uploads/presign`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: opts.name,
+          mime: opts.mime,
+          size: opts.size,
+          ...(opts.sha256 ? { sha256: opts.sha256 } : {}),
+          ...(opts.networkId ? { network_id: opts.networkId } : {}),
+          ...(opts.purpose ? { purpose: opts.purpose } : {}),
+        }),
+        signal: opts.signal,
+      },
+      { maxAttempts, retryDelayMs: opts.retryDelayMs, signal: opts.signal },
+    );
+  } catch (err) {
+    if (isAbortUploadError(err, opts.signal)) {
+      return { kind: 'error', error: 'storage_presign_aborted', message: '上传已取消' };
+    }
     return canFallbackHub
       ? { kind: 'fallback_hub' }
       : { kind: 'error', error: 'storage_presign_network', message: '请求外部存储预签名失败' };
@@ -448,6 +738,7 @@ export async function tryNativeDirectUpload(opts: {
   }
 
   let putSucceeded = !!presignBody.skip_upload;
+  let abortedByUser = false;
   let lastPutErr: DirectUploadResult = { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
 
   if (!presignBody.skip_upload) {
@@ -469,35 +760,69 @@ export async function tryNativeDirectUpload(opts: {
         ? { kind: 'fallback_hub' }
         : { kind: 'error', error: 'storage_presign_bad_response', message: '外部存储未返回有效上传地址' };
     }
-    for (const cand of putCandidates) {
-      const putRes = await opts.putFile(cand.url, cand.headers);
-      if (!putRes) {
-        lastPutErr = { kind: 'error', error: 'storage_put_timeout', message: opts.timeoutMessage };
-        continue;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let sawTransient = false;
+      let stopRetry = false;
+      for (const cand of putCandidates) {
+        let putRes: { status: number } | null;
+        try {
+          putRes = await opts.putFile(cand.url, cand.headers);
+        } catch (err) {
+          if (isAbortUploadError(err, opts.signal)) {
+            abortedByUser = true;
+            stopRetry = true;
+            lastPutErr = { kind: 'error', error: 'storage_put_timeout', message: opts.timeoutMessage };
+            break;
+          }
+          lastPutErr = { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
+          if (isTransientUploadError(err, opts.signal)) sawTransient = true;
+          continue;
+        }
+        if (!putRes) {
+          lastPutErr = { kind: 'error', error: 'storage_put_timeout', message: opts.timeoutMessage };
+          continue;
+        }
+        if (putRes.status >= 200 && putRes.status < 300) {
+          putSucceeded = true;
+          break;
+        }
+        lastPutErr = putRes.status > 0
+          ? { kind: 'error', error: `storage_put_${putRes.status}`, message: `直传存储失败（HTTP ${putRes.status}）` }
+          : { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
+        if (isTransientUploadStatus(putRes.status)) sawTransient = true;
       }
-      if (putRes.status >= 200 && putRes.status < 300) {
-        putSucceeded = true;
+      if (putSucceeded || stopRetry || !sawTransient || attempt >= maxAttempts) break;
+      const slept = await sleepWithAbort(computeUploadRetryDelayMs(attempt, opts.retryDelayMs), opts.signal);
+      if (!slept) {
+        abortedByUser = true;
+        lastPutErr = { kind: 'error', error: 'storage_put_timeout', message: opts.timeoutMessage };
         break;
       }
-      lastPutErr = putRes.status > 0
-        ? { kind: 'error', error: `storage_put_${putRes.status}`, message: `直传存储失败（HTTP ${putRes.status}）` }
-        : { kind: 'error', error: 'storage_put_network', message: '直传外部存储连接失败' };
     }
   }
 
   if (!putSucceeded) {
-    if (canFallbackHub) return { kind: 'fallback_hub', degradedFallback: true };
+    if (canFallbackHub && !opts.signal?.aborted && !abortedByUser) return { kind: 'fallback_hub', degradedFallback: true };
     return lastPutErr;
   }
 
   let completeRes: Response;
   try {
-    completeRes = await opts.fetchImpl(`${base}/api/uploads/complete`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file_id: presignBody.file_id }),
-    });
-  } catch {
+    completeRes = await fetchWithTransientRetry(
+      opts.fetchImpl,
+      `${base}/api/uploads/complete`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: presignBody.file_id }),
+        signal: opts.signal,
+      },
+      { maxAttempts, retryDelayMs: opts.retryDelayMs, signal: opts.signal },
+    );
+  } catch (err) {
+    if (isAbortUploadError(err, opts.signal)) {
+      return { kind: 'error', error: 'storage_complete_aborted', message: '上传已取消' };
+    }
     if (canFallbackHub) return { kind: 'fallback_hub', degradedFallback: true };
     return { kind: 'error', error: 'storage_complete_network', message: '完成直传确认失败' };
   }

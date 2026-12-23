@@ -341,6 +341,7 @@ const run = async () => {
       name: 'small.png',
       mime: 'image/png',
       isPlainBrowser: false,
+      retryDelayMs: 0,
       fetchImpl: (async (input: RequestInfo | URL) => {
         const u = String(input);
         if (u.endsWith('/api/uploads/presign')) {
@@ -411,6 +412,7 @@ const run = async () => {
       name: '13mb.mp4',
       mime: 'video/mp4',
       isPlainBrowser: true,
+      retryDelayMs: 0,
       fetchImpl: (async (input: RequestInfo | URL) => {
         const u = String(input);
         if (u.endsWith('/api/uploads/presign')) {
@@ -454,6 +456,7 @@ const run = async () => {
       name: '13mb-presign.mp4',
       mime: 'video/mp4',
       isPlainBrowser: false,
+      retryDelayMs: 0,
       fetchImpl: (async () => Response.json({ ok: false, error: 'storage_presign_failed', message: 'LFS upstream 502' }, { status: 502 })) as typeof fetch,
     });
     ck('Web/Desktop P2: >12MiB presign 502 returns real error (no Hub 413 fallback)', webPresign502.kind === 'error' && webPresign502.error === 'storage_presign_failed');
@@ -465,6 +468,7 @@ const run = async () => {
       mime: 'video/mp4',
       size: HUB_LOCAL_FALLBACK_MAX_BYTES + 1,
       timeoutMessage: 'timeout',
+      retryDelayMs: 0,
       fetchImpl: (async () => Response.json({ ok: false, error: 'storage_presign_failed', message: 'LFS upstream 502' }, { status: 502 })) as typeof fetch,
       putFile: async () => ({ status: 200 }),
     });
