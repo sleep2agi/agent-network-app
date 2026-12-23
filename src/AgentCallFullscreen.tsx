@@ -8,6 +8,8 @@ import {
   ScrollView, StyleSheet, useWindowDimensions, View,
 } from 'react-native';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import type { HubConfig } from './api';
+import MobileCallVideo from './MobileCallVideo';
 import AliasAvatar from './AliasAvatar';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueuePanel, CallSpotlightCard } from './CallTaskQueueViews';
@@ -38,6 +40,8 @@ registerTranslations({
 type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export interface AgentCallFullscreenProps {
+  cfg: HubConfig;
+  mobileVideoBlocked?: string;
   desktop: boolean;
   alias: string;
   runtime?: string | null;
@@ -184,6 +188,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const { width, height } = useWindowDimensions();
   const safe = useModalSafePadding('fullScreen');
   const foreground = useChatForeground();
+  const [videoSession, setVideoSession] = useState<CallSession | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [visionMenuOpen, setVisionMenuOpen] = useState(false);
@@ -208,6 +213,9 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   }, [voicePickerOpen, moreOpen, visionMenuOpen, p.live.taskQueue?.queueDrawerOpen, p.session, p.onMinimize, p.voicePicker]);
 
   const isLive = p.stage === 'live';
+  const mobileCamera = !p.desktop && (Platform.OS === 'android' || Platform.OS === 'ios');
+  const withVideo = mobileCamera && isLive && !!p.session && videoSession === p.session;
+  useEffect(() => { if (!isLive) setVideoSession(null); }, [isLive]);
   const ready = p.stage === 'ready';
   const waiting = p.stage === 'checking' || p.stage === 'connecting';
   const setup = p.stage === 'needAsr';
@@ -233,7 +241,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   // Reserve room for the caption, lock-screen hint and the complete current
   // task above the dock. Keep the large portrait when there are no tasks.
   const availableHeight = height - safe.paddingTop - safe.paddingBottom;
-  const showSummary = isLive && !p.desktop && !landscape && queueLayout === 'spotlight' &&
+  const showSummary = !withVideo && isLive && !p.desktop && !landscape && queueLayout === 'spotlight' &&
     !hasConfirmOverlay && !!p.live.taskQueue?.items.length;
   const tightSummary = showSummary && availableHeight < 715;
   const summaryPill = showSummary && availableHeight < 542;
@@ -264,6 +272,16 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               {isLive ? t(p.statusKey) : t(p.titleKey)}
             </Text>
           </View>
+          {mobileCamera && isLive && (
+            <Pressable testID="call-fs-camera" accessibilityRole="button"
+              accessibilityLabel={t(withVideo ? 'call.video.close' : 'call.video.open')}
+              accessibilityState={{ selected: withVideo }} hitSlop={3}
+              onPress={() => { setMoreOpen(false); setVoicePickerOpen(false); setVideoSession(withVideo ? null : p.session ?? null); }}
+              style={[st.iconBtn, { backgroundColor: withVideo ? colors.solidBrand : colors.subtleFill }]}>
+              <Ionicons name={withVideo ? 'videocam-off-outline' : 'videocam-outline'} size={20}
+                color={withVideo ? colors.onSolid : colors.text} />
+            </Pressable>
+          )}
           <Pressable testID="call-fullscreen-more" accessibilityRole="button" accessibilityLabel={t('call.fullscreen.more')}
             onPress={() => { setVisionMenuOpen(false); setVoicePickerOpen(false); setMoreOpen(v => !v); }}
             style={({ pressed }) => [st.iconBtn, { backgroundColor: moreOpen || voicePickerOpen ? colors.tonalBg : colors.subtleFill, opacity: pressed ? 0.72 : 1 }]}>
@@ -332,11 +350,19 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           </View>
         )}
 
+        {withVideo && p.session && (
+          <MobileCallVideo key={p.mobileVideoBlocked ? 'blocked' : 'enabled'} cfg={p.cfg} session={p.session}
+            maxHeight={Math.max(96, Math.min(queueDrawerOpen || hasConfirmOverlay ? 158 : 460,
+              availableHeight - (queueDrawerOpen || hasConfirmOverlay ? 480 : 335)))}
+            notice={p.visionNotice || undefined} blocked={p.mobileVideoBlocked}
+            onClose={() => setVideoSession(null)} />
+        )}
+
         {queueLayout === 'phone_drawer' ? (
           <View testID="call-fs-phone-drawer" style={st.drawerContainer}>
             {/* Compact breathing portrait + live caption + quick interrupt */}
             <View testID="call-fs-drawer-top" style={[st.drawerTop, height >= 760 && { maxHeight: 168 }]}>
-              <VoicePortrait alias={p.alias} size={compactPortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
+              {!withVideo && <VoicePortrait alias={p.alias} size={compactPortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={st.drawerTopMeta} accessibilityLiveRegion="polite">
                 <Text numberOfLines={1} style={[st.drawerAlias, { color: colors.text }]}>{p.alias}</Text>
                 <Text testID="call-fullscreen-caption" numberOfLines={2} style={[st.drawerCaption, { color: colors.textSecondary }]}>
@@ -366,13 +392,13 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           <View testID={queueLayout === 'split_board' ? 'call-fs-split-board' : 'call-fs-main'} style={[st.mainWrap, queueLayout === 'split_board' && st.splitWrap]}>
             <ScrollView style={st.scroll} contentContainerStyle={[st.stage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {(!landscape || queueLayout === 'split_board') && identity}
-              <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />
+              {!withVideo && <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
                 {landscape && queueLayout !== 'split_board' && identity}
                 <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || queueLayout === 'split_board') && st.smallWords]}>
                   {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
                 </Text>
-                {isLive && p.live.androidBackground && (
+                {isLive && !withVideo && p.live.androidBackground && (
                   <View testID="call-android-background" style={st.backgroundInfo}>
                     <Ionicons name={p.live.androidBackground === 'ready' ? 'lock-closed-outline' : 'information-circle-outline'}
                       size={14} color={colors.textSecondary} />

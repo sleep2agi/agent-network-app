@@ -189,7 +189,8 @@ export default function AgentCall(props: CallProps & {
   const visionBridgeRef = useRef<(ReturnType<typeof createDesktopCallVisionBridge>) | null>(null);
   useEffect(() => {
     const ctrl = visionRef.current;
-    if (!desktopVisionEnabled || !ctrl || stage !== 'live' || !session || !c.nodeId) {
+    if (!desktopVisionEnabled) return; // Native preview owns its session binding.
+    if (!ctrl || stage !== 'live' || !session || !c.nodeId) {
       session?.setVision(undefined);
       visionBridgeRef.current?.dispose();
       visionBridgeRef.current = null;
@@ -421,6 +422,8 @@ export default function AgentCall(props: CallProps & {
   if (viewMode === 'fullscreen') {
     return (
       <AgentCallFullscreen
+        cfg={props.cfg} mobileVideoBlocked={!c.speech?.canSend ? t('call.legacy') :
+          !live.realtime && c.speech.canRealtime && !c.speech.canHubVision ? t('call.video.upgrade') : undefined}
         desktop={props.desktop} alias={props.alias} runtime={props.runtime} model={props.model}
         stage={stage} live={live} session={session} level={level} statusKey={status}
         captionText={captionText} about={about} titleKey={title} primaryKey={primary}
