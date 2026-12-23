@@ -1,4 +1,6 @@
 import { registerRootComponent } from 'expo';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { AppRegistry, Platform } from 'react-native';
 
 import App from './App';
 import { registerKeepAliveTask } from './src/keep-alive';
@@ -16,3 +18,9 @@ registerRootComponent(App);
 // 0.2.107「后台保持连接」:前台服务启动的 headless JS 任务要在 AppRegistry 上登记(安卓以外空操作)。
 // 必须在入口顶层 —— 进程被系统重启、由服务直接拉起时,不会经过任何组件。
 registerKeepAliveTask();
+if (Platform.OS === 'android') {
+  AppRegistry.registerHeadlessTask('AnetVoiceCall', () => async (data?: { id?: string }) => {
+    const audio = requireOptionalNativeModule<{ waitForCallEnd?(id: string): Promise<void> }>('AnetCallAudio');
+    if (data?.id && audio?.waitForCallEnd) await audio.waitForCallEnd(data.id);
+  });
+}

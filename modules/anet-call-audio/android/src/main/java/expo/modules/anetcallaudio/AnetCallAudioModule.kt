@@ -65,7 +65,10 @@ class AnetCallAudioModule : Module() {
     AsyncFunction("startRealtime") { id: String -> start(id, true) }
     AsyncFunction("playPcm") { id: String, seq: Int, data: String ->
       val call = active?.takeIf { it.id == id } ?: error("call_output_unavailable")
-      if (call.paused) return@AsyncFunction
+      if (call.paused) {
+        sendEvent("onCallPlayed", mapOf("id" to id, "seq" to seq))
+        return@AsyncFunction
+      }
       val output = call.output ?: error("call_output_unavailable")
       output.enqueue(seq, Base64.decode(data, Base64.NO_WRAP))
     }.runOnQueue(Queues.MAIN)
@@ -113,7 +116,9 @@ class AnetCallAudioModule : Module() {
     runCatching { agc?.setEnabled(true) }
     try {
       val ctx = checkNotNull(appContext.reactContext as? com.facebook.react.bridge.ReactContext)
-      check(appContext.currentActivity?.hasWindowFocus() == true) { "call_requires_foreground" }
+      val activity = checkNotNull(appContext.currentActivity) { "call_requires_foreground" }
+      check(!activity.isFinishing && !activity.isDestroyed && (activity !is androidx.lifecycle.LifecycleOwner ||
+        activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))) { "call_requires_foreground" }
       if (realtime) {
         call.output = CallPlayout(
           { seq -> if (active === call) sendEvent("onCallPlayed", mapOf("id" to id, "seq" to seq)) },
@@ -179,13 +184,13 @@ class AnetCallAudioModule : Module() {
         if (active !== call) return@OnAudioFocusChangeListener
         if (change == AudioManager.AUDIOFOCUS_LOSS) { finish(call, true); return@OnAudioFocusChangeListener }
         val paused = when (change) {
-          AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> true
+          AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> true
           AudioManager.AUDIOFOCUS_GAIN -> false
           else -> return@OnAudioFocusChangeListener
         }
         if (paused != call.paused) {
           call.paused = paused
-          if (paused) call.output?.clear()
+          if (paused) call.output?.clear(ackPending = true)
           sendEvent("onCallInterrupted", mapOf("id" to call.id, "paused" to paused))
         }
       }
@@ -194,7 +199,7 @@ class AnetCallAudioModule : Module() {
       val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(listener).build()
+        .setWillPauseWhenDucked(false).setOnAudioFocusChangeListener(listener).build()
       call.abandonFocus = { manager.abandonAudioFocusRequest(req); Unit }
       manager.requestAudioFocus(req)
     } else {

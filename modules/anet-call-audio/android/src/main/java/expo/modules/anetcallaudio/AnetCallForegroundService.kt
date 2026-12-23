@@ -25,6 +25,7 @@ class AnetCallForegroundService : Service() {
     private const val CHANNEL = "anet-voice-call"
     private const val NOTICE = 4201
     @Volatile private var desired: Lease? = null
+    private var promoted: Lease? = null
     @Synchronized fun start(lease: Lease) {
       desired = lease
       try {
@@ -34,7 +35,12 @@ class AnetCallForegroundService : Service() {
     @Synchronized fun stop(lease: Lease) {
       if (desired !== lease) return
       desired = null
-      lease.react.stopService(Intent(lease.react, AnetCallForegroundService::class.java))
+      // A pending start still owes Android a foreground notification. Its
+      // onStartCommand will promote first and then observe the cancellation.
+      if (promoted === lease) {
+        promoted = null
+        lease.react.stopService(Intent(lease.react, AnetCallForegroundService::class.java))
+      }
     }
   }
   private var owner: Lease? = null
@@ -45,13 +51,6 @@ class AnetCallForegroundService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val lease = desired
-    if (lease == null || intent?.getStringExtra("id") != lease.id) {
-      if (lease == null) stopSelf(startId)
-      return START_NOT_STICKY
-    }
-    if (owner === lease) return START_NOT_STICKY
-    release()
-    owner = lease
     try {
       if (Build.VERSION.SDK_INT >= 26) checkNotNull(getSystemService(NotificationManager::class.java)).createNotificationChannel(
         NotificationChannel(CHANNEL, "实时语音通话", NotificationManager.IMPORTANCE_LOW))
@@ -63,9 +62,19 @@ class AnetCallForegroundService : Service() {
       val mic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
       if (Build.VERSION.SDK_INT >= 29) {
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
-          (if (Build.VERSION.SDK_INT >= 30 && mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+          (if (Build.VERSION.SDK_INT >= 30 && mic && desired != null) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         startForeground(NOTICE, notification, type)
       } else startForeground(NOTICE, notification)
+      synchronized(Companion) {
+        if (lease == null || desired !== lease || intent?.getStringExtra("id") != lease.id) {
+          if (desired == null) { release(); stopSelf(startId) }
+          return START_NOT_STICKY
+        }
+        promoted = lease
+      }
+      if (lease == null || owner === lease) return START_NOT_STICKY
+      release(removeNotification = false)
+      owner = lease
       check(mic) // A revoked mic must also end capture.
       wake = checkNotNull(getSystemService(PowerManager::class.java)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "anet:voice-call-wake")
       wake?.acquire(4 * 60 * 60 * 1000L)
@@ -75,19 +84,19 @@ class AnetCallForegroundService : Service() {
       task = HeadlessJsTaskContext.getInstance(lease.react).startTask(HeadlessJsTaskConfig(
         "AnetVoiceCall", Arguments.createMap().apply { putString("id", lease.id) }, 0, true))
     } catch (e: RuntimeException) {
-      release(); lease.ended(); stopSelf(startId)
+      release(); lease?.ended?.invoke(); stopSelf(startId)
     }
     return START_NOT_STICKY
   }
 
-  private fun release() {
+  private fun release(removeNotification: Boolean = true) {
     val lease = owner
     val id = task
     task = null; owner = null
     if (lease != null && id != null) HeadlessJsTaskContext.getInstance(lease.react).let { if (it.isTaskRunning(id)) it.finishTask(id) }
     wifi?.let { if (it.isHeld) it.release() }; wifi = null
     wake?.let { if (it.isHeld) it.release() }; wake = null
-    stopForeground(STOP_FOREGROUND_REMOVE)
+    if (removeNotification) stopForeground(STOP_FOREGROUND_REMOVE)
   }
   override fun onDestroy() {
     val lease = owner
