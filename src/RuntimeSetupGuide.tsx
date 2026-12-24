@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { HostSupervisorDaemon } from './api';
@@ -38,6 +38,8 @@ type Props = {
   allowed: (id: Choice) => boolean;
   onChoose: (id: Choice) => void;
   install: RuntimeInstallEntry;
+  openCodexRef?: Ref<() => void>;
+  canManageInstall?: boolean;
   onInstall?: () => void;
   onRefreshInstall: () => void;
   login?: {
@@ -58,9 +60,18 @@ type Props = {
 // underlying runtime/model, start a login or send a create request.
 export default function RuntimeSetupGuide(props: Props) {
   const { t } = useTranslation();
-  const [target, setTarget] = useState<Target | null>(null);
+  const [page, setPage] = useState<Target | 'codex-only' | null>(null);
+  const direct = page === 'codex-only';
+  const target = page === 'codex-only' ? 'codex-app-server' : page;
   const [checked, setChecked] = useState<Target | null>(null);
   const choices: Target[] = guideTargets(props.host, props.supported);
+  // The unavailable row opens the same host-scoped guide. Installation
+  // still requires its explicit, permission-checked confirmation button.
+  useImperativeHandle(props.openCodexRef, () => () => {
+    if (props.disabled || !choices.includes('codex-app-server')) return;
+    setChecked(null);
+    setPage('codex-only');
+  });
   if (props.supported(claude) && props.host.runtime_readiness?.[claude]?.state !== 'unsupported_version'
     && (choices.length || readinessFor(props.host, claude).state !== 'ready')) choices.push(claude);
   if (!choices.length) return <>{props.children}</>;
@@ -77,36 +88,36 @@ export default function RuntimeSetupGuide(props: Props) {
         accessibilityLabel={label + ' · ' + choices.map(id => tool(id).name).join(', ')}
         onPress={() => {
           setChecked(null);
-          setTarget(choices.find(id => id === props.selected) ?? choices[0]);
+          setPage(choices.find(id => id === props.selected) ?? choices[0]);
         }}
         style={({ pressed }) => [s.trigger, pressed && s.pressed]}>
         <Ionicons name="help-circle-outline" size={17} color={colors.accent} />
         <Text style={[s.link, { color: colors.accent }]}>{label}</Text>
       </Pressable>
       {target && choices.includes(target) && (
-        <DialogFrame title={t('setup.cli.title')} subtitle={props.host.hostname || props.host.alias}
+        <DialogFrame title={direct ? 'Codex' : t('setup.cli.title')} subtitle={props.host.hostname || props.host.alias}
           subtitleLayout="stacked" testID="runtime-guide" closeLabel={t('setup.close')}
-          onClose={() => setTarget(null)} trapFocus maxWidth={478}
+          onClose={() => setPage(null)} trapFocus maxWidth={478}
           footer={<GuideActions {...props} target={target} onRecheck={async () => {
             setChecked(target);
             await props.onRecheck();
           }} onChoose={id => {
             props.onChoose(id);
-            setTarget(null);
+            setPage(null);
           }} />}>
-          {preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button"
+          {!direct && preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button"
             accessibilityState={{ selected: openCodeSelected, disabled: props.disabled || openCodeSelected }}
-            disabled={props.disabled || openCodeSelected} onPress={() => { props.onChoose('opencode-cli'); setTarget(null); }}
+            disabled={props.disabled || openCodeSelected} onPress={() => { props.onChoose('opencode-cli'); setPage(null); }}
             style={({ pressed }) => [s.copy, { marginBottom: 12, paddingVertical: 8, gap: 8, backgroundColor: colors.tonalBg }, pressed && s.pressed]}>
             <RuntimeLogo brand="opencode" size={19} />
             <Text style={[s.link, { flex: 1, color: colors.accent }]}>{t(openCodeSelected ? 'setup.cli.selected' : 'setup.cli.preset')}</Text>
             <Ionicons name={openCodeSelected ? 'checkmark-circle' : 'arrow-forward'} size={17} color={colors.accent} />
           </Pressable>}
-          <View accessibilityRole="tablist" style={s.tabs}>
+          {!direct && <View accessibilityRole="tablist" style={s.tabs}>
             {choices.map(id => {
               const status = preparation(props, id).status;
               return <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: target === id }}
-                testID={'runtime-guide-tab-' + id} onPress={() => setTarget(id)}
+                testID={'runtime-guide-tab-' + id} onPress={() => setPage(id)}
                 style={({ pressed }) => [s.tab, { borderWidth: 1, borderColor: target === id ? colors.accent : colors.border,
                   backgroundColor: target === id ? colors.tonalBg : colors.card },
                   pressed && s.pressed]}>
@@ -117,7 +128,7 @@ export default function RuntimeSetupGuide(props: Props) {
                 </Text>
               </Pressable>;
             })}
-          </View>
+          </View>}
           <GuideBody key={target} {...props} target={target} checked={checked === target} />
         </DialogFrame>
       )}
@@ -176,7 +187,10 @@ function GuideBody(p: Props & { target: Target; checked: boolean }) {
   const hasDirectAction = (status === 'missing_cli' && codex && p.onInstall) || login;
   const en = language === 'en';
   const values = { cli, name, account };
-  const hint = hasDirectAction ? status + '.direct' : status;
+  const hint = hasDirectAction ? status + '.direct'
+    : codex && status === 'missing_cli' && p.canManageInstall !== undefined
+      ? (p.canManageInstall ? 'missing_cli.host' : 'missing_cli.permission')
+      : status;
   const prompt = en && agentPrompt
     ? `Check ${cli} on this computer for the ANet service user. Ask before installing. ${status === 'not_logged_in' ? 'Start sign-in with ' + command + '. ' : ''}Let me sign in to ${account} myself. Do not access secrets, codes or change existing agents. Remind me to recheck in ANet.`
     : agentPrompt;
