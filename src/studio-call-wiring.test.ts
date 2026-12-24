@@ -91,7 +91,7 @@ const members: StudioMember[] = [
     displayName: '研发一号',
     status: 'online',
     departmentId: 'dept_rd',
-    runtime: 'codex-app-server',
+    runtime: 'antigravity-sdk',
     model: 'gpt-5',
     progressPct: 40,
     code: 'RD-1',
@@ -159,6 +159,8 @@ setLanguagePreference('zh');
   ck('Empty task hint appears once without a duplicate zero heading',
     html.split('暂无关联任务卡').length === 2 && !html.includes('关联任务 (0)') && !html.includes('关联任务卡 (0)'));
   ck('No fabricated current task for idle employee', !html.includes('studio-inspector-current'));
+  ck('Runtime brand stays out of the team line and exposes the full adapter on hover',
+    html.includes('title="antigravity-sdk">Antigravity</span>') && !html.includes(' · antigravity-sdk'));
   pressHandlers.get('studio-inspector-call')?.();
   ck('Clicking studio-inspector-call invokes onCall directly', calledCount === 1);
 
@@ -174,6 +176,8 @@ setLanguagePreference('zh');
   ck('Current work appears between employee name and dispatch without repeating the heading',
     working.includes('指挥官') && working.indexOf('指挥官') < working.indexOf('studio-inspector-current') &&
     working.indexOf('studio-inspector-current') < working.indexOf('studio-inspector-chat') && !working.includes('正在工作'));
+  ck('Working employee shows the same compact Codex brand as the detail screen',
+    working.includes('title="codex-app-server">Codex</span>'));
   const activeHtml = renderToStaticMarkup(
     h(StudioAppearance.Provider, { value: studioPalette('light') },
       h(StudioRightHud, {
