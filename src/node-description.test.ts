@@ -29,7 +29,7 @@ ck('descriptionForNode prefers authoritative node_id over alias', descriptionFor
 ], { nodeId: 'n1', alias: '通信鸽' }) === '一号机');
 
 const screen = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
-ck('card is editable in both 节点详情 and 节点信息 (Hub enforces permission)', /<NodeDescriptionCard[^>]*\bcanEdit\s*\n/.test(screen) && !screen.includes('canEdit={!readOnly}'));
+ck('card is editable in 节点详情 and strictly read-only in 节点信息 (#6369)', screen.includes('canEdit={!readOnly}'));
 const agentsScreen = readFileSync(new URL('./AgentsScreen.tsx', import.meta.url), 'utf8');
 ck('AgentsScreen wires descriptionByAlias and renders agent-desc', agentsScreen.includes('descriptionByAlias') && agentsScreen.includes('agent-desc-${item.alias}'));
 const chatScreen = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');

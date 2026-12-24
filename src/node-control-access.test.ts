@@ -61,10 +61,10 @@ const screen = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 
 const overview = screen.slice(screen.indexOf("if (section === 'overview') return ("), screen.indexOf("if (section === 'model') return ("));
 const model = screen.slice(screen.indexOf("if (section === 'model') return ("), screen.indexOf("if (section === 'rules') return ("));
 ck('概览里画节点操作卡片', overview.includes('<NodeControlCard') && overview.includes('nodeControl.title'));
-ck('卡片不按 readOnly 隐藏', !/!readOnly\s*&&\s*control|readOnly\s*\?\s*null\s*:\s*control|control\s*&&\s*!readOnly/.test(overview));
+ck('只读视图严格隐藏节点操作卡片并保留 taskShortcut（#6369）', overview.includes('{!readOnly && control ? (') && overview.includes(': taskShortcut}'));
 ck('收编复用 0.2.218 的 NodeAdoptionControls,直接打开对话框', overview.includes('<NodeAdoptionControls') && overview.includes('initialDialog="adopt"'));
 ck('模型与运行时有一句指路', model.includes('node-model-control-pointer') && model.includes("setActiveSection('overview')"));
-ck('只读页只放开重启 / 停止', screen.includes("const OVERVIEW_ACTIONS: readonly NodeLifecycleAction[] = ['restart_node', 'stop_node'];") && screen.includes('visible={!!pendingAction && (!readOnly || OVERVIEW_ACTIONS.includes(pendingAction))}'));
+ck('只读页严格拦截重启/停止弹窗与执行入口（#6369）', screen.includes('if (readOnly || !pendingAction || !node || actionBusy) return;') && screen.includes('visible={!!pendingAction && !readOnly}'));
 const card = readFileSync(new URL('./NodeControlCard.tsx', import.meta.url), 'utf8');
 ck('手机按钮 44 高、桌面 34 高', card.includes('minHeight: 44') && card.includes('height: ds(34)'));
 ck('置灰而不是隐藏:两个按钮无条件画', (card.match(/<ControlButton /g) ?? []).length === 2 && !/\{view\.\w+\.enabled \? <ControlButton/.test(card));

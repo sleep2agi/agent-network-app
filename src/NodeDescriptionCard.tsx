@@ -53,6 +53,7 @@ export default function NodeDescriptionCard(p: {
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
 
   useEffect(() => { if (!editing) setDraft(current ?? ''); }, [current, editing]);
+  useEffect(() => { if (!p.canEdit && editing) setEditing(false); }, [p.canEdit, editing]);
   useEffect(() => { setExpanded(false); }, [p.node.node_id, current]);
   useEffect(() => {
     if (!note?.ok) return;
@@ -76,13 +77,14 @@ export default function NodeDescriptionCard(p: {
   );
 
   const openEditor = () => {
+    if (!p.canEdit) return;
     setDraft(current ?? '');
     setEditing(true);
     setNote(null);
   };
 
   const save = async () => {
-    if (busy || tooLong) return;
+    if (!p.canEdit || busy || tooLong) return;
     setBusy(true);
     setNote(null);
     const r = await putNodeAttrs(p.cfg, p.node.node_id || p.node.alias, {
