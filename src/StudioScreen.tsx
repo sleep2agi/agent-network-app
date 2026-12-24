@@ -266,6 +266,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   );
 
   const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
+  const orgIconOnly = size.width < (isAllOrg ? 360 : 426);
   const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
   const boardOwner = boardHighlight?.ownerNodeId;
   const showOrg = isAllOrg && !data.externalSnapshot && allViewMode === 'organization';
@@ -634,6 +635,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           )}
           <Pressable
             testID="studio-org-switcher"
+            accessibilityLabel={orgTitle}
             accessibilityRole="button"
             accessibilityState={{ expanded: dropdownOpen }}
             onPress={() => { setShowResults(false); setDropdownOpen(v => !v); }}
@@ -651,11 +653,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : wide ? 'transparent' : P.cardBg,
             })}
           >
-            {!compactBar && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
-            <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', flexShrink: 1, maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
+            {(!compactBar || orgIconOnly) && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
+            {!orgIconOnly && <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', flexShrink: 1, maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
               {orgTitle}
-            </Text>
-            <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
+            </Text>}
+            {!orgIconOnly && <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />}
           </Pressable>
           {compactPeer && (
             <Pressable testID="studio-compact-peer" accessibilityRole="button"
