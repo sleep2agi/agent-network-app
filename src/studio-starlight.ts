@@ -128,6 +128,7 @@ export function illuminate(
   canvas: HTMLCanvasElement, width: number, height: number,
   lights: Glint[], traces: Trace[],
   still = false,
+  mask?: Path2D,
 ): (() => void) | undefined {
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const w = Math.round(width * dpr), h = Math.round(height * dpr);
@@ -146,6 +147,10 @@ export function illuminate(
   const paths = traces.map(trace => ({ trace, offset: lightPhase(trace.arc.id) }));
   const paint = (seconds: number | null) => {
     ctx.clearRect(0, 0, width, height);
+    if (mask) {
+      ctx.save();
+      ctx.clip(mask, 'evenodd');
+    }
     for (const s of sparkle) {
       const wave = Math.sin(seconds === null ? 0 : seconds * (0.85 + s.phase) + s.phase * 6.28);
       const peak = Math.pow(0.5 + wave * 0.5, 6);
@@ -158,6 +163,7 @@ export function illuminate(
       drawTrace(ctx, trace, phase);
     }
     ctx.globalAlpha = 1;
+    if (mask) ctx.restore();
   };
 
   if (still) {

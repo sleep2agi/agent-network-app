@@ -782,4 +782,34 @@ await test('a flat 50-team map keeps all 507 hit targets but drops overlapping h
   assert(scene.ambientDust.some(p => p.x > 0.3 && p.y > 0.5));
 });
 
+await test('light panorama reserves space for every dot, label and footer without moving the night scene', () => {
+  const { members, orgData, events, requirements } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const original = scene.teams.map(t => t.displayLabel);
+  for (const [width, height, zoom] of [[924, 695, 1], [924, 695, 1.63], [650, 445, 3.2], [1550, 900, 1]]) {
+    const input = { scene, camera: { ...PANORAMA_3D_HOME_CAMERA, zoom }, width, height, requirements };
+    const frame = projectPanorama3DFrame({ ...input, paper: true });
+    const night = projectPanorama3DFrame(input);
+    assert.deepEqual(scene.teams.map(t => t.displayLabel), original);
+    assert.equal(night.labelBoxes, undefined);
+    assert.equal(frame.stars.length, members.length);
+    assert.deepEqual(frame.stars, night.stars);
+    assert(frame.teams.every(t => !t.team.displayLabel.startsWith('↳')));
+    if (zoom === 1) assert(frame.domains.some(d => d.showLabel));
+    for (const name of frame.memberLabels) {
+      const hit = hitTestPanorama3D(frame, name.x, name.y);
+      assert(hit.kind === 'star' && hit.star.star.nodeId === name.nodeId);
+    }
+    const boxes = frame.labelBoxes!;
+    assert.equal(boxes.length, frame.domains.filter(d => d.showLabel).length + frame.teams.filter(t => t.showLabel).length
+      + frame.memberLabels.length + Number(!!frame.ungroupedCaption));
+    for (const [i, b] of boxes.entries()) {
+      assert(b.y + b.h / 2 <= height - 58);
+      assert(b.y - b.h / 2 >= 50 || b.x + b.w / 2 <= width - 398);
+      assert(!frame.stars.some(p => Math.abs(b.x - p.x) < b.w / 2 + p.r && Math.abs(b.y - p.y) < b.h / 2 + p.r));
+      assert(!boxes.slice(0, i).some(p => Math.abs(b.x - p.x) < (b.w + p.w) / 2 && Math.abs(b.y - p.y) < (b.h + p.h) / 2));
+    }
+  }
+});
+
 console.log(`ALL ${passed}/${passed} checks passed (studio-panorama-3d v4)`);
