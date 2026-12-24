@@ -7,8 +7,7 @@
 // outright at some point in the next few releases.
 //
 // Keeping the newest sections inside a fixed budget preserves what users actually read
-// (the last handful of versions) and pushes older releases to the in-app changelog,
-// which is generated in full into `src/changelog-bundled.ts` and is not affected here.
+// and returns the full older sections for the offline changelog.
 
 export const RELEASE_BODY_BUDGET = 80_000;
 
@@ -71,11 +70,29 @@ export function trimReleaseBody(source, budget = RELEASE_BODY_BUDGET) {
     kept.push(text);
     used += cost;
   }
-  const dropped = sections.slice(kept.length).map(s => s.version.trim());
-  if (!dropped.length) return { text: source, dropped };
+  const archived = sections.slice(kept.length);
+  const dropped = archived.map(s => s.version.trim());
+  if (!dropped.length) return { text: source, dropped, archived };
 
   const body = [preambleText, ...kept].filter(Boolean).join('\n\n').replace(/\s+$/, '');
   const reindented = body.split('\n').map(l => (l ? ' '.repeat(contentIndent) + l : '')).join('\n');
   const text = workflowText.slice(0, afterKey) + reindented + '\n' + tail;
-  return { text: eol === '\n' ? text : text.replace(/\n/g, eol), dropped };
+  return { text: eol === '\n' ? text : text.replace(/\n/g, eol), dropped, archived };
+}
+
+/** Older than the current release body, newer than the existing archive. */
+export function prependReleaseArchive(archive, archived) {
+  if (!archived.length) return archive;
+  const eol = archive.includes('\r\n') ? '\r\n' : '\n';
+  const { preamble, sections } = splitReleaseBody(archive);
+  if (!sections.length) throw new Error('No release headings in changelog archive');
+  const seen = new Set(sections.map(s => HEADING.exec(s.version)[1]));
+  const notes = archived.map(section => {
+    const version = HEADING.exec(section.version)[1];
+    if (seen.has(version)) throw new Error(`Duplicate changelog version ${version}`);
+    seen.add(version);
+    return section.lines.join(eol).trimEnd();
+  });
+  const start = preamble.reduce((offset, line) => offset + line.length + 1, 0);
+  return archive.slice(0, start) + notes.join(eol + eol) + eol + eol + archive.slice(start);
 }

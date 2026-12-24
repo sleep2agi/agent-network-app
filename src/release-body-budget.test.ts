@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { RELEASE_BODY_BUDGET, splitReleaseBody, trimReleaseBody } from '../scripts/release-body-budget.mjs';
+import { RELEASE_BODY_BUDGET, prependReleaseArchive, splitReleaseBody, trimReleaseBody } from '../scripts/release-body-budget.mjs';
+import { combinedReleaseBody } from '../scripts/changelog-bundle.mjs';
 
 let passed = 0, total = 0;
 function check(name, fn) {
@@ -54,6 +55,25 @@ check('an oversized body keeps the newest sections and drops the oldest', () => 
   assert(body.length <= 2_000, `body still ${body.length} chars`);
   assert(body.includes("What's new in 0.9.50:"), 'newest version survives');
   assert(!body.includes('What\'s new in 0.9.1:'), 'oldest version is gone');
+});
+
+check('sections moved by the budget survive offline in order, for LF and CRLF', () => {
+  const raw = workflow(sections(8, 80));
+  const header = '# Archive\n\n> Earlier updates\n\n';
+  const existing = "What's new in 0.9.0:\n- 初始版本\n";
+  for (const eol of ['\n', '\r\n']) {
+    const archive = (header + existing).replaceAll('\n', eol);
+    const result = trimReleaseBody(raw.replaceAll('\n', eol), 350);
+    assert(result.archived.length > 1);
+    const next = prependReleaseArchive(archive, result.archived);
+    assert(next.startsWith(header.replaceAll('\n', eol)));
+    assert(next.endsWith(existing.replaceAll('\n', eol)));
+    if (eol === '\r\n') assert(!next.replaceAll(eol, '').includes('\n'));
+    assert.equal(combinedReleaseBody(liveBody(result.text), next), combinedReleaseBody(liveBody(raw), archive));
+    assert.equal(prependReleaseArchive(next, trimReleaseBody(result.text, 350).archived), next);
+    assert.throws(() => prependReleaseArchive(next, result.archived), /Duplicate changelog version/);
+    assert.throws(() => prependReleaseArchive(header, result.archived), /No release headings/);
+  }
 });
 
 check('trimming preserves the preamble and every other workflow key', () => {
