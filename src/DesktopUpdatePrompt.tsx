@@ -84,7 +84,11 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
             <UpdateBrandMark size={64} />
             <View style={styles.heroText} testID="desktop-update-versions">
               <Text style={styles.kicker}>
-                {mirrorOnly ? (en ? 'Newer version on mirror' : '国内镜像已有新版') : (en ? 'Update available' : '发现新版本')}
+                {view?.errorMessage
+                  ? (en ? 'Auto-update failed · download from mirror' : '自动下载受阻 · 可改用国内镜像')
+                  : mirrorOnly
+                    ? (en ? 'Newer version on mirror' : '国内镜像已有新版')
+                    : (en ? 'Update available' : '发现新版本')}
               </Text>
               <Text style={styles.version}>{view?.versions.next ?? ''}</Text>
               {view?.versions.current ? <Text style={styles.meta}>{en ? `Current ${view.versions.current}` : `当前 ${view.versions.current}`}</Text> : null}
@@ -114,6 +118,14 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
             <ScrollView style={[styles.notesScroll, styles.noFocusRing]} contentContainerStyle={styles.notesContent} testID="desktop-update-notes">
               <ReleaseNoteGroups groups={groups} surface={colors.bg} testID="desktop-update-note-groups" />
             </ScrollView>
+          ) : null}
+          {view?.errorMessage ? (
+            <View testID="desktop-update-error-banner" style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={15} color={colors.failed} />
+              <Text style={styles.errorBannerText} numberOfLines={2}>
+                {en ? `Download failed: ${view.errorMessage}` : `自动更新失败：${view.errorMessage}，请点下方按钮从国内镜像直接下载安装`}
+              </Text>
+            </View>
           ) : null}
           {!mirrorOnly && mirrorUpdate ? (
             <Pressable
@@ -230,6 +242,18 @@ const makeStyles = () =>
       backgroundColor: colors.tonalBg,
     },
     mirrorBannerText: { flex: 1, color: colors.accent, fontSize: 12, lineHeight: 17, fontWeight: '600' },
+    errorBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginHorizontal: 20,
+      marginBottom: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.control,
+      backgroundColor: tint(colors.failed, themeMode() === 'dark' ? 0.18 : 0.1),
+    },
+    errorBannerText: { flex: 1, color: colors.failed, fontSize: 12, lineHeight: 17, fontWeight: '600' },
     footer: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingHorizontal: 20, paddingVertical: spacing.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
     trust: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
     trustText: { flexShrink: 1, color: colors.textMuted, fontSize: 12, lineHeight: 17 },
