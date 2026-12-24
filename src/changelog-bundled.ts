@@ -3176,6 +3176,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.791": "2026-12-24T09:49:52Z",
   "0.2.789": "2026-12-24T05:58:17Z",
   "0.2.788": "2026-12-24T04:55:24Z",
   "0.2.787": "2026-12-24T04:12:02Z",
