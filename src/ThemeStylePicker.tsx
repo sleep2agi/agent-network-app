@@ -21,6 +21,7 @@ import {
   type ThemeStylePreset,
 } from './theme';
 import { saveThemeStyle } from './storage';
+import ThemeWhitePointEditor from './ThemeWhitePointEditor';
 import { useTranslation } from './i18n-react';
 import './i18n-theme-styles';
 
@@ -173,6 +174,8 @@ export default function ThemeStylePicker({
           );
         })}
       </View>
+
+      <ThemeWhitePointEditor compact={compact} />
     </View>
   );
 }
