@@ -103,6 +103,7 @@ import { ChangelogPage } from './ChangelogScreen';
 import './i18n-password';
 import ChangePasswordPanel from './ChangePasswordPanel';
 import UserAvatarEditor from './UserAvatarEditor';
+import UserGoalOkrEditor from './UserGoalOkrEditor';
 import { useChangePassword } from './useChangePassword';
 import { useWeakPassword, weakPasswordFlags } from './weak-password-flag';
 import { clearProfileUnauthorized, verifyProfileCredentialWith, profileAuthRevision } from './profile-auth-state';
@@ -1092,6 +1093,7 @@ export default function SettingsScreen({
                 <SettingsGroup><SettingsRow label={tr('settings.copy.93')} tone="accent" icon="add" onPress={onAddAccount} testID="settings-add-account-row" /></SettingsGroup>
               ) : null}
               {show('account', 'avatar') ? <UserAvatarEditor cfg={cfg} /> : null}
+              {show('account', 'goals') ? <UserGoalOkrEditor cfg={cfg} networkId={me.networkId || cfg.networkId} /> : null}
               {(show('account', 'devices') && sessions.available) || show('account', 'switchAccount') || (show('account', 'changePassword') && canChangePassword) ? (
                 <SettingsGroup title={tr('accounts.groupSecurity')} testID="settings-account-security">
                   {show('account', 'changePassword') && canChangePassword ? (

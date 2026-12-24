@@ -319,6 +319,8 @@ const copy = [
   // 末尾追加(编号按位置):#6555 系统朗读音色选择与试听。
   ['系统朗读音色', 'System reading voice'],
   ['模型显示', 'Show model info'],
+  // 末尾追加(编号按位置):#6769 人类成员近期目标与 OKR。
+  ['近期目标与 OKR', 'Recent goals & OKR'],
 ] as const;
 export const settingsTranslations = Object.fromEntries(copy.map((pair, index) => [`settings.copy.${index}`, pair]));
 registerTranslations(settingsTranslations);
