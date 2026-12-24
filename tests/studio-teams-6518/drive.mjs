@@ -36,7 +36,12 @@ async function seedStudio(page) {
     window.__tasksFixture = { meId: 'test', requirements: [], people: [], projects: [], capabilities: [] };
     window.teamScopes = [];
     window.liveTransfers = [];
-    window.__routeOverride = url => {
+    window.studioSends = [];
+    window.__routeOverride = (url, body, method) => {
+      if (url.pathname === '/api/task' && method === 'POST') {
+        window.studioSends.push(JSON.parse(body));
+        return { ok: true, task_id: 'studio-test-' + window.studioSends.length };
+      }
       if (url.pathname === '/api/studio/permission-check') return window.hiddenAccess ? { __status: 403 } : {
         ok: true, from_node_id: url.searchParams.get('from'), to_node_id: url.searchParams.get('to'),
         forward: { status: 'restricted', reason: 'allowlist_restricted' }, reverse: { status: 'allowed', reason: 'allowed' },
@@ -161,6 +166,32 @@ async function checkDesktop() {
   assert.equal(previewDuringMove, false, 'a passing pointer should keep the map clear');
   await page.mouse.move(aim.x, aim.y);
   const hover = id('panorama-hover-card').filter({ hasText: 'MES' });
+  await hover.waitFor();
+  // The two buttons are siblings. Crossing the gap to Chat must not open
+  // details, move the team, or send anything until the user presses Send.
+  const chatAction = id('panorama-hover-chat');
+  const chatBox = await chatAction.boundingBox();
+  await page.mouse.move(chatBox.x + chatBox.width / 2, chatBox.y + chatBox.height / 2, { steps: 22 });
+  await page.mouse.down();
+  await page.mouse.up();
+  const chat = id('studio-chat-rail');
+  await chat.waitFor();
+  await id('chat-header-title').filter({ hasText: 'MES-Lead' }).waitFor();
+  assert.equal(await id('panorama-dept-drawer').count(), 0);
+  const composer = chat.locator('textarea:visible').last();
+  await composer.fill('Check the inspection result');
+  assert.deepEqual(await page.evaluate(() => window.studioSends), []);
+  await id('desktop-composer-send').click();
+  await page.waitForFunction(() => window.studioSends.length > 0);
+  const sends = await page.evaluate(() => window.studioSends);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].alias, 'MES-Lead');
+  assert.equal(sends[0].network_id, 'net-sweep');
+  assert.equal(sends[0].task, 'Check the inspection result');
+  await id('studio-chat-back').click();
+  await chat.waitFor({ state: 'hidden' });
+  await stage.filter({ hasText: '100%' }).waitFor();
+  await page.mouse.move(aim.x, aim.y);
   await hover.waitFor();
   const action = await id('panorama-hover-action').boundingBox();
   await page.mouse.move(action.x + action.width / 2, action.y + action.height / 2, { steps: 22 });
@@ -592,6 +623,11 @@ async function checkFoldable() {
   assert.equal(await id('panorama-dept-drawer').count(), 0, 'lifting two fingers is not a tap');
   const plant = await id('panorama-team-anchor-plant').boundingBox();
   await page.touchscreen.tap(plant.x + plant.width / 2, plant.y + plant.height / 2);
+  await id('panorama-drawer-chat').tap();
+  await id('chat-header-title').filter({ hasText: 'MES-Lead' }).waitFor();
+  await id('studio-chat-back').tap();
+  await id('panorama-drawer-chat').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.studioSends), []);
   await id('panorama-enter-topology').tap();
   const selected = id('studio-org-switcher').filter({ hasText: 'MES' });
   await selected.waitFor();
