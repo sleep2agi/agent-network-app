@@ -2,6 +2,7 @@
 import { StudioHandoffLine } from './StudioHandoffLine';
 import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { studioRailFont, studioReadingFont } from './studio-typography';
+import { formatRuntimeBrandLabel } from './runtime-brand';
 import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useId, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -415,6 +416,10 @@ export default function StudioRightHud({
       ? inspector.records.map(event => ({ event, count: 1 })) : historyPreview;
     // Layout buckets can group by role. Show the same actual affiliation as the roster.
     const affiliation = externalSnapshot ? inspector.groupName : workTeam(node.member.departmentId);
+    const runtime = node.member.runtime?.trim();
+    const brand = formatRuntimeBrandLabel(runtime);
+    const teamAndRole = [affiliation, node.member.role].filter(Boolean).join(' · ')
+      || (!brand && node.alias !== node.displayName ? node.alias : '');
     const font = studioRailFont;
     const heading = { ...font, color: P.textBright, fontSize: 15, lineHeight: 22, fontWeight: '600' } as const;
     const note = { ...font, color: W.secondary, fontSize: 13, lineHeight: 19 } as const;
@@ -459,18 +464,23 @@ export default function StudioRightHud({
             ) : <StudioPortrait alias={node.member.alias} avatarUrl={node.member.avatarUrl} size={60} />}
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text style={{ ...heading, fontSize: 20, lineHeight: 26 }} numberOfLines={2}>{node.displayName}</Text>
-              <Text style={note} numberOfLines={2}>
-                {[affiliation, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
-              </Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
-                <Text style={{ ...note, flex: 1, color: node.isFaulted ? P.fault : W.label }} numberOfLines={2}>
-                  {node.isFaulted
-                    ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
-                    : node.isWorkingLive
-                      ? t('studio.nodeWorkingLive')
-                      : (externalSnapshot && node.member.statusDetail) || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
-                </Text>
+              {!!teamAndRole && <Text style={note} numberOfLines={2}>{teamAndRole}</Text>}
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 6 }}>
+                  <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
+                  <Text style={{ ...note, flexShrink: 1, color: node.isFaulted ? P.fault : W.label }} numberOfLines={2}>
+                    {node.isFaulted
+                      ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
+                      : node.isWorkingLive
+                        ? t('studio.nodeWorkingLive')
+                        : (externalSnapshot && node.member.statusDetail) || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
+                  </Text>
+                </View>
+                {brand && (
+                  <Text testID="studio-inspector-runtime" style={[note, { maxWidth: '100%' }]} numberOfLines={1} accessibilityLabel={runtime}>
+                    {Platform.OS === 'web' ? createElement('span', { title: runtime }, brand) : brand}
+                  </Text>
+                )}
               </View>
             </View>
           </View>
