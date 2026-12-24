@@ -641,6 +641,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               flexDirection: 'row',
               alignItems: 'center',
               gap: compactBar ? 4 : 7,
+              flexShrink: compactBar ? 1 : 0,
               minHeight: 32,
               paddingHorizontal: compactBar ? 6 : 10,
               paddingVertical: 5,
@@ -650,8 +651,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : wide ? 'transparent' : P.cardBg,
             })}
           >
-            {(!compactBar || isAllOrg) && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
-            <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
+            {!compactBar && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
+            <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', flexShrink: 1, maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
               {orgTitle}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
@@ -682,7 +683,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               alignItems: 'center',
               gap: compactBar ? 4 : 6,
               height: 34,
-              flex: wide ? undefined : 1, flexShrink: 1, minWidth: canPresent ? 92 : wide ? 116 : 0,
+              flex: wide ? undefined : 1, flexShrink: 1, minWidth: canPresent ? 92 : wide ? 116 : compactBar ? 56 : 0,
               width: wide ? Math.min(320, size.width * 0.235) : undefined,
               paddingHorizontal: compactBar ? 6 : 10,
               borderRadius: radius.item,
@@ -724,7 +725,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             ) : null}
           </View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar ? 4 : 8 }}>
           {!data.externalSnapshot && panelScope === callScopeKey && (
             <StudioCallLauncher key={data.selectedOrgId} members={data.members} aliases={data.chatAliases}
               teams={teamNames} selectedId={selectedMemberId} loading={data.loading || awaitingFirstPoll}
@@ -1129,6 +1130,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             cfg={cfg}
             state={callState}
             desktop={Platform.OS === 'web' && !mobileVisit}
+            compact={size.width < 600}
             onHangup={info => setCallState(prev => hangupStudioNode(prev, info))}
             onRedial={() => setCallState(prev => redialStudioNode(prev))}
             onClose={() => setCallState(prev => dismissStudioCall(prev))}

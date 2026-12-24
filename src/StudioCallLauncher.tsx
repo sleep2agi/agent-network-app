@@ -3,6 +3,7 @@ import { FlatList, Modal, Platform, Pressable, StyleSheet, View } from 'react-na
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
+import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 import { withBasePadding } from './modal-safe-area';
 import { useModalSafePadding } from './safe-area-runtime';
 import { StudioPersonMark } from './StudioPersonMark';
@@ -60,11 +61,12 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading
   const q = query.trim().toLowerCase();
   const results = useMemo(() => q ? people.filter(row => row.search.includes(q)) : people, [people, q]);
   return <Modal transparent visible animationType="fade" onRequestClose={onClose}>
-    <View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.38)' }, withBasePadding(safe, 16)]}>
+    <ModalKeyboardAvoider scrim="rgba(0,0,0,0.38)"
+      style={[{ alignItems: 'center', justifyContent: 'center' }, withBasePadding(safe, 16)]}>
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View testID="studio-call-picker" accessibilityViewIsModal style={{
         width: '100%', maxWidth: 416, maxHeight: 524, flexShrink: 1, padding: 16, gap: 12,
-        borderRadius: 18, borderWidth: 1, borderColor: P.border, backgroundColor: P.panelBg,
+        borderRadius: radius.surface, borderWidth: 1, borderColor: P.border, backgroundColor: P.panelBg,
       }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Ionicons name="call" size={19} color={P.workspace.success} />
@@ -125,6 +127,6 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading
           )}
         </>}
       </View>
-    </View>
+    </ModalKeyboardAvoider>
   </Modal>;
 }

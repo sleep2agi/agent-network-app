@@ -31,6 +31,7 @@ export interface StudioNodeCallPanelProps {
   cfg: HubConfig;
   state: StudioCallControllerState;
   desktop?: boolean;
+  compact?: boolean;
   onHangup: (info: { since: number; outcome?: CallExit }) => void;
   onRedial: () => void;
   onClose: () => void;
@@ -57,8 +58,8 @@ const ACTIVITY_KEY: Record<StudioCallVoiceActivity, string> = {
   capturing: 'studio.call.stateCapturing', listening: 'studio.call.stateListening',
 };
 
-function CallActionBtn({ testID, label, icon, tone = 'neutral', selected, onPress }: {
-  testID: string; label: string; icon?: IconName;
+function CallActionBtn({ testID, label, icon, tone = 'neutral', selected, onPress, compact }: {
+  testID: string; label: string; icon?: IconName; compact: boolean;
   tone?: 'neutral' | 'accent' | 'warn' | 'danger' | 'ghost'; selected?: boolean; onPress: () => void;
 }) {
   const P = useStudioPalette();
@@ -72,7 +73,8 @@ function CallActionBtn({ testID, label, icon, tone = 'neutral', selected, onPres
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={selected === undefined ? undefined : { selected }} onPress={onPress}
       style={({ pressed }) => ({
-        height: 32, paddingHorizontal: tone === 'danger' ? 12 : 10, borderRadius: radius.item,
+        minHeight: compact ? 40 : 32, flexGrow: compact ? 1 : 0, justifyContent: 'center',
+        paddingHorizontal: compact ? 8 : tone === 'danger' ? 12 : 10, borderRadius: radius.item,
         flexDirection: 'row', alignItems: 'center', gap: 5,
         backgroundColor: pressed && tone !== 'danger' ? P.cardHoverBg : bg,
         borderWidth: tone === 'danger' ? 0 : 1, borderColor: border,
@@ -105,8 +107,8 @@ function CallLevelMeter({ level, muted, activeColor, idleColor }: { level: numbe
   );
 }
 
-function StudioNodeCallSession({ cfg, target, callSeq, desktop, onHangup, onClose, onOpenChat, onOpenVoiceSettings, useCallHook }: {
-  cfg: HubConfig; target: StudioCallTarget; callSeq: number; desktop: boolean;
+function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangup, onClose, onOpenChat, onOpenVoiceSettings, useCallHook }: {
+  cfg: HubConfig; target: StudioCallTarget; callSeq: number; desktop: boolean; compact: boolean;
   onHangup: (info: { since: number; outcome?: CallExit }) => void; onClose: () => void;
   onOpenChat?: (target: StudioCallTarget) => void; onOpenVoiceSettings?: () => void; useCallHook: typeof useAgentCall;
 }) {
@@ -147,44 +149,46 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, onHangup, onClos
       borderColor: phase === 'connected' ? P.emeraldBorder : error ? P.amberBorder : P.cyanBorder,
       paddingHorizontal: 14, paddingVertical: 10, gap: 8,
     }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <StudioPersonMark alias={target.alias} avatarUrl={target.avatarUrl} size={36} working={phase === 'connected'} />
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600', flexShrink: 1 }}>{target.displayName}</Text>
-            {phase === 'connected' ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: P.emeraldSoft, borderWidth: 1, borderColor: P.emeraldBorder }}>
-                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-                <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>{t('studio.call.connected')}</Text>
-                <CallTimer since={call.live.since} color={P.emerald} />
-              </View>
-            ) : !error ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: P.cyanSoft, borderWidth: 1, borderColor: P.cyanBorder }}>
-                <ActivityIndicator size="small" color={P.cyan} />
-                <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{t('studio.call.calling')}</Text>
-              </View>
-            ) : null}
+      <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'center', gap: 10 }}>
+        <View testID="studio-call-identity" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: compact ? undefined : 1, minWidth: 0 }}>
+          <StudioPersonMark alias={target.alias} avatarUrl={target.avatarUrl} size={36} working={phase === 'connected'} />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600', flexShrink: 1 }}>{target.displayName}</Text>
+              {phase === 'connected' ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: P.emeraldSoft, borderWidth: 1, borderColor: P.emeraldBorder }}>
+                  <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+                  <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>{t('studio.call.connected')}</Text>
+                  <CallTimer since={call.live.since} color={P.emerald} />
+                </View>
+              ) : !error ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: P.cyanSoft, borderWidth: 1, borderColor: P.cyanBorder }}>
+                  <ActivityIndicator size="small" color={P.cyan} />
+                  <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{t('studio.call.calling')}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12 }}>{subtitle}</Text>
           </View>
-          <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12 }}>{subtitle}</Text>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '100%' }}>
           {phase === 'connected' && (
             <>
-              <CallActionBtn testID="studio-call-mute" label={t(call.live.muted ? 'studio.call.unmute' : 'studio.call.mute')}
+              <CallActionBtn compact={compact} testID="studio-call-mute" label={t(call.live.muted ? 'studio.call.unmute' : 'studio.call.mute')}
                 icon={call.live.muted ? 'mic-off-outline' : 'mic-outline'} tone={call.live.muted ? 'warn' : 'neutral'}
                 selected={call.live.muted} onPress={() => call.session?.mute()} />
-              {onOpenChat && <CallActionBtn testID="studio-call-chat" label={t('studio.call.chat')}
+              {onOpenChat && <CallActionBtn compact={compact} testID="studio-call-chat" label={t('studio.call.chat')}
                 icon="chatbubble-ellipses-outline" onPress={() => onOpenChat(target)} />}
             </>
           )}
           {error ? (
             <>
-              {error === 'needAsr' && onOpenVoiceSettings && <CallActionBtn testID="studio-call-settings" label={t('call.setup')} tone="accent" onPress={call.settings} />}
-              <CallActionBtn testID="studio-call-retry" label={t('studio.call.retry')} onPress={() => { autoStartedSeqRef.current = 0; call.retry(); }} />
-              <CallActionBtn testID="studio-call-close" label={t('studio.call.close')} tone="ghost" onPress={onClose} />
+              {error === 'needAsr' && onOpenVoiceSettings && <CallActionBtn compact={compact} testID="studio-call-settings" label={t('call.setup')} tone="accent" onPress={call.settings} />}
+              <CallActionBtn compact={compact} testID="studio-call-retry" label={t('studio.call.retry')} onPress={() => { autoStartedSeqRef.current = 0; call.retry(); }} />
+              <CallActionBtn compact={compact} testID="studio-call-close" label={t('studio.call.close')} tone="ghost" onPress={onClose} />
             </>
           ) : (
-            <CallActionBtn testID="studio-call-hangup" label={t(phase === 'connected' ? 'studio.call.hangup' : 'studio.call.cancel')}
+            <CallActionBtn compact={compact} testID="studio-call-hangup" label={t(phase === 'connected' ? 'studio.call.hangup' : 'studio.call.cancel')}
               icon="call" tone="danger" onPress={call.end} />
           )}
         </View>
@@ -206,14 +210,14 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, onHangup, onClos
   );
 }
 
-export function StudioNodeCallPanel({ cfg, state, desktop = true, onHangup, onRedial, onClose, onOpenChat, onOpenVoiceSettings, useCallHook = useAgentCall }: StudioNodeCallPanelProps) {
+export function StudioNodeCallPanel({ cfg, state, desktop = true, compact = false, onHangup, onRedial, onClose, onOpenChat, onOpenVoiceSettings, useCallHook = useAgentCall }: StudioNodeCallPanelProps) {
   const P = useStudioPalette();
   const { t } = useTranslation();
   if (!state.target) return null;
   if (state.active && !state.ended) {
     return (
       <StudioNodeCallSession key={state.callSeq} cfg={cfg} target={state.target} callSeq={state.callSeq}
-        desktop={desktop} onHangup={onHangup} onClose={onClose} onOpenChat={onOpenChat}
+        desktop={desktop} compact={compact} onHangup={onHangup} onClose={onClose} onOpenChat={onOpenChat}
         onOpenVoiceSettings={onOpenVoiceSettings} useCallHook={useCallHook} />
     );
   }
@@ -228,21 +232,23 @@ export function StudioNodeCallPanel({ cfg, state, desktop = true, onHangup, onRe
   return (
     <View testID="studio-node-call-panel" style={{
       backgroundColor: P.cardElevatedBg, borderColor: P.borderBright, borderWidth: 1, borderRadius: radius.control,
-      paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10,
+      paddingHorizontal: 14, paddingVertical: 10, flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'center', gap: 10,
     }}>
-      <StudioPersonMark alias={target.alias} avatarUrl={target.avatarUrl} size={36} />
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600', flexShrink: 1 }}>{target.displayName}</Text>
-          <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: P.insetBg, borderWidth: 1, borderColor: P.border }}>
-            <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '600' }}>{t('studio.call.ended')}</Text>
+      <View testID="studio-call-identity" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: compact ? undefined : 1, minWidth: 0 }}>
+        <StudioPersonMark alias={target.alias} avatarUrl={target.avatarUrl} size={36} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600', flexShrink: 1 }}>{target.displayName}</Text>
+            <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: P.insetBg, borderWidth: 1, borderColor: P.border }}>
+              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '600' }}>{t('studio.call.ended')}</Text>
+            </View>
           </View>
+          <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12 }}>{summaryLine || subtitle}</Text>
         </View>
-        <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12 }}>{summaryLine || subtitle}</Text>
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <CallActionBtn testID="studio-call-redial" label={t('studio.call.redial')} icon="call-outline" tone="accent" onPress={onRedial} />
-        <CallActionBtn testID="studio-call-close" label={t('studio.call.close')} tone="ghost" onPress={onClose} />
+      <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '100%' }}>
+        <CallActionBtn compact={compact} testID="studio-call-redial" label={t('studio.call.redial')} icon="call-outline" tone="accent" onPress={onRedial} />
+        <CallActionBtn compact={compact} testID="studio-call-close" label={t('studio.call.close')} tone="ghost" onPress={onClose} />
       </View>
     </View>
   );

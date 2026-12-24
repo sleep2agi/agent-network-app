@@ -242,9 +242,10 @@ const baseCfg: HubConfig = {
 }
 
 // ── 7. StudioNodeCallPanel rendering across phases & both palettes ──────────
-function host({ children, testID, accessibilityLabel }: any) {
+function host({ children, testID, accessibilityLabel, style }: any) {
   const props: Record<string, string> = {};
   if (testID) props['data-testid'] = testID;
+  if (style?.flexDirection) props['data-direction'] = style.flexDirection;
   if (accessibilityLabel) props['aria-label'] = accessibilityLabel;
   return h('div', Object.keys(props).length ? props : null, typeof children === 'function' ? children({ pressed: false, hovered: false, focused: false }) : children ?? null);
 }
@@ -359,6 +360,24 @@ for (const mode of ['dark', 'light'] as const) {
     && liveHtml.includes('studio-call-mute')
     && liveHtml.includes('studio-call-chat')
     && liveHtml.includes('studio-call-hangup')
+  ));
+}
+
+// Compact phone panels stack the controls below the identity so they cannot cover the timer.
+for (const compact of [true, false]) {
+  const live = makeMockCallHook('live', { since: Date.now() - 35_000 });
+  const html = renderToStaticMarkup(h(StudioAppearance.Provider, { value: studioPalette('light') },
+    h(StudioNodeCallPanel, {
+      cfg: baseCfg, state: activeState, compact, onOpenChat: () => {}, onHangup: () => {},
+      onRedial: () => {}, onClose: () => {}, useCallHook: live.hook as any,
+    }),
+  ));
+  ck(`call identity and actions use ${compact ? 'separate rows' : 'one desktop row'}`, (
+    html.includes(`data-direction="${compact ? 'column' : 'row'}"><div data-testid="studio-call-identity"`)
+    && html.indexOf('研发一号') > 0
+    && html.indexOf('studio-call-timer') > html.indexOf('研发一号')
+    && html.indexOf('studio-call-actions') > html.indexOf('studio-call-timer')
+    && html.indexOf('studio-call-hangup') > html.indexOf('studio-call-actions')
   ));
 }
 
