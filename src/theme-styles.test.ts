@@ -273,7 +273,8 @@ const contrast = (a: string, b: string): number => {
     appSrc.includes('loadDesktopThemeStyle()')
     && appSrc.includes('loadThemeStyle()')
     && appSrc.includes('onDesktopThemeStyleStorageChange(')
-    && appSrc.includes('themeVisualKey()'));
+    && appSrc.includes('useSyncExternalStore(onThemeChange, themeVisualKey, themeVisualKey)')
+    && appSrc.includes('const theme = themeWorkspaceKey()'));
 }
 
 console.log(`\nSUMMARY: ${pass}/${total} passed`);

@@ -256,10 +256,12 @@ const preferenceListeners: Array<() => void> = [];
 export const themeMode = (): ThemeMode => mode;
 export const themeStyle = (): ThemeStyleId => styleId;
 export const themeWhitePoint = (): WhitePointRgb => ({ ...currentWhitePoint });
+// Changing RGB is live editing. Only mode or preset changes should remount the workspace.
+export const themeWorkspaceKey = (): string => `${mode}:${styleId}`;
 export const themeVisualKey = (): string => (
   isDefaultWhitePoint(currentWhitePoint)
-    ? `${mode}:${styleId}`
-    : `${mode}:${styleId}:${currentWhitePoint.r},${currentWhitePoint.g},${currentWhitePoint.b}`
+    ? themeWorkspaceKey()
+    : `${themeWorkspaceKey()}:${currentWhitePoint.r},${currentWhitePoint.g},${currentWhitePoint.b}`
 );
 export const themePreference = (): ThemePreference => preference;
 /** 最近一次喂进来的系统配色;null = 还没读到 / 平台不提供。 */
