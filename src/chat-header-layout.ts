@@ -25,6 +25,19 @@ export const PHONE_HEADER_TITLE_LINE_HEIGHT = 22;
 export const PHONE_HEADER_SUBTITLE_SIZE = 12;
 export const PHONE_HEADER_SUBTITLE_LINE_HEIGHT = 16;
 
+// Only the touch two-pane header has a list toggle. Use the same status
+// line for availability and work, without covering the avatar with rings.
+export function splitHeaderStatus(status?: string | null, processing = false) {
+  switch (status) {
+    case 'blocked': return { tone: 'blocked', label: 'chat.statusBlocked' } as const;
+    case 'failed':
+    case 'error': return { tone: 'failed', label: 'chat.progress.error' } as const;
+    case 'offline': return { tone: 'textMuted', label: 'chat.statusOffline' } as const;
+    default:
+      return { tone: processing || status === 'working' || status === 'running' ? 'accent' : 'running', label: null } as const;
+  }
+}
+
 export const DESKTOP_HEADER_TELEMETRY_MIN_WIDTH = 620;
 export const DESKTOP_HEADER_RING_MIN_WIDTH = 480;
 export const DESKTOP_HEADER_FULL_ONLY_ME_MIN_WIDTH = 680;

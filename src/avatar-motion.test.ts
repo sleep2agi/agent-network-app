@@ -84,7 +84,8 @@ ck('AgentsScreen gates both rings by viewport visibility and collapsed container
   && agents.includes('onViewableItemsChanged={onViewableItemsChanged}')
   && agents.includes('onLayout={onListContainerLayout}'));
 const chat = read('./ChatScreen.tsx');
-ck('chat header avatar shows the ring with local processing', chat.includes('<AvatarStatusRing status={sessionStatus} processing={processing} size={ds(32)} testID="chat-header-ring">'));
+ck('touch split header uses one portrait and a separate availability dot', chat.includes('splitHeader ? (') && chat.includes('ds(36))} borderless') && chat.includes('testID="chat-split-status"'));
+ck('other chat headers keep the ring with local processing', chat.includes('<AvatarStatusRing status={sessionStatus} processing={processing} size={ds(32)} testID="chat-header-ring">'));
 
 // #5420 (BUG-09 second half): avoid Android Fresco EmptyDrawable rounding spam on poll re-renders.
 const aliasAvatar = read('./AliasAvatar.tsx');

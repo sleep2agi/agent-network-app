@@ -177,6 +177,7 @@ import {
   recordContextOpenFocus,
   recordInfoOpenFocus,
   resolveChatHeaderLayout,
+  splitHeaderStatus,
 } from './chat-header-layout';
 import { ds, uiScale } from './ui-scale';
 import { shouldShowTimeHeader } from './time';
@@ -5545,6 +5546,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       : subtitleWaitingState?.stage === 'delivered' && subtitleWaitingState.runtimeName === 'OpenCode'
         ? t('chat.receipt.open')
         : null;
+  const splitHeader = !desktop && !!onToggleListPane;
+  const splitStatus = splitHeader ? splitHeaderStatus(sessionStatus, processing) : null;
   const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
       ? formatProcessSubtitle(subtitleWaitingState.detail, t('chat.waiting.thinking'))
@@ -5556,7 +5559,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       : subtitleWaitingState?.stage === 'queued'
         ? t('chat.waiting.subtitleQueued')
         : processing
-          ? t('chat.processing')
+          ? t(splitHeader ? 'chat.peer.processing' : 'chat.processing')
           : sessionStatus
             ? t(sessionStatus === 'working' || sessionStatus === 'running' ? 'chat.statusWorking' : sessionStatus === 'offline' ? 'chat.statusOffline' : 'chat.statusOnline')
             : '');
@@ -6532,7 +6535,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             <Ionicons name="chevron-back" size={20} color={colors.text} />
           </Pressable>
         ) : null}
-        {!desktop && onToggleListPane ? (
+        {splitHeader && onToggleListPane ? (
           <ListPaneToggleButton
             testID="chat-toggle-list-pane"
             collapsed={listPaneCollapsed}
@@ -6545,9 +6548,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         {(() => {
           const identity = (
             <>
-              <AvatarStatusRing status={sessionStatus} processing={processing} size={ds(32)} testID="chat-header-ring">
-                <AliasAvatar alias={alias} size={32} />
-              </AvatarStatusRing>
+              {splitHeader ? (
+                <AliasAvatar alias={alias} fixedSize size={Math.max(32, ds(36))} borderless />
+              ) : (
+                <AvatarStatusRing status={sessionStatus} processing={processing} size={ds(32)} testID="chat-header-ring">
+                  <AliasAvatar alias={alias} size={32} />
+                </AvatarStatusRing>
+              )}
               <View style={centerHeaderIdentity ? styles.headerTitleColCentered : styles.headerTitleCol} testID="chat-header-title">
                 <View style={styles.headerTitleLine}>
                   <Text style={[styles.title, headerLayout.isPhone && styles.titleMobile, { flexShrink: 1, minWidth: 0 }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(alias) as any}>
@@ -6564,6 +6571,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 </View>
                 {execution || subtitle || (headerLayout.showSubtitleDescription && nodeDescription) ? (
                   <View style={[styles.subtitleRow, headerLayout.isPhone && styles.subtitleRowMobile]}>
+                    {splitStatus && subtitle && !execution ? (
+                      <View testID="chat-split-status" style={[styles.splitStatusDot, { backgroundColor: colors[splitStatus.tone] }]} />
+                    ) : null}
                     <NodeExecutionCount value={execution} compact nodeId={matchedControlNodeId} />
                     {execution && subtitle ? <Text style={{ color: colors.textMuted, fontSize: typeScale.caption, marginRight: 4 }}>·</Text> : null}
                     {subtitle ? (
@@ -6574,11 +6584,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           { marginTop: 0, flexShrink: headerLayout.isPhone ? 1 : 0 },
                           (processing || !!openCodeQueueTitle) && { color: colors.accent },
                           sessionStatus === 'offline' && !processing && { color: colors.textMuted },
+                          splitHeader && { color: colors.textSecondary },
                         ]}
                         numberOfLines={1}
                         ellipsizeMode="tail"
                       >
-                        {subtitle}
+                        {splitStatus?.label ? t(splitStatus.label) : subtitle}
                       </Text>
                     ) : null}
                     {headerLayout.showSubtitleDescription && nodeDescription ? (
@@ -6622,6 +6633,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               style={({ focused }: any) => [
                 styles.headerIdentity,
                 headerLayout.isPhone && styles.headerIdentityMobile,
+                splitHeader && styles.headerIdentitySplit,
                 focused && styles.headerFocused,
               ]}
               testID="chat-header-identity"
@@ -8611,6 +8623,8 @@ const makeStyles = (B = bubbleLayout()) =>
   // headerTitleCol 的 flex:1，自己内部再给名字列同样的 flex:1，布局比例和点不动时完全一样。
   headerIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 0, borderRadius: radius.item },
   headerIdentityMobile: { gap: PHONE_HEADER_IDENTITY_GAP },
+  headerIdentitySplit: { minHeight: 44, gap: 10, marginLeft: 4 },
+  splitStatusDot: { width: 6, height: 6, borderRadius: 3, marginRight: 5, flexShrink: 0 },
   headerIdentityCentered: { justifyContent: 'center' },
   headerTitleCol: { flex: 1, minWidth: 0 },
   headerTitleColCentered: { flexGrow: 0, flexShrink: 1, minWidth: 0 },
