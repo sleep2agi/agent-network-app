@@ -161,6 +161,13 @@ import { bumpLayoutGeneration } from './src/layout-handoff';
 import MobileNavRail from './src/MobileNavRail';
 import { comboFromEvent, shortcutAction, shortcutForCombo } from './src/shortcuts-model';
 import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive } from './src/shortcuts-store';
+import {
+  installWindowFullscreenListeners,
+  isWindowFullscreenSupported,
+  toggleWindowFullscreen,
+  useWindowFullscreen,
+  windowFullscreenShortcutLabel,
+} from './src/window-fullscreen';
 import { contentWidthBesideRail, iconRailWidth, mobileRailWidth, navActiveKey, navChromeFor, phoneInPageLeaf, phoneSettingsBackTarget, serverLeafBackTarget, railIconsOnly, railShowsBrand, screenForNavPress, agentTabReturnScreen, agentQueryScope, rememberAgentPane, type AgentPaneMemory } from './src/nav-chrome';
 import { buttonStyle, buttonTextStyle } from './src/elevation';
 
@@ -447,6 +454,7 @@ export default function App() {
     <SafeAreaProvider>
       <SimulatedSafeArea>
         <WindowGlowRoot>
+          <WindowFullscreenBridge />
           <MacTitleStrip />
           <WinTitleBar />
           {/* 渲染期抛错:显示「出错了 · 重新加载」并记诊断,而不是整个 app 闪退(fatal-boundary.ts)。 */}
@@ -462,6 +470,11 @@ export default function App() {
       </SimulatedSafeArea>
     </SafeAreaProvider>
   );
+}
+
+function WindowFullscreenBridge() {
+  useEffect(() => installWindowFullscreenListeners(Platform.OS), []);
+  return null;
 }
 
 // Web layout sweep (`?safeAreaSim=…`) and HarmonyOS ArkWeb live avoid areas: feeds insets to every
@@ -1728,8 +1741,12 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   // 定时任务页也不要会话侧栏(admin 2026-11-16「定时任务也丑」):左边一整列 agent 和这页无关,占掉四分之一宽度。
   const scheduledWorkspace = screen.name === 'scheduled';
   const railHidden = useRailHidden();
-  // Leave room for Help above Settings in a short window at comfortable density.
-  const compactDesktopRail = useWindowDimensions().height < ds(608);
+  const fullscreen = useWindowFullscreen();
+  const fullscreenSupported = isWindowFullscreenSupported(Platform.OS);
+  const fullscreenShortcut = windowFullscreenShortcutLabel(isMacKeyboard());
+  const fullscreenLabel = t(fullscreen ? 'nav.fullscreenExit' : 'nav.fullscreenEnter', { shortcut: fullscreenShortcut });
+  // Leave room for Help + Fullscreen above Settings in a short window at comfortable density.
+  const compactDesktopRail = useWindowDimensions().height < ds(652);
   useSyncExternalStore(subscribeNodeRoles, nodeRolesVersion, nodeRolesVersion);
   // Daemon management has its own navigation; unrelated conversations should
   // not take a second sidebar. Keep the rail so returning to Agents is one click.
@@ -1912,6 +1929,42 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
         </View>
         {mainWindow && <DesktopTour fresh={newUser} page={screen.name} studio={studioWorkspace}
           hub={{ cfg, open: section => openHubSection(section, setScreen) }} />}
+        {fullscreenSupported && (
+          <View style={desktopStyles.railToolSlot}>
+            <Pressable
+              testID="desktop-rail-fullscreen"
+              accessibilityLabel={fullscreenLabel}
+              accessibilityRole="button"
+              accessibilityState={{ selected: fullscreen }}
+              onPress={() => { void toggleWindowFullscreen(Platform.OS); }}
+              onHoverIn={() => setRailHover('fullscreen')}
+              onHoverOut={() => setRailHover(null)}
+              onFocus={() => setRailHover('fullscreen')}
+              onBlur={() => setRailHover(null)}
+              style={state => {
+                const surface = railSurface({ active: fullscreen, hovered: (state as { hovered?: boolean }).hovered, focused: (state as { focused?: boolean }).focused, pressed: state.pressed });
+                return [desktopStyles.railButton,
+                  surface === 'active' && desktopStyles.railButtonActive,
+                  surface === 'hover' && desktopStyles.railButtonHover,
+                  studioWorkspace && surface === 'active' && { backgroundColor: studioPalette.cyanSoft },
+                  studioWorkspace && surface === 'hover' && { backgroundColor: studioPalette.cardHoverBg }];
+              }}
+            >
+              <Ionicons
+                name={fullscreen ? 'contract-outline' : 'expand-outline'}
+                size={20}
+                color={studioWorkspace
+                  ? (fullscreen ? studioPalette.cyan : studioPalette.textSecondary)
+                  : fullscreen ? colors.accent : colors.textSecondary}
+              />
+            </Pressable>
+            {railTooltipVisible(railHover === 'fullscreen' ? 'fullscreen' : null, 'fullscreen', true) ? (
+              <View style={desktopStyles.railTooltip} pointerEvents="none">
+                <Text style={desktopStyles.railTooltipText} numberOfLines={1}>{fullscreenLabel}</Text>
+              </View>
+            ) : null}
+          </View>
+        )}
         <RailButton
           studio={studioWorkspace}
           tab={DESKTOP_SETTINGS_TAB}
@@ -2064,6 +2117,7 @@ const makeDesktopStyles = () => StyleSheet.create({
   railBrandMark: { width: ds(22), height: ds(22) },
   railTabs: { flex: 1, paddingTop: ds(18), gap: ds(12), alignItems: 'center' },
   railSlot: { width: ds(40), height: ds(40), alignItems: 'center', justifyContent: 'center' },
+  railToolSlot: { width: ds(40), height: ds(40), marginBottom: ds(4), alignItems: 'center', justifyContent: 'center' },
   railButton: { width: ds(40), height: ds(40), borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
   railButtonActive: { backgroundColor: colors.railActiveBg },
   railButtonHover: { backgroundColor: colors.railHover },

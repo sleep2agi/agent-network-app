@@ -20,6 +20,8 @@ const tables: TranslationTable = {
   'nav.tasksUpdated': ['{count} 个任务有新动态', '{count} tasks updated'],
   'nav.tasksUnread': ['{label}，{count} 个任务有新动态', '{label}, {count} tasks updated'],
   'nav.settings': ['设置', 'Settings'],
+  'nav.fullscreenEnter': ['全屏 ({shortcut})', 'Fullscreen ({shortcut})'],
+  'nav.fullscreenExit': ['退出全屏 ({shortcut})', 'Exit fullscreen ({shortcut})'],
   'nav.server': ['服务器', 'Server'],
   'nav.scheduled': ['定时任务', 'Schedules'],
   'chat.empty': ['选择一个 agent 开始聊天', 'Select an agent to start chatting'],
