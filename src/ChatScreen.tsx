@@ -290,6 +290,18 @@ import {
 } from './grok-model-palette';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
+import { SessionTokenUsageStrip, TurnTokenUsageChip } from './TurnTokenUsageBar';
+import {
+  fetchSessionTurnTokenUsage,
+  fetchTaskTurnTokenUsage,
+  isTurnUsageUnsupported,
+  peekSessionTurnTokenUsage,
+  peekTaskTurnTokenUsage,
+  schedulePostFirstPaint,
+  turnUsageScopeKey,
+  type SessionTurnTokenUsage,
+  type TaskTurnTokenUsage,
+} from './turn-token-usage';
 import { useTokenUsageIndex } from './token-usage-store';
 import { extractOpencodeUsage, resolveSessionTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
@@ -5693,6 +5705,64 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // Later directory updates are checked by useAgentCall, never reopen a call.
   }, [alias, localChatScope, desktop, studioDocked]);
   const chatNetworkId = controlSession?.network_id ?? cfg.networkId ?? fallbackNetworkId ?? null;
+  // #6721 / #6775 — 聊天单轮与当前会话 Token/三态费用低干扰展示（首屏零阻塞，延后低优按需拉取，按账号/网络/会话隔离）。
+  const chatSessionKey = (((controlSession as { session_key?: string | null } | null)?.session_key ?? controlSession?.session_id) ?? '').trim();
+  const turnUsageScope = chatNetworkId ? turnUsageScopeKey(cfg, chatNetworkId) : '';
+  const [sessionTurnUsage, setSessionTurnUsage] = useState<SessionTurnTokenUsage | null>(null);
+  const [taskTurnUsageMap, setTaskTurnUsageMap] = useState<Record<string, TaskTurnTokenUsage>>({});
+  const recentRepliedTaskIds = useMemo(() => {
+    if (!loaded) return [] as string[];
+    const out: string[] = [];
+    for (let i = messages.length - 1; i >= 0 && out.length < 12; i--) {
+      const m = messages[i];
+      if (!m?.task_id || m._pending || m._failed || m._proactive || isOutgoingRow(m, alias)) continue;
+      if (!(m.result || m.reply)) continue;
+      if (!out.includes(m.task_id)) out.push(m.task_id);
+    }
+    return out;
+  }, [loaded, messages, alias]);
+  const recentRepliedKey = recentRepliedTaskIds.join('\0');
+
+  useEffect(() => {
+    setTaskTurnUsageMap({});
+    setSessionTurnUsage(
+      chatNetworkId && chatNodeId && chatSessionKey
+        ? (peekSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey) ?? null)
+        : null,
+    );
+  }, [turnUsageScope, alias, chatNodeId, chatSessionKey]);
+
+  useEffect(() => {
+    if (!chatNetworkId || !chatNodeId || !chatSessionKey) return;
+    let live = true;
+    return schedulePostFirstPaint(loaded && !isTurnUsageUnsupported(cfg, chatNetworkId), 120, () => {
+      void fetchSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey, { force: recentRepliedTaskIds.length > 0 })
+        .then(res => { if (live) setSessionTurnUsage(res); });
+    });
+  }, [loaded, cfg, chatNetworkId, chatNodeId, chatSessionKey, recentRepliedKey]);
+
+  useEffect(() => {
+    if (!chatNetworkId || recentRepliedTaskIds.length === 0) return;
+    let live = true;
+    const seeded: Record<string, TaskTurnTokenUsage> = {};
+    const missing: string[] = [];
+    for (const tid of recentRepliedTaskIds) {
+      const cached = peekTaskTurnTokenUsage(cfg, chatNetworkId, tid);
+      if (cached) seeded[tid] = cached;
+      else if (cached === undefined) missing.push(tid);
+    }
+    if (Object.keys(seeded).length > 0) setTaskTurnUsageMap(prev => ({ ...prev, ...seeded }));
+    if (missing.length === 0) return;
+    return schedulePostFirstPaint(loaded && !isTurnUsageUnsupported(cfg, chatNetworkId), 160, () => {
+      void (async () => {
+        for (const tid of missing) {
+          if (!live || isTurnUsageUnsupported(cfg, chatNetworkId)) break;
+          const res = await fetchTaskTurnTokenUsage(cfg, chatNetworkId, tid);
+          if (live && res) setTaskTurnUsageMap(prev => ({ ...prev, [tid]: res }));
+        }
+      })();
+    });
+  }, [loaded, cfg, chatNetworkId, recentRepliedKey]);
   const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
   const codexActiveNode = codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode;
   const codexProjection = useMemo(
@@ -6758,6 +6828,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             setInputMode('keyboard'); setDraft(next); setDraftCursor(next.length);
           }} />
       )}
+      <SessionTokenUsageStrip usage={sessionTurnUsage} compact={!desktop} />
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {showCodexLoginBanner ? (
         <View
@@ -7226,6 +7297,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       {plugin?.features.review && !selectionMode && !secretCard && !replyOutgoing && !item._proactive && (item.result || item.reply) ? (
                         <DecisionAction key={plugin.revision + alias + msgKey(item)} cfg={cfg} active={plugin} scene="review"
                           exclude={alias} text={item.content || ''} evidence={item.result || item.reply || ''} />
+                      ) : null}
+                      {!selectionMode && !replyOutgoing && !item._proactive && item.task_id && taskTurnUsageMap[item.task_id] ? (
+                        <TurnTokenUsageChip taskId={item.task_id} usage={taskTurnUsageMap[item.task_id]} />
                       ) : null}
                     </View>
                   </View>
