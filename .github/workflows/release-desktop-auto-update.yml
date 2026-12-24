@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.795:
+            - 作战室语音通话：顶栏常驻电话图标与「语音通话」入口，打开后可按姓名、团队或工号搜索当前网络的可呼叫在线员工并进入现有通话面板；未选人前不请求麦克风，通话中返回原通话不重复开麦，挂断释放，切换网络或团队关闭选人窗口。 / Studio voice call: the top bar keeps a phone icon and Voice call entry; search callable online employees by name, team or employee ID in the current network and open the existing call panel. The mic is not requested before selecting someone; returning to an active call does not reopen the mic; hangup releases resources; switching network or team closes the picker.
+            - 小屏通话栏：手机窄屏下员工姓名／计时与静音、对话、挂断操作分行显示，避免操作按钮遮挡身份信息；搜索弹窗由 ModalKeyboardAvoider 避让键盘，窄屏组织切换收起为图标控件并保留读屏名称。 / Compact call bar: on narrow phone screens identity/timer and mute/chat/hangup actions are laid out in separate rows so actions never cover identity; the picker uses ModalKeyboardAvoider for the keyboard, and the narrow organization switcher collapses to an icon control with its accessibility name preserved.
+
             What's new in 0.2.794:
             - 节点信息只读视图：严格隐藏并阻止重启、停止及职责编辑等写操作入口与确认弹窗，仅展示节点信息并保留任务快捷入口；可写节点详情与所有者/管理员流程保持不变。 / Read-only node info: write actions such as restart, stop and description editing are strictly hidden and blocked, including confirmation actions; the view only shows node information and keeps task shortcuts, while writable node details and owner/admin flows stay unchanged.
             - 浅色停止按钮对比度：浅色主题下的停止操作文字加深为 `#a34a08`，在白色卡片上达到约 5.93:1 的 WCAG AA 对比度，并覆盖全部五套浅色主题及自定义白点；深色主题保持原有配色。 / Light-mode stop contrast: the stop action text in light themes is deepened to #a34a08, reaching about 5.93:1 WCAG AA contrast on white cards across all five light themes and custom white points; dark theme colors remain unchanged.
@@ -2786,26 +2790,6 @@ jobs:
 
             What's new in 0.2.292:
             - Ubuntu 24.04（amd64）安装包重新随本版发布，Linux 用户从 0.289 以后的版本都能继续升级。
-
-            What's new in 0.2.291:
-            - 改进：Agent 对话、私聊和群聊统一文件卡片，清晰显示文件名、扩展名、类型、大小和传输状态；卡片状态与动作都按当前语言显示。 / Improved: unified file cards in Agent chats, DMs and group chats show the filename, extension, type, size and transfer state; card status and actions follow the current language.
-            - 改进：文件卡片区分等待上传、上传中、等待发送、下载中和失败状态；发送失败可重试整条消息并保留已上传附件，下载失败可点击重试。 / Improved: file cards distinguish queued uploads, uploading, waiting to send, downloading and failures; retry a failed message with already-uploaded attachments preserved, or click to retry a failed download.
-            - 改进：桌面文件支持选择位置保存、另存为及在文件夹中显示；网页版通过身份验证后交给浏览器下载，凭据不放入下载链接。 / Improved: desktop files offer a save-location picker, Save As and Show in folder; web downloads authenticate before handing the file to the browser, without credentials in download links.
-            - 改进：组织架构页面更紧凑，未归属批量归入前明确显示影响数量并要求确认，失败逐条报告。 / Improved: the organization page is more compact; bulk assignment shows how many agents it will move, asks for confirmation, and reports per-item failures.
-            - 修复：图文混合附件保留图片预览与文件卡片，零字节文件正确显示为 0 B；语言切换后已发出的提示不再停留在旧语言。 / Fixed: mixed image and file attachments keep image previews and file cards, zero-byte files show 0 B, and hints already sent no longer stay in the previous language.
-            - 0.2.290 的内容（项目父子层级、标签父子筛选、新建/编辑项目选父项目）保持在本版。
-            - 项目可以像文件夹一样有父项目：左侧自动缩进、可折叠，父项目的数字含子项目；Hub 没有父项目字段时完全保持原来的平铺。
-            - 标签也有父子：按父标签筛选会同时命中子标签（左侧栏和手机顶部快筛都支持），父标签自己没有卡也能选。
-            - 新建或编辑项目时可以直接选父项目；归档的项目不会出现在候选里。
-            - 修复：编辑项目时点父项目，输入框失焦不会再把这次点击吞掉。
-
-            What's new in 0.2.289:
-            - 新增：Ubuntu 24.04（amd64）桌面安装包随本版发布，Linux 用户不用再等下一版。
-
-            What's new in 0.2.288:
-            - 修复：Agent 列表里搜索只命中「已登记节点」时，不再出现「计数非零但看不到行」——查询非空会强制展开该分区，计数也会显示「+ K 已登记」。
-            - 修复：搜索状态下点击「已登记节点」标题不再静默改动你保存的折叠偏好（此时标题不可点）。
-            - 修复：超过 8 个已登记节点时提供「显示全部」入口（手机布局同样可点）；切换或清空搜索会把展开状态重置，不再把整个未过滤目录铺开。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
