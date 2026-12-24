@@ -26,14 +26,15 @@ function fixture({ scenario, theme }) {
     daemon_capabilities: { runtime_install_capable: true, installable_runtimes: ['codex'] },
   };
   if (scenario === 'legacy') delete host.runtime_readiness;
+  if (scenario === 'manual') delete host.daemon_capabilities;
   if (scenario === 'unsupported') host.runtimes_supported = ['claude-code-cli', 'codex-sdk'];
   const fx = window.__rg = { host, installs: [], rechecks: [], creates: 0, logins: [] };
   const ipc = window.__TAURI_INTERNALS__;
   const invoke = ipc.invoke.bind(ipc);
-  ipc.invoke = (cmd, ...args) => cmd === 'local_daemon_scan_for_hub' ? Promise.resolve({
+  ipc.invoke = (cmd, ...args) => cmd === 'local_daemon_scan_for_hub' ? Promise.resolve(JSON.stringify({
     supported: true, daemonName: host.alias, profileExists: true, nodeId: id, hostname: host.hostname,
     hubEndpoint: 'http://mock-hub.invalid', localDaemonIds: [id], daemonDir: '/Users/tester/.anet/daemon',
-  }) : invoke(cmd, ...args);
+  })) : invoke(cmd, ...args);
   const loginId = 'dpl_00000000-0000-0000-0000-000000000002';
   const envelope = payload => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
   window.__routeOverride = (url, raw, method) => {
@@ -41,8 +42,11 @@ function fixture({ scenario, theme }) {
     if (path === '/api/host-supervisors') return { ok: true, daemons: [host] };
     if (path === '/api/auth/me') return {
       ok: true, user: { username: 'tester', role: 'admin' }, current_network: 'net-sweep',
-      networks: [{ network_id: 'net-sweep', member_role: 'owner' }],
+      networks: [{ network_id: 'net-sweep', member_role: scenario === 'member' ? 'member' : 'owner' }],
     };
+    if (method === 'GET' && path === '/api/nodes/d_local_mac/runtime-install/ri_6439') {
+      return { ok: true, request_id: 'ri_6439', runtime: 'codex', state: fx.complete ? 'succeeded' : 'installing' };
+    }
     if (method !== 'POST') return;
     if (path.endsWith('/runtime-install')) {
       const body = JSON.parse(raw);
@@ -50,6 +54,7 @@ function fixture({ scenario, theme }) {
         fx.rechecks.push(path);
         // Only the post-recheck host snapshot may advertise a new ready state.
         if (scenario === 'mixed') host.runtime_readiness['antigravity-acp'] = { state: 'ready' };
+        if (scenario === 'install' && fx.complete) host.runtime_readiness['codex-app-server'] = { state: 'not_logged_in' };
         return { ok: true };
       }
       fx.installs.push([path, body.runtime]);
@@ -77,7 +82,7 @@ function fixture({ scenario, theme }) {
 }
 
 async function run(scenario, phone = false, width = phone ? 390 : 1280) {
-  const theme = phone ? 'light' : 'dark';
+  const theme = phone || scenario === 'install' ? 'light' : 'dark';
   const ctx = await browser.newContext({ locale: TEST_LOCALE, viewport: { width, height: width === 320 ? 620 : phone ? 844 : 900 },
     ...(phone ? { userAgent: ANDROID_UA, isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
@@ -114,8 +119,26 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
       console.log('PASS only a compatibility runtime is present');
       return;
     }
-    await click('open');
-    await click('tab-' + codex);
+    if (['install', 'manual', 'member'].includes(scenario)) {
+      await page.getByText('在本机新建节点', { exact: true }).waitFor();
+      await get('quick-create-codex-setup').getByText(scenario === 'install' ? '安装' : '安装指引', { exact: true }).waitFor();
+      assert.equal(await row(codex).getAttribute('role'), 'button');
+      if (out) await page.screenshot({ path: out + '/' + scenario + '-row.png', animations: 'disabled' });
+      await row(codex).click();
+      await el('status').waitFor();
+      assert.equal(await el('preset').count(), 0);
+      assert.equal(await el('tab-' + agy).count(), 0);
+      await page.keyboard.press('Escape');
+      await get('runtime-guide').waitFor({ state: 'hidden' });
+      assert.equal(await row('claude-code-cli').getAttribute('aria-checked'), 'true');
+      assert.equal(await get('quick-create-name-input').inputValue(), name);
+      await row(codex).focus();
+      await page.keyboard.press('Enter');
+      await el('status').waitFor();
+    } else {
+      await click('open');
+      await click('tab-' + codex);
+    }
     assert((await el('subtitle').innerText()).includes('my-macbook.local'));
     assert(await page.evaluate(() => {
       const f = window.__rg;
@@ -158,13 +181,31 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
       await click('primary');
       assert.equal(await row(codex).getAttribute('aria-checked'), 'true');
       assert.equal(await get('quick-create-name-input').inputValue(), name);
+    } else if (scenario === 'manual' || scenario === 'member') {
+      assert.equal(await el('primary').count(), 0);
+      assert.match(await el('status').innerText(), scenario === 'manual' ? /后台服务未开放自动安装/ : /请联系管理员/);
+      assert.match(await el('command').innerText(), /@openai\/codex/);
     } else if (scenario === 'install') {
+      await shot('install-confirm');
       await el('primary').filter({ hasText: '安装 Codex' }).click();
       // "Checking" is optimistic. Wait for the actual bridge request, too.
       await page.waitForFunction(() => window.__rg.installs.length > 0);
       await el('status').filter({ hasText: '核实安装结果' }).waitFor();
       assert.deepEqual(await page.evaluate(() => window.__rg.installs), [[route, 'codex']]);
       assert.equal(await el('primary').getAttribute('aria-disabled'), 'true');
+      await page.keyboard.press('Escape');
+      await get('runtime-guide').waitFor({ state: 'hidden' });
+      await row(codex).click();
+      await el('status').filter({ hasText: '核实安装结果' }).waitFor();
+      await page.evaluate(() => { window.__rg.complete = true; });
+      await el('primary').filter({ hasText: '登录 Codex' }).waitFor();
+      await page.keyboard.press('Escape');
+      await get('runtime-guide').waitFor({ state: 'hidden' });
+      await get('quick-create-codex-setup').getByText('登录', { exact: true }).waitFor();
+      assert.equal(await get('quick-create-name-input').inputValue(), name);
+      assert.equal(await row('claude-code-cli').getAttribute('aria-checked'), 'true');
+      assert.deepEqual(await page.evaluate(() => window.__rg.logins), []);
+      assert.deepEqual(await page.evaluate(() => window.__rg.installs), [[route, 'codex']]);
     } else if (scenario === 'legacy') {
       assert.match(await el('status').innerText(), /尚未确认/);
       await shot('legacy-narrow');
@@ -185,6 +226,8 @@ try {
   await run('mixed', true);
   await run('login');
   await run('install');
+  await run('manual');
+  await run('member');
   await run('legacy', true, 320);
   await run('unsupported');
 } finally { await browser.close(); web.close(); }
