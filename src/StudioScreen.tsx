@@ -23,13 +23,16 @@ import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoram
 import ProjectBoard from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
 import { StudioNodeCallPanel } from './StudioNodeCallPanel';
+import { peekResumableCall, releaseUnclaimedCall } from './useAgentCall';
 import {
   INITIAL_STUDIO_CALL_STATE,
   canCallStudioNode,
   dialStudioNode,
   dismissStudioCall,
+  enrichStudioCall,
   hangupStudioNode,
   redialStudioNode,
+  resumeStudioCall,
   type StudioCallControllerState,
   type StudioCallTarget,
 } from './studio-node-call';
@@ -290,14 +293,26 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const canvasTargets = useMemo(() => teamMap && graphMode !== 'people' ? teamMapTargets(data.orgData, data.selectedOrgId, topology.groups) : groupTargets,
     [teamMap, graphMode, data.orgData, data.selectedOrgId, topology.groups, groupTargets]);
 
-  const callScopeKey = `${cfg.serverUrl}|${cfg.token}|${cfg.networkId ?? ''}|${data.resolvedNetworkId ?? ''}|${data.externalSnapshot ? 'ext' : 'live'}`;
-  const prevCallScopeRef = useRef(callScopeKey);
-  useEffect(() => {
-    if (prevCallScopeRef.current !== callScopeKey) {
-      prevCallScopeRef.current = callScopeKey;
-      setCallState(prev => (prev.target ? dismissStudioCall(prev) : prev));
+  const callScopeKey = useMemo(() => ({}), [cfg.serverUrl, cfg.profileId, cfg.username, cfg.token,
+    cfg.networkId, data.resolvedNetworkId, !!data.externalSnapshot]);
+  const [panelScope, setPanelScope] = useState(callScopeKey);
+  // The previous chat gives up its stream in layout cleanup, after this
+  // screen's render. Claim it before paint, even on an empty first poll.
+  useLayoutEffect(() => {
+    if (panelScope !== callScopeKey) {
+      // Hide the old host in this commit so its cleanup precedes disposal.
+      releaseUnclaimedCall();
+      setPanelScope(callScopeKey);
+      setCallState(prev => prev.target ? dismissStudioCall(prev) : prev);
+      return;
     }
-  }, [callScopeKey]);
+    const pending = !data.externalSnapshot && peekResumableCall(cfg);
+    if (pending) setCallState(resumeStudioCall(pending, cfg.networkId));
+    else releaseUnclaimedCall();
+  }, [callScopeKey, panelScope]);
+  useEffect(() => {
+    if (callState.target) setCallState(prev => enrichStudioCall(prev, data.members, teamNames));
+  }, [data.members, teamNames, callState.target?.nodeId]);
 
   const canCallNode = useCallback((nodeId: string) => {
     const member = data.members.find(m => m.nodeId === nodeId);
@@ -1108,7 +1123,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
         </Pressable>
       ) : null}
 
-      {callState.target && (
+      {callState.target && panelScope === callScopeKey && (
         <View testID="studio-call-dock" style={{ paddingHorizontal: barInset, paddingTop: 8, paddingBottom: 4, backgroundColor: P.shellBg, zIndex: 18 }}>
           <StudioNodeCallPanel
             cfg={cfg}

@@ -99,7 +99,7 @@ import AliasAvatar from './AliasAvatar';
 import AgentCall, { CallOutcome } from './AgentCall';
 import { callDelivery, callEntryLayout, type CallExit } from './agent-call';
 import { ownTask } from './call-tasks';
-import { canResumeCall } from './useAgentCall';
+import { canResumeCall, releaseUnclaimedCall } from './useAgentCall';
 import AttachmentFileDesktop from './AttachmentFileDesktop';
 import AttachmentAudioDesktop from './AttachmentAudioDesktop';
 import AttachmentFileCard from './AttachmentFileCard';
@@ -1108,13 +1108,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     return registerHarmonyBackHandler(() => plusEvent('back'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plusMenuOpen, desktop]);
-  // A fold remounts this same chat. Navigation or a different account must
-  // never inherit its microphone.
-  useLayoutEffect(() => {
-    setCallOpen(canResumeCall(cfg, alias, desktop));
-    setVideoRequested(false);
-    setCallExit(undefined);
-  }, [alias, localChatScope, desktop]);
   useEffect(() => {
     plusEvent('conversationChanged');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5686,6 +5679,16 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     cfg.networkId,
   );
   const chatNodeId = controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null) ?? chatTokenUsage?.node_id ?? null;
+  // Only a top-level chat can take the call back from Studio. A docked
+  // conversation is a sibling of the still-mounted Studio call panel.
+  useLayoutEffect(() => {
+    const resume = !studioDocked && canResumeCall(cfg, alias, desktop, chatNodeId);
+    if (!studioDocked && !resume) releaseUnclaimedCall();
+    setCallOpen(resume);
+    setVideoRequested(false);
+    setCallExit(undefined);
+    // Later directory updates are checked by useAgentCall, never reopen a call.
+  }, [alias, localChatScope, desktop, studioDocked]);
   const chatNetworkId = controlSession?.network_id ?? cfg.networkId ?? fallbackNetworkId ?? null;
   const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
   const codexActiveNode = codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode;

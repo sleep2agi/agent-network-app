@@ -39,6 +39,34 @@ export const INITIAL_STUDIO_CALL_STATE: StudioCallControllerState = {
   active: false, callSeq: 0, target: null, ended: null,
 };
 
+// The resumed session goes straight to live, bypassing the ready-only dial
+// effect. Keep a normal sequence so an explicit retry still works after loss.
+export function resumeStudioCall(
+  pending: { nodeId: string; alias: string }, networkId?: string | null,
+): StudioCallControllerState {
+  return {
+    active: true, callSeq: 1, ended: null,
+    target: { nodeId: pending.nodeId, alias: pending.alias, displayName: pending.alias, networkId: networkId ?? null },
+  };
+}
+
+export function enrichStudioCall(
+  state: StudioCallControllerState, members: readonly StudioMember[], teams: ReadonlyMap<string, string>,
+): StudioCallControllerState {
+  const { target } = state;
+  if (!target) return state;
+  const member = members.find(m => m.nodeId === target.nodeId && m.alias === target.alias);
+  if (!member) return state;
+  const department = member.departmentId ? teams.get(member.departmentId) : null;
+  const displayName = member.displayName || target.alias;
+  const departmentName = department ?? member.groupName ?? null;
+  const avatarUrl = member.avatarUrl ?? null;
+  const code = member.code ?? null;
+  if (target.displayName === displayName && target.departmentName === departmentName &&
+    target.avatarUrl === avatarUrl && target.code === code) return state;
+  return { ...state, target: { ...target, displayName, departmentName, avatarUrl, code } };
+}
+
 const ERROR_STAGES: ReadonlySet<StudioCallStage> = new Set<StudioCallStage>([
   'needAsr', 'inUse', 'targetError', 'unsupported', 'closed', 'grokLost', 'grokDenied', 'grokLimited',
 ]);

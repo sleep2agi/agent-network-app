@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { AudioModule, getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import { androidCallAvailable, iosCallAvailable, openNativeCall } from '../modules/anet-call-audio';
-import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInspection, fetchTasks, sendTaskInCurrentNetwork, type HubConfig } from './api';
+import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInspection, fetchTasks, peekCachedHubNode, sendTaskInCurrentNetwork, type HubConfig } from './api';
 import { getHubVoiceSnapshot, refreshHubVoiceConfig, subscribeHubVoice } from './hub-voice';
 import { subscribeVoiceCredentials } from './voice-credentials';
 import { loadPrimarySpeakerOnly, loadSpeakerProfile } from './voice-prefs';
@@ -54,17 +54,64 @@ type Connection = {
   };
 };
 
-// Only bridge the unmount/mount pair in a single layout commit. Nothing is
-// persisted in the draft store and a different chat cannot adopt an open mic.
-let handoff: { call: Connection; layout: number; desktop: boolean; collapsed: boolean } | undefined;
+// One transient owner per window. A lazy Studio route can commit after the
+// chat is gone. Neither the stream nor the credentials leave this module.
+const HANDOFF_MS = 2500;
+let handoff: {
+  call: Connection; layout: number; desktop: boolean; collapsed: boolean;
+  expires: number; dispose(): void;
+} | undefined;
+
+function takeHandoff() {
+  const pending = handoff;
+  handoff = undefined;
+  pending?.dispose();
+  return pending;
+}
+
+export function releaseUnclaimedCall() {
+  const pending = takeHandoff();
+  if (pending) release(pending.call);
+}
+
+function parkCall(call: Connection, layout: number, desktop: boolean, collapsed: boolean) {
+  releaseUnclaimedCall();
+  // A second handoff can involve the very same Connection. Only callbacks
+  // from this particular gap may release it.
+  const expire = () => { if (handoff === pending) releaseUnclaimedCall(); };
+  const timer = setTimeout(expire, HANDOFF_MS);
+  const offForeground = subscribeChatForeground(() => { if (!chatForeground()) expire(); });
+  const offVoice = subscribeHubVoice(() => { if (!call.ready.speech.current()) expire(); });
+  const offCredentials = subscribeVoiceCredentials(expire);
+  const pending = {
+    call, layout, desktop, collapsed, expires: Date.now() + HANDOFF_MS,
+    dispose() { clearTimeout(timer); offForeground(); offVoice(); offCredentials(); },
+  };
+  // connectAudio keeps call.view up to date. Native hangup/interruption must
+  // still work while there is no mounted component to handle it.
+  call.owner = { show() {}, level() {}, refresh() {}, end: expire, pause: expire, lost: expire };
+  handoff = pending;
+}
+
+export function peekResumableCall(cfg: HubConfig) {
+  if (!handoff || Date.now() >= handoff.expires || !chatForeground()) return null;
+  const { target, ready, view } = handoff.call;
+  const from = target.cfg;
+  if (view.since <= 0 || !ready.speech.current() || from.serverUrl !== cfg.serverUrl ||
+    from.profileId !== cfg.profileId || from.username !== cfg.username ||
+    from.networkId !== cfg.networkId || from.token !== cfg.token) return null;
+  return { alias: target.alias, nodeId: target.nodeId, since: view.since };
+}
+
 export function canResumeCall(cfg: HubConfig, alias: string, desktop: boolean, nodeId?: string | null) {
-  // Phone ↔ tablet bumps the layout generation. The desktop breakpoint
-  // changes the shell instead and deliberately leaves the generation alone.
-  if (!handoff || (handoff.layout === layoutGeneration() && handoff.desktop === desktop)) return false;
-  const { target } = handoff.call;
-  return target.alias === alias && (!nodeId || target.nodeId === nodeId) &&
-    target.cfg.serverUrl === cfg.serverUrl && target.cfg.profileId === cfg.profileId &&
-    target.cfg.username === cfg.username && target.cfg.networkId === cfg.networkId && target.cfg.token === cfg.token;
+  const pending = peekResumableCall(cfg);
+  if (!pending || pending.alias !== alias || !handoff) return false;
+  // A freshly mounted chat has not polled status yet. identify() already
+  // populated the account/network-scoped node cache before opening the mic.
+  const known = nodeId ?? peekCachedHubNode(cfg, { alias })?.node_id;
+  if (known) return known === pending.nodeId;
+  // Preserve the existing fold-only fallback when no directory entry exists.
+  return handoff.layout !== layoutGeneration() || handoff.desktop !== desktop;
 }
 
 function notifyDesktopCallActive(active: boolean, alias?: string) {
@@ -337,15 +384,20 @@ export function useAgentCall(props: CallProps) {
       ready.current = { speech, nodeId: found, net };
       setStage('ready');
     };
-    if (handoff && canResumeCall(cfg, alias, desktop, nodeId) && handoff.call.ready.speech.current()) {
-      const call = active.current = handoff.call;
-      handlers.current.onCollapse(handoff.collapsed);
-      handoff = undefined;
+    const pending = canResumeCall(cfg, alias, desktop, nodeId) ? takeHandoff() : undefined;
+    if (pending) {
+      const call = active.current = pending.call;
+      handlers.current.onCollapse(pending.collapsed);
       ready.current = call.ready;
       call.owner = owner;
       owner.show(call.view);
     } else {
-      void init().catch(() => { if (generation === counter.current) setStage('targetError'); });
+      // If the exact transfer expired between the parent's peek and this
+      // layout effect, never enter 'ready' and auto-dial on its behalf.
+      const lost = handoff?.call.target.alias === alias && handoff.call.target.nodeId === nodeId;
+      releaseUnclaimedCall();
+      if (lost) setStage('closed');
+      else void init().catch(() => { if (generation === counter.current) setStage('targetError'); });
     }
     const off = subscribeHubVoice(() => {
       setVoiceCapsTick(n => n + 1);
@@ -357,20 +409,15 @@ export function useAgentCall(props: CallProps) {
       off();
       personal();
       const call = active.current;
-      if (call?.view.since) {
-        handoff = { call, layout, desktop, collapsed: handlers.current.collapsed };
+      if (call && call.view.since > 0 && chatForeground() && call.ready.speech.current()) {
         active.current = null;
-        // Layout effects claim the stream before the next microtask. If the
-        // chat actually went away (or changed identity), release immediately.
-        queueMicrotask(() => {
-          if (handoff?.call === call) { handoff = undefined; release(call); }
-        });
+        parkCall(call, layout, desktop, handlers.current.collapsed);
       }
       disconnect();
     };
   }, [cfg.serverUrl, cfg.profileId, cfg.networkId, cfg.token, cfg.username, alias, desktop, attempt]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (nodeId && ready.current && ready.current.nodeId !== nodeId) end();
   }, [nodeId, stage]);
 
