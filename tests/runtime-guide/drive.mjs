@@ -27,6 +27,11 @@ function fixture({ scenario, theme }) {
   };
   if (scenario === 'legacy') delete host.runtime_readiness;
   if (scenario === 'manual') delete host.daemon_capabilities;
+  if (scenario === 'install' || scenario === 'member') {
+    // The Hub REST response flattens these fields. Other scenarios exercise the nested format.
+    Object.assign(host, host.daemon_capabilities);
+    delete host.daemon_capabilities;
+  }
   if (scenario === 'unsupported') host.runtimes_supported = ['claude-code-cli', 'codex-sdk'];
   const fx = window.__rg = { host, installs: [], rechecks: [], creates: 0, logins: [] };
   const ipc = window.__TAURI_INTERNALS__;

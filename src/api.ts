@@ -2381,6 +2381,9 @@ export interface HostSupervisorDaemon {
   host_platform?: string | null;
   /** #6238 —— 原生 Windows Daemon 各 runtime 创建边界投影（老 Hub / 非 Windows 缺席时安全降级）。 */
   windows_runtime_boundaries?: WindowsRuntimeBoundariesMap | null;
+  /** /api/host-supervisors projects the install capability and allowlist onto each host. */
+  runtime_install_capable?: boolean;
+  installable_runtimes?: string[];
   /** #6197 / #6238 —— daemon 上报的能力投影（老 Hub / 老 Daemon 缺席时安全降级，绝不盲发不支持请求）。 */
   daemon_capabilities?: {
     runtime_install_capable?: boolean;
