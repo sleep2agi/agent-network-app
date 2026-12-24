@@ -206,7 +206,7 @@ import { getHubStorageSnapshot, subscribeHubStorage } from './hub-storage';
 import './i18n-node-clone';
 
 // board #694 —— 只读页(节点信息)唯一放开的两个变更:概览卡片里的重启 / 停止。删除 / 启动仍只在节点详情。
-const OVERVIEW_ACTIONS: readonly NodeLifecycleAction[] = ['restart_node', 'stop_node'];
+// #6369 —— readOnly「节点信息」只读视图零写操作：概览与确认弹窗均按 !readOnly 严格门控。
 const POLL_MS = 10_000; // same cadence as AgentsScreen — hub-friendly, felt-live
 
 function NodeActionButton({
@@ -913,7 +913,7 @@ export default function NodeDetailScreen({
   const chipColor = statusColor(s.status, online);
   const worktreeMeta = extractWorktreeMetadata(node, s);
   const executeLifecycle = async () => {
-    if (!pendingAction || !node || actionBusy) return;
+    if (readOnly || !pendingAction || !node || actionBusy) return;
     setActionBusy(true);
     setActionMessage('');
     const shouldRemoveWorktree = pendingAction === 'delete_node' && !!worktreeMeta && removeWorktree;
@@ -1591,10 +1591,10 @@ export default function NodeDetailScreen({
         {/* #5841 —— 「CLI 正在等选项」（第一期：只读可观测；null 或缺字段即收起，绝不留旧 kind）。 */}
         <PromptPendingCard promptPending={promptPending} testID="node-prompt-pending" />
         {/* admin 2026-11-15:职责介绍放在概览最上面 —— 别的节点、同事打开这个节点最先想知道的就是「它负责什么」。
-            Hub 不支持（没有 description 键）就不画。两种入口都可发起编辑，由 Hub 校验权限。 */}
+            Hub 不支持（没有 description 键）就不画；readOnly 只读视图仅展示，不放行编辑入口（#6369）。 */}
         {node && 'description' in node ? (
-          <NodeDescriptionCard key={node.node_id} cfg={cfg} node={node} desktopOverview={workspace} canEdit
-            onSaved={(description, attrsRevision) => setNode(prev => prev ? { ...prev, description, attrs_revision: attrsRevision } : prev)}
+          <NodeDescriptionCard key={node.node_id} cfg={cfg} node={node} desktopOverview={workspace} canEdit={!readOnly}
+            onSaved={(description, attrsRevision) => { if (readOnly) return; setNode(prev => prev ? { ...prev, description, attrs_revision: attrsRevision } : prev); }}
             onConflict={() => { void load(); }} />
         ) : null}
         {/* #6022 / #6027 / #6115 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（展示脱敏账号并透传一键切号/重登）。 */}
@@ -1698,19 +1698,19 @@ export default function NodeDetailScreen({
           ) : null}
         </View>}
         {!workspace && <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />}
-        {/* board #694 —— 重启 / 停止放在主人看的地方:概览。置灰也画出来,底下一句原因 + 下一步(收编 / 没有 daemon)。
-            只读页(聊天里的「节点信息」)也在:重启 / 停止是主人在这里要的;删除 / 启动仍只在节点详情的「危险操作」里。 */}
+        {/* #6369 —— 重启 / 停止仅在非 readOnly「节点详情」渲染；只读「节点信息」视图严格隐藏写操作，保留任务快捷入口。 */}
         {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
-        {control ? (
+        {!readOnly && control ? (
           <View>
             {!workspace && <SectionTitle title={t('nodeControl.title')} />}
             <NodeControlCard
               leading={taskShortcut}
               view={control}
               compact={compact}
-              onRestart={() => setPendingAction('restart_node')}
-              onStop={() => setPendingAction('stop_node')}
-              onAdopt={() => setAdoptOpen(true)}
+              readOnly={readOnly}
+              onRestart={() => { if (readOnly) return; setPendingAction('restart_node'); }}
+              onStop={() => { if (readOnly) return; setPendingAction('stop_node'); }}
+              onAdopt={() => { if (readOnly) return; setAdoptOpen(true); }}
               adoptOpen={adoptOpen && control.mode !== 'managed'}
               adoptSlot={node ? <NodeAdoptionControls key={JSON.stringify(['overview', cfg.serverUrl, cfg.token, cfg.networkId, node.node_id])} cfg={cfg} node={node} online={online} hostname={node.hostname ?? s.hostname} initialDialog="adopt" onRefresh={() => { void load(); }} /> : null}
               message={actionMessage && section === 'overview' ? (
@@ -1739,9 +1739,9 @@ export default function NodeDetailScreen({
             view={buildNodeMcpPanelView({ node, session: s, nodeConfig, configState: nodeConfigState })}
             compact={compact}
             readOnly={readOnly}
-            canRestart={control?.restart.enabled === true}
+            canRestart={!readOnly && control?.restart.enabled === true}
             restartDisabledReason={control?.restart.reason}
-            onRestart={control ? () => setPendingAction('restart_node') : undefined}
+            onRestart={!readOnly && control ? () => { if (readOnly) return; setPendingAction('restart_node'); } : undefined}
             refreshing={nodeConfigState === 'loading'}
             onRefresh={() => {
               void load();
@@ -1890,8 +1890,8 @@ export default function NodeDetailScreen({
             </Text>
           )}
         </View>
-        {/* board #694 —— 节点操作自然会在这里找:一句指路,点了回概览。 */}
-        {control ? (
+        {/* board #694 / #6369 —— 非只读视图给指路,点了回概览操作节点。 */}
+        {!readOnly && control ? (
           <Pressable testID="node-model-control-pointer" accessibilityRole="link" onPress={() => setActiveSection('overview')} hitSlop={8} style={{ marginTop: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
             <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('nodeControl.pointer')}</Text>
             <Text style={{ color: colors.accent, fontSize: typeScale.small, fontWeight: weight.strong }}>{t('nodeControl.pointerOpen')} ›</Text>
@@ -2192,7 +2192,7 @@ export default function NodeDetailScreen({
         />
       )}
 
-      <Modal transparent visible={!!pendingAction && (!readOnly || OVERVIEW_ACTIONS.includes(pendingAction))} onRequestClose={() => { setPendingAction(null); setRemoveWorktree(false); }} animationType="fade">
+      <Modal transparent visible={!!pendingAction && !readOnly} onRequestClose={() => { setPendingAction(null); setRemoveWorktree(false); }} animationType="fade">
         <ModalKeyboardAvoider scrim="rgba(0,0,0,0.55)">
         <View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center' }, withBasePadding(dialogSafe, spacing.xl)]}>
           <View style={{ width: '100%', maxWidth: 420, borderRadius: radius.surface, backgroundColor: colors.card, padding: spacing.xl, gap: spacing.md, ...elevated('floating') }}>

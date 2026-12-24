@@ -100,7 +100,8 @@ const LIGHT: typeof DARK = {
   broadcast: '#7c3aed',
   running: '#15803d',
   failed: '#dc2626',
-  blocked: '#d97706',
+  // #6369: 浅色警示琥珀加深至 #a34a08（白卡 5.93:1 / 浅底 ≥5.46:1 / 悬停 inputBg ≥5.10:1），满足 WCAG AA。
+  blocked: '#a34a08',
   rest: '#71717a',
   listBg: '#fafafb',
   rowHover: '#f1f3f5',

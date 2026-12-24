@@ -45,11 +45,13 @@ function ControlButton({ testID, label, tone, enabled, hint, onPress, compact }:
   );
 }
 
-export default function NodeControlCard({ view, compact, leading, onRestart, onStop, onAdopt, adoptOpen, adoptSlot, message }: {
+export default function NodeControlCard({ view, compact, readOnly = false, leading, onRestart, onStop, onAdopt, adoptOpen, adoptSlot, message }: {
   view: NodeControlView;
   leading?: ReactNode;
   /** 手机 / 窄窗:触屏尺寸。 */
   compact: boolean;
+  /** 只读「节点信息」视图不渲染重启/停止/收编等写操作入口。 */
+  readOnly?: boolean;
   onRestart: () => void;
   onStop: () => void;
   onAdopt: () => void;
@@ -62,6 +64,7 @@ export default function NodeControlCard({ view, compact, leading, onRestart, onS
 }) {
   const { t } = useTranslation();
   const [linkHover, setLinkHover] = useState(false);
+  if (readOnly) return null;
   const stackControls = !!leading && (view.mode === 'unmanaged' || !!view.restart.reason || !!view.stop.reason);
   return (
     <View testID="node-control-card" style={[{ backgroundColor: colors.card, borderRadius: radius.surface, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm },
