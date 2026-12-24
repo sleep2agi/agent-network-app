@@ -4,7 +4,7 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
-import { studioCardContact } from './studio-chat';
+import { studioCardContacts } from './studio-chat';
 import { isAndroidLike } from './wide-layout';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
@@ -981,9 +981,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     const candidates = searchQuery.trim() && statusFilter !== 'all'
       ? summary.members.filter(m => classifyPanoramaStatus(m) === statusFilter)
       : summary.members;
-    return studioCardContact(chatAliases, summary.commanderMember, searchQuery, candidates);
+    return studioCardContacts(chatAliases, summary.commanderMember, searchQuery, candidates);
   };
-  const recipient = cardContact(hoverSummary);
+  const hoverContacts = cardContact(hoverSummary);
+  const recipient = hoverContacts?.direct;
 
   // Clicked Department Detail Drawer payload
   const drawerSummary: PanoramaClusterSummary | null = useMemo(() => {
@@ -997,7 +998,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     });
   }, [activeDrawerTeamId, scene, members, requirements, liveFlowEvents]);
   const drawerLead = drawerSummary?.commanderMember;
-  const drawerRecipient = cardContact(drawerSummary);
+  const drawerContacts = cardContact(drawerSummary);
+  const drawerRecipient = drawerContacts?.direct;
   const besideLead = drawerRecipient && drawerRecipient.nodeId === drawerLead?.nodeId && !(short && !docked);
   const namedDispatch = (contact: { nodeId: string; alias: string }, hover = false) => (
     <Pressable key={contact.nodeId} testID={hover ? 'panorama-hover-chat' : 'panorama-drawer-chat'} accessibilityRole="button"
@@ -2057,7 +2059,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             marginTop: 3, paddingHorizontal: 10, minHeight: 32, borderRadius: radius.item,
             backgroundColor: W.activeBg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
           }}>
-            <Text style={{ fontSize: 12, fontWeight: '600', color: P.textBright }}>{t('studio.v4.hoverClickHint')}</Text>
+            <Text style={{ flexShrink: 1, fontSize: 12, fontWeight: '600', color: P.textBright }}>
+              {t(hoverContacts?.choices.length ? 'studio.namesakeHint' : 'studio.v4.hoverClickHint')}
+            </Text>
             <Ionicons name="arrow-forward" size={15} color={W.accent} />
           </View>}
           </Pressable>
@@ -2208,6 +2212,24 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           {/* Scrollable Body: Sub-squads, Active Tasks, Live Flows, Member Roster */}
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: drawerInset, paddingVertical: 10, gap: docked ? 14 : 8 }}>
             {drawerRecipient && !besideLead && namedDispatch(drawerRecipient)}
+            {!!drawerContacts?.choices.length && (
+              <TeamPreview key={searchQuery} testID="panorama-recipients" items={drawerContacts.choices} size={4}
+                title={t('studio.chooseRecipient')}>
+                {person => (
+                  <Pressable key={person.nodeId} testID={`panorama-recipient-${person.nodeId}`} accessibilityRole="button"
+                    accessibilityLabel={t('studio.dispatchTo', { name: person.alias })}
+                    onPress={() => onChat?.(person.nodeId)}
+                    style={({ pressed, hovered, focused }: RowState) => ({
+                      flexDirection: 'row', minHeight: 44, alignItems: 'center', gap: 8, paddingHorizontal: 9,
+                      borderRadius: radius.item, backgroundColor: pressed || hovered || focused ? P.blueSoft : W.activeBg,
+                    })}>
+                    <StudioPortrait alias={person.alias} avatarUrl={person.avatarUrl} size={26} />
+                    <Text style={{ flex: 1, color: P.textBright, fontWeight: '600', fontSize: 13 }}>{person.alias}</Text>
+                    <Ionicons name="chatbubble-outline" size={16} color={W.accent} />
+                  </Pressable>
+                )}
+              </TeamPreview>
+            )}
             {/* Sub-Systems / L3 Squads */}
             {drawerSummary.subTeams.length > 0 && (
               <View style={{ gap: 6 }}>

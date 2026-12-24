@@ -19,25 +19,20 @@ export function studioChatDirectory(
   return targets;
 }
 
-type Contact = { nodeId: string; alias: string; displayName: string };
+type Contact = { nodeId: string; alias: string; displayName: string; avatarUrl?: string | null };
 
-// The card normally names its lead. A single exact name in the search box
-// selects that employee in this team, with their actual alias on the button.
-export function studioCardContact(
+// A search can match a team, employee code or substring. Only an exact
+// personal name replaces the lead. Count matches before filtering by access:
+// an unavailable namesake must never make a different person the default.
+export function studioCardContacts(
   directory: ReadonlyMap<string, string> | undefined, lead: Contact | null | undefined,
-  query: string, matches: readonly Contact[] = [],
-) {
+  query: string, members: readonly Contact[] = [],
+): { direct: Contact | null; choices: Contact[] } {
   const name = query.trim().toLowerCase();
-  // Search also matches substrings, team names and employee codes. Only
-  // exact personal names can replace the lead. Never guess between namesakes.
-  let exact: Contact | undefined;
-  if (name) {
-    for (const m of matches) {
-      if (m.alias.toLowerCase() !== name && m.displayName.toLowerCase() !== name) continue;
-      if (exact) return null;
-      exact = m;
-    }
-  }
-  const target = exact ?? lead;
-  return target && directory?.get(target.nodeId) === target.alias ? target : null;
+  const exact = name ? members.filter(m =>
+    m.alias.toLowerCase() === name || m.displayName.toLowerCase() === name) : [];
+  const reachable = (m: Contact) => directory?.get(m.nodeId) === m.alias;
+  if (exact.length > 1) return { direct: null, choices: exact.filter(reachable) };
+  const target = exact[0] ?? lead;
+  return { direct: target && reachable(target) ? target : null, choices: [] };
 }
