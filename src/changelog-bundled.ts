@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.799:",
+  "- 在本机新建节点时，请先等当前任务结束，再确认更新本机服务。现在桌面版会自动刷新这台电脑的 Codex 状态。安装和登录仍需你分别确认。 / When creating a local node, let active tasks finish before you confirm the local service update. The desktop app now refreshes Codex status on this computer automatically. Installation and sign-in each require your confirmation.",
+  "",
   "What's new in 0.2.798:",
   "- 从 0.2.796 升级：在本机新建节点时直接点 Codex 查看安装选项。如需更新本机服务，请等任务结束后再确认重启，然后分别确认安装和登录；手动安装入口保留，不会自动安装、自动登录或代为升级其他电脑。 / Upgrading from 0.2.796: when creating a local node, click Codex to view installation options. To update the local service, wait for active tasks to finish before confirming a restart, then confirm installation and sign-in separately; the manual installation path remains, with no automatic installation, automatic sign-in, or upgrades to other computers.",
   "- 离线更新日志：设置 → 关于 → 更新日志新增 71 条历史版本说明，离线也能查看。 / Offline changelog: Settings → About → What's new adds 71 historical release notes that remain available offline.",

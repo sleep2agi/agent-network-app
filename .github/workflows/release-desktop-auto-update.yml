@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.799:
+            - 在本机新建节点时，请先等当前任务结束，再确认更新本机服务。现在桌面版会自动刷新这台电脑的 Codex 状态。安装和登录仍需你分别确认。 / When creating a local node, let active tasks finish before you confirm the local service update. The desktop app now refreshes Codex status on this computer automatically. Installation and sign-in each require your confirmation.
+
             What's new in 0.2.798:
             - 从 0.2.796 升级：在本机新建节点时直接点 Codex 查看安装选项。如需更新本机服务，请等任务结束后再确认重启，然后分别确认安装和登录；手动安装入口保留，不会自动安装、自动登录或代为升级其他电脑。 / Upgrading from 0.2.796: when creating a local node, click Codex to view installation options. To update the local service, wait for active tasks to finish before confirming a restart, then confirm installation and sign-in separately; the manual installation path remains, with no automatic installation, automatic sign-in, or upgrades to other computers.
             - 离线更新日志：设置 → 关于 → 更新日志新增 71 条历史版本说明，离线也能查看。 / Offline changelog: Settings → About → What's new adds 71 historical release notes that remain available offline.
@@ -2735,16 +2738,6 @@ jobs:
 
             What's new in 0.2.314:
             - 新增：桌面端下载附件时显示进度与**剩余时长**（例如「下载中 · 62% · 剩余约 8 秒」），大文件不用再干等转圈。
-
-            What's new in 0.2.313:
-            - 修复：折叠屏 / 平板上（含看板视图）的标签筛选统一改成桌面端那种竖排列表 + 搜索，横向标签条不再被截断。
-            - 改进：折叠屏 / 平板左侧导航再收窄一点（56 dp），内容区更宽。
-
-            What's new in 0.2.312:
-            - 改进：折叠屏/平板上「标签」筛选的下拉面板，点面板外面就会关掉（和「项目」「状态」这些下拉一致）。
-
-            What's new in 0.2.311:
-            - 修复：折叠屏 / 平板上「标签」筛选改成下拉面板 —— 点开可以搜索并按名字选标签，不用再在横向标签条里一直滑；「管理标签」固定在面板底部。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
