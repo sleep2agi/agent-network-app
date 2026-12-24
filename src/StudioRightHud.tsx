@@ -85,6 +85,7 @@ export interface StudioRightHudProps {
   onRetryExternal?: () => void;
   selectedMemberId: string | null;
   onSelectMember: (nodeId: string | null) => void;
+  onChat?: () => void;
   onLocateMember?: (nodeId: string) => void;
   onSelectBoardCard: (item: StudioRequirementItem) => void;
   onOpenScreenPreview: (page: StudioExternalPageRef) => void;
@@ -265,6 +266,7 @@ export default function StudioRightHud({
   externalSnapshot,
   selectedMemberId,
   onSelectMember,
+  onChat,
   onLocateMember = onSelectMember,
   onSelectBoardCard,
   onOpenScreenPreview,
@@ -459,6 +461,20 @@ export default function StudioRightHud({
             </View>
           </View>
 
+          {onChat && !externalSnapshot && (
+            <Pressable testID="studio-inspector-chat" accessibilityRole="button"
+              accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
+              style={({ pressed, hovered }: any) => ({
+                borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
+                backgroundColor: pressed || hovered ? P.blueSoft : P.workspace.activeBg,
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
+              })}>
+              <Ionicons name="chatbubble-outline" size={16} color={P.workspace.accent} />
+              <Text style={{ color: P.workspace.accent, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
+                {t('studio.dispatch')}
+              </Text>
+            </Pressable>
+          )}
           {!externalSnapshot && node.member.status === 'working' && (
             <View testID="studio-inspector-current" style={{ gap: 5 }}>
               <Text style={{ color: P.emerald, fontSize: 12, fontWeight: '600' }}>{t('studio.workNow')}</Text>

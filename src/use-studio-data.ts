@@ -12,6 +12,7 @@ import {
   type Session,
 } from './api';
 import { fetchDepartmentNodes, fetchDepartmentRequirements, fetchOrg, type DepartmentNode } from './org-api';
+import { studioChatDirectory } from './studio-chat';
 import { scopeExecution, type ObservedExecution } from './execution-counts';
 import { useExecutionCounts } from './use-execution-counts';
 import { fetchOrgLiveFlow, type OrgLiveFlowEdge, type OrgLiveFlowEvent, type OrgLiveFlowSnapshot } from './org-live-flow';
@@ -57,6 +58,7 @@ export interface StudioDataState {
   selectedOrg: StudioOrgOption;
   orgData: OrgData | null;
   members: StudioMember[];
+  chatAliases: ReadonlyMap<string, string>;
   requirements: StudioRequirementItem[];
   liveFlowEvents: OrgLiveFlowEvent[];
   liveFlowEdges: OrgLiveFlowEdge[];
@@ -88,6 +90,7 @@ export interface StudioBaseFetchResult {
   orgOk: boolean;
   nodes: HubNode[];
   nodesOk: boolean;
+  rosterNetwork: string | null;
   sessions: Session[];
   sessionsOk: boolean;
   requirements: Requirement[];
@@ -215,6 +218,8 @@ export async function fetchStudioBaseSnapshot(
     }
   }
 
+  // Unscoped recovery rows below are safe to display, never a send target.
+  let rosterNetwork = effectiveNetworkId;
   // Recovery pass 2: If scoped queries STILL yielded 0 nodes & 0 sessions (e.g. cross-network
   // desktop session where active nodes live in another network), fall back cleanly to unscoped
   // lightweight `/api/status?light=1` + `/api/nodes?light=1`.
@@ -226,6 +231,7 @@ export async function fetchStudioBaseSnapshot(
       reqsOk && requirements.length > 0 ? Promise.resolve(null) : deps.listRequirementsFull(unscopedCfg, { summary: true }),
     ]);
     if (uNodesRes.status === 'fulfilled' && Array.isArray(uNodesRes.value?.nodes) && uNodesRes.value.nodes.length > 0) {
+      rosterNetwork = null;
       nodes = uNodesRes.value.nodes;
       nodesOk = true;
     }
@@ -262,6 +268,7 @@ export async function fetchStudioBaseSnapshot(
     orgOk,
     nodes,
     nodesOk,
+    rosterNetwork,
     sessions,
     sessionsOk,
     requirements,
@@ -286,6 +293,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const [resolvedNetworkId, setResolvedNetworkId] = useState<string | null>(cfg.networkId ?? null);
   const [orgData, setOrgData] = useState<OrgData | null>(null);
   const [nodes, setNodes] = useState<HubNode[]>([]);
+  const [rosterScope, setRosterScope] = useState<{ account: string; network: string } | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [allRequirements, setAllRequirements] = useState<Requirement[]>([]);
   const [storedDeptNodeIds, setDeptNodeIds] = useState<ReadonlySet<string> | null>(null);
@@ -314,6 +322,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     setResolvedNetworkId(cfgRef.current.networkId ?? null);
     setOrgData(null);
     setNodes([]);
+    setRosterScope(null);
     setSessions([]);
     setAllRequirements([]);
     setDeptNodeIds(null);
@@ -373,7 +382,10 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
 
       if (res.resolvedNetworkId) setResolvedNetworkId(res.resolvedNetworkId);
       if (res.orgOk) setOrgData(res.orgData);
-      if (res.nodesOk) setNodes(res.nodes);
+      if (res.nodesOk) {
+        setNodes(res.nodes);
+        setRosterScope(res.rosterNetwork ? { account: cfgKey, network: res.rosterNetwork } : null);
+      }
       if (res.sessionsOk) setSessions(res.sessions);
       if (res.reqsOk) setAllRequirements(res.requirements);
       if (res.liveFlow) {
@@ -584,6 +596,9 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     if (selectedOrgId !== STUDIO_ALL_ORG_ID) setExternalRefreshTick(t => t + 1);
   }, [loadBase, selectedOrgId]);
 
+  const chatNetwork = rosterScope?.account === cfgKey && rosterScope.network === resolvedNetworkId && !externalSnapshot
+    ? resolvedNetworkId : null;
+  const chatAliases = useMemo(() => studioChatDirectory(nodes, chatNetwork), [nodes, chatNetwork]);
   const showModelInfo = opts.showModelInfo !== false;
   const visibleMembers = useMemo(() => studioDisplayMembers(members, showModelInfo), [members, showModelInfo]);
   const visibleExternal = useMemo(() => showModelInfo || !externalSnapshot?.members ? externalSnapshot
@@ -599,6 +614,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     selectedOrg,
     orgData,
     members: visibleMembers,
+    chatAliases,
     requirements,
     liveFlowEvents: flow?.events ?? [],
     liveFlowEdges: flow?.edges ?? [],
