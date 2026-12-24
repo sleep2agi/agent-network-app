@@ -5,7 +5,7 @@
  * 1. 分组与排序：可选 AI · N / 尚未启用 · M（Codex 可安装排首位），两组同搜、各 ID 只出现一次、
  *    父被阻断时可用 SDK 独立可选、缺上报不判失败、空组自动隐藏；
  * 2. 严格安装门槛：仅同网有权 owner/admin + 目标在线 host_supervisor + 支持 codex-app-server +
- *    missing_cli + daemon_capabilities.runtime_install_capable === true + installable_runtimes 含 "codex"
+ *    missing_cli + 同一份上报中 runtime_install_capable === true + installable_runtimes 含 "codex"
  *    才显示「一键安装」（SDK 不复制入口）；
  * 3. 单在途去重 + 作用域绑定：以 (serverUrl, token, networkId, daemonNodeId, runtime) + generation 绑定 request_id，
  *    关开向导续查、迟到/错号响应丢弃、超时/5xx 显「结果待确认 · 刷新状态」绝不盲重装；
@@ -115,8 +115,16 @@ export function evaluateOperatorInstallAuth(
   return { allowed: false, reason: 'forbidden' };
 }
 
+// REST projects these fields onto the host. Only fall back to a nested snapshot
+// if neither field was projected, so a stale allowlist can't enable installation.
+function installCapabilities(daemon: HostSupervisorDaemon) {
+  return 'runtime_install_capable' in daemon || 'installable_runtimes' in daemon
+    ? daemon
+    : daemon.daemon_capabilities;
+}
+
 export function daemonSupportsRuntimeInstallRoute(daemon: HostSupervisorDaemon): boolean {
-  return daemon.daemon_capabilities?.runtime_install_capable === true;
+  return installCapabilities(daemon)?.runtime_install_capable === true;
 }
 
 export function daemonCanRecheckRoute(
@@ -188,7 +196,7 @@ export function evaluateCodexInstallEligibility(input: {
   if (!daemonSupportsRuntimeInstallRoute(daemon)) {
     return { canInstall: false, blockReason: 'old_daemon', guidance: '请升级主机服务后再安装' };
   }
-  const allowlist = daemon.daemon_capabilities?.installable_runtimes;
+  const allowlist = installCapabilities(daemon)?.installable_runtimes;
   if (!Array.isArray(allowlist) || !allowlist.includes(INSTALLABLE_CODEX_WIRE_RUNTIME)) {
     return { canInstall: false, blockReason: 'not_allowlisted', guidance: '此主机不支持自动安装' };
   }
