@@ -15,7 +15,7 @@ jobs:
   regression:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15-intel"]' || '["ubuntu-latest","macos-15","windows-latest"]') }}
       fail-fast: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
