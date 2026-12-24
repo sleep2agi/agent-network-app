@@ -1,6 +1,7 @@
 // Only the desktop's private daemon can be refreshed here. A hostname or a
 // different daemon on the same computer is not proof of ownership.
 import type { HostSupervisorDaemon, HostSupervisorListResult } from './api';
+import { withDeadline } from './deadline';
 import { installCapabilities } from './runtime-install-model';
 import { installBlocker, type LocalDaemonIdentity, type LocalDaemonScan } from './local-daemon';
 
@@ -43,8 +44,15 @@ export async function readRestartedCodexHost(
     });
     const remaining = until - Date.now();
     if (signal.aborted || remaining <= 0) return;
-    const result = await read(Math.min(remaining, 3500));
-    if (signal.aborted) return;
+    // The transport can retry a cancelled request or stall reading its body.
+    // Bound the complete read, including retries, and release the UI on exit.
+    let stop!: () => void;
+    const closed = new Promise<undefined>(resolve => { stop = () => resolve(undefined); });
+    signal.addEventListener('abort', stop, { once: true });
+    const result = await withDeadline(
+      Promise.race([read(Math.min(remaining, 3500)), closed]), remaining, () => undefined,
+    ).finally(() => signal.removeEventListener('abort', stop));
+    if (!result || signal.aborted) return;
     if (!result.ok) return result;
     const host = result.daemons.find(d => d.daemon_node_id === nodeId);
     if (!host?.online || !host.can_create_nodes) continue;

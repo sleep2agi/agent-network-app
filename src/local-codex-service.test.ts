@@ -60,3 +60,8 @@ assert.equal(await readRestartedCodexHost('local', closed.signal, async () => {
 }), undefined);
 assert.equal(await readRestartedCodexHost('local', closed.signal, async () => assert.fail('guide closed')), undefined);
 console.log('PASS wait for the selected host only, respect refusals and discard results after close');
+const exiting = new AbortController();
+const pending = readRestartedCodexHost('local', exiting.signal, () => new Promise(() => {}));
+exiting.abort();
+assert.equal(await Promise.race([pending, new Promise(resolve => setTimeout(() => resolve('still waiting'), 150))]), undefined);
+console.log('PASS hanging host read cannot keep the service update busy after exit');
