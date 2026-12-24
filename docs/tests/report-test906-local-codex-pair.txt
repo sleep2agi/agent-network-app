@@ -1,0 +1,29 @@
+#906 / #6781  Desktop private daemon and Codex setup
+Source base   fcdbe61d6d852f5801d8e1fd884392a83bf29872
+Scope         Local Linux adapter tests, no global installs, no live Hub
+
+The old private agent-node 2.5.0-preview.210 does not advertise runtime installation.
+This changes the desktop install/repair pins, leaving the remote Hub compatibility
+floor and administrator confirmation intact. No installer runs on mere selection.
+
+Published pair, independently checked against npm dist.integrity and dist.shasum
+and the matching main-line upstream release commits
+  agent-network 2.3.8   295665dbbc0368685b52a26ca1afe1cc8ff313d2
+  archive SHA256 55ffafa8fa1a644ec108995d26cdcbee766b9959e5a928d64469c303c02d059b
+  agent-node    2.5.8   b8a7bf26340e030a139dd3dfba15717cb5804b21
+  archive SHA256 7529d89e6e00711353ea71acccd3f0228b861c20f6543144738ba49b8e2c7c67
+
+Reproduction from the repository root in an environment with a child reaper
+  cargo test --locked --manifest-path tests/local-daemon-init/Cargo.toml -- --test-threads=1
+  31 passed. This includes upgrade, second repair with the same identity, refusing
+  a still-live process, rejecting an incompatible Hub or invalid archive, and the
+  ETARGET path using the real HTTPS CLI tarball and pinned checksum. The npm
+  installer and local Hub in this test are adapters. The first harness failed to
+  reap its orphan fixture until after cargo exited. Running with concurrent child
+  reaping as in docker --init passed with no change to product code or assertions.
+  bun src/local-daemon.test.ts                 44 checks
+  bun src/first-run-local-recovery.test.ts     16/16
+  bun src/runtime-install-6197.test.ts         38/38
+
+Native Windows or macOS installation and a real user's Codex installation are
+outside these adapter results. Built-in Hub support is tracked separately.

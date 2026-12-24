@@ -55,8 +55,8 @@ const constant = (key: string) => {
   assert(value, `missing product constant ${key}`); return value;
 };
 const cliPin = constant("ANET_PACKAGE"), runtimePin = constant("AGENT_NODE_PACKAGE"), cliHash = constant("ANET_TARBALL_SHA256");
-assert.equal(cliPin, "@sleep2agi/agent-network@2.3.0-preview.242");
-assert.equal(runtimePin, "@sleep2agi/agent-node@2.5.0-preview.210");
+assert.equal(cliPin, "@sleep2agi/agent-network@2.3.8");
+assert.equal(runtimePin, "@sleep2agi/agent-node@2.5.8");
 const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 let token = "", network = "", modelHits = 0, registryMisses = 0;
 const marker = "APP_WINDOWS_SDK_FIRST_REPLY";
@@ -109,8 +109,10 @@ function collectLogs() {
   }
   return result;
 }
-async function runDriver(sessionFile: string, reportFile: string, signal: AbortSignal) {
+async function runDriver(sessionFile: string, reportFile: string, signal: AbortSignal, installStarted: number) {
   const controller = new AbortController();
+  const firstSeenMs: Record<string, number> = {};
+  evidence.installer_first_seen_ms = firstSeenMs;
   let observer: ReturnType<typeof setInterval> | undefined, previous = "";
   try {
     const watch = new Promise<never>((_, reject) => {
@@ -124,6 +126,12 @@ async function runDriver(sessionFile: string, reportFile: string, signal: AbortS
           runtime: existsSync(join(work, "anet", "node_modules", "@sleep2agi", "agent-node", "package.json")),
           profile: existsSync(join(profile("local-daemon"), "config.json")), pid_receipt: existsSync(join(profile("local-daemon"), ".pid")),
           report: existsSync(reportFile), hub_daemon_status: hubDb.get("SELECT status FROM sessions WHERE network_id = ?1 AND alias = 'local-daemon' ORDER BY updated_at DESC LIMIT 1", network)?.status ?? null };
+        // Record first observations only. A late timeout should still show whether
+        // package extraction, registration or service startup consumed the budget.
+        const elapsed = Date.now() - installStarted;
+        for (const key of ["node", "cli", "runtime", "profile", "pid_receipt", "report", "hub_daemon_status"] as const) {
+          if (observed[key]) firstSeenMs[key] ??= elapsed;
+        }
         const snapshot = JSON.stringify(observed);
         if (snapshot !== previous) { previous = snapshot; evidence.installer_observed = observed; save(); }
         if (latest?.status === "RUNNING" && ["before_scan", "after_scan"].includes(latest.stage) && Date.now() - latest.at >= 20_000) {
@@ -168,7 +176,11 @@ try {
     if (decodeURIComponent(url.pathname).toLowerCase() === "/@sleep2agi/agent-network") {
       registryMisses++; return Response.json({ error: "fixture exact CLI missing" }, { status: 404 });
     }
-    const upstream = await fetch(`https://registry.npmjs.org${url.pathname}${url.search}`, { signal: AbortSignal.timeout(20_000) });
+    // npm requests compact install metadata. Dropping Accept substitutes the
+    // much larger full publication history. Never forward credentials or cookies.
+    const upstream = await fetch(`https://registry.npmjs.org${url.pathname}${url.search}`, {
+      headers: { accept: req.headers.get("accept") ?? "*/*" }, signal: AbortSignal.timeout(20_000),
+    });
     const headers = new Headers(upstream.headers); headers.delete("content-encoding"); headers.delete("content-length");
     return new Response(upstream.body, { status: upstream.status, headers });
   } });
@@ -176,7 +188,7 @@ try {
   const installStarted = Date.now();
   firstReplyDeadline = installStarted + 180_000;
   evidence.first_reply_deadline_at = firstReplyDeadline; save();
-  await phase("installer", 180_000, signal => runDriver(sessionFile, reportFile, signal));
+  await phase("installer", 180_000, signal => runDriver(sessionFile, reportFile, signal, installStarted));
   const report = await phase("installer_report", 5000, () => {
   const report = JSON.parse(readFileSync(reportFile, "utf8"));
   assert.equal(report.install.ok, true);
