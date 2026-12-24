@@ -974,10 +974,16 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     });
   }, [hoveredTeamId, activeDrawerTeamId, scene, frame, members, requirements, liveFlowEvents]);
 
-  const chatMatches = useMemo(() => hoveredTeamId && searchQuery.trim()
-    ? scene.stars.filter(s => s.teamId === hoveredTeamId && baseFocus.highlightedNodeIds.has(s.nodeId))
-    : [], [scene, hoveredTeamId, searchQuery, baseFocus]);
-  const recipient = onChat && studioCardContact(chatAliases, hoverSummary?.commanderMember, searchQuery, chatMatches);
+  // Use the same roster that the team drawer shows (including subteams).
+  // A moving pointer can highlight another team while this drawer stays open.
+  const cardContact = (summary: PanoramaClusterSummary | null) => {
+    if (!onChat || !summary) return null;
+    const candidates = searchQuery.trim() && statusFilter !== 'all'
+      ? summary.members.filter(m => classifyPanoramaStatus(m) === statusFilter)
+      : summary.members;
+    return studioCardContact(chatAliases, summary.commanderMember, searchQuery, candidates);
+  };
+  const recipient = cardContact(hoverSummary);
 
   // Clicked Department Detail Drawer payload
   const drawerSummary: PanoramaClusterSummary | null = useMemo(() => {
@@ -991,7 +997,25 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     });
   }, [activeDrawerTeamId, scene, members, requirements, liveFlowEvents]);
   const drawerLead = drawerSummary?.commanderMember;
-  const drawerRecipient = onChat && studioCardContact(chatAliases, drawerLead, '');
+  const drawerRecipient = cardContact(drawerSummary);
+  const besideLead = drawerRecipient && drawerRecipient.nodeId === drawerLead?.nodeId && !(short && !docked);
+  const namedDispatch = (contact: { nodeId: string; alias: string }, hover = false) => (
+    <Pressable key={contact.nodeId} testID={hover ? 'panorama-hover-chat' : 'panorama-drawer-chat'} accessibilityRole="button"
+      accessibilityLabel={t('studio.dispatchTo', { name: contact.alias })}
+      onPress={() => { setHoveredTeamId(null); onChat?.(contact.nodeId); }}
+      style={({ pressed, hovered, focused }: RowState) => ({
+        marginHorizontal: hover ? 10 : 0, marginBottom: hover ? 10 : 0, paddingHorizontal: 10,
+        minHeight: docked ? 36 : 44, borderRadius: radius.item, gap: 6, alignItems: 'center',
+        flexDirection: 'row', backgroundColor: pressed || hovered || focused ? P.blueSoft : W.activeBg,
+      })}>
+      <Ionicons name="chatbubble-outline" size={15} color={W.accent} />
+      <Text style={{ color: W.accent, fontWeight: '600', fontSize: 13 }}>{t('studio.dispatch')}</Text>
+      <Text numberOfLines={1} style={{ flex: 1, color: P.text, fontSize: 12, textAlign: 'right' }}>
+        {contact.alias}
+      </Text>
+      <Ionicons name="arrow-forward" size={14} color={W.accent} />
+    </Pressable>
+  );
   const handoffs = useMemo(() => drawerSummary ? buildStudioHandoffFeed({
     liveFlowEvents: drawerSummary.liveFlows, limit: drawerSummary.liveFlows.length,
   }) : [], [drawerSummary]);
@@ -2037,23 +2061,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             <Ionicons name="arrow-forward" size={15} color={W.accent} />
           </View>}
           </Pressable>
-          {recipient && (
-            <Pressable key={recipient.nodeId} testID="panorama-hover-chat" accessibilityRole="button"
-              accessibilityLabel={t('studio.dispatchTo', { name: recipient.alias })}
-              onPress={() => { setHoveredTeamId(null); onChat?.(recipient.nodeId); }}
-              style={({ pressed, hovered, focused }: RowState) => ({
-                marginHorizontal: 10, marginBottom: 10, paddingHorizontal: 10,
-                minHeight: docked ? 36 : 44, borderRadius: radius.item, gap: 6, alignItems: 'center',
-                flexDirection: 'row', backgroundColor: pressed || hovered || focused ? P.blueSoft : W.activeBg,
-              })}>
-              <Ionicons name="chatbubble-outline" size={15} color={W.accent} />
-              <Text style={{ color: W.accent, fontWeight: '600', fontSize: 13 }}>{t('studio.dispatch')}</Text>
-              <Text numberOfLines={1} style={{ flex: 1, color: P.text, fontSize: 12, textAlign: 'right' }}>
-                {recipient.alias}
-              </Text>
-              <Ionicons name="arrow-forward" size={14} color={W.accent} />
-            </Pressable>
-          )}
+          {recipient && namedDispatch(recipient, true)}
         </View>
       )}
     </>
@@ -2183,7 +2191,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               <View style={{ flex: 1 }} />
               <Ionicons name="chevron-forward" size={14} color={P.textMuted} />
             </Pressable>
-            {drawerRecipient && (
+            {besideLead && (
               <Pressable key={drawerRecipient.nodeId} testID="panorama-drawer-chat" accessibilityRole="button"
                 accessibilityLabel={t('studio.dispatchTo', { name: drawerRecipient.alias })}
                 onPress={() => onChat?.(drawerRecipient.nodeId)}
@@ -2199,6 +2207,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
           {/* Scrollable Body: Sub-squads, Active Tasks, Live Flows, Member Roster */}
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: drawerInset, paddingVertical: 10, gap: docked ? 14 : 8 }}>
+            {drawerRecipient && !besideLead && namedDispatch(drawerRecipient)}
             {/* Sub-Systems / L3 Squads */}
             {drawerSummary.subTeams.length > 0 && (
               <View style={{ gap: 6 }}>

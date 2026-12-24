@@ -52,7 +52,9 @@ import { Text, TextInput } from './ui-text';
 import { useStudioData } from './use-studio-data';
 
 type StudioPane = 'map' | 'board' | 'activity';
-export type MobileStudioVisit = { current: { orgId: string; pane: StudioPane } | null };
+export type MobileStudioVisit = { current: {
+  orgId: string; pane: StudioPane; search: string; filter: PanoramaStatusFilter;
+} | null };
 
 export interface StudioScreenProps {
   onToggleAppearance?: () => void;
@@ -135,14 +137,19 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       restored.current = true;
       if (saved?.orgId === orgId) {
         setPane(saved.pane);
+        if (orgId === STUDIO_ALL_ORG_ID) {
+          setPanoramaSearch(saved.search);
+          setPanoramaFilter(saved.filter);
+        }
         return;
       }
     }
     // A different team (including fallback on access loss) starts on the map.
     const nextPane = saved && saved.orgId !== orgId ? 'map' : pane;
     if (nextPane !== pane) setPane(nextPane);
-    mobileVisit.current = { orgId, pane: nextPane };
-  }, [mobileVisit, pane, data.loading, data.orgData, data.orgOptions, data.selectedOrgId, data.setSelectedOrgId]);
+    mobileVisit.current = { orgId, pane: nextPane, search: panoramaSearch, filter: panoramaFilter };
+  }, [mobileVisit, pane, panoramaSearch, panoramaFilter, data.loading, data.orgData,
+    data.orgOptions, data.selectedOrgId, data.setSelectedOrgId]);
 
   const orgTitle = data.selectedOrg.displayAlias ?? data.selectedOrg.name;
   const displayOrg = useMemo(() => {

@@ -627,11 +627,33 @@ async function checkFoldable() {
   await id('chat-header-title').filter({ hasText: 'MES-Lead' }).waitFor();
   await id('studio-chat-back').tap();
   await id('panorama-drawer-chat').waitFor();
+  // No hover on touch. A named teammate has a separate labelled action,
+  // never a button for someone else beside the commander's portrait.
+  const search = id('studio-top-search');
+  await search.fill('MES-Display');
+  await id('studio-results').waitFor();
+  await page.touchscreen.tap(84, 400); // dismiss results outside the input
+  await id('studio-results').waitFor({ state: 'hidden' });
+  await id('panorama-drawer-chat').filter({ hasText: 'MES-Display' }).tap();
+  await id('chat-header-title').filter({ hasText: 'MES-Display' }).waitFor();
+  await id('studio-chat-back').tap();
+  await id('panorama-drawer-chat').filter({ hasText: 'MES-Display' }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await id('mobile-tab-org').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid=studio-top-search]')?.value === 'MES-Display');
+  const folded = await id('panorama-team-anchor-plant').boundingBox();
+  await page.touchscreen.tap(folded.x + folded.width / 2, folded.y + folded.height / 2);
+  await id('panorama-drawer-chat').filter({ hasText: 'MES-Display' }).waitFor();
+  await id('studio-clear-search').tap();
+  assert.match(await id('panorama-drawer-chat').getAttribute('aria-label'), /MES-Lead/);
   assert.deepEqual(await page.evaluate(() => window.studioSends), []);
   await id('panorama-enter-topology').tap();
   const selected = id('studio-org-switcher').filter({ hasText: 'MES' });
   await selected.waitFor();
   await page.waitForFunction(() => window.teamScopes.includes('plant'));
+  await page.setViewportSize({ width: 772, height: 730 });
+  await id('nav-rail-studio').waitFor();
+  await selected.waitFor();
   // Folding can remount the room. Check the selected pane before touching another tab.
   for (const [pane, zone, width, height] of [['board', 'board', 365, 814], ['activity', 'hud', 830, 774]]) {
     await id('studio-tab-' + pane).tap();
