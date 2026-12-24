@@ -156,9 +156,24 @@ setLanguagePreference('zh');
     ),
   );
   ck('Inspector renders studio-inspector-call beside studio-inspector-chat', html.includes('studio-inspector-chat') && html.includes('studio-inspector-call') && html.includes('语音通话'));
+  ck('Empty task hint appears once without a duplicate zero heading',
+    html.split('暂无关联任务卡').length === 2 && !html.includes('关联任务 (0)') && !html.includes('关联任务卡 (0)'));
+  ck('No fabricated current task for idle employee', !html.includes('studio-inspector-current'));
   pressHandlers.get('studio-inspector-call')?.();
   ck('Clicking studio-inspector-call invokes onCall directly', calledCount === 1);
 
+  const working = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioRightHud, {
+        width: 360, wide: true, degraded: false, orgLabel: '研发部', topology, requirements: [],
+        liveFlowEvents: [], metrics, externalSnapshot: null, selectedMemberId: 'n_cmd', onChat: () => {},
+        onSelectMember: () => {}, onSelectBoardCard: () => {}, onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  ck('Current work appears between employee name and dispatch without repeating the heading',
+    working.includes('指挥官') && working.indexOf('指挥官') < working.indexOf('studio-inspector-current') &&
+    working.indexOf('studio-inspector-current') < working.indexOf('studio-inspector-chat') && !working.includes('正在工作'));
   const activeHtml = renderToStaticMarkup(
     h(StudioAppearance.Provider, { value: studioPalette('light') },
       h(StudioRightHud, {
