@@ -239,3 +239,16 @@ export function groupStudioRosterByStatus(members: readonly StudioMember[]): Stu
     .filter(key => buckets[key].length > 0)
     .map(key => ({ key, members: buckets[key] }));
 }
+
+/** Measure the actual Studio pane. An inspector or a fold can take away a full column. */
+export function studioDirectoryLayout(width: number, hasDirectAndSubteams: boolean) {
+  const rail = width >= 920 ? Math.max(230, Math.min(292, Math.round(width * .18))) : 0;
+  const inset = width < 600 ? 12 : width >= 1550 ? 30 : 20;
+  const mainWidth = Math.max(1, width - rail - inset * 2);
+  const rosterWidth = rail > 0 && hasDirectAndSubteams && mainWidth >= 846
+    ? Math.max(238, Math.min(320, Math.round(mainWidth * .23))) : 0;
+  const branchesWidth = mainWidth - (rosterWidth ? rosterWidth + 24 : 0);
+  const gridCols = Math.max(1, Math.floor((mainWidth + 10) / (width < 600 ? 174 : 226)));
+  const gridWidth = Math.floor((mainWidth + 10) / gridCols - 10);
+  return { rail, inset, rosterWidth, mainWidth, branchesWidth, gridCols, gridWidth };
+}

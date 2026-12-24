@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { studioOrganization, teamPath } from './studio-organization';
+import { studioDirectoryLayout, studioOrganization, teamPath } from './studio-organization';
 import type { Department } from './org-model';
 import type { StudioMember } from './studio-model';
 
@@ -32,3 +32,15 @@ const cycle = studioOrganization({ departments: [dept('a', 'b'), dept('b', 'a'),
 assert.equal(cycle.roots.reduce((n, t) => n + t.people.length, 0), 2);
 assert.equal(cycle.roots.length, 2);
 console.log('PASS organization, actual roster, grades, private and ungrouped, cycles');
+
+for (const width of [320, 389, 699, 700, 804, 919, 920, 1024, 1200, 1392, 1920, 2480]) {
+  for (const mixed of [true, false]) {
+    const r = studioDirectoryLayout(width, mixed);
+    assert.equal(r.rail + r.inset * 2 + r.mainWidth, width);
+    assert.equal(r.branchesWidth + (r.rosterWidth ? r.rosterWidth + 24 : 0), r.mainWidth);
+    assert(r.gridCols * r.gridWidth + (r.gridCols - 1) * 10 <= r.mainWidth);
+    if (!mixed || width < 1100) assert.equal(r.rosterWidth, 0);
+    if (width >= 1200 && mixed) assert(r.rosterWidth >= 238 && r.branchesWidth >= 560);
+    if (width <= 804) assert.equal(r.rail, 0);
+  }
+}

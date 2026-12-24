@@ -20,6 +20,8 @@ registerTranslations({
   'studio.orgDirect': ['直属数字员工', 'Direct members'],
   'studio.orgOnlyWorking': ['只看工作中', 'Working only'],
   'studio.orgCollaboration': ['查看团队协作', 'Open team map'],
+  'studio.orgReady': ['空闲', 'Ready'],
+  'studio.orgOffline': ['离线', 'Offline'],
   'studio.orgSummaryReady': ['{n} 人空闲', '{n} ready'],
   'studio.orgSummaryOffline': ['{n} 人离线', '{n} offline'],
   'studio.orgSummaryUngrouped': ['{n} 人未分组', '{n} ungrouped'],
