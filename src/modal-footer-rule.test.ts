@@ -91,6 +91,7 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'ChangelogScreen.tsx': { count: 1, kinds: ['fullscreen'], keyboard: 'n/a: 搜索框在桌面工具栏,不在复制预览 Modal 里', input: true, note: '手机复制预览整屏页:预览 ScrollView flex:1,复制 / 分享按钮条是它后面的兄弟;桌面预览走 DialogFrame' },
   'ProfileCard.tsx': { count: 1, kinds: ['dialog', 'sheet'], note: '#6140 数字员工飞书名片:桌面端锚定头像旁的透明背景轻量 Popover(宽 380-416, maxHeight ≤ 86%) / 手机底部面板(maxHeight 82%),正文在 ScrollView flexShrink 里;底部操作栏(发消息 / 派任务 + AGENTS.md)在 ScrollView 之后、之外;无文本输入框,不涉及键盘避让' },
   'GrokLoginCard.tsx': { count: 1, kinds: ['dialog', 'sheet'], note: '#6175 Grok Device Code 登录：桌面居中 400px（maxHeight 88%、padding 20），手机底部 Sheet（radius.sheet 20、padding 16、避安全区）；正文在 ScrollView flexShrink 里，按钮行在 ScrollView 之后、之外；无文本输入' },
+  'StudioCallLauncher.tsx': { count: 1, kinds: ['dialog'], keyboard: 'avoider', input: true, note: '#6756 作战室通话选人：面板最高 524 且可收缩，关闭和搜索固定在 FlatList 之上，ModalKeyboardAvoider 避让键盘' },
   'CodexModelSourcePicker.tsx': { count: 1, kinds: ['dialog', 'sheet'], keyboard: 'avoider', input: true, note: '#6198 Codex 模型来源与模型共享选择器：桌面宽 ≤560 面板（maxHeight 82%），手机底部 Sheet（radius.sheet 20、maxHeight 85% 避安全区）；含搜索输入框 ⇒ 包裹 ModalKeyboardAvoider，单层 ScrollView flexShrink:1，关闭按钮在顶栏' },
   'XiaomiGuideModal.tsx': { count: 1, kinds: ['dialog'], note: '卡片 90%,正文 flexGrow:0 直接子节点,按钮在外' },
 };
