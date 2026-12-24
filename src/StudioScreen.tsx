@@ -847,7 +847,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 <StudioPersonMark alias={node.member.alias} avatarUrl={node.member.avatarUrl}
                   size={24} working={node.isWorkingLive} offline={node.isFaulted} />
                 <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: P.text }}>{node.displayName}</Text>
-                <Text numberOfLines={1} style={{ maxWidth: '45%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.member.runtime || node.member.code}</Text>
+                <Text numberOfLines={1} style={{ maxWidth: '38%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.member.runtime || node.member.code}</Text>
+                {canCallNode(node.nodeId) && (
+                  <Pressable testID={`studio-search-call-${node.nodeId}`} accessibilityRole="button"
+                    accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
+                    accessibilityState={{ selected: activeCallNodeId === node.nodeId }}
+                    hitSlop={4}
+                    onPress={e => { e?.stopPropagation?.(); setShowResults(false); startNodeCall(node.nodeId); }}
+                    style={({ pressed }) => ({
+                      width: 26, height: 26, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+                      borderWidth: 1, borderColor: activeCallNodeId === node.nodeId ? P.emeraldBorder : P.cyanBorder,
+                      backgroundColor: pressed ? P.cardHoverBg : activeCallNodeId === node.nodeId ? P.emeraldSoft : P.cyanSoft,
+                    })}>
+                    <Ionicons name={activeCallNodeId === node.nodeId ? 'call' : 'call-outline'} size={13}
+                      color={activeCallNodeId === node.nodeId ? P.emerald : P.cyan} />
+                  </Pressable>
+                )}
               </Pressable>
             ))}
           </View>
@@ -1152,6 +1167,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           onInspectMember={handleSelectMember}
           chatAliases={data.chatAliases}
           onChat={id => openChat(id, true)}
+          canCallNode={canCallNode}
+          activeCallNodeId={activeCallNodeId}
+          onCallNode={startNodeCall}
           onDismissInspector={selectedMemberId ? () => handleSelectMember(null) : undefined}
           workspace={{ docked: wide, render: renderWorkspace }}
         />
@@ -1210,7 +1228,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   ) : showOrg ? (
                     <StudioOrganization key={orgSearchRevision} org={data.orgData} members={data.members}
                       expanded={orgFocus} selected={selectedMemberId} onExpand={setOrgFocus}
-                      onEmployee={handleSelectMember} onEnter={openTeam} />
+                      onEmployee={handleSelectMember} onEnter={openTeam}
+                      canCallNode={canCallNode} activeCallNodeId={activeCallNodeId} onCallNode={startNodeCall} />
                   ) : panorama ? panorama : recent ? (
                     <StudioOverview topology={topology}
                       selectedId={selectedMemberId ?? boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
@@ -1220,7 +1239,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       requirements={boardItems}
                       externalSnapshot={data.externalSnapshot}
                       externalStatus={data.externalStatus}
-                      onOpenScreenPreview={handleOpenScreenPreviewById} />
+                      onOpenScreenPreview={handleOpenScreenPreviewById}
+                      canCallNode={canCallNode}
+                      activeCallNodeId={activeCallNodeId}
+                      onCallNode={startNodeCall} />
                   ) : TeamCanvas === StudioTopologyCanvas ? (
                     <StudioTopologyCanvas
                       key={data.selectedOrgId}
@@ -1247,6 +1269,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       key={data.selectedOrgId}
                       groupTargets={canvasTargets}
                       onEnterGroup={openTeam}
+                      canCallNode={canCallNode}
+                      activeCallNodeId={activeCallNodeId}
+                      onCallNode={startNodeCall}
                       topology={topology}
                       selectedMemberId={selectedMemberId}
                       boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? searchHighlightNodeId}

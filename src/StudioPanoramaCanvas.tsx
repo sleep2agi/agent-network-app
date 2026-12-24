@@ -99,6 +99,9 @@ export interface StudioPanoramaCanvasProps {
   onInspectMember?: (nodeId: string) => void;
   chatAliases?: ReadonlyMap<string, string>;
   onChat?: (nodeId: string) => void;
+  canCallNode?: (nodeId: string) => boolean;
+  activeCallNodeId?: string | null;
+  onCallNode?: (nodeId: string) => void;
   onDismissInspector?: () => void;
   /** Wide Studio gives the team the same rail as the overview, outside the map. */
   workspace?: { docked: boolean; render: (map: ReactNode, team: ReactNode) => ReactNode };
@@ -840,7 +843,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   permissionState = { phase: 'idle' },
   onSwapPair,
   onSelectTeam,
-  onInspectMember, chatAliases, onChat, onDismissInspector, workspace, paused = false,
+  onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false,
 }: StudioPanoramaCanvasProps) {
   const P = useStudioPalette();
   const sky = P.mode === 'light' ? PAPER_SKY : NIGHT_SKY;
@@ -1065,22 +1068,50 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const drawerContacts = cardContact(drawerSummary);
   const drawerRecipient = drawerContacts?.direct;
   const besideLead = drawerRecipient && drawerRecipient.nodeId === drawerLead?.nodeId && !(short && !docked);
+  const callNodeBtn = (nodeId: string, name: string, closeHover = false) => {
+    if (!onCallNode || !canCallNode?.(nodeId)) return null;
+    const isCalling = activeCallNodeId === nodeId;
+    return (
+      <Pressable
+        key={`call-${nodeId}`}
+        testID={`panorama-call-${nodeId}`}
+        accessibilityRole="button"
+        accessibilityLabel={t('studio.call.callNode', { name })}
+        accessibilityState={{ selected: isCalling }}
+        hitSlop={4}
+        onPress={e => {
+          e?.stopPropagation?.();
+          if (closeHover) setHoveredTeamId(null);
+          onCallNode(nodeId);
+        }}
+        style={({ pressed, hovered, focused }: RowState) => ({
+          width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+          borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+          backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+        })}
+      >
+        <Ionicons name={isCalling ? 'call' : 'call-outline'} size={13} color={isCalling ? P.emerald : P.cyan} />
+      </Pressable>
+    );
+  };
   const namedDispatch = (contact: { nodeId: string; alias: string }, hover = false) => (
-    <Pressable key={contact.nodeId} testID={hover ? 'panorama-hover-chat' : 'panorama-drawer-chat'} accessibilityRole="button"
-      accessibilityLabel={t('studio.dispatchTo', { name: contact.alias })}
-      onPress={() => { setHoveredTeamId(null); onChat?.(contact.nodeId); }}
-      style={({ pressed, hovered, focused }: RowState) => ({
-        marginHorizontal: hover ? 10 : 0, marginBottom: hover ? 10 : 0, paddingHorizontal: 10,
-        minHeight: docked ? 36 : 44, borderRadius: radius.item, gap: 6, alignItems: 'center',
-        flexDirection: 'row', backgroundColor: pressed || hovered || focused ? P.blueSoft : W.activeBg,
-      })}>
-      <Ionicons name="chatbubble-outline" size={15} color={W.accent} />
-      <Text style={{ color: W.accent, fontWeight: '600', fontSize: 13 }}>{t('studio.dispatch')}</Text>
-      <Text numberOfLines={1} style={{ flex: 1, color: P.text, fontSize: 12, textAlign: 'right' }}>
-        {contact.alias}
-      </Text>
-      <Ionicons name="arrow-forward" size={14} color={W.accent} />
-    </Pressable>
+    <View key={contact.nodeId} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: hover ? 10 : 0, marginBottom: hover ? 10 : 0 }}>
+      <Pressable testID={hover ? 'panorama-hover-chat' : 'panorama-drawer-chat'} accessibilityRole="button"
+        accessibilityLabel={t('studio.dispatchTo', { name: contact.alias })}
+        onPress={() => { setHoveredTeamId(null); onChat?.(contact.nodeId); }}
+        style={({ pressed, hovered, focused }: RowState) => ({
+          flex: 1, paddingHorizontal: 10, minHeight: docked ? 36 : 44, borderRadius: radius.item, gap: 6, alignItems: 'center',
+          flexDirection: 'row', backgroundColor: pressed || hovered || focused ? P.blueSoft : W.activeBg,
+        })}>
+        <Ionicons name="chatbubble-outline" size={15} color={W.accent} />
+        <Text style={{ color: W.accent, fontWeight: '600', fontSize: 13 }}>{t('studio.dispatch')}</Text>
+        <Text numberOfLines={1} style={{ flex: 1, color: P.text, fontSize: 12, textAlign: 'right' }}>
+          {contact.alias}
+        </Text>
+        <Ionicons name="arrow-forward" size={14} color={W.accent} />
+      </Pressable>
+      {callNodeBtn(contact.nodeId, contact.alias, hover)}
+    </View>
   );
   const handoffs = useMemo(() => drawerSummary ? buildStudioHandoffFeed({
     liveFlowEvents: drawerSummary.liveFlows, limit: drawerSummary.liveFlows.length,
@@ -2110,6 +2141,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 </View>
               );
             })()}
+            <View style={{ flex: 1 }} />
+            {(!recipient || recipient.nodeId !== hoverSummary.commanderMember.nodeId) && callNodeBtn(hoverSummary.commanderMember.nodeId, hoverSummary.commanderName, true)}
           </View>}
 
           {/* Live Telemetry Row: Online / Working / Sub-squads / Active tasks & flows */}
@@ -2292,6 +2325,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 <Text style={{ fontWeight: '600', fontSize: 12, color: W.accent }}>{t('studio.dispatch')}</Text>
               </Pressable>
             )}
+            {callNodeBtn(drawerLead.nodeId, drawerSummary.commanderName)}
             </View>}
           </View>
 
@@ -2312,6 +2346,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     <StudioPortrait alias={person.alias} avatarUrl={person.avatarUrl} size={26} />
                     <Text style={{ flex: 1, color: P.textBright, fontWeight: '600', fontSize: 13 }}>{person.alias}</Text>
                     <Ionicons name="chatbubble-outline" size={16} color={W.accent} />
+                    {callNodeBtn(person.nodeId, person.alias)}
                   </Pressable>
                 )}
               </TeamPreview>
@@ -2430,10 +2465,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     </Text>
                     <Text style={{ fontSize: 11, color: P.textMuted }}>{gLabel}</Text>
                     <View style={{ flex: 1 }} />
-                    <Text numberOfLines={1} style={{ maxWidth: '40%', fontSize: 12,
+                    <Text numberOfLines={1} style={{ maxWidth: '34%', fontSize: 12,
                       color: st === 'working' ? W.success : st === 'fault' ? P.rose : W.secondary }}>
                       {studioStreamLabel(m.faultReason) ?? memberStatusLabel(st)}
                     </Text>
+                    {callNodeBtn(m.nodeId, m.displayName || m.alias)}
                   </Pressable>
                 );
               }}

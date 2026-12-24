@@ -30,14 +30,38 @@ interface Props {
   onExpand: (id: string | null) => void;
   onEmployee: (id: string | null) => void;
   onEnter: (id: string) => void;
+  canCallNode?: (nodeId: string) => boolean;
+  activeCallNodeId?: string | null;
+  onCallNode?: (nodeId: string) => void;
 }
 const groupKey = (g: StudioTeam) => g.id === null ? 'ungrouped' : 'team-' + g.id;
 
-export default function StudioOrganization({ org, members, expanded, selected, onExpand, onEmployee, onEnter }: Props) {
+export default function StudioOrganization({ org, members, expanded, selected, onExpand, onEmployee, onEnter, canCallNode, activeCallNodeId, onCallNode }: Props) {
   const P = useStudioPalette();
   const s = useStudioStyles(makeStyles);
   const statusColor = (m: StudioMember) => m.status === 'working' ? P.emerald : m.status === 'online' ? P.blue : m.status === 'idle' ? P.cyan : P.textMuted;
   const { t } = useTranslation();
+  const orgCallBtn = (person: StudioMember) => {
+    if (!onCallNode || !canCallNode?.(person.nodeId)) return null;
+    const isCalling = activeCallNodeId === person.nodeId;
+    return (
+      <Pressable
+        testID={'studio-org-call-' + person.nodeId}
+        accessibilityRole="button"
+        accessibilityLabel={t('studio.call.callNode', { name: person.displayName })}
+        accessibilityState={{ selected: isCalling }}
+        hitSlop={4}
+        onPress={e => { e?.stopPropagation?.(); onCallNode(person.nodeId); }}
+        style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+          width: 26, height: 26, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+          borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+          backgroundColor: pressed || hovered ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+        })}
+      >
+        <Ionicons name={isCalling ? 'call' : 'call-outline'} size={12} color={isCalling ? P.emerald : P.cyan} />
+      </Pressable>
+    );
+  };
   const [width, setWidth] = useState(0);
   const [filterWorking, setWorkOnly] = useState(false);
   const highlight = useRef<View>(null);
@@ -282,6 +306,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
                         ) : grade ? (
                           <Text style={[s.micro, { color: P.textMuted }]}>D{grade}</Text>
                         ) : null}
+                        {orgCallBtn(m)}
                       </Pressable>
                     );
                   })}
@@ -369,6 +394,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
                         <Text numberOfLines={1} style={[s.micro, doing && { color: P.emerald }]}>{subtitle}</Text>
                       )}
                     </View>
+                    {orgCallBtn(person)}
                   </Pressable>
                 );
               })}
