@@ -117,7 +117,7 @@ export function evaluateOperatorInstallAuth(
 
 // REST projects these fields onto the host. Only fall back to a nested snapshot
 // if neither field was projected, so a stale allowlist can't enable installation.
-function installCapabilities(daemon: HostSupervisorDaemon) {
+export function installCapabilities(daemon: HostSupervisorDaemon) {
   return 'runtime_install_capable' in daemon || 'installable_runtimes' in daemon
     ? daemon
     : daemon.daemon_capabilities;

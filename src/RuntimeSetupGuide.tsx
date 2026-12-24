@@ -53,7 +53,7 @@ type Props = {
   };
   checking: boolean;
   feedback?: string | null;
-  onRecheck: () => Promise<void>;
+  onRecheck: (opts?: { afterLocalRestart: AbortSignal }) => Promise<void>;
   disabled: boolean;
   children: ReactNode;
 };
