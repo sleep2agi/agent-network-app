@@ -37,6 +37,7 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'DialogFrame.tsx': { count: 1, kinds: ['frame'], keyboard: 'avoider', input: true, note: '规则本体' },
   'DesktopTour.tsx': { count: 1, kinds: ['fullscreen'], note: '桌面主窗引导使用全屏安全区，卡片高度受视口限制，正文独立滚动，底部按钮行固定，无输入框' },
   'StudioExecutionCount.tsx': { count: 1, kinds: ['dialog'], input: false, note: '#6515 作战台固定深色，安全区内高度上限 84%，关闭键在可收缩的 FlatList 上方，点行定位节点，无输入框或底部操作。' },
+  'StudioThemeControl.tsx': { count: 1, kinds: ['menu'], input: false, note: '#6741 作战室主题菜单按按钮定位，限定在安全区内，选项可滚动。点选、点遮罩或系统返回即收起，无输入框或固定底栏。' },
   'DecisionPluginPanel.tsx': { count: 1, kinds: ['dialog', 'sheet'], input: true, keyboard: 'avoider', note: '#6344 决策助手共用面板。高度上限 94%，正文单层 ScrollView 可收缩，安装、保存、卸载确认和建议按钮固定在滚动区下方。' },
   'DesktopVoiceBar.tsx': { count: 1, kinds: ['fullscreen'], note: '桌面听写复用录音条，会话名和收起在顶部，状态与转写位于可滚动区域，取消与放入草稿在滚动区外。' },
   'AgentCallFullscreen.tsx': { count: 1, kinds: ['fullscreen'], note: '#6648 全屏通话舞台复用全屏安全区（useModalSafePadding），中间呼吸头像与字幕 ScrollView flex:1 可滚动，底栏 64pt 圆钮坞固定在滚动区外，无文本输入框。' },
