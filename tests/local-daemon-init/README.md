@@ -52,6 +52,10 @@ installation, then calls the actual production `install` function.
 
 The only registry fixture returns 404 for CLI metadata, to exercise the
 production's real HTTPS download of the pinned npm tarball and pinned SHA256 check.
+For other packages the forwarding fixture preserves npm's Accept header to
+request the same metadata as a normal install. It forwards no credentials.
+The installer evidence records relative first-seen times for private packages,
+profile creation, process and Hub registration inside the original time budget.
 All dependency/runtime traffic goes to the public npm registry. No npm adapter
 simulates successful installation. The Node Windows ZIP is downloaded and
 verified against the product-selected official SHASUMS256 manifest, unpacked
