@@ -22,6 +22,7 @@
 #  * macOS runners are billed at 10x Linux minutes — this is manual-trigger only.
 
 name: ios-build
+run-name: ios-build ${{ inputs.commit || github.sha }}
 
 on:
   workflow_dispatch:
@@ -39,12 +40,13 @@ on:
 permissions:
   contents: read
 
-# 每发一版 modelscope-mirror 都会 dispatch 一次 iOS 构建；macOS runner 长期紧张时，旧版本会在队列里
-# 越堆越多(2026-10-25 04:00Z 实测:5 个 waiting,最老的从 18:18Z 就在等)。同一时间只留最新的一次:
-# 新构建进来就取消还没开始的旧构建 —— 旧版本已发布,那一次的 iOS 包没有任何用处。
+# #6113: 按目标 commit 隔离并发组并关闭 cancel-in-progress，避免发布后 main 前进导致
+# modelscope-mirror 二次触发或手动重同步误把正在跑 / 等待 macos-signing 审批的同版本构建取消。
+# 跨旧版本的自动去重由 modelscope-mirror.yml 的 newest tag 门控与目标 commit 判重负责；
+# 同一 commit 若被重复派发则只排队不互杀。
 concurrency:
-  group: ios-build
-  cancel-in-progress: true
+  group: ios-build-${{ inputs.commit || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   ios-ipa:

@@ -211,15 +211,19 @@ jobs:
             sha=$(gh api "repos/${{ github.repository }}/git/tags/$sha" --jq .object.sha)
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          # 🔴 这一版是不是已经有 ios-build 了？
+          # 🔴 这一版是不是已经有 ios-build 了？（#6113）
           # release:published 会触发一次镜像；手动重同步最新 tag 又会触发一次镜像。
           # 两次镜像都成功 ⇒ 两次 ios-build ⇒ 同一个版本传两个 build number、白占一个证书位，
-          # 第三次还会撞 POST /certificates 的 409。head_sha 就是这一版的提交。
+          # 第三次还会撞 POST /certificates 的 409。
+          # 注意：workflow_dispatch --ref main -f commit=$sha 时，GitHub 记录的 head_sha 是
+          # 派发时刻的 main HEAD 而非 $sha；ios-build.yml 通过 run-name 将目标 40 位 commit
+          # 写入 display_title，因此这里同时按 display_title 与旧 run 的 head_sha 判重，
+          # 且仅对非终态（queued/waiting/in_progress）或已成功（success）跳过，失败/取消后仍可重派。
           # 🔴 不用 --paginate：它会把 jq 的结果**每页各输出一行**，多页时
           #    `already` 就成了多行文本，`[ "$already" -gt 0 ]` 直接报语法错。
-          #    一页 100 条足够覆盖最近 50 多个版本。
+          #    一页 50 条足够覆盖最近几十个版本。
           already=$(gh api "repos/${{ github.repository }}/actions/workflows/ios-build.yml/runs?per_page=50&event=workflow_dispatch" \
-            --jq "[.workflow_runs[] | select(.head_sha==\"$sha\")] | length")
+            --jq "[.workflow_runs[] | select((((.display_title // \"\") | contains(\"$sha\")) or (.head_sha == \"$sha\" and (((.display_title // \"\") | test(\"[0-9a-f]{40}\")) | not))) and (.status != \"completed\" or .conclusion == \"success\"))] | length")
           if [ "${already:-0}" -gt 0 ]; then
             echo "an ios-build for $sha was already dispatched — not dispatching a second one"
             exit 0
