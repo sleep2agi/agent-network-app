@@ -72,6 +72,9 @@ export default function StudioOverview({
   externalSnapshot = null,
   externalStatus,
   onOpenScreenPreview,
+  canCallNode,
+  activeCallNodeId,
+  onCallNode,
 }: {
   topology: StudioTopologyLayout;
   selectedId: string | null;
@@ -82,6 +85,9 @@ export default function StudioOverview({
   externalSnapshot?: StudioExternalSnapshot | null;
   externalStatus?: StudioExternalAdapterStatus;
   onOpenScreenPreview?: (pageId: string) => void;
+  canCallNode?: (nodeId: string) => boolean;
+  activeCallNodeId?: string | null;
+  onCallNode?: (nodeId: string) => void;
 }) {
   const P = useStudioPalette();
   const { t } = useTranslation();
@@ -871,6 +877,23 @@ export default function StudioOverview({
                 })}
               >
                 <View style={{ position: 'absolute', top: 0, left: 18, right: 18, height: 2, borderRadius: radius.pill, backgroundColor: P.amber }} />
+                {onCallNode && canCallNode?.(commander.nodeId) && (() => {
+                  const isCalling = activeCallNodeId === commander.nodeId;
+                  return (
+                    <Pressable testID={`studio-overview-call-${commander.nodeId}`} accessibilityRole="button"
+                      accessibilityLabel={t('studio.call.callNode', { name: commander.displayName })}
+                      accessibilityState={{ selected: isCalling }} hitSlop={4}
+                      onPress={e => { e?.stopPropagation?.(); onCallNode(commander.nodeId); }}
+                      style={({ pressed }) => ({
+                        position: 'absolute', top: 8, left: 8, width: 24, height: 24, borderRadius: radius.pill,
+                        alignItems: 'center', justifyContent: 'center', zIndex: 5, borderWidth: 1,
+                        borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+                        backgroundColor: pressed ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+                      })}>
+                      <Ionicons name={isCalling ? 'call' : 'call-outline'} size={12} color={isCalling ? P.emerald : P.cyan} />
+                    </Pressable>
+                  );
+                })()}
                 <View style={{ alignItems: 'center', gap: 4, width: '100%', paddingTop: 4 }}>
                   <StudioOpenArcAvatar
                     alias={commander.alias}
@@ -944,6 +967,23 @@ export default function StudioOverview({
                   opacity: pressed ? 0.78 : 1,
                 })}
               >
+                {onCallNode && canCallNode?.(node.nodeId) && (() => {
+                  const isCalling = activeCallNodeId === node.nodeId;
+                  return (
+                    <Pressable testID={`studio-overview-call-${node.nodeId}`} accessibilityRole="button"
+                      accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
+                      accessibilityState={{ selected: isCalling }} hitSlop={4}
+                      onPress={e => { e?.stopPropagation?.(); onCallNode(node.nodeId); }}
+                      style={({ pressed }) => ({
+                        position: 'absolute', top: 2, right: 2, width: 22, height: 22, borderRadius: radius.pill,
+                        alignItems: 'center', justifyContent: 'center', zIndex: 5, borderWidth: 1,
+                        borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+                        backgroundColor: pressed ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cardBg,
+                      })}>
+                      <Ionicons name={isCalling ? 'call' : 'call-outline'} size={11} color={isCalling ? P.emerald : P.cyan} />
+                    </Pressable>
+                  );
+                })()}
                 <StudioOpenArcAvatar
                   alias={node.alias}
                   avatarUrl={node.member.avatarUrl}

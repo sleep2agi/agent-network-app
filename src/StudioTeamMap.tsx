@@ -1,6 +1,6 @@
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
-import { memo, useCallback, useId, useMemo, useState } from 'react';
+import { memo, useCallback, useId, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { StudioTopologyCanvasProps } from './StudioTopologyCanvas';
@@ -22,6 +22,7 @@ const ink = (n: StudioCanvasNode, P: StudioPalette) => n.isFaulted ? P.textMuted
 export default function StudioTeamMap({
   topology, liveFlowEvents = [], groupTargets, onEnterGroup, onSelectMember, selectedMemberId,
   boardHighlightedNodeId, boardHighlightedGroupId, onClearCanvasSelection,
+  canCallNode, activeCallNodeId, onCallNode,
 }: StudioTopologyCanvasProps) {
   const P = useStudioPalette();
   const W = P.workspace;
@@ -55,6 +56,24 @@ export default function StudioTeamMap({
   ] : [], [handoff, from, to, pathD]);
   const pick = useCallback((person: StudioCanvasNode) => selectedMemberId === person.nodeId
     ? onClearCanvasSelection?.() : onSelectMember(person.nodeId), [onClearCanvasSelection, onSelectMember, selectedMemberId]);
+  const teamCallBtn = (n: StudioCanvasNode, compact = false) => {
+    if (!onCallNode || !canCallNode?.(n.nodeId)) return null;
+    const isCalling = activeCallNodeId === n.nodeId;
+    const dim = compact ? 22 : 26;
+    return (
+      <Pressable testID={`studio-team-call-${n.nodeId}`} accessibilityRole="button"
+        accessibilityLabel={t('studio.call.callNode', { name: n.displayName })}
+        accessibilityState={{ selected: isCalling }} hitSlop={4}
+        onPress={e => { e?.stopPropagation?.(); onCallNode(n.nodeId); }}
+        style={({ pressed }) => ({
+          width: dim, height: dim, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+          borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+          backgroundColor: pressed ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+        })}>
+        <Ionicons name={isCalling ? 'call' : 'call-outline'} size={compact ? 11 : 12} color={isCalling ? P.emerald : P.cyan} />
+      </Pressable>
+    );
+  };
   const name = (n: StudioCanvasNode) => {
     const team = n === lead ? t('studio.v4.commander') : positions.find(p => p.group.id === n.groupId)?.group.name;
     return <Pressable testID={`studio-team-focus-${n.nodeId}`} accessibilityRole="button" onPress={() => pick(n)}
@@ -68,6 +87,7 @@ export default function StudioTeamMap({
         <Text fixedSize numberOfLines={1} style={{ fontSize: roomy ? 20 : 16, lineHeight: roomy ? 25 : 20, color: P.textBright, fontWeight: '600' }}>{n.displayName}</Text>
         {team && width >= 610 && <Text fixedSize numberOfLines={1} style={{ fontSize: roomy ? 12 : 11, lineHeight: 15, color: W.secondary }}>{team}</Text>}
       </View>
+      {teamCallBtn(n)}
     </Pressable>;
   };
   return (
@@ -151,7 +171,8 @@ export default function StudioTeamMap({
                   {p.people.map(({ node, x, y, size, nameWidth, nameHeight }, index) => (
                     <Mark key={node.nodeId} node={node} x={x} y={y} size={size} nameWidth={nameWidth} nameHeight={nameHeight}
                       active={node.nodeId === selected || node.nodeId === hovered}
-                      primary={index === 0} lit={featured(node)} tone={signal} onPoint={setHovered} onPick={pick} />
+                      primary={index === 0} lit={featured(node)} tone={signal} onPoint={setHovered} onPick={pick}
+                      callBtn={nameWidth >= 96 ? teamCallBtn(node, true) : null} />
                   ))}
                 </View>;
               })}
@@ -197,6 +218,7 @@ export default function StudioTeamMap({
           <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 12, flexShrink: 1 }}>
             {t('studio.v4.commander')}  <Text style={{ color: P.text }}>{lead.displayName}</Text>
           </Text>
+          {!featured(lead) && teamCallBtn(lead, true)}
         </Pressable>}
         <View style={{ flex: 1, flexDirection: 'row', gap: 16, justifyContent: 'center' }}>
           {width > 640 && (['studio.nodeWorkingLive', 'studio.nodeStatusOnline', 'studio.nodeFaulted'] as const).map((k, i) => (
@@ -217,10 +239,11 @@ export default function StudioTeamMap({
   );
 }
 
-const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, active, lit, tone, primary, onPoint, onPick }: {
+const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, active, lit, tone, primary, onPoint, onPick, callBtn }: {
   node: StudioCanvasNode; x: number; y: number; size: number; nameWidth: number; nameHeight: number;
   active: boolean; lit: boolean; tone: string; primary: boolean;
   onPoint: (id: string | null) => void; onPick: (n: StudioCanvasNode) => void;
+  callBtn?: ReactNode;
 }) {
   const P = useStudioPalette();
   const W = P.workspace;
@@ -256,6 +279,7 @@ const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, activ
         fontSize: nameWidth > 104 && nameHeight >= 40 ? 14 : nameWidth > 94 ? 13 : 12, flexShrink: 1, fontWeight: node.isWorkingLive || active || lit ? '600' : '500',
         color: lit ? tone : active || node.isWorkingLive ? P.textBright : node.isFaulted ? W.secondary : W.label,
       }}>{node.displayName}</Text>}
+      {named && callBtn}
     </Pressable>
   );
 });
