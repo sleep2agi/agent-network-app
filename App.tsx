@@ -644,8 +644,8 @@ function AppRoot() {
   const inPageLeaf = phoneInPageLeaf(screen.name, settingsSubPage);
   const navChrome = navChromeFor(layout, screen.name, inPageLeaf);
   const navActive = screen.name === 'studio' && layout === 'phone' ? 'org' : navActiveKey(screen.name);
-  // The UI-density key below can remount the screen on fold. Remember just the
-  // team and pane for this visit, above that key and scoped to one login.
+  // Folding can remount the screen. Keep navigation and panorama filters
+  // above the density key for this visit and login only.
   const studioVisit = useMemo<MobileStudioVisit>(() => ({ current: null }),
     [screen.name, cfg?.serverUrl, cfg?.profileId, cfg?.networkId, cfg?.username, cfg?.token]);
   const railShown = navChrome === 'rail';
