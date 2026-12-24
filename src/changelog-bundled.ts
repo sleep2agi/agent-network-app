@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.797:",
+  "- 本机 Codex 准备：桌面版内置本机服务更新为正式 0.9.17，本机工作区安装与修复改用 CLI 2.3.8 和 agent-node 2.5.8，可为本机准备 Codex 安装环境；手动安装入口继续保留。 / Local Codex preparation: the bundled local Hub is updated to official 0.9.17, and local workspace setup and repair use CLI 2.3.8 with agent-node 2.5.8 so this computer can be prepared for installing Codex; the manual installation path remains available.",
+  "- 旧版本机服务检查与确认重启：仅桌面本机工作区中有管理权限的用户、且选中的是当前这台电脑时，可检查旧版本机服务并明确确认更新与重启；确认前会重新校验权限、主机与本机状态，重启可能短暂中断正在运行的任务。安装 Codex 与登录各自单独确认；不会自动登录，也不会代为升级其他业务电脑。 / Legacy local service check and confirmed restart: only a permitted user in the desktop local workspace with this computer selected can check an outdated local service and explicitly confirm updating and restarting it; permissions, host and local state are re-verified before restart, which may briefly interrupt active tasks. Installing Codex and signing in are each confirmed separately; it does not sign in automatically and never upgrades other business computers on your behalf.",
+  "",
   "What's new in 0.2.796:",
   "- 作战室单行通话栏：接通后将通话面板收为顶栏下方的单行状态与静音、对话、挂断操作栏，留出全景画布空间；窄屏下姓名／计时与操作按钮自动分行展示，去除重复的系统状态提示，并在静音时提示取消静音后继续说话。 / Single-row Studio call bar: active calls fold into a single status and mute/chat/hangup row beneath the top bar to preserve panoramic canvas space; narrow screens stack identity/timer and actions cleanly, redundant status hints are removed, and muted calls show an unmute-to-speak prompt.",
   "- 新建节点 Codex 安装入口：在本机新建节点且已有其他可用 AI 时，可直接点击未安装的 Codex 行打开对应电脑的安装确认或指引；仅在当前账号具备权限且目标电脑后台支持自动安装时开放安装，并在弹窗内点击确认后才发起安装，完成后引导进入登录，不影响当前已选 AI 与原有向导。 / Quick-create Codex install entry: when creating a local node with another AI already ready, clicking the uninstalled Codex row opens the host-scoped install confirmation or guide; automatic installation is offered only when permitted on a supported host and starts upon explicit confirmation, transitions cleanly to sign-in afterward, and preserves the selected AI and existing wizard flow.",
@@ -3119,6 +3123,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.796": "2026-12-24T14:09:17Z",
   "0.2.794": "2026-12-24T12:09:25Z",
   "0.2.793": "2026-12-24T11:25:14Z",
   "0.2.791": "2026-12-24T09:49:52Z",

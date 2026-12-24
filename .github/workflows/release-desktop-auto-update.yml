@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.797:
+            - 本机 Codex 准备：桌面版内置本机服务更新为正式 0.9.17，本机工作区安装与修复改用 CLI 2.3.8 和 agent-node 2.5.8，可为本机准备 Codex 安装环境；手动安装入口继续保留。 / Local Codex preparation: the bundled local Hub is updated to official 0.9.17, and local workspace setup and repair use CLI 2.3.8 with agent-node 2.5.8 so this computer can be prepared for installing Codex; the manual installation path remains available.
+            - 旧版本机服务检查与确认重启：仅桌面本机工作区中有管理权限的用户、且选中的是当前这台电脑时，可检查旧版本机服务并明确确认更新与重启；确认前会重新校验权限、主机与本机状态，重启可能短暂中断正在运行的任务。安装 Codex 与登录各自单独确认；不会自动登录，也不会代为升级其他业务电脑。 / Legacy local service check and confirmed restart: only a permitted user in the desktop local workspace with this computer selected can check an outdated local service and explicitly confirm updating and restarting it; permissions, host and local state are re-verified before restart, which may briefly interrupt active tasks. Installing Codex and signing in are each confirmed separately; it does not sign in automatically and never upgrades other business computers on your behalf.
+
             What's new in 0.2.796:
             - 作战室单行通话栏：接通后将通话面板收为顶栏下方的单行状态与静音、对话、挂断操作栏，留出全景画布空间；窄屏下姓名／计时与操作按钮自动分行展示，去除重复的系统状态提示，并在静音时提示取消静音后继续说话。 / Single-row Studio call bar: active calls fold into a single status and mute/chat/hangup row beneath the top bar to preserve panoramic canvas space; narrow screens stack identity/timer and actions cleanly, redundant status hints are removed, and muted calls show an unmute-to-speak prompt.
             - 新建节点 Codex 安装入口：在本机新建节点且已有其他可用 AI 时，可直接点击未安装的 Codex 行打开对应电脑的安装确认或指引；仅在当前账号具备权限且目标电脑后台支持自动安装时开放安装，并在弹窗内点击确认后才发起安装，完成后引导进入登录，不影响当前已选 AI 与原有向导。 / Quick-create Codex install entry: when creating a local node with another AI already ready, clicking the uninstalled Codex row opens the host-scoped install confirmation or guide; automatic installation is offered only when permitted on a supported host and starts upon explicit confirmation, transitions cleanly to sign-in afterward, and preserves the selected AI and existing wizard flow.
@@ -2755,31 +2759,6 @@ jobs:
 
             What's new in 0.2.305:
             - 调整：「Agent 组织架构」页不再新建/改名/调整部门层级 —— 那棵树与人员是同一棵，改它会影响人员组织架构。部门结构统一在「用户管理 → 成员与部门」维护；这一页只管 Agent 属于哪个部门（批量归入照旧）。
-
-            What's new in 0.2.304:
-            - 修复：连到旧版 Hub 时，聊天顶部「原会话」不再显示「请稍后刷新状态」（重试永远不会成功），改为明确说明这个 Hub 不支持该功能。
-
-            What's new in 0.2.303:
-            - 修复：管理标签里用搜索框过滤后，之前勾选但已被搜索隐藏的标签会被自动取消勾选，避免「合并」时把看不见的标签一起并掉。
-
-            What's new in 0.2.302:
-            - 内部改进：发版看门狗在「刚发布 60 分钟内」不再因为镜像 / 站点兜底还没跟上就报警，只有真正的不一致才红；这条规则自带自检。
-
-            What's new in 0.2.301:
-            - 改进：「管理标签」列表加了搜索框 —— 标签几百个时，不用再按用量一条条往下翻。
-
-            What's new in 0.2.300:
-            - 改进：「改父级」的可选父标签列表加了搜索框 —— 标签上百个时不用再一条条翻。
-
-            What's new in 0.2.299:
-            - 新增：管理标签里可以「改父级」——把任意标签挂到另一个标签下面，或升为顶级（列表里会先按当前父级打勾）。Hub 还没开放这个操作时会明确提示「这个 Hub 还不支持改父级」，不会静默失败。
-
-            What's new in 0.2.298:
-            - 改进：管理标签里，子标签名字下面多一行灰色的父级路径（例如「知识库 / 发布」），配合层级缩进，一眼看出每个标签挂在树的哪个位置。
-
-            What's new in 0.2.297:
-            - 修复：折叠屏 / 平板上的标签筛选，把「管理标签」钉在横向标签条外面 —— 标签一多，它原来被挤到最右端，看起来就像没有这个功能（项目筛选里的「管理项目」一直是能看到的）。
-            - 改进：「管理标签」列表按父子层级缩进显示（父标签下面紧跟它的子标签），一眼能看出标签树；改色 / 改名 / 合并 / 删除 / 新建子标签 / 每个标签的任务用量都在同一页。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
