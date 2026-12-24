@@ -127,8 +127,21 @@ try {
     const src = await portrait.locator('img').evaluate(async img => { await img.decode(); return img.currentSrc; });
     assert(src.includes('avatar-' + file + '.'));
   }
-  // The 818px panorama starts with one row. Expand to reach the first completed card.
-  assert.equal(await page.locator('[data-testid^="studio-req-"]').count(), 5);
+  // At 1240×818 the preview fits three wide cards with two lines for the title.
+  // Expansion below must still give us ten compact cards on two rows.
+  const preview = await item('board-zone').locator('[data-testid^="studio-req-"]').evaluateAll(cards =>
+    cards.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+  assert.equal(preview.length, 3);
+  const zone = await item('board-zone').boundingBox();
+  for (const [i, card] of preview.entries()) {
+    assert.equal(card.y, preview[0].y);
+    assert(card.width >= 246 && card.height >= 80, 'keep the two-line preview readable');
+    assert(card.x >= (i ? preview[i - 1].x + preview[i - 1].width : zone.x));
+    assert(card.x + card.width <= zone.x + zone.width + 1 && card.y + card.height <= zone.y + zone.height + 1);
+  }
   await item('board-rows').click();
   assert(!/100%/.test(await item('req-r6').innerText()), 'no duplicated progress for done tasks');
   const checkLayout = async () => {
