@@ -128,7 +128,15 @@ const LIGHT: typeof DARK = {
   ...ACCENT.light,
 };
 
-import { loadDesktopThemeMode, loadDesktopThemeStyle } from './desktop-theme-storage';
+import { loadDesktopThemeMode, loadDesktopThemeStyle, loadDesktopThemeWhitePoint } from './desktop-theme-storage';
+import {
+  DEFAULT_WHITE_POINT,
+  applyWhitePointToPalette,
+  equalWhitePoints,
+  isDefaultWhitePoint,
+  parseStoredWhitePoint,
+  type WhitePointRgb,
+} from './theme-white-point';
 import {
   DEFAULT_THEME_STYLE,
   THEME_STYLES,
@@ -150,13 +158,37 @@ export {
   type ThemeStylePreset,
   type ThemeStyleSwatch,
 };
+export {
+  DEFAULT_WHITE_POINT,
+  WHITE_POINT_MAX,
+  WHITE_POINT_MIN,
+  applyWhitePointToPalette,
+  isDefaultWhitePoint,
+  isValidWhitePoint,
+  parseStoredWhitePoint,
+  serializeWhitePoint,
+  validateWhitePointChannel,
+  validateWhitePointInputs,
+  whitePointToHex,
+  type WhitePointChannel,
+  type WhitePointChannelError,
+  type WhitePointChannelResult,
+  type WhitePointRgb,
+  type WhitePointValidationResult,
+} from './theme-white-point';
 
 export type ThemeMode = 'dark' | 'light';
 const PALETTES: Record<ThemeMode, typeof DARK> = { dark: DARK, light: LIGHT };
 
-export const resolvePalette = (m: ThemeMode, s: ThemeStyleId = DEFAULT_THEME_STYLE): typeof DARK => {
-  if (s === 'neutral') return PALETTES[m];
-  return { ...PALETTES[m], ...THEME_STYLE_OVERRIDES[s][m] };
+let currentWhitePoint: WhitePointRgb = { ...DEFAULT_WHITE_POINT };
+
+export const resolvePalette = (
+  m: ThemeMode,
+  s: ThemeStyleId = DEFAULT_THEME_STYLE,
+  wp: WhitePointRgb = currentWhitePoint,
+): typeof DARK => {
+  const base = s === 'neutral' ? PALETTES[m] : { ...PALETTES[m], ...THEME_STYLE_OVERRIDES[s][m] };
+  return applyWhitePointToPalette(base, m, wp);
 };
 
 // ── 0.2.101「跟随系统」(Vincent 2026-09-26:「三个选项,浅色、深色,然后跟随系统」)──
@@ -198,20 +230,24 @@ let styleId: ThemeStyleId = DEFAULT_THEME_STYLE;
 let preference: ThemePreference = DEFAULT_THEME_PREFERENCE;
 let systemScheme: ThemeMode | null = null;
 
-// #4866 / #6142 / #6177 —— 冷启动**第一帧**也要跟已保存的偏好与主题风格，否则 boot 画面用默认，
-// 浅色或已选其他风格的用户会看到首帧闪变（桌面 localStorage 是同步可读的，没有理由等异步）。
+// #4866 / #6142 / #6177 / #6746 —— 冷启动**第一帧**也要跟已保存的偏好、主题风格与白点，
+// 否则 boot 画面用默认，浅色或已选其他风格/白点的用户会看到首帧闪变（桌面 localStorage 是同步可读的）。
 try {
   const bootPref = loadDesktopThemeMode();
   const bootStyle = loadDesktopThemeStyle();
+  const bootWhitePoint = loadDesktopThemeWhitePoint();
   if (bootStyle !== undefined) {
     styleId = parseStoredThemeStyle(bootStyle);
+  }
+  if (bootWhitePoint !== undefined) {
+    currentWhitePoint = parseStoredWhitePoint(bootWhitePoint);
   }
   if (bootPref === 'light' || bootPref === 'dark') {
     mode = bootPref;
     preference = bootPref;
   }
-  if (mode !== 'dark' || styleId !== DEFAULT_THEME_STYLE) {
-    Object.assign(colors, resolvePalette(mode, styleId));
+  if (mode !== 'dark' || styleId !== DEFAULT_THEME_STYLE || !isDefaultWhitePoint(currentWhitePoint)) {
+    Object.assign(colors, resolvePalette(mode, styleId, currentWhitePoint));
   }
 } catch { /* 读不到就按原默认，别让首帧抛错 */ }
 const listeners: Array<(m: ThemeMode) => void> = [];
@@ -219,23 +255,32 @@ const preferenceListeners: Array<() => void> = [];
 
 export const themeMode = (): ThemeMode => mode;
 export const themeStyle = (): ThemeStyleId => styleId;
-export const themeVisualKey = (): string => `${mode}:${styleId}`;
+export const themeWhitePoint = (): WhitePointRgb => ({ ...currentWhitePoint });
+export const themeVisualKey = (): string => (
+  isDefaultWhitePoint(currentWhitePoint)
+    ? `${mode}:${styleId}`
+    : `${mode}:${styleId}:${currentWhitePoint.r},${currentWhitePoint.g},${currentWhitePoint.b}`
+);
 export const themePreference = (): ThemePreference => preference;
 /** 最近一次喂进来的系统配色;null = 还没读到 / 平台不提供。 */
 export const systemColorScheme = (): ThemeMode | null => systemScheme;
 
-const apply = (nextStyle: ThemeStyleId = styleId): void => {
+const apply = (
+  nextStyle: ThemeStyleId = styleId,
+  nextWhitePoint: WhitePointRgb = currentWhitePoint,
+): void => {
   const next = resolveThemeMode(preference, systemScheme);
-  if (next !== mode || nextStyle !== styleId) {
+  if (next !== mode || nextStyle !== styleId || !equalWhitePoints(nextWhitePoint, currentWhitePoint)) {
     mode = next;
     styleId = nextStyle;
+    currentWhitePoint = { ...nextWhitePoint };
     // Mutate `colors` IN PLACE — never reassign it. Every module imported
     // the same `colors` object reference; Object.assign keeps that reference
     // valid so they all see the new palette. A reassignment (colors = ...)
     // would leave existing imports pointing at the stale object. Components
     // re-read these values on App's theme-keyed remount.
-    Object.assign(colors, resolvePalette(mode, styleId));
-    // 只在生效主题或主题风格**真的变了**才通知:App 用 key={workspaceKey} 整棵重挂,系统事件重复发同一个值
+    Object.assign(colors, resolvePalette(mode, styleId, currentWhitePoint));
+    // 只在生效主题、主题风格或白点**真的变了**才通知:App 用 key={workspaceKey} 整棵重挂,系统事件重复发同一个值
     // (或「深色」→「跟随系统(当前深色)」)不能把用户正在看的界面白白重挂一遍。
     listeners.forEach(l => l(mode));
   }
@@ -246,6 +291,17 @@ const apply = (nextStyle: ThemeStyleId = styleId): void => {
 export const setThemeStyle = (next: ThemeStyleId | string | null | undefined): void => {
   const resolved = parseStoredThemeStyle(next);
   apply(resolved);
+};
+
+/** 设置主题白点 RGB（非法或越界值安全回落默认 255,255,255）。 */
+export const setThemeWhitePoint = (next: WhitePointRgb | string | null | undefined): void => {
+  const resolved = parseStoredWhitePoint(next);
+  apply(styleId, resolved);
+};
+
+/** 恢复主题白点为标准默认 255,255,255。 */
+export const resetThemeWhitePoint = (): void => {
+  apply(styleId, DEFAULT_WHITE_POINT);
 };
 
 /** 用户在设置里选了一项(或冷启动读到了存储)。 */

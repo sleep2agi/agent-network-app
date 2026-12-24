@@ -80,3 +80,29 @@ export function onDesktopThemeStyleStorageChange(listener: (style: string) => vo
   addEventListener('storage', handleStorage);
   return () => removeEventListener('storage', handleStorage);
 }
+
+// #6746 — 主题白点 RGB（每通道 180–255 整数，默认 255,255,255）：
+// 桌面端首帧同步可读并支持多窗口 storage 事件实时联动。
+const THEME_WHITE_POINT_KEY = 'theme_white_point_v1';
+
+export function saveDesktopThemeWhitePoint(raw: string): boolean {
+  const desktop = storage();
+  if (!desktop) return false;
+  desktop.setItem(THEME_WHITE_POINT_KEY, raw);
+  return true;
+}
+
+/** undefined = not a Tauri desktop window; null = nothing saved yet. */
+export function loadDesktopThemeWhitePoint(): string | null | undefined {
+  const desktop = storage();
+  return desktop ? desktop.getItem(THEME_WHITE_POINT_KEY) : undefined;
+}
+
+export function onDesktopThemeWhitePointStorageChange(listener: (raw: string | null) => void): () => void {
+  if (!storage() || typeof addEventListener === 'undefined') return () => {};
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === THEME_WHITE_POINT_KEY) listener(event.newValue);
+  };
+  addEventListener('storage', handleStorage);
+  return () => removeEventListener('storage', handleStorage);
+}

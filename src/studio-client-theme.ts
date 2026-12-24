@@ -1,4 +1,4 @@
-import { resolvePalette, type ThemeMode, type ThemeStyleId } from './theme';
+import { resolvePalette, themeWhitePoint, type ThemeMode, type ThemeStyleId, type WhitePointRgb } from './theme';
 import { studioPalette, type StudioPalette } from './studio-palette';
 
 export const STUDIO_CHOICES = ['follow', 'light', 'dark', 'classic'] as const;
@@ -8,11 +8,16 @@ export const parseStudioChoice = (value: unknown): StudioChoice =>
 
 // A room override is local to the presenter. Never mutate the app palette.
 // Keep the complete original blue map (including its renderer) available.
-export function resolveStudioPalette(choice: StudioChoice, appMode: ThemeMode, style: ThemeStyleId): StudioPalette {
+export function resolveStudioPalette(
+  choice: StudioChoice,
+  appMode: ThemeMode,
+  style: ThemeStyleId,
+  whitePoint: WhitePointRgb = themeWhitePoint(),
+): StudioPalette {
   if (choice === 'classic') return studioPalette('dark');
   const mode = choice === 'follow' ? appMode : choice;
   const p = studioPalette(mode);
-  const c = resolvePalette(mode, style);
+  const c = resolvePalette(mode, style, whitePoint);
   const sky = mode === 'dark'
     ? { center: c.floatingBg, middle: c.bg, edge: c.railBg, tint: c.accent }
     : { center: c.card, middle: c.bg, edge: c.bg };

@@ -87,15 +87,16 @@ import LastCrashChip from './src/LastCrashChip';
 import WeakPasswordBanner from './src/WeakPasswordBanner';
 import { weakPasswordFlags } from './src/weak-password-flag';
 import type { HostSupervisorDaemon } from './src/api';
-import { clearConfig, listHubProfiles, loadConfig, loadHubProfile, loadLocalAvatars, loadOutbox, loadForwardOperations, saveForwardOperations, loadThemeMode, loadThemeStyle, loadUiScalePrefs, markHubProfileRequiresReauth, onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, persistProfileNetworkId, onDesktopUiScaleStorageChange, removeHubProfile, saveConfig, saveLocalAvatars, saveOutbox, sessionIdOf, switchHubProfile, type HubProfile } from './src/storage';
+import { clearConfig, listHubProfiles, loadConfig, loadHubProfile, loadLocalAvatars, loadOutbox, loadForwardOperations, saveForwardOperations, loadThemeMode, loadThemeStyle, loadThemeWhitePoint, loadUiScalePrefs, markHubProfileRequiresReauth, onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, onDesktopThemeWhitePointStorageChange, persistProfileNetworkId, onDesktopUiScaleStorageChange, removeHubProfile, saveConfig, saveLocalAvatars, saveOutbox, sessionIdOf, switchHubProfile, type HubProfile } from './src/storage';
 import { clearProfileUnauthorized, isCurrentProfileCredential, onProfileUnauthorized, profileUnauthorizedReason } from './src/profile-auth-state';
 import { initOutbox } from './src/outbox';
 import { createForwardPersistence, initForwardController } from './src/forward-controller';
 import { loadDesktopThemeMode } from './src/desktop-theme-storage';
 import { loadDesktopThemeStyle } from './src/desktop-theme-storage';
+import { loadDesktopThemeWhitePoint } from './src/desktop-theme-storage';
 import { loadDesktopUiScale } from './src/desktop-theme-storage';
 import { onUiScaleChange, parseStoredUiScale, parseUiScaleSim, setOsFontScale, setUiScaleLayoutWide, setUiScaleLegacySim, setUiScalePrefs, ds, uiScale, uiScaleKey } from './src/ui-scale';
-import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, setThemeMode, setThemePreference, setThemeStyle, spacing, themeMode, themeVisualKey, appIconRadius, radius } from './src/theme';
+import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, parseStoredWhitePoint, setThemeMode, setThemePreference, setThemeStyle, setThemeWhitePoint, spacing, themeMode, themeVisualKey, appIconRadius, radius } from './src/theme';
 import { installSystemThemeFollower } from './src/system-color-scheme';
 import { installWebScrollbarTheme } from './src/web-scrollbar';
 import MacTitleStrip from './src/mac-title-strip';
@@ -295,6 +296,8 @@ export default function App() {
     if (early !== undefined) setThemePreference(parseStoredThemePreference(early));
     const earlyStyle = loadDesktopThemeStyle();
     if (earlyStyle !== undefined) setThemeStyle(parseStoredThemeStyle(earlyStyle));
+    const earlyWhitePoint = loadDesktopThemeWhitePoint();
+    if (earlyWhitePoint !== undefined) setThemeWhitePoint(parseStoredWhitePoint(earlyWhitePoint));
     // 字体大小 / 界面密度: same sync read on desktop, so the first frame is already at the saved scale.
     const earlyScale = loadDesktopUiScale();
     if (earlyScale !== undefined) setUiScalePrefs(parseStoredUiScale(earlyScale));
@@ -591,6 +594,9 @@ function AppRoot() {
   }), []);
   useEffect(() => onDesktopThemeStyleStorageChange(style => {
     setThemeStyle(parseStoredThemeStyle(style));
+  }), []);
+  useEffect(() => onDesktopThemeWhitePointStorageChange(raw => {
+    setThemeWhitePoint(parseStoredWhitePoint(raw));
   }), []);
   useEffect(() => onDesktopUiScaleStorageChange(raw => setUiScalePrefs(parseStoredUiScale(raw))), []);
   // Mobile has no sync store: load the saved scale once (desktop already did it above, before the first frame).
@@ -910,7 +916,7 @@ function AppRoot() {
   // path now reports the error visibly.
   useEffect(() => {
     // 分离聊天窗 / 工作区窗都按窗口借用账号(以前聊天窗用 switchHubProfile,会把主窗口的「当前账号」一起切走)。
-    Promise.all([borrowedProfile ? loadHubProfile(borrowedProfile).catch(() => loadConfig()) : loadConfig(), loadThemeMode(), loadThemeStyle()]).then(async ([stored, mode, style]) => {
+    Promise.all([borrowedProfile ? loadHubProfile(borrowedProfile).catch(() => loadConfig()) : loadConfig(), loadThemeMode(), loadThemeStyle(), loadThemeWhitePoint()]).then(async ([stored, mode, style, whitePoint]) => {
       if (trayWindow && !stored) setNewDesktopUser(true);
       let saved = stored;
       if (tauriDesktop && stored?.profileId === LOCAL_HUB_PROFILE_ID) {
@@ -918,9 +924,10 @@ function AppRoot() {
         if (!local.session) throw new Error(local.error || '本地工作区启动后没有返回会话');
         saved = local.session;
       }
-      // 移动端偏好在这里才读到(SecureStore 是异步的);null = 新装 → 跟随系统 / 默认暖光氛围。
+      // 移动端偏好在这里才读到(SecureStore 是异步的);null = 新装 → 跟随系统 / 默认暖光氛围 / 默认白点。
       setThemePreference(parseStoredThemePreference(mode));
       setThemeStyle(parseStoredThemeStyle(style));
+      setThemeWhitePoint(parseStoredWhitePoint(whitePoint));
       // R2 avatar: seed the per-device local echo layer + wire its writer, so
       // session-only aliases keep their user-set avatar across restarts.
       await hydrateProfileLocalState(saved);
