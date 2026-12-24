@@ -10,7 +10,7 @@ import { fetchAuthMe, forgetAuthMeFor } from './user-admin-api';
 let updating = false;
 type Stage = 'idle' | 'checking' | 'updating' | 'done' | 'failed' | ReturnType<typeof codexServiceUpdatePlan>;
 
-export function useLocalCodexService(cfg: HubConfig | undefined, host: HostSupervisorDaemon, refresh: () => Promise<void>) {
+export function useLocalCodexService(cfg: HubConfig | undefined, host: HostSupervisorDaemon, refresh: (opts: { afterLocalRestart: AbortSignal }) => Promise<void>) {
   const [stage, setStage] = useState<Stage>('idle');
   const active = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
@@ -47,8 +47,8 @@ export function useLocalCodexService(cfg: HubConfig | undefined, host: HostSuper
         const result = await installLocalDaemon();
         if (op.signal.aborted) return;
         if (!result.ok || result.nodeId !== host.daemon_node_id) return setStage('failed');
-        setStage('done');
-        await refresh();
+        await refresh({ afterLocalRestart: op.signal });
+        if (!op.signal.aborted) setStage('done');
       } finally {
         updating = false;
       }

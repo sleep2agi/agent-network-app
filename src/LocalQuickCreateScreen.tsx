@@ -22,7 +22,7 @@ import RuntimeLogo from './RuntimeLogo';
 import { resolveRuntimeBrand } from './runtime-brand';
 import RuntimeSetupGuide from './RuntimeSetupGuide';
 import { LOCAL_HUB_PROFILE_ID } from './local-hub';
-import { canCheckLocalCodexService } from './local-codex-service';
+import { canCheckLocalCodexService, readRestartedCodexHost } from './local-codex-service';
 import { useTranslation } from './i18n-react';
 import { GuideEntry } from './GuidedSetupControls';
 import { Ionicons } from './icons';
@@ -686,7 +686,7 @@ export default function LocalQuickCreateScreen({
   };
 
   // #6237 原地重检：不切 loading 卸载表单，完整保留已填写的节点名称与工作目录。
-  const recheckReadiness = useCallback(async (opts?: { forInstallGen?: number }) => {
+  const recheckReadiness = useCallback(async (opts?: { forInstallGen?: number; afterLocalRestart?: AbortSignal }) => {
     if (!selectedDaemon || recheckingRef.current) return;
     recheckingRef.current = true;
     const epoch = ++recheckEpochRef.current;
@@ -697,14 +697,21 @@ export default function LocalQuickCreateScreen({
     setRechecking(true);
     setRecheckFeedback({ tone: 'info', text: '正在重新检测可用 AI…' });
     try {
-      const canRoute = daemonCanRecheckRoute(selectedDaemon, operatorAuth);
+      const restart = opts?.afterLocalRestart;
+      const canRoute = !restart && daemonCanRecheckRoute(selectedDaemon, operatorAuth);
       const recheckRes = canRoute
         ? await triggerRuntimeRecheck(cfg, targetDaemonId).catch(() => ({ kind: 'unconfirmed' as const, status: 0 }))
         : null;
       if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
 
-      const supRes = await fetchHostSupervisors(cfg);
+      const supRes = restart
+        ? await readRestartedCodexHost(targetDaemonId, restart, timeoutMs => fetchHostSupervisors(cfg, { timeoutMs }))
+        : await fetchHostSupervisors(cfg);
       if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
+      if (!supRes || restart?.aborted) {
+        setRecheckFeedback(null);
+        return;
+      }
       if (!supRes.ok) {
         setRecheckFeedback({
           tone: 'error',

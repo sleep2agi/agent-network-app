@@ -66,7 +66,13 @@ function fixture({ scenario, theme }) {
   const envelope = payload => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
   window.__routeOverride = (url, raw, method) => {
     const path = url.pathname;
-    if (path === '/api/host-supervisors') return { ok: true, daemons: [host] };
+    if (path === '/api/host-supervisors') {
+      if (fx.updates && !fx.sentPartial) {
+        fx.sentPartial = true;
+        return { ok: true, daemons: [{ ...host, runtime_readiness: {} }] };
+      }
+      return { ok: true, daemons: [host] };
+    }
     if (path === '/api/auth/me') return {
       ok: true, user: { username: 'tester', role: 'admin' }, current_network: 'net-sweep',
       networks: [{ network_id: 'net-sweep', member_role: scenario === 'member' || fx.revoked ? 'member' : 'owner' }],

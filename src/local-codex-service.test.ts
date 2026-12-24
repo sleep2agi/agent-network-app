@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { HostSupervisorDaemon } from './api';
-import { canCheckLocalCodexService, codexServiceUpdatePlan } from './local-codex-service';
+import { canCheckLocalCodexService, codexServiceUpdatePlan, readRestartedCodexHost } from './local-codex-service';
 import type { LocalDaemonScan } from './local-daemon';
 
 const url = 'http://127.0.0.1:9200';
@@ -29,3 +29,34 @@ assert.equal(canCheckLocalCodexService({ ...host, runtime_install_capable: true 
 assert.equal(canCheckLocalCodexService({ ...host, daemon_capabilities: { runtime_install_capable: true } }, scan), false);
 assert.equal(canCheckLocalCodexService({ ...host, runtime_readiness: {} }, scan), false);
 console.log('PASS local Codex service eligibility, identity and paired version checks');
+
+const restarted = { ...host, runtime_install_capable: true, installable_runtimes: ['codex'] };
+const report = (d: HostSupervisorDaemon) => ({ ok: true as const, daemons: [d], count: 1 });
+const signal = new AbortController().signal;
+const sequence = [
+  report({ ...restarted, daemon_node_id: 'different' }),
+  report({ ...restarted, runtime_readiness: {} }),
+  report({ ...host, runtime_install_capable: true }),
+  report(restarted),
+];
+assert.deepEqual(await readRestartedCodexHost('local', signal, async () => sequence.shift()!), report(restarted));
+assert.equal(sequence.length, 0);
+for (const response of [
+  report({ ...host, daemon_capabilities: { runtime_install_capable: true, installable_runtimes: ['codex'] } }),
+  report({ ...host, runtime_install_capable: false }),
+  report({ ...host, runtime_readiness: { 'codex-app-server': { state: 'not_logged_in' } } }),
+  { ok: false as const, unconfirmed: false as const, error: 'forbidden' },
+]) {
+  let reads = 0;
+  assert.equal(await readRestartedCodexHost('local', signal, async () => {
+    assert.equal(++reads, 1);
+    return response;
+  }), response);
+}
+const closed = new AbortController();
+assert.equal(await readRestartedCodexHost('local', closed.signal, async () => {
+  closed.abort();
+  return report(restarted);
+}), undefined);
+assert.equal(await readRestartedCodexHost('local', closed.signal, async () => assert.fail('guide closed')), undefined);
+console.log('PASS wait for the selected host only, respect refusals and discard results after close');
