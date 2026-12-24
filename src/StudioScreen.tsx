@@ -6,6 +6,13 @@ import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, 
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import { isMacKeyboard } from './shortcuts-store';
+import {
+  isWindowFullscreenSupported,
+  toggleWindowFullscreen,
+  useWindowFullscreen,
+  windowFullscreenShortcutLabel,
+} from './window-fullscreen';
 import { useShowModelInfo } from './model-display-prefs';
 import './i18n-studio';
 import ChatScreen from './ChatScreen';
@@ -420,6 +427,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   }, []);
 
   const desktopMap = wide && showPanorama;
+  const fullscreen = useWindowFullscreen();
+  const fullscreenSupported = isWindowFullscreenSupported(Platform.OS);
+  const fullscreenLabel = t(fullscreen ? 'nav.fullscreenExit' : 'nav.fullscreenEnter', {
+    shortcut: windowFullscreenShortcutLabel(isMacKeyboard()),
+  });
   const [stage, setStage] = useState(false);
   const canPresent = desktopMap && topology.allNodes.length > 0 && !data.loading;
   const presenting = stage && canPresent;
@@ -697,6 +709,23 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               })}
             >
               <Ionicons name={P.mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={17} color={P.text} />
+            </Pressable>
+          )}
+          {fullscreenSupported && (
+            <Pressable
+              testID="studio-fullscreen"
+              accessibilityRole="button"
+              accessibilityLabel={fullscreenLabel}
+              aria-pressed={fullscreen}
+              {...(Platform.OS === 'web' ? { title: fullscreenLabel } : {})}
+              onPress={() => { void toggleWindowFullscreen(Platform.OS); }}
+              style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                width: 32, height: 32, borderRadius: radius.item,
+                alignItems: 'center', justifyContent: 'center',
+                backgroundColor: pressed || hovered || focused ? P.cardHoverBg : fullscreen ? P.cyanSoft : wide ? 'transparent' : P.insetBg,
+              })}
+            >
+              <Ionicons name={fullscreen ? 'contract-outline' : 'scan-outline'} size={17} color={fullscreen ? P.cyan : P.text} />
             </Pressable>
           )}
           <Pressable

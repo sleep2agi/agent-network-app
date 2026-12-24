@@ -20,6 +20,7 @@ import { colors, onThemeChange, themeMode } from './theme';
 import { useActiveStudioChromePalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { WINDOWS_TITLE_BAR_HEIGHT, WINDOW_CONTROL_WIDTH, currentWindowLabel, isWindowsTauriShell, windowDrawsOwnTitleBar } from './window-shell';
+import { useWindowFullscreen } from './window-fullscreen';
 
 export { WINDOWS_TITLE_BAR_HEIGHT, isWindowsTauriShell } from './window-shell';
 
@@ -130,8 +131,10 @@ export default function WinTitleBar() {
   // 0.2.83:同 MacTitleStrip——挂在 AppRoot 外面,主题翻了不会自动重画,自己订阅(见 window-background.ts)。
   useSyncExternalStore(onThemeChange, themeMode, themeMode);
   const studio = useActiveStudioChromePalette();
+  const fullscreen = useWindowFullscreen();
   const show = isWindowsTauriShell(Platform.OS) && windowDrawsOwnTitleBar();
   if (!show) return null;
+  if (fullscreen) return null;
   const title = currentWindowLabel() === 'settings' ? '设置 · ANet' : 'ANet';
 
   return (
