@@ -158,6 +158,22 @@ const tree = studioOrganization(org587, [...members587, members587[0]!], '未分
   assert.ok(busyMeta.activeTaskPreview?.includes('优化') || busyMeta.activeTaskPreview?.includes('精修'));
 }
 
+// A task belongs to its actual worker, not an idle lead or a sibling.
+{
+  const supervisor = { ...mkMember('supervisor', 'hq', 'online'), isCommander: true };
+  const worker = mkMember('owner', 'hq', 'working', { detail: '[scheduled by agent] **Review**' });
+  const crew = studioOrganization(org587, [supervisor, worker], 'Other').teams.get('hq')!;
+  const preview = describeTeamHierarchyMeta(crew);
+  assert.equal(preview.activeMember?.nodeId, worker.nodeId);
+  assert.equal(preview.activeTaskPreview, 'Review');
+  assert.equal(preview.scheduled, true);
+  worker.statusDetail = '[scheduled by agent assistant (n_';
+  assert.equal(describeTeamHierarchyMeta(crew).activeTaskPreview, null);
+  assert.equal(describeTeamHierarchyMeta(crew).scheduled, true);
+  worker.status = 'online';
+  assert.equal(describeTeamHierarchyMeta(crew).activeMember, null);
+}
+
 // ── 4) 员工按忙闲分组可读性（工作中优先 → 空闲待命 → 离线，组内保留职级）───
 {
   const ungroupedOrdered = orderStudioRosterByStatus(tree.other.people);
@@ -181,6 +197,11 @@ const tree = studioOrganization(org587, [...members587, members587[0]!], '未分
 // ── 5) 中英双语 i18n 文案完备（无缺键、无中英雷同）──────────────────────────
 {
   const keys = [
+    'studio.orgOnePerson',
+    'studio.orgPeople',
+    'studio.orgScheduled',
+    'studio.orgReady',
+    'studio.orgOffline',
     'studio.orgSummaryReady',
     'studio.orgSummaryOffline',
     'studio.orgSummaryUngrouped',

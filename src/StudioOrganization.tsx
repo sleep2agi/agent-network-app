@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { radius } from './theme';
 import { Ionicons } from './icons';
-import { StudioPersonMark } from './StudioPersonMark';
+import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { useTranslation } from './i18n-react';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember } from './studio-model';
@@ -16,12 +16,10 @@ import {
   orderStudioRosterByStatus,
   orderStudioTeamsForReadability,
   studioOrganization,
-  studioTeamDensity,
   summarizeStudioOrganization,
   teamPath,
   type StudioRosterGroupKey,
   type StudioTeam,
-  type StudioTeamDensityBar,
 } from './studio-organization';
 
 interface Props {
@@ -35,24 +33,6 @@ interface Props {
 }
 const groupKey = (g: StudioTeam) => g.id === null ? 'ungrouped' : 'team-' + g.id;
 
-/** Compact proportional stacked bar (working / ready / offline) replacing sparse 500-dot matrices. */
-function ActivityBar({ density, height = 5, accent }: { density: StudioTeamDensityBar; height?: number; accent: string }) {
-  const P = useStudioPalette();
-  return (
-    <View style={{ flexDirection: 'row', height, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: P.trackBg }}>
-      {density.workingPct > 0 && (
-        <View style={{ width: `${density.workingPct}%`, backgroundColor: P.emerald }} />
-      )}
-      {density.readyPct > 0 && (
-        <View style={{ width: `${density.readyPct}%`, backgroundColor: accent, opacity: P.mode === 'light' ? 0.68 : 0.72 }} />
-      )}
-      {density.offlinePct > 0 && (
-        <View style={{ width: `${density.offlinePct}%`, backgroundColor: P.fault, opacity: P.mode === 'light' ? 0.25 : 0.34 }} />
-      )}
-    </View>
-  );
-}
-
 export default function StudioOrganization({ org, members, expanded, selected, onExpand, onEmployee, onEnter }: Props) {
   const P = useStudioPalette();
   const s = useStudioStyles(makeStyles);
@@ -62,7 +42,8 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   const [filterWorking, setWorkOnly] = useState(false);
   const highlight = useRef<View>(null);
   const heading = useRef<View>(null);
-  const [short, setShort] = useState(false);
+  const [height, setHeight] = useState(0);
+  const short = height < 500;
   const [page, setPage] = useState(0);
   const ungrouped = t('studio.panoramaUngrouped');
   const tree = useMemo(() => studioOrganization(org, members, ungrouped), [org, members, ungrouped]);
@@ -87,16 +68,19 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   }, [selected, expanded, width, short, team?.id, workOnly]);
   if (!team) return null;
   const path = teamPath(team);
-  const color = P.workspace.accent;
   const { rail, inset, rosterWidth, mainWidth, branchesWidth, gridCols, gridWidth } =
     studioDirectoryLayout(width, !workOnly && team.children.length > 0 && team.direct.length > 0);
   const orderedChildren = orderStudioTeamsForReadability(team.children);
   const showMembers = orderedChildren.length <= 8 && orderedChildren.every(c => c.people.length <= 5 && !c.children.length);
-  const maxColumns = Math.max(1, Math.min(4, Math.floor((branchesWidth + 14) / (showMembers ? 234 : 264))));
+  const compact = !showMembers && rail > 0 && height < 670;
+  const gap = compact ? 10 : 14;
+  const columnLimit = orderedChildren.length > 15 || showMembers ? 4 : 3;
+  const minColumn = compact ? 210 : showMembers ? 234 : 246;
+  const maxColumns = Math.max(1, Math.min(columnLimit, Math.floor((branchesWidth + gap) / minColumn)));
   const columns = orderedChildren.length
     ? Math.ceil(orderedChildren.length / Math.ceil(orderedChildren.length / maxColumns))
     : 1;
-  const cellWidth = Math.floor((branchesWidth + 14) / columns - 14);
+  const cellWidth = Math.floor((branchesWidth + gap) / columns - gap);
   const rawRoster = team.children.length && !workOnly
     ? team.direct
     : team.people.filter(m => !workOnly || m.status === 'working');
@@ -204,77 +188,85 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   const branches = !workOnly && orderedChildren.length > 0 && (
     <View style={{ width: branchesWidth }}>
       <Text style={[s.heading, { marginBottom: 6 }]}>{t('studio.orgBranches', { n: orderedChildren.length })}</Text>
-      <View style={[s.grid, { gap: 14 }]}>
+      <View style={[s.grid, { gap }]}>
         {orderedChildren.map(child => {
-          const density = studioTeamDensity(child);
           const meta = describeTeamHierarchyMeta(child);
-          const busy = density.tier === 'busy';
-          const ready = density.tier === 'ready';
-          const accent = busy ? P.emerald : ready ? color : P.textMuted;
+          const worker = meta.activeMember;
+          const empty = meta.total === 0;
           const orderedChildMembers = showMembers ? orderStudioRosterByStatus(child.people) : [];
+          const preview = showMembers || worker ? [] : child.people.slice(0, cellWidth < 236 ? 2 : 3);
+          const detail = [
+            meta.subteamCount ? t('studio.orgSubteamsShort', { n: meta.subteamCount }) : null,
+            meta.subteamCount && meta.directCount ? t('studio.orgDirectShort', { n: meta.directCount }) : null,
+          ].filter(Boolean).join(' · ');
+          const status = [
+            meta.ready ? t('studio.orgSummaryReady', { n: meta.ready }) : null,
+            meta.offline ? t('studio.orgSummaryOffline', { n: meta.offline }) : null,
+          ].filter(Boolean).join(' · ');
           return (
-            <View
-              key={groupKey(child)}
-              style={[
-                s.branch,
-                {
-                  width: cellWidth,
-                  borderColor: busy ? P.emeraldBorder : ready ? P.borderBright : P.border,
-                  opacity: density.tier === 'empty' ? 0.68 : 1,
-                },
-              ]}
-            >
+            <View key={groupKey(child)} style={[s.branch, { width: cellWidth },
+              worker && { borderColor: P.emeraldBorder }, empty && s.vacant]}>
               <Pressable
                 accessibilityRole="button"
                 testID={'studio-child-' + groupKey(child)}
                 onPress={() => choose(child)}
                 style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
-                  s.branchHead,
-                  {
-                    borderLeftWidth: 3,
-                    borderLeftColor: accent,
-                    backgroundColor: pressed || hovered ? P.cardElevatedBg : busy ? P.cardElevatedBg : P.cardBg,
-                  },
+                  s.branchHead, !showMembers && !worker && s.stretch, compact && s.compactBranch,
+                  (pressed || hovered) && { backgroundColor: P.cardHoverBg },
                 ]}
               >
                 <View style={s.row}>
-                  <Ionicons name={meta.subteamCount > 0 ? 'layers-outline' : 'people-outline'} color={accent} size={15} />
-                  <Text numberOfLines={1} style={[s.label, s.fill]}>{child.name}</Text>
-                  <Text style={[s.branchCount, { color: busy ? P.emerald : P.textBright }]}>{meta.total}</Text>
-                  <Ionicons name="chevron-forward" color={P.textMuted} size={13} />
+                  <Text numberOfLines={1} style={[s.teamName, s.fill, compact && { fontSize: 14 }, empty && { color: P.textSecondary }]}>{child.name}</Text>
+                  <Text dense style={s.count}>{t(meta.total === 1 ? 'studio.orgOnePerson' : 'studio.orgPeople', { n: meta.total })}</Text>
+                  <Ionicons name="chevron-forward" color={P.textMuted} size={14} />
                 </View>
-                <ActivityBar density={density} accent={color} height={4} />
-                <View style={[s.row, { justifyContent: 'space-between', gap: 6 }]}>
-                  <Text
-                    style={[s.micro, s.fill, busy && { color: P.emerald, fontWeight: '600' }, !busy && !ready && { color: P.textMuted }]}
-                    numberOfLines={1}
-                  >
-                    {busy
-                      ? t('studio.liveTeamStatus', { count: meta.working })
-                      : ready
-                        ? t('studio.orgSummaryReady', { n: meta.ready })
-                        : meta.total === 0
-                          ? t('studio.orgEmptyTeam')
-                          : t('studio.orgSummaryOffline', { n: meta.offline })}
-                  </Text>
-                  {meta.subteamCount > 0 ? (
-                    <Text numberOfLines={1} style={[s.micro, { color: P.textSecondary }]}>
-                      {meta.directCount > 0
-                        ? `${t('studio.orgSubteamsShort', { n: meta.subteamCount })} · ${t('studio.orgDirectShort', { n: meta.directCount })}`
-                        : t('studio.orgSubteamsShort', { n: meta.subteamCount })}
-                    </Text>
-                  ) : meta.offline > 0 && (busy || ready) ? (
-                    <Text numberOfLines={1} style={[s.micro, { color: P.textMuted }]}>
-                      {t('studio.orgSummaryOffline', { n: meta.offline })}
-                    </Text>
-                  ) : null}
-                </View>
-                {busy && !showMembers && meta.activeTaskPreview ? (
-                  <Text numberOfLines={1} style={[s.micro, { color: P.textSecondary }]}>
-                    {meta.leadName ? `${meta.leadName} · ${meta.activeTaskPreview}` : meta.activeTaskPreview}
+                {!compact && worker ? (
+                  <View style={s.row}>
+                    <View style={[s.dot, { backgroundColor: P.emerald }]} />
+                    <Text dense style={s.live}>{t('studio.liveTeamStatus', { count: meta.working })}</Text>
+                    {detail ? <Text dense style={[s.fill, s.muted]} numberOfLines={1}>{detail}</Text> : null}
+                  </View>
+                ) : !compact || empty ? (
+                  <Text dense style={s.muted} numberOfLines={1}>
+                    {detail || (empty ? t('studio.orgEmptyTeam') : status)}
                   </Text>
                 ) : null}
+                {preview.length > 0 && (
+                  <View style={[s.row, s.preview, compact && { paddingTop: 0 }]}>
+                    <View style={s.portraits} aria-hidden>
+                      {preview.map((m, i) => (
+                        <View key={m.nodeId} style={[s.portrait, i > 0 && { marginLeft: -8 }]}>
+                          <StudioPortrait alias={m.alias} avatarUrl={m.avatarUrl} size={26} />
+                        </View>
+                      ))}
+                    </View>
+                    {(compact || detail) ? (
+                      <Text dense style={[s.muted, s.shrink]} numberOfLines={1}>
+                        {compact && detail ? t('studio.orgSubteamsShort', { n: meta.subteamCount }) : status}
+                      </Text>
+                    ) : null}
+                  </View>
+                )}
               </Pressable>
+              {!showMembers && worker && (
+                <Pressable accessibilityRole="button" testID={'studio-org-active-' + worker.nodeId}
+                  onPress={() => onEmployee(worker.nodeId)}
+                  style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+                    s.row, s.worker, compact && { paddingHorizontal: 12, minHeight: 44 },
+                    (pressed || hovered) && { backgroundColor: P.cardHoverBg },
+                  ]}>
+                  <StudioPersonMark alias={worker.alias} avatarUrl={worker.avatarUrl} size={30} working />
+                  <View style={[s.fill, { gap: 2 }]}>
+                    <View style={s.row}>
+                      <Text style={[s.workerName, s.fill]} numberOfLines={1}>{worker.displayName}</Text>
+                      {compact && <Text dense style={s.live}>{t('studio.liveTeamStatus', { count: meta.working })}</Text>}
+                    </View>
+                    <Text dense style={s.muted} numberOfLines={1}>
+                      {meta.activeTaskPreview || t(meta.scheduled ? 'studio.orgScheduled' : 'studio.nodeWorkingLive')}
+                    </Text>
+                  </View>
+                </Pressable>
+              )}
               {showMembers && orderedChildMembers.length > 0 && (
                 <View style={s.roster}>
                   {orderedChildMembers.map(m => {
@@ -283,8 +275,8 @@ export default function StudioOrganization({ org, members, expanded, selected, o
                     return (
                       <Pressable accessibilityRole="button" key={m.nodeId} testID={'studio-branch-person-' + m.nodeId}
                         onPress={() => onEmployee(m.nodeId)} style={({ pressed }) => [s.row, s.line, pressed && { backgroundColor: P.blueSoft }]}>
-                        <StudioPersonMark alias={m.alias} avatarUrl={m.avatarUrl} size={22} statusColor={statusColor(m)} />
-                        <Text style={[s.fill, { color: P.text, fontSize: 12 }]} numberOfLines={1}>{m.displayName}</Text>
+                        <StudioPersonMark alias={m.alias} avatarUrl={m.avatarUrl} size={26} statusColor={statusColor(m)} />
+                        <Text style={[s.fill, { color: P.text, fontSize: 13 }]} numberOfLines={1}>{m.displayName}</Text>
                         {doing ? (
                           <Text style={[s.micro, { color: P.emerald, fontWeight: '600' }]}>{t('studio.nodeWorkingLive')}</Text>
                         ) : grade ? (
@@ -391,7 +383,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
     <View testID="studio-organization" style={[s.fill, s.split]}
       onLayout={e => {
         setWidth(Math.floor(e.nativeEvent.layout.width));
-        setShort(e.nativeEvent.layout.height < 500);
+        setHeight(Math.floor(e.nativeEvent.layout.height));
       }}>
       {rail > 0 && <ScrollView style={[s.railSurface, { width: rail }]}>{directory}</ScrollView>}
       <ScrollView style={s.fill} contentContainerStyle={{ padding: inset, paddingBottom: 32 }}>
@@ -428,11 +420,21 @@ function makeStyles(P: StudioPalette) {
     title: { fontSize: 24, color: P.textBright, fontWeight: '600', flexShrink: 1 },
     ancestor: { color: P.textSecondary, fontWeight: '500', fontSize: 15 },
     sectionHeader: { flexWrap: 'wrap', justifyContent: 'space-between', paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: P.border, marginBottom: 10 },
-    branch: { overflow: 'hidden', borderRadius: radius.item, borderWidth: 1, backgroundColor: P.topbarBg, borderColor: P.border },
-    branchHead: { paddingHorizontal: 11, paddingVertical: 9, gap: 6 },
-    branchCount: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+    branch: { overflow: 'hidden', borderRadius: radius.control, borderWidth: 1, backgroundColor: P.cardBg, borderColor: P.border },
+    vacant: { backgroundColor: P.panelBg, borderStyle: 'dashed' },
+    branchHead: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 11, gap: 6 },
+    compactBranch: { paddingTop: 7, paddingBottom: 7, paddingHorizontal: 12, gap: 6 },
+    stretch: { flexGrow: 1 },
+    shrink: { flexShrink: 1 },
+    teamName: { color: P.textBright, fontSize: 16, fontWeight: '600', lineHeight: 22 },
+    live: { fontWeight: '500', color: P.emerald, fontSize: 12 },
+    worker: { paddingHorizontal: 16, minHeight: 52, gap: 10, backgroundColor: P.emeraldSoft },
+    workerName: { fontWeight: '500', fontSize: 13, color: P.textBright },
+    preview: { marginTop: 'auto', paddingTop: 5, justifyContent: 'space-between' },
+    portraits: { flexDirection: 'row' },
+    portrait: { borderWidth: 2, borderRadius: radius.pill, borderColor: P.cardBg },
     roster: { paddingVertical: 3, borderTopWidth: 1, borderTopColor: P.border },
-    line: { paddingHorizontal: 11, minHeight: 28 },
+    line: { paddingHorizontal: 14, minHeight: 42 },
     rosterList: { backgroundColor: P.panelBg, borderRadius: radius.control, padding: 4 },
     person: { gap: 12, paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item },
     btn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38, paddingHorizontal: 13, borderRadius: radius.item },

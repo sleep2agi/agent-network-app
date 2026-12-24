@@ -1,3 +1,4 @@
+import { plainTextForNotification } from './notify-text';
 import { placeStudioSiblings, studioGatewayPair } from './studio-team-presentation';
 import type { OrgData } from './org-model';
 import { compareStudioMembersByGrade, type StudioMember } from './studio-model';
@@ -95,7 +96,8 @@ export interface StudioTeamDensityBar {
 export interface StudioTeamHierarchyMeta extends StudioOrgStatusCounts {
   directCount: number;
   subteamCount: number;
-  leadName: string | null;
+  activeMember: StudioMember | null;
+  scheduled: boolean;
   activeTaskPreview: string | null;
 }
 
@@ -199,16 +201,17 @@ export function describeTeamHierarchyMeta(team: StudioTeam): StudioTeamHierarchy
   const counts = summarizeMembersStatus(team.people);
   const workingMember = team.people.find(m => m.status === 'working' && (m.statusDetail ?? '').trim().length > 0)
     ?? team.people.find(m => m.status === 'working');
-  const lead = team.people.find(m => m.isCommander)
-    ?? workingMember
-    ?? team.people.find(m => m.status !== 'offline')
-    ?? team.people[0];
-  const detail = (workingMember?.statusDetail ?? '').trim();
+  // A supervisor can be idle while someone else is handling a task. Keep
+  // the name, avatar and task together, even when the Hub clipped a prefix.
+  const raw = workingMember?.statusDetail?.trim() ?? '';
+  const prefix = /^\[scheduled by agent\b[^\]]*(?:\]|$)\s*/i;
+  const detail = plainTextForNotification(raw.replace(prefix, ''), 80);
   return {
     ...counts,
     directCount: team.direct.length,
     subteamCount: team.children.length,
-    leadName: lead?.displayName ?? null,
+    activeMember: workingMember ?? null,
+    scheduled: prefix.test(raw),
     activeTaskPreview: detail ? detail : null,
   };
 }
