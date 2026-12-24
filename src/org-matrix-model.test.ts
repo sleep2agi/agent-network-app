@@ -139,6 +139,24 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
       idx === 0 || ORG_ROLE_ORDER.indexOf(arr[idx - 1]) < ORG_ROLE_ORDER.indexOf(k)));
 }
 
+{
+  const team = ['周舟', '小雨', '安琪', '白云'].map((alias, i) => ({
+    ...placed[0], nodeId: String(i), alias, departmentId: 'd_anet_client',
+  }));
+  const statusByAlias = new Map([['周舟', 'working'], ['白云', 'idle'], ['安琪', 'offline']]);
+  const build = (cellAvatars: number) =>
+    buildOrgMatrix({ data: orgData, placed: team, statusByAlias, cellAvatars }).allRows[0].cells.client;
+  const cell = build(2);
+  ck('名单先在线后离线，同状态按中文名排序，头像与名单前两人一致',
+    cell.agents.map(x => x.agent.alias).join() === '白云,周舟,安琪,小雨'
+    && cell.avatars.join() === '白云,周舟' && cell.more === 2);
+  const none = build(0);
+  const all = build(6);
+  ck('隐藏头像或展示全部头像时，剩余人数与名单一致',
+    none.avatars.length === 0 && none.more === 4
+    && all.avatars.join() === '白云,周舟,安琪,小雨' && all.more === 0);
+}
+
 // 3. 单产品线聚焦：隐藏该产品线内为空的职能列；无效产品线 ID 自动回退全局大图
 {
   const focused = buildOrgMatrix({

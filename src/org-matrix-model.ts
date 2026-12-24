@@ -13,7 +13,7 @@
  */
 import { childrenOf, type Department } from './org-model';
 import { orgTree, type AgentOrgData, type PlacedAgent } from './agent-org-model';
-import { DEPT_HUES, isAgentLive, liveAgentsFromPlaced, pickAvatars } from './org-showcase-model';
+import { DEPT_HUES, isAgentLive, liveAgentsFromPlaced } from './org-showcase-model';
 
 export const UNASSIGNED_LINE_ID = '__unassigned__';
 export const DIRECT_ROW_PREFIX = '__direct__:';
@@ -200,11 +200,6 @@ function emptyCells(productLineId: string): Record<OrgRoleKey, OrgMatrixCell> {
   return cells;
 }
 
-function sortMatrixAgents(agents: OrgMatrixAgent[]): OrgMatrixAgent[] {
-  return agents.sort((a, b) =>
-    Number(b.online) - Number(a.online) || a.agent.alias.localeCompare(b.agent.alias, 'zh'));
-}
-
 export function buildOrgMatrix(input: {
   data: AgentOrgData;
   placed: readonly PlacedAgent[];
@@ -320,7 +315,14 @@ export function buildOrgMatrix(input: {
     }
   }
 
-  // 3. 按需物化行数据（仅对当前需要展示的行构建 cells + 排序 + 头像叠，保持 O(N) 毫秒级）。
+  // 同一矩阵的根行和子行共享中文排序规则，避免每次比较都重新解析语言。
+  const compareAlias = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator('zh').compare
+    : (a: string, b: string) => a.localeCompare(b, 'zh');
+  const compareAgents = (a: OrgMatrixAgent, b: OrgMatrixAgent) =>
+    Number(b.online) - Number(a.online) || compareAlias(a.agent.alias, b.agent.alias);
+
+  // 3. 仅为当前展示的行构建单元格和头像叠。
   const populateRow = (
     meta: {
       id: string;
@@ -353,10 +355,10 @@ export function buildOrgMatrix(input: {
     for (const role of ORG_ROLE_ORDER) {
       const cell = cells[role];
       if (!cell.agents.length) continue;
-      sortMatrixAgents(cell.agents);
-      const picked = pickAvatars(cell.agents.map(x => x.agent), cellAvatars, statusByAlias);
-      cell.avatars = picked.aliases;
-      cell.more = picked.more;
+      cell.agents.sort(compareAgents);
+      // 头像与名单按同一顺序展示，直接截取已排序的前几位。
+      cell.avatars = cell.agents.slice(0, cellAvatars).map(entry => entry.agent.alias);
+      cell.more = Math.max(0, cell.total - cellAvatars);
     }
     return { ...meta, total, online, cells };
   };
