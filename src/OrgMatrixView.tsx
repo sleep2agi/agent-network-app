@@ -31,6 +31,7 @@ import {
 } from './org-matrix-model';
 import {
   fetchOrgLiveFlow,
+  fetchOrgPresence,
   ORG_LIVE_FLOW_POLL_MS,
   parseTaskAttachments,
   selectFlyingDeliverables,
@@ -84,6 +85,7 @@ export default function OrgMatrixView(p: {
   data: AgentOrgData;
   placed: PlacedAgent[];
   statusByAlias?: ReadonlyMap<string, string> | null;
+  statusReady?: boolean;
   onStatusUpdate?: (status: ReadonlyMap<string, string>) => void;
   onOpenAgent?: (alias: string) => void;
   onOpenChat?: (alias: string) => void;
@@ -148,6 +150,7 @@ export default function OrgMatrixView(p: {
     if (!pollingActive || !p.cfg) return;
     let alive = true;
     let inflight: AbortController | null = null;
+    let nextPresenceAt = 0;
     const tick = async () => {
       inflight?.abort();
       const ctrl = new AbortController();
@@ -155,10 +158,20 @@ export default function OrgMatrixView(p: {
       try {
         const res = await fetchOrgLiveFlow(p.cfg!, { prev: flowRef.current, signal: ctrl.signal });
         if (!alive || ctrl.signal.aborted) return;
-        if (res.kind === 'not_modified') return;
-        flowRef.current = res.snapshot;
-        setFlow(res.snapshot);
-        if (res.statusByAlias) p.onStatusUpdate?.(res.statusByAlias);
+        if (res.kind === 'ok') {
+          flowRef.current = res.snapshot;
+          setFlow(res.snapshot);
+          if (res.snapshot.source === 'legacy-fallback') {
+            if (res.statusByAlias) p.onStatusUpdate?.(res.statusByAlias);
+            return;
+          }
+        }
+        // Keep first paint independent of presence. Share the visible-only poll and its abort signal.
+        if (p.onStatusUpdate && Date.now() >= nextPresenceAt) {
+          nextPresenceAt = Date.now() + 30_000;
+          const presence = await fetchOrgPresence(p.cfg!, { signal: ctrl.signal });
+          if (alive && !ctrl.signal.aborted && presence) p.onStatusUpdate(presence);
+        }
       } catch {
         // 静默忽略网络抖动或中断，绝不影响矩阵正常使用
       }
@@ -170,7 +183,7 @@ export default function OrgMatrixView(p: {
       clearInterval(timer);
       inflight?.abort();
     };
-  }, [p.cfg, pollingActive]);
+  }, [p.cfg, pollingActive, p.onStatusUpdate]);
 
   // 点击泡泡或交付物时按需拉取单条完整任务详情（GET /api/tasks?task_id=...&limit=1）
   useEffect(() => {
@@ -531,7 +544,7 @@ export default function OrgMatrixView(p: {
             {active ? active.name : t('agentOrg.matrix.title')}
           </Text>
           <Text style={[styles.summary, { color: colors.textSecondary }]} testID="org-matrix-summary" numberOfLines={1}>
-            {t('agentOrg.matrix.summary', {
+            {t(p.statusReady === false ? 'agentOrg.matrix.totals' : 'agentOrg.matrix.summary', {
               online: matrix.onlineAgents,
               agents: matrix.totalAgents,
               lines: matrix.allRows.length,

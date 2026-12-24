@@ -301,6 +301,10 @@ for (const theme of ['light', 'dark']) {
   // #6120 桌面架构图默认先呈现「产品线×职能矩阵」（零额外网络请求首帧秒开），可一键切回「星图」(LiveOrgMap)。
   await page.locator('[data-testid="org-matrix-view"]').waitFor();
   await page.locator('[data-testid="org-matrix-grid"]').waitFor();
+  // The modern live flow has messages only. The idle fixture account is online.
+  const matrixSummary = page.getByTestId('org-matrix-summary');
+  await matrixSummary.filter({ hasText: /^1 人在线/ }).waitFor({ timeout: 5000 });
+  record('矩阵首次打开读取当前网络在线人数', (await matrixSummary.innerText()).startsWith('1 人在线'));
   const hasMatrixLines = (await page.locator('[data-testid="org-matrix-row-d_tmai"]').isVisible())
     && (await page.locator('[data-testid="org-matrix-row-d_k0"]').isVisible())
     && (await page.locator('[data-testid="org-matrix-row-d_k7"]').isVisible())

@@ -5,6 +5,7 @@ import {
   buildLegacyLiveFlowFromTasks,
   extractRealDeliverables,
   fetchOrgLiveFlow,
+  fetchOrgPresence,
   ORG_LIVE_FLOW_MAX_BUBBLES,
   ORG_LIVE_FLOW_MAX_DELIVERABLES,
   ORG_LIVE_FLOW_PREVIEW_MAX,
@@ -159,6 +160,33 @@ const NOW_MS = Date.parse(NOW_ISO);
     && seenRequests[1].ifNoneMatch === '"etag-1"');
 }
 
+// A valid empty status is distinct from an unavailable status. A live-flow 304
+// should not freeze the online count or trigger a second fetch for legacy Hubs.
+{
+  const requests: URL[] = [];
+  const ctrl = new AbortController();
+  const status = (body: unknown, code = 200) => fetchOrgPresence({ ...cfg, networkId: 'team / north' }, {
+    signal: ctrl.signal,
+    fetchImpl: (async (url, init) => {
+      requests.push(new URL(String(url)));
+      if (init?.signal !== ctrl.signal) throw new Error('signal not forwarded');
+      return new Response(JSON.stringify(body), { status: code });
+    }) as typeof fetch,
+  });
+  const live = await status({ sessions: [
+    { alias: '质检', status: 'working' }, { alias: '质检', status: 'offline' }, { alias: '工艺', status: 'idle' },
+  ] });
+  ck('矩阵复用组织在线口径，保留同名的真实在线会话，并限定到当前网络',
+    live?.size === 2 && live.get('质检') === 'working' && live.get('工艺') === 'idle'
+    && requests.length === 1 && requests[0].pathname === '/api/status'
+    && requests[0].searchParams.get('light') === '1' && requests[0].searchParams.get('network_id') === 'team / north');
+  ck('合法空列表可以显示零，错误或缺字段时保留上次状态',
+    (await status({ sessions: [] }))?.size === 0 && await status({}) === undefined
+    && await status({ sessions: [] }, 503) === undefined);
+  ctrl.abort();
+  ck('失焦后迟到的响应不可覆盖状态', await status({ sessions: [] }) === undefined);
+}
+
 // 3. 老 Hub 0.9.3（404）自动优雅降级为 /api/status?light=1 + /api/tasks?limit=40&skip_stats=1，并记住降级不再打 404
 {
   resetLiveFlowHubSupportForTest();
@@ -218,7 +246,7 @@ const NOW_MS = Date.parse(NOW_ISO);
     && r1.statusByAlias?.get('通信鸽3号') === 'working'
     && r2.kind === 'ok'
     && liveFlowHits === 1
-    && urls.some(u => u.includes('/api/status?light=1'))
+    && urls.filter(u => u.includes('/api/status?light=1')).length === 2
     && urls.some(u => u.includes('/api/tasks?') && u.includes('limit=40') && u.includes('skip_stats=1')));
 }
 
