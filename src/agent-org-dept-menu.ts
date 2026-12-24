@@ -4,16 +4,19 @@
 // 根部门只有 owner / admin 能建(Hub 同规则)。Hub 仍是最后的判定,这里只决定画不画这一项。
 import type { Department } from './org-model';
 
-export type DeptMenuAction = 'createChild' | 'rename' | 'reparent' | 'delete' | 'createRoot';
+export type DeptMenuAction = 'createChild' | 'rename' | 'reparent' | 'delete' | 'createRoot' | 'editGoal' | 'editRootGoal';
 
-export function deptMenuActions(dept: Department | null, canManageStructure: boolean, treeApi = true): DeptMenuAction[] {
+export function deptMenuActions(dept: Department | null, canManageStructure: boolean, treeApi = true, orgGoalsSupported = false): DeptMenuAction[] {
   if (!treeApi) return [];
   const out: DeptMenuAction[] = [];
   if (dept) {
     const manage = dept.viewer_can?.manage ?? canManageStructure;
     const createChild = dept.viewer_can?.create_child ?? canManageStructure;
     if (createChild) out.push('createChild');
+    if (orgGoalsSupported && manage) out.push('editGoal');
     if (manage) out.push('rename', 'reparent', 'delete');
+  } else if (orgGoalsSupported && canManageStructure) {
+    out.push('editRootGoal');
   }
   if (canManageStructure) out.push('createRoot');
   return out;
@@ -27,9 +30,11 @@ export function canEditAnyDepartment(departments: readonly Department[], canMana
 
 export const DEPT_MENU_LABEL_KEY: Record<DeptMenuAction, string> = {
   createChild: 'agentOrg.menu.createChild',
+  editGoal: 'agentOrg.menu.editGoal',
   rename: 'agentOrg.menu.rename',
   reparent: 'agentOrg.menu.reparent',
   delete: 'agentOrg.menu.delete',
+  editRootGoal: 'agentOrg.menu.editRootGoal',
   createRoot: 'agentOrg.menu.createRoot',
 };
 

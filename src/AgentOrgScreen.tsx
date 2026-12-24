@@ -13,6 +13,8 @@ import { showUnassigned, agentCount, agentsDirectlyIn, formatPriorRegistrationMe
 import { childrenOf, deptPathLabel, flattenTree, subtreeIds, type Department } from './org-model';
 import { createDepartment, deleteDepartment, updateDepartment, OrgRequestError } from './org-api';
 import { blockersFromDetail, canEditAnyDepartment, DEPT_MENU_LABEL_KEY, deleteBlockers, deptMenuActions, isDeleteBlocked, type DeleteBlockers, type DeptMenuAction } from './agent-org-dept-menu';
+import OrgGoalCard from './OrgGoalCard';
+import { applyOrgGoalDetailToSnapshot, loadOrgGoals, ORG_ROOT_SCOPE_ID, peekOrgGoals, type OrgGoalDetail, type OrgGoalsSnapshot } from './org-goals';
 import { anchorRowMenu, rowMenuHeight, rowMenuMetrics } from './agent-row-menu';
 import { elevated } from './elevation';
 import { uiScale } from './ui-scale';
@@ -124,6 +126,12 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 管理员 2026-11-14「右键可以新建组织、重命名组织」:部门树右键(桌面)/ 长按(手机)出菜单。dept null = 空白处 / 未归属行。
   const [deptMenu, setDeptMenu] = useState<{ dept: Department | null; x: number; y: number; touch: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Department | null>(null);
+  // #6761 / #6763 — 全网根组织与各级部门近期大目标（老 Hub 404 时保持 null 静默隐藏）。
+  const [orgGoals, setOrgGoals] = useState<OrgGoalsSnapshot | null>(() => peekOrgGoals(p.cfg, p.networkId));
+  const [goalEditReq, setGoalEditReq] = useState<{ scopeId: string; seq: number } | null>(null);
+  const handleOrgGoalSaved = useCallback((detail: OrgGoalDetail) => {
+    setOrgGoals(prev => (prev ? applyOrgGoalDetailToSnapshot(prev, detail) : prev));
+  }, []);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => (p.fill ? readCollapsed() : new Set()));
   const toggleCollapsed = (id: string) => setCollapsed(prev => {
     const next = new Set(prev);
@@ -198,6 +206,8 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
       show(data);
       if (data) rememberOrg(profile, p.networkId, data);
     }, (e: unknown) => { if (live && !painted) setPhase({ kind: 'error', reason: orgLoadErrorReason(e) }); });
+    setOrgGoals(peekOrgGoals(p.cfg, p.networkId));
+    void loadOrgGoals(p.cfg, p.networkId).then(snap => { if (live) setOrgGoals(snap); }).catch(() => { if (live) setOrgGoals(null); });
     return () => { live = false; };
   }, [p.cfg.serverUrl, p.cfg.token, p.networkId, p.phone, attempt]);
 
@@ -228,8 +238,9 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 手机(管理员 2026-11-16「手机上没有组织架构啊」):树 → 部门 / 架构图,各自一屏,上面有返回。
   const showTree = !p.phone || (focus === undefined && view !== 'chart');
   const treeApi = !!data?.departmentsApi;
+  const orgGoalsSupported = orgGoals !== null;
   const openDeptMenu = (dept: Department | null, x: number, y: number, touch: boolean): boolean => {
-    if (!deptMenuActions(dept, p.canManageStructure, treeApi).length) return false;
+    if (!deptMenuActions(dept, p.canManageStructure, treeApi, orgGoalsSupported).length) return false;
     setDeptMenu({ dept, x, y, touch });
     return true;
   };
@@ -257,8 +268,18 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
     setDeptMenu(null);
     setDeptNote('');
     if (action === 'createRoot') setDeptEditor({ parent: null, mode: 'create' });
-    else if (!dept) return;
-    else if (action === 'createChild') setDeptEditor({ parent: dept.id, mode: 'create' });
+    else if (action === 'editRootGoal') {
+      if (view !== 'chart' && focus !== null) {
+        if (p.fill || p.phone) setView('chart');
+        else focusDept(null);
+      }
+      setGoalEditReq(prev => ({ scopeId: ORG_ROOT_SCOPE_ID, seq: (prev?.seq ?? 0) + 1 }));
+    } else if (!dept) return;
+    else if (action === 'editGoal') {
+      focusDept(dept.id);
+      setDeptTab('agents');
+      setGoalEditReq(prev => ({ scopeId: dept.id, seq: (prev?.seq ?? 0) + 1 }));
+    } else if (action === 'createChild') setDeptEditor({ parent: dept.id, mode: 'create' });
     else if (action === 'rename' || action === 'reparent') setDeptEditor({ dept, parent: dept.parent_id ?? null, mode: action });
     else if (action === 'delete') setDeleting(dept);
   };
@@ -401,6 +422,24 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                   <Text style={styles.phoneBackText}>{t('agentOrg.back')}</Text>
                 </Pressable>
               ) : null}
+              {orgGoals ? (
+                <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm }}>
+                  <OrgGoalCard
+                    cfg={p.cfg}
+                    networkId={p.networkId}
+                    scopeId={ORG_ROOT_SCOPE_ID}
+                    scopeName={t('orgGoal.rootLabel')}
+                    snapshot={orgGoals}
+                    departments={data.departments}
+                    placed={placed}
+                    statusByAlias={statusByAlias}
+                    canManageStructure={p.canManageStructure}
+                    compact={p.phone}
+                    editRequestSeq={goalEditReq?.scopeId === ORG_ROOT_SCOPE_ID ? goalEditReq.seq : undefined}
+                    onSaved={handleOrgGoalSaved}
+                  />
+                </View>
+              ) : null}
               {/* #6120 — 桌面（web）架构图默认呈现产品线×职能矩阵，顶部可切回原有星图（LiveOrgMap）；
                   安卓/折叠屏保持原生 LiveOrgMapNative，手机 iOS 保持 OrgShowcase。 */}
               {nativeOrgMapActive()
@@ -472,6 +511,22 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
               <DepartmentDetail key={focus ?? 'unassigned'} query={memberQuery} setQuery={setMemberQuery} data={data} placed={placed} focus={focus ?? null} phone={p.phone} onFocus={setFocus} onBack={() => setFocus(undefined)}
                 fill={p.fill}
                 note=""
+                goalCard={orgGoals ? (
+                  <OrgGoalCard
+                    cfg={p.cfg}
+                    networkId={p.networkId}
+                    scopeId={focus ?? ORG_ROOT_SCOPE_ID}
+                    scopeName={focus ? (data.departments.find(d => d.id === focus)?.name ?? t('orgGoal.rootLabel')) : t('orgGoal.rootLabel')}
+                    snapshot={orgGoals}
+                    departments={data.departments}
+                    placed={placed}
+                    statusByAlias={statusByAlias}
+                    canManageStructure={p.canManageStructure}
+                    compact={p.phone}
+                    editRequestSeq={goalEditReq?.scopeId === (focus ?? ORG_ROOT_SCOPE_ID) ? goalEditReq.seq : undefined}
+                    onSaved={handleOrgGoalSaved}
+                  />
+                ) : null}
                 onMove={p.fill && data.agentDepartmentSupported ? moveOne : undefined}
                 moveBusy={saving}
                 onOpenAgent={p.fill || p.phone ? p.onOpenAgent : undefined}
@@ -544,7 +599,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           <Text style={styles.toastText}>{toast}</Text>
         </View>
       </View> : null}
-      {data && deptMenu ? <DeptContextMenu target={deptMenu} actions={deptMenuActions(deptMenu.dept, p.canManageStructure, treeApi)} onClose={() => setDeptMenu(null)} onPick={a => runMenu(a, deptMenu.dept)} /> : null}
+      {data && deptMenu ? <DeptContextMenu target={deptMenu} actions={deptMenuActions(deptMenu.dept, p.canManageStructure, treeApi, orgGoalsSupported)} onClose={() => setDeptMenu(null)} onPick={a => runMenu(a, deptMenu.dept)} /> : null}
       {data && deleting ? <DeleteDepartmentDialog cfg={p.cfg} networkId={p.networkId} dept={deleting}
         hidden={[...agentsDirectlyIn(placed, deleting.id).map(a => ({ nodeId: a.nodeId, alias: a.alias, stale: staleDays(a) !== null })), ...hiddenAgentsDirectlyIn(data, placed, deleting.id).map(a => ({ ...a, stale: true }))]}
         blockers={deleteBlockers(deleting, data.departments, agentsDirectlyIn(placed, deleting.id).length + hiddenAgentsDirectlyIn(data, placed, deleting.id).length)}
@@ -555,6 +610,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           if (!refreshed) throw new Error('refresh');
           setPhase({ kind: 'ready', data: refreshed });
           setMoves([]);
+          void loadOrgGoals(p.cfg, p.networkId).then(snap => setOrgGoals(snap)).catch(() => undefined);
           if (focus === gone.id) setFocus(p.phone ? undefined : (gone.parent_id ?? null));
           setDeptNote(t('agentOrg.deleted', { name: gone.name }));
           setDeleting(null);
@@ -1031,7 +1087,7 @@ function DepartmentOverview(p: {
 }
 
 function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null; phone: boolean; onFocus: (id: string) => void; onBack: () => void; actions: ReactNode; onBulkAssign?: (departmentId: string, nodeIds: string[]) => void; bulkBusy?: boolean;
-  fill?: boolean; note?: string; onMove?: (nodeId: string, departmentId: string | null) => void; moveBusy?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void;
+  fill?: boolean; note?: string; goalCard?: ReactNode; onMove?: (nodeId: string, departmentId: string | null) => void; moveBusy?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void;
   query: string; setQuery: (value: string) => void;
   tab?: 'agents' | 'people'; onTab?: (tab: 'agents' | 'people') => void; people?: ReactNode }) {
   const { t } = useTranslation();
@@ -1116,6 +1172,7 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
         onPick={id => { const agent = moving; setMoving(null); if (id !== agent.departmentId) p.onMove!(agent.nodeId, id); }} /> : null}
       {p.tab === 'people' ? <View style={{ flex: 1, minHeight: 0 }} testID="agent-org-dept-people">{p.people}</View> : null}
       {p.tab !== 'people' ? <ScrollView ref={memberScroll} testID="agent-org-member-list" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
+        {p.goalCard ? <View style={[styles.overviewInset, { paddingTop: spacing.sm }]}>{p.goalCard}</View> : null}
         {overview}
         {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} fill onMove={p.onMove && !p.moveBusy ? () => setMoving(agent) : undefined} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : empty}
         {hidden > 0 ? <Text testID="agent-org-more" style={[styles.note, { padding: spacing.md }]}>{t('agentOrg.moreAgents', { count: hidden })}</Text> : null}
@@ -1165,6 +1222,7 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
       {(() => {
         const listBody = (
           <>
+            {p.goalCard}
             {overview}
             {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : empty}
             {hidden > 0 ? <Text testID="agent-org-more" style={[styles.note, { paddingVertical: spacing.md }]}>{t('agentOrg.moreAgents', { count: hidden })}</Text> : null}
