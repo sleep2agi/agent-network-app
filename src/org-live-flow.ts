@@ -358,6 +358,22 @@ function mergeIncrementalEvents(
   };
 }
 
+// A live-flow cursor tracks messages, so even a 304 can coincide with people going online.
+export async function fetchOrgPresence(
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  opts: { signal?: AbortSignal; fetchImpl?: typeof appFetch } = {},
+): Promise<Map<string, string> | undefined> {
+  const base = cfg.serverUrl.trim().replace(/\/+$/, '');
+  const scope = cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : '';
+  const response = await (opts.fetchImpl ?? appFetch)(`${base}/api/status?light=1${scope}`, {
+    method: 'GET', signal: opts.signal,
+    headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/json' },
+  }).catch(() => null);
+  if (!response?.ok || opts.signal?.aborted) return;
+  const body = await response.json().catch(() => null) as { sessions?: Array<{ alias?: string; status?: string }> } | null;
+  if (Array.isArray(body?.sessions)) return buildStatusByAlias(body.sessions);
+}
+
 export async function fetchOrgLiveFlow(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   opts: {
@@ -434,23 +450,17 @@ export async function fetchOrgLiveFlow(
   }
 
   // 老 Hub（0.9.3）优雅降级：轻量 /api/status?light=1 + 限流 /api/tasks?limit=40&skip_stats=1
-  const statusQ = cfg.networkId ? `?light=1&network_id=${encodeURIComponent(cfg.networkId)}` : '?light=1';
   const tasksQ = new URLSearchParams({
     limit: String(ORG_LIVE_FLOW_LEGACY_TASK_LIMIT),
     skip_stats: '1',
   });
   if (cfg.networkId) tasksQ.set('network_id', cfg.networkId);
 
-  const [statusRes, tasksRes] = await Promise.all([
-    doFetch(`${base}/api/status${statusQ}`, { method: 'GET', headers: authHeaders, signal: opts.signal }).catch(() => null),
+  const [statusByAlias, tasksRes] = await Promise.all([
+    fetchOrgPresence(cfg, opts),
     doFetch(`${base}/api/tasks?${tasksQ}`, { method: 'GET', headers: authHeaders, signal: opts.signal }).catch(() => null),
   ]);
 
-  let statusByAlias: Map<string, string> | undefined;
-  if (statusRes?.ok) {
-    const body = await statusRes.json().catch(() => null) as { sessions?: Array<{ alias?: string; status?: string }> } | null;
-    if (Array.isArray(body?.sessions)) statusByAlias = buildStatusByAlias(body.sessions);
-  }
   let tasks: HubTask[] | undefined;
   if (tasksRes?.ok) {
     const body = await tasksRes.json().catch(() => null) as { tasks?: HubTask[] } | null;

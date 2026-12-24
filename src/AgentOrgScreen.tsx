@@ -406,6 +406,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                             data={data}
                             placed={placed}
                             statusByAlias={statusByAlias}
+                            statusReady={hasStatus}
                             onStatusUpdate={setStatusByAlias}
                             onOpenAgent={p.onOpenAgent}
                             onOpenChat={p.onOpenChat}
