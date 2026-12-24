@@ -2787,7 +2787,7 @@ const makeStyles = () => StyleSheet.create({
   },
   runtimeSetupAction: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
-    borderRadius: 9, paddingHorizontal: 10, minHeight: 32,
+    borderRadius: radius.control, paddingHorizontal: 10, minHeight: 32,
     backgroundColor: colors.tonalBg,
   },
   runtimeSetupLabel: {
