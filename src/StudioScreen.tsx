@@ -2,12 +2,13 @@
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
 import { setActiveStudioChromePalette, useStudioPalette } from './studio-appearance';
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { useShowModelInfo } from './model-display-prefs';
 import './i18n-studio';
+import ChatScreen from './ChatScreen';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
 import { StudioOnStage } from './StudioOnStage';
@@ -87,6 +88,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [orgQuery, setOrgQuery] = useState('');
   const [topSearch, setTopSearch] = useState('');
+  const [chat, setChat] = useState<{ id: string; networkId: string; alias: string } | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   // Keep the selected item (or the first one on a new page) in view even
   // when a pane unmounts or a resize changes the column count.
@@ -326,8 +328,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     { id: 'activity', label: t('studio.activityTab') },
   ] as const;
 
+  // Pin the conversation to one identity. Never retarget a live draft when
+  // a roster refresh changes the selection, alias, or active network.
+  const recipient = selectedMemberId && data.chatAliases.get(selectedMemberId);
+  const inChat = chat && recipient === chat.alias && chat.id === selectedMemberId &&
+    chat.networkId === data.resolvedNetworkId && data.members.some(m => m.nodeId === chat.id && m.alias === chat.alias);
+  useEffect(() => { if (chat && !inChat) setChat(null); }, [chat, inChat]);
+  const closeChat = useCallback(() => setChat(null), []);
+  useEffect(() => {
+    if (!inChat || wide || pane !== 'activity' || Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { closeChat(); return true; });
+    return () => back.remove();
+  }, [inChat, pane, wide, closeChat]);
+
   const handleSelectMember = useCallback(
     (nodeId: string | null) => {
+      setChat(null);
       setSelectedMemberId(nodeId);
       setShowResults(false);
       setPane(nodeId ? 'activity' : 'map');
@@ -337,6 +353,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     },
     [topology.allNodes, onSelectMember],
   );
+
+  const openChat = useCallback((id: string) => {
+    const alias = data.chatAliases.get(id);
+    const networkId = data.resolvedNetworkId;
+    if (!alias || !networkId || !data.members.some(m => m.nodeId === id && m.alias === alias)) return;
+    handleSelectMember(id);
+    setChat({ id, networkId, alias });
+  }, [data.chatAliases, data.members, data.resolvedNetworkId, handleSelectMember]);
 
   const handleSelectBoardCard = useCallback((item: StudioRequirementItem | null) => {
     setSelectedCardId(item?.id ?? null);
@@ -1145,7 +1169,28 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             <View style={{ width: side, minHeight: 0, display: selectedMemberId ? 'none' : 'flex' }}>{team}</View>
           )}
           {(wide ? (!showOrg && !team && !presenting) || Boolean(selectedMemberId) : pane === 'activity') && (
-            <StudioRightHud
+            inChat && chat ? (
+              <View testID="studio-chat-rail" style={{
+                ...(wide ? { width: side } : { flex: 1 }), minHeight: 0,
+                backgroundColor: P.railBg, borderLeftWidth: wide ? 1 : 0, borderLeftColor: P.railBorder,
+              }}>
+                <Pressable accessibilityRole="button" onPress={closeChat} testID="studio-chat-back"
+                  style={({ hovered, pressed }: any) => ({
+                    minHeight: wide ? 36 : 44, flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14,
+                    backgroundColor: pressed || hovered ? P.cardHoverBg : P.railBg,
+                  })}>
+                  <Ionicons name="arrow-back" size={15} color={P.workspace.accent} />
+                  <Text style={{ fontSize: 13, color: P.workspace.accent }}>{t('studio.dispatchBack')}</Text>
+                  <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', fontSize: 13, fontWeight: '600', color: P.text }}>
+                    {chat.alias}
+                  </Text>
+                </Pressable>
+                <ChatScreen key={JSON.stringify([chat.networkId, chat.id, chat.alias])}
+                  cfg={cfg} networkId={chat.networkId} alias={chat.alias}
+                  desktop={Platform.OS === 'web' && !mobileVisit} hideBack studioDocked
+                  estimatedPaneWidth={wide ? side : size.width} onBack={closeChat} />
+              </View>
+            ) : <StudioRightHud
               key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}
               team={isAllOrg ? null : data.selectedOrg}
               teamNames={teamNames}
@@ -1168,6 +1213,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               externalSnapshot={data.externalSnapshot}
               selectedMemberId={selectedMemberId}
               onSelectMember={handleSelectMember}
+              onChat={recipient && selectedMemberId ? () => openChat(selectedMemberId) : undefined}
               onLocateMember={chooseNode}
               onSelectBoardCard={handleSelectBoardCard}
               onOpenScreenPreview={handleOpenScreenPreview}

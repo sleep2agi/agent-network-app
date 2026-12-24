@@ -123,7 +123,7 @@ ck('ChatScreen load() confirms outbox entries with confirmedOutboxIds(outboxForA
 ck('ChatScreen load() keeps only echoes not confirmed and not superseded',
   chat.includes('const kept = prev.filter(t => !t._localId || (!confirmed.has(t._localId) && !echoSupersededByFetched(t, fetched)));')
   && chat.includes('mergeChatSource(kept, rows, source)') && chat.includes("paint('tasks', firstPaintRows(rows, outgoingCacheRef.current, alias, displayLimit), fetched, confirmed)"));
-ck('ChatScreen sends the echo id as the hub request id', chat.includes('sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId))'));
+ck('ChatScreen sends the echo id as the hub request id', chat.includes('sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId),'));
 ck('ChatScreen restores outbox entries with their pending state', chat.includes("_pending: e.state === 'pending',"));
 
 console.log(`\nsend-echo-remount: ${pass}/${pass + failures.length} passed`);

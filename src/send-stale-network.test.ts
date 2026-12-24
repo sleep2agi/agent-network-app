@@ -60,6 +60,19 @@ const hub = (authMe: AuthMe) => (url: string, body: any) => {
 };
 
 try {
+  // Scoped Studio sends never retry a different employee with the same alias.
+  {
+    reset();
+    const calls: Call[] = [];
+    install(hub(me()), calls);
+    const scoped = { serverUrl: 'https://hub.example.test', token: 'test', username: 'lin', networkId: PERSONAL };
+    const post = (cfg: HubConfig) => sendTask(cfg, 'same-name', 'test', [], 'normal', 'scoped', { currentNetworkOnly: true });
+    const failed = await post(scoped).then(() => false, e => e instanceof SendTaskError);
+    ck('scoped: alias not found stays in the chosen network', failed && calls.length === 1 && calls[0]?.body?.network_id === PERSONAL);
+    const missing = await post({ ...scoped, networkId: undefined }).then(() => false, e => e.message === 'network_required');
+    ck('scoped: missing network sends nothing', missing && calls.length === 1);
+    ck('scoped: known network succeeds once', (await post({ ...scoped, networkId: TEAM })).ok && calls.length === 2);
+  }
   // ── 1. stale persisted network → 404 → re-resolve → retry succeeds with the same client_request_id
   {
     reset();

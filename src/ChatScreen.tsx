@@ -656,6 +656,8 @@ interface Props {
   alias: string;
   onBack: () => void;
   desktop?: boolean;
+  /** Studio already has a rail and a network-scoped recipient. */
+  studioDocked?: boolean;
   onOpenNodeSettings?: () => void;
   /** app#168(手机端):会话置顶开关;桌面端用窗口置顶 + 列表长按,不传。 */
   pinned?: boolean;
@@ -746,7 +748,7 @@ export const trimChatConversationCache = (keepConversations = 6): void => {
   }
 };
 
-export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false, onOpenHubProviders }: Props) {
+export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, studioDocked = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false, onOpenHubProviders }: Props) {
   useTranslation();
   const showModelInfo = useShowModelInfo();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
@@ -1173,7 +1175,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const glass = useGlassChrome();
   const [rootWidth, setRootWidth] = useState(0);
   const [toolRail, setToolRail] = useChatToolRail();
-  const showToolRail = desktop && SHOW_CHAT_TOOL_RAIL;
+  const showToolRail = desktop && !studioDocked && SHOW_CHAT_TOOL_RAIL;
   const moreInToolRail = chatMoreInToolRail(windowChrome, showToolRail);
   const toolRailReserve = showToolRail ? chatToolRailReserve(toolRail.open, toolRail.width, rootWidth) : 0;
   const paneWidth = rootWidth > 0 ? Math.max(0, rootWidth - toolRailReserve) : 0;
@@ -3039,7 +3041,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
       const sendTaskWithLocalCompat = async () => {
         try {
-          return await sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId));
+          return await sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId),
+            { currentNetworkOnly: studioDocked });
         } catch (err) {
           // 兼容老 Hub .319：若因无 file_id 的 local_only 或 >12MB 被 HTTP 400 (bad_attachments) 拒绝，
           // 将无 file_id 条目移出顶层 attachments（保留已上传项）并完整保留 meta.local_attachments 重发成功。
@@ -3052,7 +3055,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               retryPlan.compatAttachments,
               priority,
               dashboardRequestIdForLocalId(localId),
-              { localAttachments: retryPlan.metaLocalAttachments },
+              { localAttachments: retryPlan.metaLocalAttachments, currentNetworkOnly: studioDocked },
             );
           }
           throw err;

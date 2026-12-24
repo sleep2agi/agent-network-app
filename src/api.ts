@@ -2101,7 +2101,7 @@ export const sendTask = async (
   attachments?: TaskAttachment[],
   priority: TaskPriority = 'normal',
   clientRequestId = createDashboardRequestId(),
-  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[] },
+  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[]; currentNetworkOnly?: boolean },
 ): Promise<SendTaskResponse> => {
   // #1968 私信发不出去(admin 2026-10-21 截图:tang → tang02 404 alias_not_found):
   // 列表是跨网络的(cfg.networkId 落在用户自己的个人网络),发送却钉死这一个网络。
@@ -2109,6 +2109,12 @@ export const sendTask = async (
   // 发送前用「这个 alias 住在哪个网络」——**只查已经记住的**(列表读时记下的),不发请求:
   // 发送路径的请求数是不变量(send-settle / task-priority-send 的断言)。
   // 没记住(第一次发、还没拉过列表)就走下面的重试那条路:那里才允许多读一次。
+  // A recipient chosen from a scoped Studio roster must never be silently
+  // redirected by the cross-network alias cache or stale-network recovery.
+  if (extraMeta?.currentNetworkOnly) {
+    if (!cfg.networkId?.trim()) throw new Error('network_required');
+    return sendTaskOnce(cfg, to, content, attachments, priority, clientRequestId, cfg.networkId, extraMeta);
+  }
   const targetNetwork = aliasNetworkFor(aliasNetworkCache, to);
   try {
     return await sendTaskOnce(cfg, to, content, attachments, priority, clientRequestId, targetNetwork, extraMeta);
