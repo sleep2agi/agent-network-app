@@ -41,7 +41,7 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 }
 
 function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, headings }: Trace, phase: number) {
-  const color = arc.kind === 'delivery' ? (day ? '#E35C11' : '#FFAA52') : (day ? '#135EED' : '#5DA1FF');
+  const color = arc.kind === 'delivery' ? (day ? '#B95C1D' : '#FFAA52') : (day ? '#176CA0' : '#5DA1FF');
   const { x, y } = tracePoint(arc.points, phase);
   const a = arc.points[0], b = arc.points[arc.points.length - 1];
   const span = Math.hypot(b.x - a.x, b.y - a.y);

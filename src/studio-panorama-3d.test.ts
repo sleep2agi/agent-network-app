@@ -4,7 +4,7 @@
 //   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
 //   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
 import assert from 'node:assert/strict';
-import { coastlines, paintBackdrop } from './studio-panorama-atlas';
+import { coastlines, paintBackdrop, paperTeams } from './studio-panorama-atlas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import type { StudioMember, StudioRequirementItem } from './studio-model';
@@ -810,6 +810,24 @@ await test('light panorama reserves space for every dot, label and footer withou
       assert(!boxes.slice(0, i).some(p => Math.abs(b.x - p.x) < (b.w + p.w) / 2 && Math.abs(b.y - p.y) < (b.h + p.h) / 2));
     }
   }
+});
+
+await test('light team footprints follow only their own members and survive zoom without decorative groups', () => {
+  const { members, orgData } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData });
+  const frame = projectPanorama3DFrame({ scene, paper: true, width: 1240, height: 790, camera: PANORAMA_3D_HOME_CAMERA });
+  const areas = paperTeams(frame);
+  assert(areas.length > 2);
+  assert.equal(areas.length, new Set(areas.map(a => a.id)).size);
+  for (const a of areas) {
+    assert.match(a.path, /^M[Q0-9. -]+Z$/);
+    assert(frame.stars.filter(s => s.star.teamId === a.id && !s.star.isUngrouped).length > 1);
+  }
+  const others = frame.stars.filter(s => !s.star.isUngrouped && s.star.teamId !== areas[0].id);
+  assert.deepEqual(paperTeams({ ...frame, stars: others }), areas.slice(1));
+  const zoomed = projectPanorama3DFrame({ scene, paper: true, width: 1240, height: 790, camera: { ...frame.camera, zoom: 1.63 } });
+  assert(paperTeams(zoomed).some(a => areas.some(b => a.id === b.id && a.path !== b.path)));
+  assert.deepEqual(paperTeams({ ...frame, stars: [frame.stars[0]] }), []);
 });
 
 console.log(`ALL ${passed}/${passed} checks passed (studio-panorama-3d v4)`);
