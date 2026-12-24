@@ -28,6 +28,16 @@ pub struct RouteUpdateMetadata {
     pub raw_json: serde_json::Value,
 }
 
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RouteCheckResult {
+    UpToDate,
+    Available {
+        #[serde(flatten)]
+        meta: RouteUpdateMetadata,
+    },
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RouteDownloadEvent {
@@ -53,7 +63,7 @@ pub async fn check_desktop_update_route(
     app: tauri::AppHandle,
     route: String,
     timeout_ms: Option<u64>,
-) -> Result<Option<RouteUpdateMetadata>, String> {
+) -> Result<RouteCheckResult, String> {
     let endpoint = endpoint_for_route(&route)?;
     let mut builder = app
         .updater_builder()
@@ -64,7 +74,7 @@ pub async fn check_desktop_update_route(
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(None);
+        return Ok(RouteCheckResult::UpToDate);
     };
     let meta = RouteUpdateMetadata {
         handle: uuid::Uuid::new_v4().to_string(),
@@ -80,7 +90,7 @@ pub async fn check_desktop_update_route(
         store.clear();
     }
     store.insert(meta.handle.clone(), update);
-    Ok(Some(meta))
+    Ok(RouteCheckResult::Available { meta })
 }
 
 #[tauri::command]

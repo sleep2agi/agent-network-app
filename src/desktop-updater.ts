@@ -187,6 +187,10 @@ type RustRouteUpdateMetadata = {
   rawJson?: unknown;
 };
 
+type RustRouteCheckResult =
+  | { status: 'up_to_date' }
+  | ({ status: 'available' } & RustRouteUpdateMetadata);
+
 type RustRouteDownloadEvent = {
   handle: string;
   event: 'Started' | 'Progress' | 'Finished';
@@ -196,11 +200,15 @@ type RustRouteDownloadEvent = {
 
 async function checkDesktopRouteViaRust(route: UpdateRoute, timeoutMs: number): Promise<DesktopRouteUpdateHandle | null> {
   const { invoke } = await import('@tauri-apps/api/core');
-  const meta = await invoke<RustRouteUpdateMetadata | null>('check_desktop_update_route', {
+  const res = await invoke<RustRouteCheckResult | null | undefined>('check_desktop_update_route', {
     route,
     timeoutMs,
   });
-  if (!meta) return null;
+  if (!res || typeof res !== 'object' || (res.status !== 'up_to_date' && res.status !== 'available')) {
+    throw new Error('route_updater_unavailable');
+  }
+  if (res.status === 'up_to_date') return null;
+  const meta = res;
   return {
     version: meta.version,
     currentVersion: meta.currentVersion,

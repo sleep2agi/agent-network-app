@@ -256,12 +256,64 @@ function makeHandle(
   ck('Rust desktop_updater uses updater_builder().endpoints(...) with pinned anet.sh & modelscope.cn routes',
     rustUpdater.includes('updater_builder()')
     && rustUpdater.includes('.endpoints(')
+    && rustUpdater.includes('RouteCheckResult::UpToDate')
     && rustUpdater.includes('https://anet.sh/desktop/update/latest.json')
     && rustUpdater.includes('https://modelscope.cn/datasets/SmartFlowAI/agent-network-releases/resolve/master/desktop/latest/latest.json'));
   ck('Rust lib.rs registers all three desktop updater route commands',
     libRs.includes('desktop_updater::check_desktop_update_route')
     && libRs.includes('desktop_updater::download_and_install_desktop_update_handle')
     && libRs.includes('desktop_updater::release_desktop_update_handle'));
+}
+
+// ── 7. Synthetic Tauri harness (null for unknown commands) falls back cleanly to plugin:updater|check ─
+{
+  __resetDesktopUpdaterForTest();
+  let pluginChecks = 0;
+  let offline = false;
+  let available = false;
+  const g = globalThis as any;
+  const prevTauri = g.__TAURI_INTERNALS__;
+  const prevWindow = g.window;
+  g.window = g;
+  g.__TAURI_INTERNALS__ = {
+    invoke: async (cmd: string) => {
+      if (cmd === 'plugin:updater|check') {
+        pluginChecks++;
+        if (offline) throw new Error('network unreachable');
+        if (available) return { rid: 1018, currentVersion: '0.2.241', version: '99.0.0', body: 'fixture notes' };
+        return null;
+      }
+      return null;
+    },
+  };
+  try {
+    const upToDate = await checkDesktopUpdate(undefined, {
+      currentVersion: '0.2.787',
+      mirrorFetch: (async () => new Response('err', { status: 500 })) as unknown as typeof fetch,
+      mirrorPlatform: 'windows',
+    });
+    offline = true;
+    const errRes = await checkDesktopUpdate(undefined, {
+      currentVersion: '0.2.787',
+      mirrorFetch: (async () => new Response('err', { status: 500 })) as unknown as typeof fetch,
+      mirrorPlatform: 'windows',
+    });
+    offline = false;
+    available = true;
+    const availRes = await checkDesktopUpdate(undefined, {
+      currentVersion: '0.2.787',
+      mirrorFetch: (async () => new Response('err', { status: 500 })) as unknown as typeof fetch,
+      mirrorPlatform: 'windows',
+    });
+    ck('synthetic Tauri harness falls back to plugin:updater|check across up-to-date, error & available',
+      pluginChecks === 3
+      && upToDate.kind === 'up-to-date'
+      && errRes.kind === 'error'
+      && availRes.kind === 'available' && availRes.version === '99.0.0');
+  } finally {
+    g.__TAURI_INTERNALS__ = prevTauri;
+    if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
+  }
 }
 
 __resetDesktopUpdaterForTest();
