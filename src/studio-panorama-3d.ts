@@ -298,10 +298,15 @@ export interface ProjectedMemberLabel3D {
   h: number;
   alpha: number;
   status: PanoramaStarStatus;
+  leader?: { x: number; y: number; toX: number; toY: number };
   gradeRank: 1 | 2 | 3 | 4;
 }
 
+type LabelBox = { x: number; y: number; w: number; h: number };
+
 export interface ProjectedPanorama3DFrame {
+  /** Visible light-map labels, in CSS pixels. Paths pass behind these areas. */
+  labelBoxes?: LabelBox[];
   width: number;
   height: number;
   camera: Panorama3DCamera;
@@ -1554,6 +1559,7 @@ export function projectPanorama3DFrame(input: {
   width: number;
   height: number;
   pulsePhase?: number;
+  paper?: boolean;
   docked?: boolean;
   requirements?: readonly StudioRequirementItem[];
 }): ProjectedPanorama3DFrame {
@@ -1770,16 +1776,45 @@ export function projectPanorama3DFrame(input: {
       showLabel: false,
     });
   }
+  const paper = input.paper;
+  // A shared scene can also be used by the night map. Never mutate its names.
+  if (paper) {
+    for (const td of rawTeams) {
+      if (td.team.orgLevel !== 3) continue;
+      const cleanName = td.team.cleanName.replace(/^↳ /, '');
+      td.team = { ...td.team, cleanName, displayLabel: `${cleanName} ${td.team.displayCount}` };
+    }
+  }
   const tSpan = Math.max(0.1, tMaxD - tMinD);
   for (const t of rawTeams) {
     t.depthNorm = Math.max(0, Math.min(1, 1 - (t.depth - tMinD) / tSpan));
   }
 
-  const occupied: Array<{ x: number; y: number; w: number; h: number }> = [
+  // On paper even small dots show through text. Include every employee, not
+  // just people eligible for a name at this zoom. Reserve the whole bottom
+  // strip: the legend and reset/zoom buttons can meet on narrow windows.
+  const labelBoxes: LabelBox[] | undefined = paper ? [] : undefined;
+  const paperObstacles: LabelBox[] = paper ? [
+    { x: width / 2, y: height - 29, w: width, h: 58 },
+    { x: width - 199, y: 25, w: 398, h: 50 },
+    ...stars.map(s => {
+      const pad = s.star.visualStatus === 'working' || s.star.isInteracting ? 5 : 1.5;
+      const size = 2 * (s.r + pad);
+      return { x: s.x, y: s.y, w: size, h: size };
+    }),
+  ] : [];
+  const occupied: LabelBox[] = paper ? [...paperObstacles] : [
     { x: width - 210, y: 26, w: 420, h: 44 },
     { x: 255, y: height - 24, w: 500, h: 40 },
     { x: width - 85, y: height - 24, w: 170, h: 40 },
   ];
+  const overlapsBox = (cx: number, cy: number, bw: number, bh: number): boolean => {
+    if (cx - bw * 0.5 < 10 || cx + bw * 0.5 > width - 10 || cy - bh * 0.5 < 16 || cy + bh * 0.5 > height - 10) return true;
+    for (const b of occupied) {
+      if (Math.abs(cx - b.x) < (bw + b.w) / 2 && Math.abs(cy - b.y) < (bh + b.h) / 2) return true;
+    }
+    return false;
+  };
   // A flat organisation can have dozens of top-level labels. Reserve space
   // for the focused system first, then the largest groups. Suppress only
   // colliding titles, never the stars, team hit areas or search results.
@@ -1796,7 +1831,28 @@ export function projectPanorama3DFrame(input: {
       w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) + 26,
       h: 24,
     };
-    if (domains.length > 6 && !priority(d) && (
+    if (labelBoxes) {
+      // Search near the actual team. Do not anchor a label to an unrelated
+      // group at the viewport edge when its own centre has been panned out.
+      d.showLabel = false;
+      if (d.sunX < 0 || d.sunX > width || d.sunY < 0 || d.sunY > height) continue;
+      const inset = box.w / 2 + 10;
+      const ax = Math.max(inset, Math.min(width - inset, d.sunX));
+      const dy = Math.max(22, d.sunY - d.labelY);
+      for (const off of [dy, dy + 9, dy + 20, dy + 32, -dy, -dy - 14, -dy - 28]) {
+        for (const dx of [0, -12, 12, -26, 26]) {
+          const x = ax + dx, y = d.sunY - off;
+          if (overlapsBox(x, y, box.w, box.h)) continue;
+          d.showLabel = true;
+          d.labelX = box.x = x;
+          d.labelY = box.y = y;
+          break;
+        }
+        if (d.showLabel) break;
+      }
+      if (!d.showLabel) continue;
+      labelBoxes.push(box);
+    } else if (domains.length > 6 && !priority(d) && (
       box.y < 16 || box.x < box.w / 2 || box.x + box.w / 2 > width
       || occupied.some(b => Math.abs(b.x - box.x) < (b.w + box.w) / 2 && Math.abs(b.y - box.y) < (b.h + box.h) / 2 + 3)
       || stars.some(s => Math.abs(s.x - box.x) < box.w / 2 - 10 && Math.abs(s.y - box.y) < s.r + 6)
@@ -1806,20 +1862,22 @@ export function projectPanorama3DFrame(input: {
     }
     occupied.push(box);
   }
-  for (const ps of stars) {
-    if (ps.star.gradeRank >= 3) {
-      occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 14, h: ps.r * 2 + 12 });
-    } else if (ps.star.gradeRank === 2) {
-      occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 8, h: ps.r * 2 + 8 });
-    } else {
-      occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 3, h: ps.r * 2 + 3 });
+  if (!paper) {
+    for (const ps of stars) {
+      if (ps.star.gradeRank >= 3) {
+        occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 14, h: ps.r * 2 + 12 });
+      } else if (ps.star.gradeRank === 2) {
+        occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 8, h: ps.r * 2 + 8 });
+      } else {
+        occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 3, h: ps.r * 2 + 3 });
+      }
     }
   }
   for (const td of rawTeams) {
     occupied.push({ x: td.x, y: td.y, w: td.r * 0.98, h: td.r * 0.98 });
   }
 
-  const ungroupedCaption = input.scene.ungroupedCount > 0 && width >= 590 && zoomStage === 'out'
+  let ungroupedCaption = input.scene.ungroupedCount > 0 && width >= 590 && zoomStage === 'out'
     ? {
         nameText: input.scene.ungroupedLabel,
         countText: String(input.scene.ungroupedCount),
@@ -1828,25 +1886,18 @@ export function projectPanorama3DFrame(input: {
       }
     : null;
   if (ungroupedCaption) {
-    occupied.push({
+    const caption = {
       x: ungroupedCaption.x,
       y: ungroupedCaption.y,
       w: estimateLabelWidth(`${ungroupedCaption.nameText} ${ungroupedCaption.countText}`, 11) + 16,
       h: 18,
-    });
+    };
+    if (paper && overlapsBox(caption.x, caption.y, caption.w, caption.h)) ungroupedCaption = null;
+    else {
+      occupied.push(caption);
+      labelBoxes?.push(caption);
+    }
   }
-
-  const overlapsBox = (cx: number, cy: number, bw: number, bh: number): boolean => {
-    if (cx - bw * 0.5 < 10 || cx + bw * 0.5 > width - 10 || cy - bh * 0.5 < 16 || cy + bh * 0.5 > height - 10) {
-      return true;
-    }
-    for (const box of occupied) {
-      if (Math.abs(cx - box.x) < (bw + box.w) * 0.5 && Math.abs(cy - box.y) < (bh + box.h) * 0.5) {
-        return true;
-      }
-    }
-    return false;
-  };
 
   const labelCandidates = [...rawTeams].sort((a, b) => {
     const fA = focusedSubtreeTeamIds.has(a.team.id) ? 0 : 1;
@@ -1867,6 +1918,7 @@ export function projectPanorama3DFrame(input: {
     const fs = td.team.orgLevel === 3 ? 11.2 : 12.5;
     const w = Math.ceil(estimateLabelWidth(td.team.displayLabel, fs) + 10);
     const h = td.team.orgLevel === 3 ? 15 : 17;
+    if (paper && (td.x < 0 || td.x > width || td.y < 0 || td.y > height - 45)) continue;
     const angles = [
       Math.PI * 0.5,
       -Math.PI * 0.5,
@@ -1894,7 +1946,9 @@ export function projectPanorama3DFrame(input: {
           td.labelX = cx;
           td.labelY = cy;
           td.showLabel = true;
-          occupied.push({ x: cx, y: cy, w: w + 4, h: h + 3 });
+          const rect = { x: cx, y: cy, w: w + 4, h: h + 3 };
+          occupied.push(rect);
+          labelBoxes?.push(rect);
           placed = true;
           break;
         }
@@ -1937,7 +1991,7 @@ export function projectPanorama3DFrame(input: {
       });
 
     // Build clean interior collision boxes for member labels (without the outer-title cluster-interior guard!)
-    const memberOccupied: Array<{ x: number; y: number; w: number; h: number }> = [
+    const memberOccupied: LabelBox[] = labelBoxes ? [...paperObstacles, ...labelBoxes] : [
       { x: width - 210, y: 26, w: 420, h: 44 },
       { x: 255, y: height - 24, w: 500, h: 40 },
       { x: width - 110, y: height - 24, w: 220, h: 40 },
@@ -1945,29 +1999,30 @@ export function projectPanorama3DFrame(input: {
     if (!input.docked && focusedSubtreeTeamIds.size > 0 && width >= 680) {
       memberOccupied.push({ x: width - 156, y: height * 0.5, w: 316, h: height - 80 });
     }
-    for (const d of domains) {
-      if (!d.showLabel) continue;
-      memberOccupied.push({
-        x: d.labelX,
-        y: d.labelY,
-        w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) + 18,
-        h: 22,
-      });
+    if (!paper) {
+      for (const d of domains) {
+        if (!d.showLabel) continue;
+        memberOccupied.push({
+          x: d.labelX,
+          y: d.labelY,
+          w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) + 18,
+          h: 22,
+        });
+      }
+      for (const td of rawTeams) {
+        if (!td.showLabel) continue;
+        const fs = td.team.orgLevel === 3 ? 11.2 : 12.5;
+        memberOccupied.push({
+          x: td.labelX,
+          y: td.labelY,
+          w: Math.ceil(estimateLabelWidth(td.team.displayLabel, fs) + 12),
+          h: 17,
+        });
+      }
+      for (const ps of candidateStars) {
+        memberOccupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 4, h: ps.r * 2 + 4 });
+      }
     }
-    for (const td of rawTeams) {
-      if (!td.showLabel) continue;
-      const fs = td.team.orgLevel === 3 ? 11.2 : 12.5;
-      memberOccupied.push({
-        x: td.labelX,
-        y: td.labelY,
-        w: Math.ceil(estimateLabelWidth(td.team.displayLabel, fs) + 12),
-        h: 17,
-      });
-    }
-    for (const ps of candidateStars) {
-      memberOccupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 4, h: ps.r * 2 + 4 });
-    }
-
     const overlapsMemberBox = (cx: number, cy: number, bw: number, bh: number): boolean => {
       if (cx - bw * 0.5 < 10 || cx + bw * 0.5 > width - 10 || cy - bh * 0.5 < 16 || cy + bh * 0.5 > height - 10) {
         return true;
@@ -1991,43 +2046,74 @@ export function projectPanorama3DFrame(input: {
       const taskChip = (zoomStage === 'in' || ps.star.gradeRank >= 2 || ps.star.visualStatus === 'working')
         ? (taskByOwner.get(ps.star.nodeId) ?? null)
         : null;
-      const mainW = Math.ceil(estimateLabelWidth(`${nameText} ${badgeText}`, 10.2) + 14);
-      const chipW = taskChip ? Math.ceil(estimateLabelWidth(taskChip, 9.2) + 12) : 0;
-      const w = Math.max(mainW, chipW);
-      const h = taskChip ? 25 : 14;
+      const mainW = Math.ceil(estimateLabelWidth(`${nameText} ${badgeText}`, paper ? 11.2 : 10.2) + 14);
+      const chipW = taskChip ? Math.ceil(estimateLabelWidth(taskChip, paper ? 10.2 : 9.2) + 12) : 0;
+      // A short name is more useful than dropping a busy employee just
+      // because their second line would overlap a neighbour.
+      const tryPlace = (chip: string | null) => {
+        const w = Math.max(mainW, chip ? chipW : 0) + (paper ? 9 : 0);
+        const h = paper ? (chip ? 36 : 18) : (chip ? 25 : 14);
 
-      const cands = [
-        { x: ps.x, y: ps.y + ps.r + h * 0.5 + 5 },
-        { x: ps.x, y: ps.y - ps.r - h * 0.5 - 5 },
-        { x: ps.x + ps.r + w * 0.5 + 7, y: ps.y },
-        { x: ps.x - ps.r - w * 0.5 - 7, y: ps.y },
-        { x: ps.x + ps.r + w * 0.44 + 6, y: ps.y + ps.r + h * 0.5 + 6 },
-        { x: ps.x - ps.r - w * 0.44 - 6, y: ps.y + ps.r + h * 0.5 + 6 },
-        { x: ps.x + ps.r + w * 0.44 + 6, y: ps.y - ps.r - h * 0.5 - 6 },
-        { x: ps.x - ps.r - w * 0.44 - 6, y: ps.y - ps.r - h * 0.5 - 6 },
-        { x: ps.x, y: ps.y + ps.r + h * 0.5 + 15 },
-        { x: ps.x, y: ps.y - ps.r - h * 0.5 - 15 },
-      ];
-      for (const c of cands) {
-        if (!overlapsMemberBox(c.x, c.y, w + 4, h + 2)) {
-          memberLabels.push({
-            nodeId: ps.star.nodeId,
-            teamId: ps.star.teamId,
-            nameText,
-            badgeText,
-            taskChip,
-            x: c.x,
-            y: c.y,
-            w,
-            h,
-            alpha: labelAlpha,
-            status: ps.star.visualStatus,
-            gradeRank: ps.star.gradeRank,
-          });
-          memberOccupied.push({ x: c.x, y: c.y, w: w + 4, h: h + 2 });
-          break;
+        const cands = [
+          { x: ps.x, y: ps.y + ps.r + h * 0.5 + 5 },
+          { x: ps.x, y: ps.y - ps.r - h * 0.5 - 5 },
+          { x: ps.x + ps.r + w * 0.5 + 7, y: ps.y },
+          { x: ps.x - ps.r - w * 0.5 - 7, y: ps.y },
+          { x: ps.x + ps.r + w * 0.44 + 6, y: ps.y + ps.r + h * 0.5 + 6 },
+          { x: ps.x - ps.r - w * 0.44 - 6, y: ps.y + ps.r + h * 0.5 + 6 },
+          { x: ps.x + ps.r + w * 0.44 + 6, y: ps.y - ps.r - h * 0.5 - 6 },
+          { x: ps.x - ps.r - w * 0.44 - 6, y: ps.y - ps.r - h * 0.5 - 6 },
+          { x: ps.x, y: ps.y + ps.r + h * 0.5 + 15 },
+          { x: ps.x, y: ps.y - ps.r - h * 0.5 - 15 },
+        ];
+        // For a busy person in a dense group, a nearby gap with a short
+        // pointer is preferable to losing their name. Search only the rim.
+        const near = cands.length;
+        if (paper && (ps.star.visualStatus === 'working' || ps.star.isInteracting)) {
+          for (const gap of [12, 24, 36, 48, 60]) {
+            for (const side of [-1, 1]) {
+              for (const dx of [0, -0.25, 0.25, -0.5, 0.5]) {
+                cands.push({ x: ps.x + w * dx, y: ps.y + (ps.r + h / 2 + gap) * side });
+              }
+              for (const dy of [0, -0.5, 0.5]) {
+                cands.push({ x: ps.x + (ps.r + w / 2 + gap) * side, y: ps.y + h * dy });
+              }
+            }
+          }
         }
-      }
+        for (const [index, c] of cands.entries()) {
+          if (!overlapsMemberBox(c.x, c.y, w + 4, h + 2)) {
+            const leader = index >= near ? {
+              x: ps.x, y: ps.y,
+              toX: Math.max(c.x - w / 2, Math.min(c.x + w / 2, ps.x)),
+              toY: Math.max(c.y - h / 2, Math.min(c.y + h / 2, ps.y)),
+            } : undefined;
+            if (leader && labelBoxes?.some(b => Math.abs(b.x - (ps.x + leader.toX) / 2) < (b.w + Math.abs(ps.x - leader.toX)) / 2
+              && Math.abs(b.y - (ps.y + leader.toY) / 2) < (b.h + Math.abs(ps.y - leader.toY)) / 2)) continue;
+            memberLabels.push({
+              ...(leader ? { leader } : {}),
+              nodeId: ps.star.nodeId,
+              teamId: ps.star.teamId,
+              nameText,
+              badgeText,
+              taskChip: chip,
+              x: c.x,
+              y: c.y,
+              w,
+              h,
+              alpha: labelAlpha,
+              status: ps.star.visualStatus,
+              gradeRank: ps.star.gradeRank,
+            });
+            const rect = { x: c.x, y: c.y, w: w + 4, h: h + 2 };
+            memberOccupied.push(rect);
+            labelBoxes?.push(rect);
+            return true;
+          }
+        }
+        return false;
+      };
+      if (!tryPlace(taskChip) && paper && taskChip) tryPlace(null);
     }
   }
 
@@ -2122,6 +2208,7 @@ export function projectPanorama3DFrame(input: {
     sunPlanetLinks,
     arcs,
     memberLabels,
+    ...(labelBoxes ? { labelBoxes } : {}),
     ungroupedCaption,
     stageCenter,
     stats: input.scene.stats,
@@ -2137,7 +2224,7 @@ export function projectPanorama3DFrame(input: {
 export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y: number): Panorama3DHitResult {
   // A visible name opens the same drawer as its team. At closer zoom,
   // preserve employee-level taps and avoid picking an invisible label.
-  if (frame.zoomStage === 'out') {
+  if (frame.zoomStage === 'out' || frame.labelBoxes) {
     for (const d of frame.domains) {
       if (!d.showLabel || Math.abs(d.labelY - y) > 10) continue;
       if (Math.abs(d.labelX - x) > estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 16) / 2 + 3) continue;
@@ -2149,7 +2236,13 @@ export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y:
       const width = estimateLabelWidth(t.team.displayLabel, t.team.orgLevel === 3 ? 11.2 : 12.5);
       if (Math.abs(t.labelX - x) <= width / 2 + 3) return { kind: 'team', team: t };
     }
-  } else {
+  }
+  if (frame.zoomStage !== 'out') {
+    if (frame.labelBoxes) {
+      const name = frame.memberLabels.find(m => m.alpha > .04 && Math.abs(m.x - x) < m.w / 2 && Math.abs(m.y - y) < m.h / 2);
+      const star = name && frame.stars.find(s => s.star.nodeId === name.nodeId);
+      if (star) return { kind: 'star', star };
+    }
     let bestStar: ProjectedStar3D | null = null;
     let bestDist = Infinity;
     for (const ps of frame.stars) {

@@ -11,7 +11,7 @@ import type { StudioPalette } from './studio-palette';
 import { headingToTeamCard, panoramaControls, teamCardPosition, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
 import { StudioMiniPortrait, StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { StudioHandoffLine } from './StudioHandoffLine';
@@ -295,9 +295,19 @@ function renderObservatoryCanvas2D(
     }
   }
 
+  // Reserve the same negative space for static and animated routes.
+  // The layout guarantees disjoint rectangles, so even-odd has no islands.
+  const mask = frame.labelBoxes?.length && typeof Path2D !== 'undefined' ? new Path2D() : undefined;
+  if (mask && frame.labelBoxes) {
+    mask.rect(0, 0, width, height);
+    for (const { x, y, w, h } of frame.labelBoxes) mask.rect(x - w / 2, y - h / 2, w, h);
+    ctx.save();
+    ctx.clip(mask, 'evenodd');
+  }
+
   // 3. Downward commander hierarchy threads (D4 -> D3 -> D2) — calm & steady on hover (no extra line highlight)
   ctx.lineCap = 'round';
-  for (const he of frame.hierarchyEdges) {
+  for (const he of day ? [] : frame.hierarchyEdges) {
     const inFocusSubtree =
       frame.focusedSubtreeTeamIds.size > 0
       && (frame.focusedSubtreeTeamIds.has(he.toTeamId) || frame.focusedSubtreeTeamIds.has(he.fromTeamId));
@@ -419,6 +429,20 @@ function renderObservatoryCanvas2D(
       ...frame.domains.filter(d => d.showLabel).map(d => ({ x: d.labelX, y: d.labelY, half: d.domain.name.length * 8 + 20 })),
       ...frame.teams.filter(t => t.showLabel).map(t => ({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 5 })),
     ] : undefined });
+  }
+
+  if (mask) {
+    ctx.strokeStyle = '#789B96';
+    ctx.lineWidth = .9;
+    for (const { leader, alpha } of frame.memberLabels) {
+      if (!leader) continue;
+      ctx.globalAlpha = alpha * .8;
+      ctx.beginPath();
+      ctx.moveTo(leader.x, leader.y);
+      ctx.lineTo(leader.toX, leader.toY);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // The star core radius and hit area encode grade, not animation.
@@ -655,9 +679,12 @@ function renderObservatoryCanvas2D(
   }
 
   ctx.restore();
-  if (opts.moving && !opts.reviewing) paintMovingTraces(ctx, traces);
+  if (opts.moving && !opts.reviewing) {
+    if (mask) ctx.clip(mask, 'evenodd');
+    paintMovingTraces(ctx, traces);
+  }
   ctx.restore();
-  return { lights, traces };
+  return { lights, traces, mask };
 }
 
 type RowState = { pressed: boolean; hovered?: boolean; focused?: boolean };
@@ -897,8 +924,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         pulsePhase,
         docked,
         requirements,
+        paper: P.mode === 'light',
       }),
-    [scene, camera, width, height, pulsePhase, docked, requirements],
+    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode],
   );
 
   const frame = useMemo(() => pairFrame(projected, selection), [projected, selection]);
@@ -1229,14 +1257,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       const targetH = Math.round(height * dpr);
       if (cv.width !== targetW) cv.width = targetW;
       if (cv.height !== targetH) cv.height = targetH;
-      const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
+      const { lights, traces, mask } = renderObservatoryCanvas2D(ctx, frame, {
         palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
         selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, reviewing: reviewing || paused, moving: travel,
       });
       // While dragging, paint the trails with the scene. Don't restart an
       // observer and a second full-canvas animation on every input event.
       layer.style.visibility = travel ? 'hidden' : 'visible';
-      if (!travel) return illuminate(layer, width, height, lights, traces, reviewing || paused);
+      if (!travel) return illuminate(layer, width, height, lights, traces, reviewing || paused, mask);
     };
     if (now >= settleAt) return paint(false);
     paint(true);
@@ -1679,11 +1707,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 <Stop offset="35%" stopColor={P.cyan} stopOpacity={0.19} />
                 <Stop offset="100%" stopColor={P.cyan} stopOpacity={0} />
               </RadialGradient>
+              {!!frame.labelBoxes?.length && (
+                <ClipPath id="route-gaps">
+                  <Path clipRule="evenodd" d={`M0 0H${width}V${height}H0Z` + frame.labelBoxes.map(({ x, y, w, h }) =>
+                    `M${x - w / 2} ${y - h / 2}v${h}h${w}v-${h}Z`).join('')} />
+                </ClipPath>
+              )}
             </Defs>
             <Rect x={0} y={0} width={width} height={height} fill="url(#v4-bg)" />
             <Path d={frame.ambientDust.map(p => `M${p.x.toFixed(1)} ${p.y.toFixed(1)}h0.6`).join(' ')}
               stroke={P.blue} strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />
-            {frame.hierarchyEdges.map((he, idx) => (
+            {P.mode !== 'light' && frame.hierarchyEdges.map((he, idx) => (
               <Path
                 key={`he-${idx}`}
                 d={`M${he.x1.toFixed(1)},${he.y1.toFixed(1)} Q${he.cx.toFixed(1)},${he.cy.toFixed(1)} ${he.x2.toFixed(1)},${he.y2.toFixed(1)}`}
@@ -1693,35 +1727,41 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 opacity={he.alpha}
               />
             ))}
-            {frame.sunPlanetLinks.map(sp => (
-              <G key={sp.id}>
-                <Path
-                  d={`M${sp.x1.toFixed(1)},${sp.y1.toFixed(1)} Q${sp.cx.toFixed(1)},${sp.cy.toFixed(1)} ${sp.x2.toFixed(1)},${sp.y2.toFixed(1)}`}
-                  fill="none"
-                  stroke={sp.kind === 'delivery' ? P.amber : P.cyan}
-                  strokeWidth={0.9}
-                  opacity={0.48}
-                />
-                <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? P.amber : P.cyan} />
-              </G>
-            ))}
-            {frame.arcs.map(arc => stopped.has(arc.id) ? (
-              <Path key={arc.id} d={arc.pathD} stroke={P.rose} strokeDasharray="5 5" strokeWidth={1.5} opacity={.72} fill="none" />
-            ) : (
-              <G key={arc.id} opacity={featuredEdgeId && arc.id !== featuredEdgeId ? .38 : 1}>
-                <Path
-                  d={arc.pathD}
-                  fill="none"
-                  stroke={arc.kind === 'delivery' ? P.amber : P.cyan}
-                  strokeWidth={arc === svgRoute ? 2 : 1}
-                  opacity={arc === svgRoute ? .86 : .38}
-                />
-                <Path d={arc.tailPoints.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}
-                  fill="none" stroke={arc.kind === 'delivery' ? P.amber : P.cyan} strokeWidth={1.6} opacity={0.85} />
-                <Circle cx={arc.headX} cy={arc.headY} r={7} fill="url(#star-light)" />
-                <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? P.amber : P.cyan} />
-              </G>
-            ))}
+            <G clipPath={frame.labelBoxes?.length ? 'url(#route-gaps)' : undefined}>
+              {frame.sunPlanetLinks.map(sp => (
+                <G key={sp.id}>
+                  <Path
+                    d={`M${sp.x1.toFixed(1)},${sp.y1.toFixed(1)} Q${sp.cx.toFixed(1)},${sp.cy.toFixed(1)} ${sp.x2.toFixed(1)},${sp.y2.toFixed(1)}`}
+                    fill="none"
+                    stroke={sp.kind === 'delivery' ? P.amber : P.cyan}
+                    strokeWidth={0.9}
+                    opacity={0.48}
+                  />
+                  <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? P.amber : P.cyan} />
+                </G>
+              ))}
+              {frame.arcs.map(arc => stopped.has(arc.id) ? (
+                <Path key={arc.id} d={arc.pathD} stroke={P.rose} strokeDasharray="5 5" strokeWidth={1.5} opacity={.72} fill="none" />
+              ) : (
+                <G key={arc.id} opacity={featuredEdgeId && arc.id !== featuredEdgeId ? .38 : 1}>
+                  <Path
+                    d={arc.pathD}
+                    fill="none"
+                    stroke={arc.kind === 'delivery' ? P.amber : P.cyan}
+                    strokeWidth={arc === svgRoute ? 2 : 1}
+                    opacity={arc === svgRoute ? .86 : .38}
+                  />
+                  <Path d={arc.tailPoints.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}
+                    fill="none" stroke={arc.kind === 'delivery' ? P.amber : P.cyan} strokeWidth={1.6} opacity={0.85} />
+                  <Circle cx={arc.headX} cy={arc.headY} r={7} fill="url(#star-light)" />
+                  <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? P.amber : P.cyan} />
+                </G>
+              ))}
+              {frame.labelBoxes && frame.memberLabels.map(({ leader, alpha, nodeId }) => leader && (
+                <Line key={`guide-${nodeId}`} x1={leader.x} y1={leader.y} x2={leader.toX} y2={leader.toY}
+                  stroke="#789B96" strokeWidth={.9} opacity={alpha * .8} />
+              ))}
+            </G>
             {frame.stars.filter(p => p.star.gradeRank >= 3 && p.star.visualStatus !== 'offline').map(p => (
               <G key={`halo-${p.star.nodeId}`} opacity={p.alpha * .46}>
                 <Circle cx={p.x} cy={p.y} r={p.r * 2.6} fill="url(#star-light)" />
@@ -1755,7 +1795,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               <SvgText
                 key={`dom-${d.domain.id}`}
                 x={d.labelX}
-                y={d.labelY}
+                y={d.labelY + (P.mode === 'light' ? 5 : 0)}
                 textAnchor="middle"
                 fontSize={14}
                 fontWeight="600"
@@ -1770,7 +1810,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 <SvgText
                   key={`tl-${td.team.id}`}
                   x={td.labelX}
-                  y={td.labelY}
+                  y={td.labelY + (P.mode === 'light' ? 4 : 0)}
                   textAnchor="middle"
                   fontSize={td.team.orgLevel === 3 ? 10 : 11}
                   fontWeight="500"
@@ -1779,6 +1819,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   {td.team.displayLabel}
                 </SvgText>
               ))}
+            {frame.labelBoxes && frame.memberLabels.map(m => (
+              <G key={`name-${m.nodeId}`} opacity={m.alpha}>
+                <SvgText x={m.x} y={m.y + (m.taskChip ? -3 : 4)} textAnchor="middle" fontSize={11}
+                  fontWeight="500" fill={P.textBright}>{`${m.nameText} ${m.badgeText}`}</SvgText>
+                {m.taskChip && <SvgText x={m.x} y={m.y + 11} textAnchor="middle" fontSize={10}
+                  fill={P.textSecondary}>{m.taskChip}</SvgText>}
+              </G>
+            ))}
           </Svg>
         </View>
       )}
