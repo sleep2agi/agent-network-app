@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.794:",
+  "- 节点信息只读视图：严格隐藏并阻止重启、停止及职责编辑等写操作入口与确认弹窗，仅展示节点信息并保留任务快捷入口；可写节点详情与所有者/管理员流程保持不变。 / Read-only node info: write actions such as restart, stop and description editing are strictly hidden and blocked, including confirmation actions; the view only shows node information and keeps task shortcuts, while writable node details and owner/admin flows stay unchanged.",
+  "- 浅色停止按钮对比度：浅色主题下的停止操作文字加深为 `#a34a08`，在白色卡片上达到约 5.93:1 的 WCAG AA 对比度，并覆盖全部五套浅色主题及自定义白点；深色主题保持原有配色。 / Light-mode stop contrast: the stop action text in light themes is deepened to #a34a08, reaching about 5.93:1 WCAG AA contrast on white cards across all five light themes and custom white points; dark theme colors remain unchanged.",
+  "",
   "What's new in 0.2.793:",
   "- 主题白点连续编辑：在客户端外观与作战室主题菜单中连续修改 R/G/B 白点或恢复默认时，只刷新配色，不再重挂工作区；菜单、输入焦点、画布与缩放保持，明暗/风格/缩放/账号切换仍正常重建。 / Continuous white-point editing: changing R/G/B values or resetting the white point now repaints colors without remounting the workspace, keeping the menu, input focus, canvas and zoom intact while light/dark, style, scale and account switches still rebuild as before.",
   "- 组织矩阵在线人数：现代 Hub 组织矩阵首次打开先显示员工总数，随后按当前网络读取轻量在线状态并显示真实在线人数；消息流 304 仍刷新在线人数，旧 Hub 回退不重复获取，请求失败保留上次结果。 / Organization matrix presence: the desktop organization matrix shows total employees first, then loads network-scoped lightweight presence and displays the real online count; message-stream 304 still refreshes presence, legacy Hub fallback does not double-fetch, and failures keep the last result.",
@@ -2166,19 +2170,6 @@ export const BUNDLED_RELEASE_BODY: string = [
   "- 修复：搜索状态下点击「已登记节点」标题不再静默改动你保存的折叠偏好（此时标题不可点）。",
   "- 修复：超过 8 个已登记节点时提供「显示全部」入口（手机布局同样可点）；切换或清空搜索会把展开状态重置，不再把整个未过滤目录铺开。",
   "",
-  "What's new in 0.2.287:",
-  "- 修复：Agent 列表最上面的「已登记节点」默认折叠，展开时也只列前 8 个，不再把在线 Agent 挤出首屏（admin 反馈「这些东西放前面太碍事」）。",
-  "",
-  "What's new in 0.2.286:",
-  "- 新增：Agent 列表新增「已注册但没有会话」的只读分区，把登记过但当前没有在线的节点单独列出，不再和在线会话混在一起；该分区不打开会话、不提供启停/接管入口（需要 Hub 返回已授权的目录数据，旧 Hub 下自动不显示）。",
-  "- 修复：设置里「Agent 组织架构」子页的浏览器回归断言改成量新布局，团队页不再因为版面重写而误报。",
-  "",
-  "What's new in 0.2.285:",
-  "- 改进：Agent 组织架构页打开后直接落在有 Agent 的部门，若都为空则显示「未归属」；左侧部门树加图标与层级缩进，计数不再被截断，列表可滚动。",
-  "- 改进：部门右栏显示直属 Agent 数量与成员搜索（名称、负责人、节点 ID），列表带头像，空态与「没有匹配」分开显示；「调整结构」收成默认收起的折叠面板，说明文字移到页面底部整行。",
-  "- 改进：调度页「筛选节点」改成紧凑弹窗，可搜名称、拼音或节点 ID 并一键清除，顶部固定「全部节点」，重名节点补显节点 ID，每行显示头像与该节点的计划数。",
-  "- 修复：共存节点不支持交由 daemon 管理时，显示明确拒绝提示，保留原启动方式，无需停止节点或会话（需 Hub 返回对应安全错误码）。",
-  "",
   "What's new in 0.2.223:",
   "- 长对话改为从最新消息开始、每次加载 30 条，往上滚动再分批加载更早的消息；加载时显示消息占位，不再出现空白",
   "- 「交给 daemon 管理」被拒绝时，显示具体原因和修复方法（覆盖 62 种情况），不再只提示「操作未完成」",
@@ -3154,6 +3145,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.793": "2026-12-24T11:25:14Z",
   "0.2.791": "2026-12-24T09:49:52Z",
   "0.2.789": "2026-12-24T05:58:17Z",
   "0.2.788": "2026-12-24T04:55:24Z",
