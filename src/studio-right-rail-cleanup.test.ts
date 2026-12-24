@@ -88,9 +88,9 @@ mock.module('react-native-svg', () => ({
   Path: host,
   Stop: host,
 }));
-mock.module('./StudioPersonMark', () => ({ StudioPersonMark: () => h('span', { 'data-mark': 'person' }) }));
-mock.module('./StudioHandoffLine', () => ({
-  StudioHandoffLine: ({ from, to, phase }: any) => h('span', null, `${from}->${to}:${phase}`),
+mock.module('./StudioPersonMark', () => ({
+  StudioPersonMark: () => h('span', { 'data-mark': 'person' }),
+  StudioMiniPortrait: ({ label }: { label: string }) => h('span', { 'data-portrait': label }),
 }));
 mock.module('./StudioTopologyCanvas', () => ({ StudioOpenArcAvatar: () => h('span', null) }));
 
@@ -177,6 +177,15 @@ for (const mode of ['dark', 'light'] as const) {
   ck(`${mode} normal readingRail removes redundant studio-hud-org-status table`, !html.includes('studio-hud-org-status') && !html.includes('studio-summary-toggle') && !html.includes('studio-summary-details'));
   ck(`${mode} normal readingRail has no redundant debug labels`, !html.includes('团队数据') && !html.includes('实时事件') && !html.includes('活跃连线'));
   ck(`${mode} normal readingRail does not render degraded notice`, !html.includes('studio-hud-degraded-notice'));
+  const row = html.split('data-testid="studio-event-')[1] ?? '';
+  const sender = row.indexOf('data-testid="studio-flow-sender"');
+  const receiver = row.indexOf('data-testid="studio-flow-recipient"');
+  const time = row.indexOf('data-testid="studio-flow-time"');
+  ck(`${mode} handoff reads from sender to recipient, then timestamp`,
+    sender >= 0 && receiver > sender && time > receiver && row.slice(sender, receiver).includes('→'));
+  ck(`${mode} both portraits, phase and description remain in the handoff`,
+    (row.match(/data-portrait=/g) ?? []).length === 2 && /studio-flow-(reply|task)/.test(row)
+    && /完成回报|协作内容/.test(row));
   const eventCount = (html.match(/data-testid="studio-event-/g) ?? []).length;
   ck(`${mode} 2K readingRail expands recent collaboration rows to fill height (>= 12)`, eventCount >= 12, `rendered=${eventCount}`);
   ck(`${mode} still provides studio-handoffs-expand when more events exist`, html.includes('studio-handoffs-expand'));

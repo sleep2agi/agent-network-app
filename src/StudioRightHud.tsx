@@ -1,7 +1,7 @@
 // Studio activity, live screens and the selected member's work share one rail.
 import { StudioHandoffLine } from './StudioHandoffLine';
 import { StudioPersonMark } from './StudioPersonMark';
-import { studioReadingFont } from './studio-typography';
+import { studioRailFont, studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useId, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -671,8 +671,9 @@ export default function StudioRightHud({
 
   // Short previews keep the work, its owners and recent handoffs together.
   const gutter = roomy ? 22 : 16;
-  const actionStyle = { ...studioReadingFont, color: W.secondary, fontSize: 12, fontWeight: '500' } as const;
-  const titleStyle = { ...studioReadingFont, color: P.textBright, flexShrink: 1, fontSize: readingRail ? 16 : 13, fontWeight: '600', lineHeight: 22 } as const;
+  const railFont = readingRail ? studioRailFont : studioReadingFont;
+  const actionStyle = { ...railFont, color: P.textSecondary, fontSize: roomy ? 13 : 12, fontWeight: '400' } as const;
+  const titleStyle = { ...railFont, color: P.text, flexShrink: 1, fontSize: roomy ? 17 : readingRail ? 16 : 13, fontWeight: '600', lineHeight: 24 } as const;
   const compactCard = readingRail
     ? { paddingTop: roomy ? 20 : 15, paddingBottom: roomy ? 14 : 10, gap: 8, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
     : { ...glassCardStyle, paddingVertical: 12, gap: 8 };
@@ -708,11 +709,8 @@ export default function StudioRightHud({
     <View testID="studio-working-now" style={compactCard}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
         <Text style={titleStyle}>{t(degraded ? 'studio.lastWorking' : 'studio.workNow')}</Text>
-        <View style={{ minWidth: 21, alignItems: 'center', borderRadius: radius.pill, paddingHorizontal: 6,
-          backgroundColor: degraded ? P.amberSoft : P.emeraldSoft }}>
-          <Text dense style={{ color: degraded ? W.attention : W.success, fontWeight: '600', fontSize: 12,
-            lineHeight: 19, fontVariant: ['tabular-nums'] }}>{active.length}</Text>
-        </View>
+        <Text dense style={{ ...railFont, color: degraded ? W.attention : P.textSecondary, fontWeight: '500',
+          fontSize: 14, lineHeight: 22, fontVariant: ['tabular-nums'] }}>{active.length}</Text>
         <View style={{ flex: 1 }} />
         {active.length > previewSize ? (
           <Pressable testID="studio-working-expand" accessibilityRole="button" accessibilityState={{ expanded: showRoster }} aria-expanded={showRoster}
@@ -744,13 +742,13 @@ export default function StudioRightHud({
               ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={roomy ? 38 : readingRail ? 34 : 30} working />}
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text dense numberOfLines={1} style={{ ...studioReadingFont, color: P.textBright, fontSize: 14, lineHeight: 20,
+                  <Text dense numberOfLines={1} style={{ ...railFont, color: P.text, fontSize: roomy ? 15 : 14, lineHeight: 21,
                     fontWeight: '500', flex: 1 }}>{member.displayName}</Text>
                   {group && !member.displayName.startsWith(group + '·') ? (
-                    <Text dense numberOfLines={1} style={{ ...studioReadingFont, maxWidth: '43%', color: P.textMuted, fontSize: 12 }}>{group}</Text>
+                    <Text dense numberOfLines={1} style={{ ...railFont, maxWidth: '43%', color: P.textMuted, fontSize: 12, lineHeight: 18 }}>{group}</Text>
                   ) : null}
                 </View>
-                <Text dense numberOfLines={showRoster ? 3 : 1} style={{ ...studioReadingFont, color: W.secondary, fontSize: 13, lineHeight: 19 }}>{detail}</Text>
+                <Text dense numberOfLines={showRoster ? 3 : 1} style={{ ...railFont, color: member.statusDetail?.trim() ? P.textSecondary : P.textMuted, fontWeight: '400', fontSize: roomy ? 14 : 13, lineHeight: 21 }}>{detail}</Text>
               </View>
             </Pressable>
           );
@@ -803,8 +801,7 @@ export default function StudioRightHud({
                   paddingVertical: readingRail ? 0 : 8, paddingHorizontal: readingRail ? 7 : 4, minHeight: 60, borderRadius: radius.item,
                 })}>
                 <StudioHandoffLine event={ev} phase={phase} source={source} recipient={recipient}
-                  from={from} to={to} roomy={roomy} compact={!readingRail} expanded={showFeed} timeline={readingRail}
-                  first={index === 0} last={index === feedRows.length - 1} />
+                  from={from} to={to} roomy={roomy} compact={!readingRail} expanded={showFeed} timeline={readingRail} />
               </Pressable>
             );
           })}
@@ -861,15 +858,15 @@ export default function StudioRightHud({
       {/* The dock already shows open and closed task counts. Keep the live rail
           about people and handoffs, with the full numbers under Team details. */}
       {readingRail && activity ? (
-        <View testID="studio-hud-ledger" style={{ marginTop: gutter, paddingHorizontal: roomy ? 16 : 13,
-          paddingVertical: 14, backgroundColor: W.surface, borderRadius: radius.control, gap: 10 }}>
+        <View testID="studio-hud-ledger" style={{ paddingTop: gutter, paddingBottom: roomy ? 18 : 14, gap: 10,
+          borderBottomWidth: 1, borderBottomColor: P.borderSubtle }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: roomy ? 17 : 12 }}>
             <View style={{ gap: 5 }}>
-              <Text dense style={{ ...studioReadingFont, fontSize: 12, color: W.secondary }}>{t('studio.hudStaffOnline')}</Text>
+              <Text dense style={{ ...railFont, fontSize: roomy ? 13 : 12, color: P.textSecondary }}>{t('studio.hudStaffOnline')}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5 }}>
-                <Text dense style={{ ...studioReadingFont, fontSize: roomy ? 24 : 21, color: P.textBright,
+                <Text dense style={{ ...railFont, fontSize: roomy ? 26 : 22, color: P.text,
                   fontVariant: ['tabular-nums'], fontWeight: '500' }}>{metrics.onlineCount}</Text>
-                <Text dense style={{ ...studioReadingFont, fontSize: 13, color: W.secondary,
+                <Text dense style={{ ...railFont, fontSize: 13, color: P.textSecondary,
                   fontVariant: ['tabular-nums'] }}>/ {metrics.totalMembers}</Text>
               </View>
             </View>
@@ -878,17 +875,17 @@ export default function StudioRightHud({
               <View testID="studio-hud-pulse-live-bar" style={{ gap: 5, flexShrink: 1 }}
                 accessible accessibilityLabel={t('studio.hudMinutes', { count: activity.counts.length }) + ' · '
                   + (activity.total ? t('studio.hudStreamCount', { count: activity.total }) : t('studio.hudNoRecords'))}>
-                <Text dense style={{ ...studioReadingFont, fontSize: 12, color: W.secondary }}>
+                <Text dense style={{ ...railFont, fontSize: roomy ? 13 : 12, color: P.textSecondary }}>
                   {t('studio.hudMinutes', { count: activity.counts.length })}
                 </Text>
-                <Text dense style={{ ...studioReadingFont, color: P.textBright, fontVariant: ['tabular-nums'],
-                  fontSize: activity.total ? (roomy ? 24 : 21) : 14, fontWeight: '500' }}>
+                <Text dense style={{ ...railFont, color: P.text, fontVariant: ['tabular-nums'],
+                  fontSize: activity.total ? (roomy ? 26 : 22) : 14, fontWeight: '500' }}>
                   {activity.total || t('studio.hudNoRecords')}
                 </Text>
               </View>
               {!!activity.peak && <View accessible testID="studio-minute-trend" style={{ flex: 1 }}
                 accessibilityLabel={t('studio.hudMinuteCounts', { counts: activity.counts.join(', ') })}>
-                <MinuteTrend counts={activity.counts} peak={activity.peak} color={degraded ? W.attention : P.cyanStrong} />
+                <MinuteTrend counts={activity.counts} peak={activity.peak} color={degraded ? W.attention : W.bar} />
               </View>}
             </View>
           </View>
