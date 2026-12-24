@@ -1,0 +1,155 @@
+// #6731 (parent #6730) — Pure state machine & eligibility guards for Studio single-node calls.
+import type { HubConfig } from './api';
+import type { CallExit } from './agent-call';
+import type { LiveView } from './call-session';
+import type { StudioExternalSnapshot, StudioMember } from './studio-model';
+
+export type StudioCallErrorKind =
+  | 'needAsr' | 'inUse' | 'targetError' | 'unsupported'
+  | 'closed' | 'grokLost' | 'grokDenied' | 'grokLimited';
+export type StudioCallStage = 'checking' | 'ready' | 'connecting' | 'live' | StudioCallErrorKind;
+export type StudioCallPhase = 'calling' | 'connected' | 'ended';
+export type StudioCallVoiceActivity =
+  | 'muted' | 'speaking' | 'buffering' | 'thinking' | 'recognizing' | 'sending' | 'capturing' | 'listening';
+
+export interface StudioCallTarget {
+  nodeId: string;
+  alias: string;
+  displayName: string;
+  departmentName?: string | null;
+  code?: string | null;
+  avatarUrl?: string | null;
+  networkId: string | null;
+}
+
+export interface StudioCallEndedSnapshot {
+  durationMs: number;
+  outcome?: CallExit;
+  endedAt: number;
+}
+
+export interface StudioCallControllerState {
+  active: boolean;
+  callSeq: number;
+  target: StudioCallTarget | null;
+  ended: StudioCallEndedSnapshot | null;
+}
+
+export const INITIAL_STUDIO_CALL_STATE: StudioCallControllerState = {
+  active: false, callSeq: 0, target: null, ended: null,
+};
+
+const ERROR_STAGES: ReadonlySet<StudioCallStage> = new Set<StudioCallStage>([
+  'needAsr', 'inUse', 'targetError', 'unsupported', 'closed', 'grokLost', 'grokDenied', 'grokLimited',
+]);
+
+/** Resolve a member's unique routable alias in the current network; null if not callable. */
+export function resolveStudioCallAlias(
+  member: StudioMember | null | undefined,
+  chatAliases?: ReadonlyMap<string, string> | null,
+  externalSnapshot?: StudioExternalSnapshot | null,
+): string | null {
+  if (!member || externalSnapshot || member.status === 'offline' || !chatAliases) return null;
+  const alias = chatAliases.get(member.nodeId)?.trim();
+  if (!alias) return null;
+  let matches = 0;
+  for (const candidate of chatAliases.values()) {
+    if (candidate.trim() === alias && ++matches > 1) return null;
+  }
+  return alias;
+}
+
+export function canCallStudioNode(
+  member: StudioMember | null | undefined,
+  chatAliases?: ReadonlyMap<string, string> | null,
+  externalSnapshot?: StudioExternalSnapshot | null,
+): boolean {
+  return resolveStudioCallAlias(member, chatAliases, externalSnapshot) !== null;
+}
+
+export function buildStudioCallScopedConfig(cfg: HubConfig, resolvedNetworkId?: string | null): HubConfig {
+  return { ...cfg, networkId: resolvedNetworkId?.trim() || cfg.networkId?.trim() || undefined };
+}
+
+export function resolveStudioCallPhase(
+  stage: StudioCallStage,
+  liveSince: number,
+  endedSnapshot?: StudioCallEndedSnapshot | null,
+): { phase: StudioCallPhase; error: StudioCallErrorKind | null } {
+  if (endedSnapshot) return { phase: 'ended', error: null };
+  if (stage === 'live' && liveSince > 0) return { phase: 'connected', error: null };
+  if (ERROR_STAGES.has(stage)) return { phase: 'calling', error: stage as StudioCallErrorKind };
+  return { phase: 'calling', error: null };
+}
+
+export function shouldAutoStartStudioCall(stage: StudioCallStage, autoStartedSeq: number, callSeq: number): boolean {
+  return stage === 'ready' && callSeq > 0 && autoStartedSeq !== callSeq;
+}
+
+export function resolveStudioCallVoiceActivity(live: LiveView): { activity: StudioCallVoiceActivity; summary: string } {
+  const summary = (live.heard || live.pending || live.caption || live.lastHeard || '').trim();
+  if (live.muted) return { activity: 'muted', summary };
+  if (live.output === 'speaking') return { activity: 'speaking', summary };
+  if (live.output === 'buffering') return { activity: 'buffering', summary };
+  if (live.thinking) return { activity: 'thinking', summary };
+  if (live.input === 'recognizing') return { activity: 'recognizing', summary };
+  if (live.input === 'sending') return { activity: 'sending', summary };
+  if (live.input === 'capturing') return { activity: 'capturing', summary };
+  return { activity: 'listening', summary };
+}
+
+export function dialStudioNode(
+  prev: StudioCallControllerState,
+  input: {
+    member: StudioMember;
+    chatAliases?: ReadonlyMap<string, string> | null;
+    externalSnapshot?: StudioExternalSnapshot | null;
+    resolvedNetworkId?: string | null;
+    departmentName?: string | null;
+    cfgNetworkId?: string | null;
+  },
+): StudioCallControllerState {
+  const alias = resolveStudioCallAlias(input.member, input.chatAliases, input.externalSnapshot);
+  if (!alias) return prev;
+  return {
+    active: true,
+    callSeq: prev.callSeq + 1,
+    target: {
+      nodeId: input.member.nodeId,
+      alias,
+      displayName: input.member.displayName,
+      departmentName: input.departmentName ?? input.member.groupName ?? null,
+      code: input.member.code ?? null,
+      avatarUrl: input.member.avatarUrl ?? null,
+      networkId: input.resolvedNetworkId?.trim() || input.cfgNetworkId?.trim() || null,
+    },
+    ended: null,
+  };
+}
+
+export function hangupStudioNode(
+  prev: StudioCallControllerState,
+  info?: { since?: number; outcome?: CallExit; now?: number },
+): StudioCallControllerState {
+  if (!prev.target) return prev;
+  const now = info?.now ?? Date.now();
+  return {
+    active: false,
+    callSeq: prev.callSeq,
+    target: prev.target,
+    ended: {
+      durationMs: info?.since && info.since > 0 ? Math.max(0, now - info.since) : 0,
+      outcome: info?.outcome,
+      endedAt: now,
+    },
+  };
+}
+
+export function redialStudioNode(prev: StudioCallControllerState): StudioCallControllerState {
+  if (!prev.target) return prev;
+  return { active: true, callSeq: prev.callSeq + 1, target: prev.target, ended: null };
+}
+
+export function dismissStudioCall(prev: StudioCallControllerState): StudioCallControllerState {
+  return { active: false, callSeq: prev.callSeq, target: null, ended: null };
+}

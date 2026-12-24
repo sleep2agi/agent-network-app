@@ -1,0 +1,397 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mock } from 'bun:test';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { HubConfig } from './api';
+import { initialLive, type LiveView } from './call-session';
+import { setLanguagePreference, t } from './i18n';
+import './i18n-call';
+import './i18n-studio';
+import { StudioAppearance } from './studio-appearance';
+import { studioPalette } from './studio-palette';
+import type { StudioExternalSnapshot, StudioMember } from './studio-model';
+import {
+  INITIAL_STUDIO_CALL_STATE,
+  buildStudioCallScopedConfig,
+  canCallStudioNode,
+  dialStudioNode,
+  dismissStudioCall,
+  hangupStudioNode,
+  redialStudioNode,
+  resolveStudioCallPhase,
+  resolveStudioCallVoiceActivity,
+  shouldAutoStartStudioCall,
+  type StudioCallStage,
+} from './studio-node-call';
+
+let passed = 0;
+let total = 0;
+const ck = (name: string, cond: boolean, detail = '') => {
+  total++;
+  if (cond) {
+    passed++;
+    console.log(`PASS: ${name}`);
+  } else {
+    console.log(`FAIL: ${name}${detail ? ` (${detail})` : ''}`);
+  }
+};
+
+const mkMember = (overrides: Partial<StudioMember> = {}): StudioMember => ({
+  nodeId: 'n_1',
+  alias: 'worker-alpha',
+  displayName: '研发一号',
+  status: 'online',
+  departmentId: 'dept_rd',
+  runtime: 'codex-app-server',
+  model: 'gpt-5',
+  progressPct: 0,
+  code: 'DE-001',
+  avatarUrl: null,
+  ...overrides,
+});
+
+const baseCfg: HubConfig = {
+  serverUrl: 'https://hub.example.com',
+  token: 'tok_demo',
+  username: 'admin',
+  profileId: 'prof_1',
+  networkId: 'net_default',
+};
+
+// ── 1. Eligibility guards (canCallStudioNode) ───────────────────────────────
+{
+  const aliases = new Map<string, string>([
+    ['n_1', 'worker-alpha'],
+    ['n_2', 'worker-beta'],
+  ]);
+  const online = mkMember({ nodeId: 'n_1', status: 'online' });
+  const working = mkMember({ nodeId: 'n_2', alias: 'worker-beta', status: 'working' });
+  const offline = mkMember({ nodeId: 'n_1', status: 'offline' });
+  const unmapped = mkMember({ nodeId: 'n_missing', status: 'online' });
+  const extSnap: StudioExternalSnapshot = { source: 'external', adapterId: 'mes', events: [] };
+
+  ck('online member with unique alias is callable', canCallStudioNode(online, aliases, null) === true);
+  ck('working member with unique alias is callable', canCallStudioNode(working, aliases, null) === true);
+  ck('offline member is NOT callable', canCallStudioNode(offline, aliases, null) === false);
+  ck('member missing from chatAliases is NOT callable', canCallStudioNode(unmapped, aliases, null) === false);
+  ck('external read-only snapshot blocks calling', canCallStudioNode(online, aliases, extSnap) === false);
+
+  const dupAliases = new Map<string, string>([
+    ['n_1', 'same-alias'],
+    ['n_2', 'same-alias'],
+  ]);
+  ck('duplicate/ambiguous alias in chatAliases is NOT callable', canCallStudioNode(online, dupAliases, null) === false);
+}
+
+// ── 2. Network scope isolation (buildStudioCallScopedConfig) ────────────────
+{
+  const scoped = buildStudioCallScopedConfig(baseCfg, 'net_studio_resolved');
+  ck('resolvedNetworkId overrides stale cfg.networkId', scoped.networkId === 'net_studio_resolved' && scoped.token === baseCfg.token && scoped.serverUrl === baseCfg.serverUrl);
+  const fallback = buildStudioCallScopedConfig(baseCfg, null);
+  ck('null resolvedNetworkId preserves cfg.networkId', fallback.networkId === 'net_default');
+}
+
+// ── 3. Explicit 3-phase mapping (resolveStudioCallPhase) ────────────────────
+{
+  for (const s of ['checking', 'ready', 'connecting'] as StudioCallStage[]) {
+    const res = resolveStudioCallPhase(s, 0, null);
+    ck(`stage=${s} maps to calling without error`, res.phase === 'calling' && res.error === null);
+  }
+  const liveNoSince = resolveStudioCallPhase('live', 0, null);
+  ck('stage=live with since=0 stays calling (never fakes connected)', liveNoSince.phase === 'calling' && liveNoSince.error === null);
+
+  const liveConnected = resolveStudioCallPhase('live', Date.now() - 5000, null);
+  ck('stage=live with since>0 maps to connected', liveConnected.phase === 'connected' && liveConnected.error === null);
+
+  for (const errStage of ['needAsr', 'inUse', 'targetError', 'unsupported', 'closed', 'grokLost', 'grokDenied', 'grokLimited'] as StudioCallStage[]) {
+    const res = resolveStudioCallPhase(errStage, 0, null);
+    ck(`recoverable error stage=${errStage} maps to calling + error`, res.phase === 'calling' && res.error === errStage);
+  }
+
+  const ended = resolveStudioCallPhase('live', 12345, { durationMs: 42_000, endedAt: 54345, outcome: { nodeId: 'n_1', taskId: 't_1', state: 'working' } });
+  ck('ended snapshot always resolves to ended phase', ended.phase === 'ended' && ended.error === null);
+}
+
+// ── 4. Auto-start once-per-callSeq guard (shouldAutoStartStudioCall) ────────
+{
+  ck('ready + fresh callSeq triggers auto-start', shouldAutoStartStudioCall('ready', 0, 1) === true);
+  ck('same callSeq already started does NOT re-trigger', shouldAutoStartStudioCall('ready', 1, 1) === false);
+  ck('non-ready stages never auto-start', (
+    !shouldAutoStartStudioCall('checking', 0, 1)
+    && !shouldAutoStartStudioCall('connecting', 0, 1)
+    && !shouldAutoStartStudioCall('live', 0, 1)
+    && !shouldAutoStartStudioCall('needAsr', 0, 1)
+  ));
+  ck('incremented callSeq after switch/redial auto-starts again', shouldAutoStartStudioCall('ready', 1, 2) === true);
+}
+
+// ── 5. Controller transitions & cross-node callSeq isolation ────────────────
+{
+  const aliases = new Map<string, string>([
+    ['n_1', 'worker-alpha'],
+    ['n_2', 'worker-beta'],
+  ]);
+  const m1 = mkMember({ nodeId: 'n_1', alias: 'worker-alpha', displayName: '研发一号' });
+  const m2 = mkMember({ nodeId: 'n_2', alias: 'worker-beta', displayName: '测试二号' });
+  const mOffline = mkMember({ nodeId: 'n_1', status: 'offline' });
+
+  const s1 = dialStudioNode(INITIAL_STUDIO_CALL_STATE, {
+    member: m1,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+    departmentName: '客户端团队',
+    cfgNetworkId: baseCfg.networkId,
+  });
+  ck('dialStudioNode activates call with callSeq=1 and resolved networkId', (
+    s1.active === true
+    && s1.callSeq === 1
+    && s1.target?.nodeId === 'n_1'
+    && s1.target?.alias === 'worker-alpha'
+    && s1.target?.networkId === 'net_team_a'
+    && s1.ended === null
+  ));
+
+  const sBlocked = dialStudioNode(s1, {
+    member: mOffline,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+  });
+  ck('dialStudioNode refuses offline member without disturbing active call', sBlocked === s1);
+
+  const s2 = dialStudioNode(s1, {
+    member: m2,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+    departmentName: '测试团队',
+  });
+  ck('switching target increments callSeq for strict unmount/remount lock isolation', (
+    s2.active === true
+    && s2.callSeq === 2
+    && s2.target?.nodeId === 'n_2'
+    && s2.target?.alias === 'worker-beta'
+    && s2.ended === null
+  ));
+
+  const s3 = hangupStudioNode(s2, {
+    since: 100_000,
+    now: 165_000,
+    outcome: { nodeId: 'n_2', taskId: 'task_99', state: 'reply' },
+  });
+  ck('hangupStudioNode transitions to ended with duration and outcome preserved', (
+    s3.active === false
+    && s3.target?.nodeId === 'n_2'
+    && s3.ended?.durationMs === 65_000
+    && s3.ended?.outcome?.state === 'reply'
+  ));
+
+  const s4 = redialStudioNode(s3);
+  ck('redialStudioNode increments callSeq and clears ended snapshot', (
+    s4.active === true
+    && s4.callSeq === 3
+    && s4.target?.nodeId === 'n_2'
+    && s4.ended === null
+  ));
+
+  const s5 = dismissStudioCall(s4);
+  ck('dismissStudioCall clears target/ended while preserving monotonic callSeq', (
+    s5.active === false
+    && s5.target === null
+    && s5.ended === null
+    && s5.callSeq === 3
+  ));
+}
+
+// ── 6. Voice sub-state activity mapping ─────────────────────────────────────
+{
+  const muted = resolveStudioCallVoiceActivity({ ...initialLive, since: 1, muted: true });
+  ck('muted maps to muted state', muted.activity === 'muted');
+  const speaking = resolveStudioCallVoiceActivity({ ...initialLive, since: 1, output: 'speaking', caption: '正在播报结果' });
+  ck('speaking output maps to speaking + caption summary', speaking.activity === 'speaking' && speaking.summary === '正在播报结果');
+  const thinking = resolveStudioCallVoiceActivity({ ...initialLive, since: 1, thinking: true, lastHeard: '帮我看下 CI' });
+  ck('thinking maps to thinking + lastHeard summary', thinking.activity === 'thinking' && thinking.summary === '帮我看下 CI');
+  const recognizing = resolveStudioCallVoiceActivity({ ...initialLive, since: 1, input: 'recognizing', heard: '测试语音' });
+  ck('recognizing maps to recognizing + heard summary', recognizing.activity === 'recognizing' && recognizing.summary === '测试语音');
+}
+
+// ── 7. StudioNodeCallPanel rendering across phases & both palettes ──────────
+function host({ children, testID, accessibilityLabel }: any) {
+  const props: Record<string, string> = {};
+  if (testID) props['data-testid'] = testID;
+  if (accessibilityLabel) props['aria-label'] = accessibilityLabel;
+  return h('div', Object.keys(props).length ? props : null, typeof children === 'function' ? children({ pressed: false, hovered: false, focused: false }) : children ?? null);
+}
+mock.module('react-native', () => ({
+  Platform: { OS: 'web' },
+  View: host,
+  Pressable: host,
+  ActivityIndicator: host,
+}));
+mock.module('./ui-text', () => ({ Text: host }));
+mock.module('./icons', () => ({ Ionicons: ({ name }: any) => h('span', { 'data-icon': name }) }));
+mock.module('./StudioPersonMark', () => ({ StudioPersonMark: ({ alias }: any) => h('span', { 'data-mark': alias }) }));
+mock.module('./useAgentCall', () => ({ useAgentCall: () => { throw new Error('useCallHook override expected in test'); } }));
+
+const { StudioNodeCallPanel } = await import('./StudioNodeCallPanel');
+
+function makeMockCallHook(stage: StudioCallStage, live: Partial<LiveView> = {}, level = 0) {
+  let calls = 0;
+  const hook = () => {
+    calls++;
+    return {
+      stage,
+      live: { ...initialLive, ...live },
+      level,
+      nodeId: 'n_1',
+      speech: null,
+      session: { toggleMute: () => {} } as any,
+      start: async () => {},
+      end: () => {},
+      retry: () => {},
+      settings: () => {},
+      edit: () => {},
+    };
+  };
+  return { hook, count: () => calls };
+}
+
+setLanguagePreference('zh');
+
+const activeState = dialStudioNode(INITIAL_STUDIO_CALL_STATE, {
+  member: mkMember(),
+  chatAliases: new Map([['n_1', 'worker-alpha']]),
+  externalSnapshot: null,
+  resolvedNetworkId: 'net_1',
+  departmentName: '客户端团队',
+});
+
+for (const mode of ['dark', 'light'] as const) {
+  // Calling phase
+  const callingMock = makeMockCallHook('connecting');
+  const callingHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette(mode) },
+      h(StudioNodeCallPanel, {
+        cfg: baseCfg,
+        state: activeState,
+        onHangup: () => {},
+        onRedial: () => {},
+        onClose: () => {},
+        useCallHook: callingMock.hook as any,
+      }),
+    ),
+  );
+  ck(`${mode} calling renders panel, identity, calling badge, and hangup button`, (
+    callingHtml.includes('studio-node-call-panel')
+    && callingHtml.includes('研发一号')
+    && callingHtml.includes('客户端团队')
+    && callingHtml.includes('呼叫中…')
+    && callingHtml.includes('studio-call-hangup')
+  ));
+
+  // Error sub-state (needAsr)
+  const errMock = makeMockCallHook('needAsr');
+  const errHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette(mode) },
+      h(StudioNodeCallPanel, {
+        cfg: baseCfg,
+        state: activeState,
+        onHangup: () => {},
+        onRedial: () => {},
+        onClose: () => {},
+        useCallHook: errMock.hook as any,
+      }),
+    ),
+  );
+  ck(`${mode} needAsr renders error explanation + retry & close buttons`, (
+    errHtml.includes('还没启用语音识别')
+    && errHtml.includes('studio-call-retry')
+    && errHtml.includes('studio-call-close')
+  ));
+
+  // Connected phase
+  const liveMock = makeMockCallHook('live', { since: Date.now() - 75_000, heard: '请帮我核对 PR', muted: false }, 0.45);
+  const liveHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette(mode) },
+      h(StudioNodeCallPanel, {
+        cfg: baseCfg,
+        state: activeState,
+        onHangup: () => {},
+        onRedial: () => {},
+        onClose: () => {},
+        onOpenChat: () => {},
+        useCallHook: liveMock.hook as any,
+      }),
+    ),
+  );
+  ck(`${mode} connected renders in-call badge, MM:SS timer, level meter, transcript, mute, chat, hangup`, (
+    liveHtml.includes('通话中')
+    && liveHtml.includes('studio-call-timer')
+    && liveHtml.includes('01:15')
+    && liveHtml.includes('studio-call-level')
+    && liveHtml.includes('请帮我核对 PR')
+    && liveHtml.includes('studio-call-mute')
+    && liveHtml.includes('studio-call-chat')
+    && liveHtml.includes('studio-call-hangup')
+  ));
+}
+
+// Ended phase does NOT mount useCallHook (mic & lock guaranteed released)
+const endedState = hangupStudioNode(activeState, {
+  since: 1000,
+  now: 66_000,
+  outcome: { nodeId: 'n_1', taskId: 't_1', state: 'working' },
+});
+const neverCalled = makeMockCallHook('live', { since: 1 });
+const endedHtml = renderToStaticMarkup(
+  h(StudioAppearance.Provider, { value: studioPalette('dark') },
+    h(StudioNodeCallPanel, {
+      cfg: baseCfg,
+      state: endedState,
+      onHangup: () => {},
+      onRedial: () => {},
+      onClose: () => {},
+      useCallHook: neverCalled.hook as any,
+    }),
+  ),
+);
+ck('ended phase renders ended status, duration, CallExit summary, redial & close without mounting useAgentCall', (
+  neverCalled.count() === 0
+  && endedHtml.includes('已挂断')
+  && endedHtml.includes('01:05')
+  && endedHtml.includes('任务仍在进行')
+  && endedHtml.includes('studio-call-redial')
+  && endedHtml.includes('studio-call-close')
+));
+
+// ── 8. Bilingual i18n & Studio palette guard ────────────────────────────────
+for (const key of [
+  'studio.call.calling',
+  'studio.call.connected',
+  'studio.call.ended',
+  'studio.call.hangup',
+  'studio.call.mute',
+  'studio.call.unmute',
+  'studio.call.redial',
+  'studio.call.close',
+  'studio.call.retry',
+  'studio.call.chat',
+]) {
+  setLanguagePreference('zh');
+  const zh = t(key);
+  setLanguagePreference('en');
+  const en = t(key);
+  ck(`i18n key ${key} has distinct zh/en copy`, zh !== key && en !== key && zh !== en, `${zh} / ${en}`);
+}
+setLanguagePreference('system');
+
+const panelSrc = readFileSync(new URL('./StudioNodeCallPanel.tsx', import.meta.url), 'utf8');
+ck('StudioNodeCallPanel uses useStudioPalette and never hardcodes global theme colors', (
+  panelSrc.includes('useStudioPalette(')
+  && !/\bcolors\.(bg|card|text|border|subtleFill|floatingBg)\b/.test(panelSrc)
+));
+
+console.log(`\nstudio-node-call: ${passed}/${total} passed`);
+assert.equal(passed, total);
