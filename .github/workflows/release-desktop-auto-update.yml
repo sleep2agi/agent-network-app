@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.792:
+            - 主题白点 RGB：客户端「设置 → 外观」与作战室顶栏主题菜单新增手动输入 R/G/B（180–255 整数）白点，支持输入校验、即时预览、本机持久化/多窗口同步与一键恢复默认 255,255,255；作战室跟随客户端主题同步更新，经典深蓝保持固定配色。 / Theme white point RGB: Settings → Appearance and the Studio topbar theme menu now accept manual R/G/B white-point values (180–255 integers) with validation, live preview, local persistence and multi-window sync plus one-click reset to 255,255,255; Studio follow/light/dark palettes update with the app theme while classic blue stays fixed.
+            - 组织矩阵提速：500 人组织矩阵复用中文排序器与成员排序结果，减少重复比较和头像排序，加载与排序更快；保留在线优先、中文姓名顺序与可读性。 / Faster organization matrix: the 500-person organization matrix now shares one Chinese collator and reuses sorted member order for avatars, cutting repeated comparisons and avatar sorting; online-first ordering, Chinese name order and readability stay intact.
+
             What's new in 0.2.791:
             - 作战室员工详情：先显示姓名、团队、状态与当前工作，再提供对话派活主按钮和语音通话次按钮；无关联任务、无协作伙伴或无交接时收成一行提示，关联任务显示编号、标题与进度，协作伙伴展示员工头像与上下游方向。
             - 交接记录：去掉逐条边框，时间右对齐，长摘要可展开和收起；保留重复交接合并、全部记录展开与返回概览，沿用作战室深浅主题配色。
@@ -2833,38 +2837,6 @@ jobs:
 
             What's new in 0.2.278:
             - 建 OpenCode V2 节点时，这台机器已上报的模型可以直接点选，不必再对着一串不能点的名字手填。
-
-            What's new in 0.2.277:
-            - 定时任务的关注人改成头像胶囊，不再把全部账号平铺在表单里。点卡片即可添加或移除。
-
-            What's new in 0.2.276:
-            - OpenCode V2 节点切换模型时，列表来自该节点自己的模型目录，不再用内置名单。目录为空或不是 V2 时，仍可手填 provider/model。
-
-            What's new in 0.2.275:
-            - 关于页的标志居中，并缩小，不再贴在左边。
-
-            What's new in 0.2.274:
-            - 侧栏标志缩小到和下方图标一样大，不再压到旁边的文字。
-
-            What's new in 0.2.273:
-            - 换上新的 AN 标志。浅色和深色使用对应笔画，小图标用加粗版。
-
-            What's new in 0.2.272:
-            - 保存节点密钥后可以选择稍后重启。节点正在执行任务时不会强制重启。
-
-            What's new in 0.2.271:
-            - 定时任务可以添加关注人。被添加的人能看到并编辑该计划；不能改关注人名单，也不能取消或立即运行。
-
-            What's new in 0.2.270:
-            - 组织架构页调整 Agent 部门时，失败提示按真实原因显示：部门不存在、节点不存在、没有权限分别给出可读说明，不再都落到「操作失败」。
-
-            What's new in 0.2.269:
-            - 「环境变量 / 密钥」页标明只读，并新增一步跳转到「Hub 令牌 · API 密钥库」；添加或替换密钥不再需要自己找入口。
-            - Hub 老版本返回 HTML 时提示「当前 Hub 版本还没有密钥目录接口，请先升级 Hub」，不再显示成设置失败。
-
-            What's new in 0.2.268:
-            - 任务评论正文按 Markdown 显示：标题、粗体、行内代码、列表和表格不再露出原字符；「评论」区与「动态」区行为一致。
-            - 评论可复制 Markdown 原文：触屏长按正文，鼠标设备点「复制」；「动态」里的长评论保留 8 行折叠，可展开/收起。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
