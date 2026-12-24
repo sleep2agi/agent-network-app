@@ -397,7 +397,7 @@ export async function checkDesktopUpdate(
     activePlatform = platform;
     activeRouteChecker = opts.checkRoute ?? (!checkOverride ? checkDesktopRouteViaRust : undefined);
 
-    const runCheck = async (): Promise<DesktopUpdateState> => {
+    const computeCheck = async (): Promise<DesktopUpdateState> => {
       // Legacy / injected single-check path (preserves all existing unit test seams)
       if (checkOverride && !opts.checkRoute) {
         const found = await checkOverride({ timeout: 20_000 });
@@ -422,22 +422,10 @@ export async function checkDesktopUpdate(
         const newerMirror = rawMirror && (!pendingUpdate || compareVersions(rawMirror.version, pendingUpdate.version) === 1)
           ? rawMirror
           : undefined;
-        lastCheckedAt = Date.now();
         if (!pendingUpdate) {
-          if (newerMirror) {
-            if (fromManualCheck || (dismissed && newerMirror.version !== dismissedVersion)) {
-              dismissed = false;
-              dismissedVersion = undefined;
-            }
-            return publish({ kind: 'up-to-date', mirrorUpdate: newerMirror });
-          }
-          return publish({ kind: 'up-to-date' });
+          return newerMirror ? { kind: 'up-to-date', mirrorUpdate: newerMirror } : { kind: 'up-to-date' };
         }
-        if (fromManualCheck || (dismissed && pendingUpdate.version !== dismissedVersion)) {
-          dismissed = false;
-          dismissedVersion = undefined;
-        }
-        return publish({
+        return {
           kind: 'available',
           version: pendingUpdate.version,
           notes: pendingUpdate.body || '此版本包含功能改进和问题修复。',
@@ -445,7 +433,7 @@ export async function checkDesktopUpdate(
           source: primarySource,
           publishedAt: desktopUpdatePublishedAt(pendingUpdate.rawJson),
           ...(newerMirror ? { mirrorUpdate: newerMirror } : {}),
-        });
+        };
       }
 
       // #6737 Dual-source route check: concurrently query anet.sh ("github") and ModelScope ("mirror").
@@ -465,12 +453,7 @@ export async function checkDesktopUpdate(
         if (!opts.checkRoute) {
           const { check } = await import('@tauri-apps/plugin-updater');
           const fallback = await check({ timeout: 20_000 });
-          if (fallback) {
-            pendingUpdate = fallback as DesktopRouteUpdateHandle;
-          } else {
-            lastCheckedAt = Date.now();
-            return publish({ kind: 'up-to-date' });
-          }
+          pendingUpdate = fallback ? (fallback as DesktopRouteUpdateHandle) : undefined;
         } else {
           throw ghRes.reason ?? mirrorRes.reason;
         }
@@ -515,23 +498,11 @@ export async function checkDesktopUpdate(
         ? fallbackMirrorUpdate
         : undefined;
 
-      lastCheckedAt = Date.now();
       if (!pendingUpdate) {
-        if (newerMirror) {
-          if (fromManualCheck || (dismissed && newerMirror.version !== dismissedVersion)) {
-            dismissed = false;
-            dismissedVersion = undefined;
-          }
-          return publish({ kind: 'up-to-date', mirrorUpdate: newerMirror });
-        }
-        return publish({ kind: 'up-to-date' });
+        return newerMirror ? { kind: 'up-to-date', mirrorUpdate: newerMirror } : { kind: 'up-to-date' };
       }
 
-      if (fromManualCheck || (dismissed && pendingUpdate.version !== dismissedVersion)) {
-        dismissed = false;
-        dismissedVersion = undefined;
-      }
-      return publish({
+      return {
         kind: 'available',
         version: pendingUpdate.version,
         notes: pendingUpdate.body || '此版本包含功能改进和问题修复。',
@@ -539,18 +510,31 @@ export async function checkDesktopUpdate(
         source: primarySource,
         publishedAt: desktopUpdatePublishedAt(pendingUpdate.rawJson),
         ...(newerMirror ? { mirrorUpdate: newerMirror } : {}),
-      });
+      };
     };
 
     try {
-      return opts.manual
-        ? await atLeast(runCheck(), opts.minVisibleMs ?? 700, {
+      const next = opts.manual
+        ? await atLeast(computeCheck(), opts.minVisibleMs ?? 700, {
           now: () => Date.now(),
           sleep: opts.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
         })
-        : await runCheck();
+        : await computeCheck();
+      lastCheckedAt = Date.now();
+      const targetVersion = next.kind === 'available'
+        ? next.version
+        : next.kind === 'up-to-date'
+          ? next.mirrorUpdate?.version
+          : undefined;
+      if (targetVersion && (fromManualCheck || (dismissed && targetVersion !== dismissedVersion))) {
+        dismissed = false;
+        dismissedVersion = undefined;
+      }
+      checkInFlight = undefined;
+      return publish(next);
     } catch (error: any) {
       lastCheckedAt = Date.now();
+      checkInFlight = undefined;
       return publish({ kind: 'error', message: error?.message || String(error) });
     } finally {
       checkInFlight = undefined;

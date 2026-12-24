@@ -316,6 +316,75 @@ function makeHandle(
   }
 }
 
+// ── 8. Manual check holds checking until minVisibleMs and clears checkInFlight before publish ─
+{
+  __resetDesktopUpdaterForTest();
+  let available = false;
+  let releaseSleep: (() => void) | null = null;
+  let sleepCalls = 0;
+  const g = globalThis as any;
+  const prevTauri = g.__TAURI_INTERNALS__;
+  const prevWindow = g.window;
+  g.window = g;
+  g.__TAURI_INTERNALS__ = {
+    invoke: async (cmd: string) => {
+      if (cmd === 'plugin:updater|check') {
+        if (available) return { rid: 1018, currentVersion: '0.2.241', version: '99.0.0', body: 'fixture notes' };
+        return null;
+      }
+      return null;
+    },
+  };
+  try {
+    let triggered = false;
+    let secondCheckPromise: Promise<any> | null = null;
+    const unsub = subscribeDesktopUpdates(() => {
+      if (desktopUpdateSnapshot().kind === 'up-to-date' && !triggered) {
+        triggered = true;
+        available = true;
+        secondCheckPromise = checkDesktopUpdate(undefined, {
+          manual: true,
+          minVisibleMs: 1,
+          sleep: async () => undefined,
+          currentVersion: '0.2.787',
+          mirrorFetch: (async () => new Response('err', { status: 500 })) as unknown as typeof fetch,
+          mirrorPlatform: 'windows',
+        });
+      }
+    });
+    let resolveSleepStarted!: () => void;
+    const sleepStarted = new Promise<void>(resolve => { resolveSleepStarted = resolve; });
+    const firstCheckPromise = checkDesktopUpdate(undefined, {
+      manual: true,
+      minVisibleMs: 700,
+      sleep: () => new Promise<void>(resolve => {
+        sleepCalls++;
+        releaseSleep = resolve;
+        resolveSleepStarted();
+      }),
+      currentVersion: '0.2.787',
+      mirrorFetch: (async () => new Response('err', { status: 500 })) as unknown as typeof fetch,
+      mirrorPlatform: 'windows',
+    });
+    await sleepStarted;
+    const duringSleep = desktopUpdateSnapshot();
+    ck('manual check keeps state=checking while minVisibleMs sleep is pending',
+      sleepCalls === 1 && duringSleep.kind === 'checking',
+      `sleepCalls=${sleepCalls}, kind=${duringSleep.kind}`);
+    releaseSleep?.();
+    await firstCheckPromise;
+    const secondRes = secondCheckPromise ? await secondCheckPromise : null;
+    unsub();
+    ck('immediate re-click on up-to-date publication is not swallowed by stale checkInFlight',
+      secondRes?.kind === 'available' && secondRes.version === '99.0.0',
+      `secondRes=${JSON.stringify(secondRes)}`);
+  } finally {
+    g.__TAURI_INTERNALS__ = prevTauri;
+    if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
+  }
+}
+
 __resetDesktopUpdaterForTest();
 console.log(`\ndesktop-updater-failover: ${passed}/${total} passed`);
+assert.equal(passed, total, `${total - passed} assertion(s) failed`);
 assert.equal(passed, total);
