@@ -205,6 +205,8 @@ registerTranslations({
   'studio.hudStreamEmpty': ['暂时没有新的协作记录', 'No recent handoffs'],
   'studio.teamDetails': ['团队详情', 'Details'],
   'studio.dispatch': ['对话派活', 'Chat & assign'],
+  'studio.chooseRecipient': ['按账号选择收件人', 'Choose a recipient by account'],
+  'studio.namesakeHint': ['同名员工，点此选择', 'Same name · choose a recipient'],
   'studio.dispatchTo': ['与 {name} 对话派活', 'Chat with {name}'],
   'studio.dispatchBack': ['返回员工详情', 'Back to employee'],
   'studio.inspectorBack': ['返回概览', 'Back to overview'],
