@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mock } from 'bun:test';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { setLanguagePreference, t } from './i18n';
+import './i18n-studio';
+import { StudioAppearance } from './studio-appearance';
+import { studioPalette } from './studio-palette';
+import { buildStudioTopology } from './studio-canvas-model';
+import type { StudioMember, StudioMetrics } from './studio-model';
+
+let passed = 0;
+let total = 0;
+const ck = (name: string, cond: boolean, detail = '') => {
+  total++;
+  if (cond) {
+    passed++;
+    console.log(`PASS: ${name}`);
+  } else {
+    console.log(`FAIL: ${name}${detail ? ` (${detail})` : ''}`);
+  }
+};
+
+// Interactive host capturing onPress handlers by testID for real click assertions.
+const pressHandlers = new Map<string, (ev?: any) => void>();
+function host({ children, testID, accessibilityLabel, accessibilityState, onPress }: any) {
+  if (testID && typeof onPress === 'function') pressHandlers.set(testID, onPress);
+  const props: Record<string, string> = {};
+  if (testID) props['data-testid'] = testID;
+  if (accessibilityLabel) props['aria-label'] = accessibilityLabel;
+  if (accessibilityState?.selected !== undefined) props['aria-selected'] = String(accessibilityState.selected);
+  return h('div', Object.keys(props).length ? props : null, typeof children === 'function' ? children({ pressed: false, hovered: false, focused: false }) : children ?? null);
+}
+
+mock.module('react-native', () => ({
+  Platform: { OS: 'web' },
+  View: host,
+  Pressable: host,
+  ScrollView: host,
+  ActivityIndicator: host,
+  Image: host,
+  AccessibilityInfo: { addEventListener: () => ({ remove: () => {} }), isReduceMotionEnabled: async () => true },
+  Animated: { View: host, Value: class { constructor(public v: number) {} }, timing: () => ({ start: () => {}, stop: () => {} }) },
+  StyleSheet: { create: (x: any) => x, absoluteFillObject: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 } },
+}));
+mock.module('./StudioTransferLights', () => ({ StudioTransferLights: () => null }));
+mock.module('./use-studio-zoom', () => ({ useStudioZoom: () => ({ scale: 1, zoomIn: () => {}, zoomOut: () => {}, reset: () => {}, scrollRef: { current: null }, contentRef: { current: null }, onWheel: () => {} }) }));
+mock.module('./ui-text', () => ({ Text: host }));
+mock.module('./icons', () => ({ Ionicons: ({ name }: any) => h('span', { 'data-icon': name }) }));
+mock.module('react-native-svg', () => ({
+  default: host,
+  Circle: host,
+  Defs: host,
+  G: host,
+  Line: host,
+  LinearGradient: host,
+  Path: host,
+  Pattern: host,
+  Polygon: host,
+  RadialGradient: host,
+  Rect: host,
+  Stop: host,
+}));
+mock.module('./StudioPersonMark', () => ({
+  StudioPersonMark: () => h('span', null),
+  StudioPortrait: () => h('span', null),
+}));
+mock.module('./StudioHandoffLine', () => ({ StudioHandoffLine: () => h('span', null) }));
+mock.module('./use-studio-frame', () => ({ useStudioFrame: () => ({ frameState: 'loaded', denied: false, source: null, key: 'k', onLoad: () => {}, onError: () => {}, retry: () => {} }) }));
+
+const { default: StudioRightHud } = await import('./StudioRightHud');
+const { default: StudioTopologyCanvas } = await import('./StudioTopologyCanvas');
+
+const members: StudioMember[] = [
+  {
+    nodeId: 'n_cmd',
+    alias: 'cmd-lead',
+    displayName: '指挥官',
+    status: 'working',
+    departmentId: 'dept_cmd',
+    runtime: 'codex-app-server',
+    model: 'gpt-5',
+    progressPct: 60,
+    isCommander: true,
+    code: 'CMD',
+  },
+  {
+    nodeId: 'n_online',
+    alias: 'dev-alpha',
+    displayName: '研发一号',
+    status: 'online',
+    departmentId: 'dept_rd',
+    runtime: 'codex-app-server',
+    model: 'gpt-5',
+    progressPct: 40,
+    code: 'RD-1',
+  },
+  {
+    nodeId: 'n_offline',
+    alias: 'dev-offline',
+    displayName: '离线节点',
+    status: 'offline',
+    departmentId: 'dept_rd',
+    runtime: 'codex-app-server',
+    model: 'gpt-5',
+    progressPct: 0,
+    code: 'RD-2',
+  },
+];
+const metrics: StudioMetrics = {
+  totalMembers: 3,
+  onlineCount: 2,
+  workingCount: 1,
+  activeItems: 2,
+  doneItems: 1,
+  collabEvents: 0,
+};
+const topology = buildStudioTopology({
+  members,
+  requirements: [],
+  metrics,
+  orgData: null,
+  selectedOrgId: 'all',
+  liveFlowEvents: [],
+  liveFlowEdges: [],
+  defaultGroupName: '研发部',
+});
+
+setLanguagePreference('zh');
+
+// ── 1. StudioRightHud Employee Inspector call button ────────────────────────
+{
+  let calledCount = 0;
+  pressHandlers.clear();
+  const html = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioRightHud, {
+        width: 420,
+        wide: true,
+        degraded: false,
+        orgLabel: '研发部',
+        topology,
+        requirements: [],
+        liveFlowEvents: [],
+        metrics,
+        externalSnapshot: null,
+        selectedMemberId: 'n_online',
+        onSelectMember: () => {},
+        onChat: () => {},
+        onCall: () => { calledCount++; },
+        activeCallNodeId: null,
+        onSelectBoardCard: () => {},
+        onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  ck('Inspector renders studio-inspector-call beside studio-inspector-chat', html.includes('studio-inspector-chat') && html.includes('studio-inspector-call') && html.includes('语音通话'));
+  pressHandlers.get('studio-inspector-call')?.();
+  ck('Clicking studio-inspector-call invokes onCall directly', calledCount === 1);
+
+  const activeHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('light') },
+      h(StudioRightHud, {
+        width: 420,
+        wide: true,
+        degraded: false,
+        orgLabel: '研发部',
+        topology,
+        requirements: [],
+        liveFlowEvents: [],
+        metrics,
+        externalSnapshot: null,
+        selectedMemberId: 'n_online',
+        onSelectMember: () => {},
+        onChat: () => {},
+        onCall: () => {},
+        activeCallNodeId: 'n_online',
+        onSelectBoardCard: () => {},
+        onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  ck('Inspector highlights active call state when activeCallNodeId matches', activeHtml.includes('studio-inspector-call') && activeHtml.includes('通话中') && activeHtml.includes('aria-selected="true"'));
+
+  const blockedHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioRightHud, {
+        width: 420,
+        wide: true,
+        degraded: false,
+        orgLabel: '研发部',
+        topology,
+        requirements: [],
+        liveFlowEvents: [],
+        metrics,
+        externalSnapshot: null,
+        selectedMemberId: 'n_offline',
+        onSelectMember: () => {},
+        onChat: () => {},
+        onCall: undefined,
+        onSelectBoardCard: () => {},
+        onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  ck('Inspector hides studio-inspector-call when node is not callable', !blockedHtml.includes('studio-inspector-call'));
+
+  const extHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioRightHud, {
+        width: 420,
+        wide: true,
+        degraded: false,
+        orgLabel: '研发部',
+        topology,
+        requirements: [],
+        liveFlowEvents: [],
+        metrics,
+        externalSnapshot: { source: 'external', adapterId: 'mes', events: [] },
+        selectedMemberId: 'n_online',
+        onSelectMember: () => {},
+        onChat: () => {},
+        onCall: () => {},
+        onSelectBoardCard: () => {},
+        onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  ck('Inspector hides studio-inspector-call in externalSnapshot read-only mode', !extHtml.includes('studio-inspector-call'));
+}
+
+// ── 2. StudioTopologyCanvas one-click node call buttons ─────────────────────
+{
+  const callableSet = new Set(['n_cmd', 'n_online']);
+  const calledIds: string[] = [];
+  const selectedIds: Array<string | null> = [];
+  pressHandlers.clear();
+
+  const canvasHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioTopologyCanvas, {
+        topology,
+        selectedMemberId: null,
+        onSelectMember: id => selectedIds.push(id),
+        orgLabel: '研发部',
+        canCallNode: id => callableSet.has(id),
+        activeCallNodeId: 'n_online',
+        onCallNode: id => calledIds.push(id),
+      }),
+    ),
+  );
+
+  ck('Topology renders call button for callable specialist node', canvasHtml.includes('studio-node-call-n_online'));
+  ck('Topology preserves studio-node-label-n_online cleanly', canvasHtml.includes('studio-node-label-n_online'));
+  ck('Topology hides call button for offline/non-callable node', !canvasHtml.includes('studio-node-call-n_offline'));
+  if (topology.hub) {
+    ck('Topology LeftHubCard renders call button for callable commander', canvasHtml.includes(`studio-node-call-${topology.hub.node.nodeId}`));
+  }
+
+  let stopped = false;
+  pressHandlers.get('studio-node-call-n_online')?.({ stopPropagation: () => { stopped = true; } });
+  ck('Clicking topology node call button stops propagation and dials node directly without selecting', (
+    stopped === true
+    && calledIds.length === 1
+    && calledIds[0] === 'n_online'
+    && selectedIds.length === 0
+  ));
+}
+
+// ── 3. StudioScreen wiring, persistence across view switches & scope cleanup ─
+const screenSrc = readFileSync(new URL('./StudioScreen.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+ck('StudioScreen imports and mounts StudioNodeCallPanel', screenSrc.includes("import { StudioNodeCallPanel } from './StudioNodeCallPanel'") && screenSrc.includes('<StudioNodeCallPanel'));
+ck('StudioScreen uses studio-node-call state transitions', (
+  screenSrc.includes('dialStudioNode')
+  && screenSrc.includes('hangupStudioNode')
+  && screenSrc.includes('redialStudioNode')
+  && screenSrc.includes('dismissStudioCall')
+  && screenSrc.includes('canCallStudioNode')
+));
+ck('StudioScreen auto-dismisses active call when network/account/externalSnapshot scope changes', (
+  screenSrc.includes('callScopeKey')
+  && screenSrc.includes('dismissStudioCall')
+));
+ck('StudioScreen wires onCall/activeCallNodeId into StudioRightHud', screenSrc.includes('onCall={') && screenSrc.includes('activeCallNodeId={activeCallNodeId}'));
+ck('StudioScreen wires canCallNode/onCallNode into StudioTopologyCanvas', screenSrc.includes('canCallNode={canCallNode}') && screenSrc.includes('onCallNode={startNodeCall}'));
+ck('StudioScreen mounts StudioNodeCallPanel above view switch (keeps call live across views)', (
+  screenSrc.indexOf('<StudioNodeCallPanel') > 0
+  && screenSrc.indexOf('<StudioNodeCallPanel') < screenSrc.indexOf('<StudioPanoramaCanvas')
+));
+
+// ── 4. Bilingual call trigger copy ──────────────────────────────────────────
+setLanguagePreference('zh');
+const zhCall = t('studio.call.voiceCall');
+const zhLabel = t('studio.call.callNode', { name: '研发一号' });
+setLanguagePreference('en');
+const enCall = t('studio.call.voiceCall');
+const enLabel = t('studio.call.callNode', { name: 'Dev 1' });
+setLanguagePreference('system');
+ck('studio.call.voiceCall has distinct zh/en copy', zhCall === '语音通话' && enCall === 'Voice call', `${zhCall}/${enCall}`);
+ck('studio.call.callNode interpolates node name in zh/en', zhLabel.includes('研发一号') && enLabel.includes('Dev 1'), `${zhLabel}/${enLabel}`);
+
+console.log(`\nstudio-call-wiring: ${passed}/${total} passed`);
+assert.equal(passed, total);
