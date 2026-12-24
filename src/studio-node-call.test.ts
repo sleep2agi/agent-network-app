@@ -247,7 +247,7 @@ function makeMockCallHook(stage: StudioCallStage, live: Partial<LiveView> = {}, 
       level,
       nodeId: 'n_1',
       speech: null,
-      session: { toggleMute: () => {} } as any,
+      session: { mute: () => {} } as any,
       start: async () => {},
       end: () => {},
       retry: () => {},
@@ -388,8 +388,9 @@ for (const key of [
 setLanguagePreference('system');
 
 const panelSrc = readFileSync(new URL('./StudioNodeCallPanel.tsx', import.meta.url), 'utf8');
-ck('StudioNodeCallPanel uses useStudioPalette and never hardcodes global theme colors', (
-  panelSrc.includes('useStudioPalette(')
+ck('StudioNodeCallPanel wires CallSession.mute() and uses useStudioPalette without global theme colors', (
+  panelSrc.includes('call.session?.mute()')
+  && panelSrc.includes('useStudioPalette(')
   && !/\bcolors\.(bg|card|text|border|subtleFill|floatingBg)\b/.test(panelSrc)
 ));
 

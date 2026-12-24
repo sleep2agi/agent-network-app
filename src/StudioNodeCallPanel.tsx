@@ -172,7 +172,7 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, onHangup, onClos
             <>
               <CallActionBtn testID="studio-call-mute" label={t(call.live.muted ? 'studio.call.unmute' : 'studio.call.mute')}
                 icon={call.live.muted ? 'mic-off-outline' : 'mic-outline'} tone={call.live.muted ? 'warn' : 'neutral'}
-                selected={call.live.muted} onPress={() => call.session?.toggleMute()} />
+                selected={call.live.muted} onPress={() => call.session?.mute()} />
               {onOpenChat && <CallActionBtn testID="studio-call-chat" label={t('studio.call.chat')}
                 icon="chatbubble-ellipses-outline" onPress={() => onOpenChat(target)} />}
             </>
