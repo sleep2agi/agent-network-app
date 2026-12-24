@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.798:
+            - 从 0.2.796 升级：在本机新建节点时直接点 Codex 查看安装选项。如需更新本机服务，请等任务结束后再确认重启，然后分别确认安装和登录；手动安装入口保留，不会自动安装、自动登录或代为升级其他电脑。 / Upgrading from 0.2.796: when creating a local node, click Codex to view installation options. To update the local service, wait for active tasks to finish before confirming a restart, then confirm installation and sign-in separately; the manual installation path remains, with no automatic installation, automatic sign-in, or upgrades to other computers.
+            - 离线更新日志：设置 → 关于 → 更新日志新增 71 条历史版本说明，离线也能查看。 / Offline changelog: Settings → About → What's new adds 71 historical release notes that remain available offline.
+
             What's new in 0.2.797:
             - 本机 Codex 准备：桌面版内置本机服务更新为正式 0.9.17，本机工作区安装与修复改用 CLI 2.3.8 和 agent-node 2.5.8，可为本机准备 Codex 安装环境；手动安装入口继续保留。 / Local Codex preparation: the bundled local Hub is updated to official 0.9.17, and local workspace setup and repair use CLI 2.3.8 with agent-node 2.5.8 so this computer can be prepared for installing Codex; the manual installation path remains available.
             - 旧版本机服务检查与确认重启：仅桌面本机工作区中有管理权限的用户、且选中的是当前这台电脑时，可检查旧版本机服务并明确确认更新与重启；确认前会重新校验权限、主机与本机状态，重启可能短暂中断正在运行的任务。安装 Codex 与登录各自单独确认；不会自动登录，也不会代为升级其他业务电脑。 / Legacy local service check and confirmed restart: only a permitted user in the desktop local workspace with this computer selected can check an outdated local service and explicitly confirm updating and restarting it; permissions, host and local state are re-verified before restart, which may briefly interrupt active tasks. Installing Codex and signing in are each confirmed separately; it does not sign in automatically and never upgrades other business computers on your behalf.
@@ -2741,24 +2745,6 @@ jobs:
 
             What's new in 0.2.311:
             - 修复：折叠屏 / 平板上「标签」筛选改成下拉面板 —— 点开可以搜索并按名字选标签，不用再在横向标签条里一直滑；「管理标签」固定在面板底部。
-
-            What's new in 0.2.310:
-            - 移除：0.2.308 / 0.2.309 误加进 ANet 客户端的「上报日志与 SKILLS」入口与页面（那属于另一个产品线，与 ANet 无关）。ANet 客户端已不再包含相关代码。
-
-            What's new in 0.2.309:
-            - 改进：「上报日志与 SKILLS」里可以改上报地址 —— 内网或测试环境填自己的地址即可。
-
-            What's new in 0.2.308:
-            - 新增：设置 → 关于 里多了「上报日志与 SKILLS」——可以匿名上传，也可以填 PAT 让门户按设备归因。上报内容只含版本、平台与脱敏后的诊断摘要，token 与消息正文不会上传。
-
-            What's new in 0.2.307:
-            - 修复：「折叠屏 / 平板左侧导航」这个设置项只在真会出现左侧导航的宽度（折叠屏展开、平板）显示，桌面和手机上不再出现那个用不上的开关。
-
-            What's new in 0.2.306:
-            - 新增：设置 → 外观 里可以选折叠屏 / 平板左侧导航的形态 —— 「纯图标」（默认，与桌面端一致，长按看名字）或「图标 + 文字」。
-
-            What's new in 0.2.305:
-            - 调整：「Agent 组织架构」页不再新建/改名/调整部门层级 —— 那棵树与人员是同一棵，改它会影响人员组织架构。部门结构统一在「用户管理 → 成员与部门」维护；这一页只管 Agent 属于哪个部门（批量归入照旧）。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true

@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.798:",
+  "- 从 0.2.796 升级：在本机新建节点时直接点 Codex 查看安装选项。如需更新本机服务，请等任务结束后再确认重启，然后分别确认安装和登录；手动安装入口保留，不会自动安装、自动登录或代为升级其他电脑。 / Upgrading from 0.2.796: when creating a local node, click Codex to view installation options. To update the local service, wait for active tasks to finish before confirming a restart, then confirm installation and sign-in separately; the manual installation path remains, with no automatic installation, automatic sign-in, or upgrades to other computers.",
+  "- 离线更新日志：设置 → 关于 → 更新日志新增 71 条历史版本说明，离线也能查看。 / Offline changelog: Settings → About → What's new adds 71 historical release notes that remain available offline.",
+  "",
   "What's new in 0.2.797:",
   "- 本机 Codex 准备：桌面版内置本机服务更新为正式 0.9.17，本机工作区安装与修复改用 CLI 2.3.8 和 agent-node 2.5.8，可为本机准备 Codex 安装环境；手动安装入口继续保留。 / Local Codex preparation: the bundled local Hub is updated to official 0.9.17, and local workspace setup and repair use CLI 2.3.8 with agent-node 2.5.8 so this computer can be prepared for installing Codex; the manual installation path remains available.",
   "- 旧版本机服务检查与确认重启：仅桌面本机工作区中有管理权限的用户、且选中的是当前这台电脑时，可检查旧版本机服务并明确确认更新与重启；确认前会重新校验权限、主机与本机状态，重启可能短暂中断正在运行的任务。安装 Codex 与登录各自单独确认；不会自动登录，也不会代为升级其他业务电脑。 / Legacy local service check and confirmed restart: only a permitted user in the desktop local workspace with this computer selected can check an outdated local service and explicitly confirm updating and restarting it; permissions, host and local state are re-verified before restart, which may briefly interrupt active tasks. Installing Codex and signing in are each confirmed separately; it does not sign in automatically and never upgrades other business computers on your behalf.",
