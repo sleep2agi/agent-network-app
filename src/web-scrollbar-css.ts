@@ -95,6 +95,37 @@ export const scrollbarCss = (palette: ScrollbarPalette, desktopShell = false): s
   ::-webkit-scrollbar-thumb:active {
     background-color: ${palette.text};
   }
+  /* A column with one extra card has an almost full-height thumb. Reading
+     a card should not draw a divider. Keep the 6px hit area and scroll range. */
+  @media (prefers-contrast: no-preference) {
+    @supports (color: color-mix(in srgb, currentColor 50%, transparent)) {
+      [data-task-column] > :hover {
+        ${THUMB_VAR}: transparent;
+      }
+      [data-task-column] > .${SCROLLING_CLASS} {
+        ${THUMB_VAR}: color-mix(in srgb, ${palette.textMuted} 44%, transparent);
+      }
+      [data-task-column] > ::-webkit-scrollbar-thumb {
+        border-width: 1px 2px;
+      }
+      [data-task-column] > ::-webkit-scrollbar-thumb:hover {
+        border-width: 1px;
+        background-color: color-mix(in srgb, ${palette.textMuted} 68%, transparent);
+      }
+      [data-task-column] > ::-webkit-scrollbar-thumb:active {
+        border-width: 1px;
+        background-color: ${palette.textMuted};
+      }
+      @supports not selector(::-webkit-scrollbar) {
+        [data-task-column] > :hover {
+          scrollbar-color: color-mix(in srgb, ${palette.textMuted} 20%, transparent) transparent;
+        }
+        [data-task-column] > .${SCROLLING_CLASS} {
+          scrollbar-color: var(${THUMB_VAR}) transparent;
+        }
+      }
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     * {
       transition: none;

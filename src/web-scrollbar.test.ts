@@ -178,6 +178,21 @@ const checks: Array<[string, boolean]> = [
   ['css is derived from the palette, not hardcoded',
     !/#52525b|#a1a1aa|#929aa6|#626a76|#f4f4f5|#20242a/.test(cssSource)],
 
+  // #6760 — task board columns share the scroll listener, but their long thumb
+  // stays out of the way when reading. Native touch & high contrast keep defaults.
+  ['board hides the long divider over cards without shrinking its drag target',
+    /\[data-task-column\] > :hover \{\s*--anet-sb-thumb: transparent;/.test(desktop)
+    && /\[data-task-column\] > ::-webkit-scrollbar-thumb \{\s*border-width: 1px 2px;/.test(desktop)],
+  ['board follows the current palette while scrolling and grabbing',
+    ([[light, LIGHT], [dark, DARK], [desktop, DARK]] as const).every(([css, palette]) => {
+      const rules = css.split('@media (prefers-contrast: no-preference)')[1];
+      const muted = palette.textMuted;
+      return rules?.includes(`[data-task-column] > .${SCROLLING_CLASS}`)
+        && rules.includes(`color-mix(in srgb, ${muted} 44%, transparent)`)
+        && rules.includes(`color-mix(in srgb, ${muted} 68%, transparent)`)
+        && rules.includes(`background-color: ${muted};`);
+    })],
+
   // ---- behaviour: the style element ----
   ['first apply creates the style element', afterFirst === 1],
   ['a second apply reuses it instead of appending another', afterSecond === 1],
