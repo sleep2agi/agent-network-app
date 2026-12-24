@@ -306,6 +306,8 @@ registerTranslations({
   'studio.v4.enterFullTopology': ['进入团队协作图 ›', 'Open team map ›'],
   'studio.v4.legendInteract': ['实时协作', 'Live handoffs'],
   'studio.call.calling': ['呼叫中…', 'Calling…'],
+  'studio.call.voiceCall': ['语音通话', 'Voice call'],
+  'studio.call.callNode': ['呼叫 {name}', 'Call {name}'],
   'studio.call.connected': ['通话中', 'In call'],
   'studio.call.ended': ['已挂断', 'Call ended'],
   'studio.call.cancel': ['取消', 'Cancel'],

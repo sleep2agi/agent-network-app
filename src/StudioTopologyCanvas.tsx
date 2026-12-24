@@ -146,6 +146,9 @@ export interface StudioTopologyCanvasProps {
   orgLabel: string;
   groupTargets?: ReadonlyMap<string, string>;
   onEnterGroup?: (id: string) => void;
+  canCallNode?: (nodeId: string) => boolean;
+  activeCallNodeId?: string | null;
+  onCallNode?: (nodeId: string) => void;
 }
 
 /** Deterministic pixel-width estimate (CJK ~ 1.04em, Latin/digits ~ 0.62em) so we drop secondary
@@ -333,11 +336,17 @@ const LeftHubCard = memo(function LeftHubCard({
   isSelected,
   opacity,
   onPress,
+  canCall,
+  isCallActive,
+  onCall,
 }: {
   hub: StudioCanvasHub;
   isSelected: boolean;
   opacity: number;
   onPress: () => void;
+  canCall?: boolean;
+  isCallActive?: boolean;
+  onCall?: () => void;
 }) {
   const P = useStudioPalette();
   const HUB_KPI_COLORS = [P.cyan, P.emerald, P.purple, P.amber] as const;
@@ -391,6 +400,36 @@ const LeftHubCard = memo(function LeftHubCard({
           opacity: 0.92,
         }}
       />
+
+      {canCall && onCall ? (
+        <Pressable
+          testID={`studio-node-call-${hub.node.nodeId}`}
+          accessibilityRole="button"
+          accessibilityLabel={t('studio.call.callNode', { name: hub.node.displayName })}
+          accessibilityState={{ selected: Boolean(isCallActive) }}
+          hitSlop={4}
+          onPress={e => {
+            e?.stopPropagation?.();
+            onCall();
+          }}
+          style={({ pressed, hovered }: any) => ({
+            position: 'absolute',
+            top: 8,
+            left: 8,
+            width: 24,
+            height: 24,
+            borderRadius: radius.pill,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: isCallActive ? P.emeraldBorder : P.cyanBorder,
+            backgroundColor: pressed || hovered ? P.cardHoverBg : isCallActive ? P.emeraldSoft : P.cyanSoft,
+            zIndex: 5,
+          })}
+        >
+          <Ionicons name={isCallActive ? 'call' : 'call-outline'} size={12} color={isCallActive ? P.emerald : P.cyan} />
+        </Pressable>
+      ) : null}
 
       {hub.mergePulse ? (
         <View
@@ -490,12 +529,18 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
   isSelected,
   opacity,
   onPress,
+  canCall,
+  isCallActive,
+  onCall,
 }: {
   node: StudioCanvasNode;
   shortName?: string;
   isSelected: boolean;
   opacity: number;
   onPress: () => void;
+  canCall?: boolean;
+  isCallActive?: boolean;
+  onCall?: () => void;
 }) {
   const P = useStudioPalette();
   const { t } = useTranslation();
@@ -575,6 +620,36 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
           </Text>
         </View>
       )}
+
+      {canCall && onCall ? (
+        <Pressable
+          testID={`studio-node-call-${node.nodeId}`}
+          accessibilityRole="button"
+          accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
+          accessibilityState={{ selected: Boolean(isCallActive) }}
+          hitSlop={4}
+          onPress={e => {
+            e?.stopPropagation?.();
+            onCall();
+          }}
+          style={({ pressed, hovered }: any) => ({
+            position: 'absolute',
+            top: 2,
+            ...(node.artifactBadge ? { left: 2 } : { right: 2 }),
+            width: 22,
+            height: 22,
+            borderRadius: radius.pill,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: isCallActive ? P.emeraldBorder : P.cyanBorder,
+            backgroundColor: pressed || hovered ? P.cardHoverBg : isCallActive ? P.emeraldSoft : P.cardBg,
+            zIndex: 5,
+          })}
+        >
+          <Ionicons name={isCallActive ? 'call' : 'call-outline'} size={11} color={isCallActive ? P.emerald : P.cyan} />
+        </Pressable>
+      ) : null}
 
       <View style={{ position: 'relative', alignItems: 'center' }}>
         <StudioOpenArcAvatar
@@ -794,6 +869,9 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
 export default function StudioTopologyCanvas({
   groupTargets,
   onEnterGroup,
+  canCallNode,
+  activeCallNodeId,
+  onCallNode,
   topology: source,
   selectedMemberId,
   boardHighlightedNodeId,
@@ -1222,6 +1300,9 @@ export default function StudioTopologyCanvas({
                   hub={topology.hub}
                   isSelected={highlight.selectedNodeId === topology.hub.node.nodeId}
                   opacity={highlight.activeNodeIds.has(topology.hub.node.nodeId) ? 1 : highlight.dimOpacity}
+                  canCall={Boolean(canCallNode?.(topology.hub.node.nodeId))}
+                  isCallActive={activeCallNodeId === topology.hub.node.nodeId}
+                  onCall={onCallNode ? () => onCallNode(topology.hub!.node.nodeId) : undefined}
                   onPress={() => {
                     const id = topology.hub!.node.nodeId;
                     onSelectMember(selectedMemberId === id ? null : id);
@@ -1237,6 +1318,9 @@ export default function StudioTopologyCanvas({
                   shortName={mapNames.get(node.nodeId)}
                   isSelected={highlight.selectedNodeId === node.nodeId}
                   opacity={highlight.activeNodeIds.has(node.nodeId) ? 1 : highlight.dimOpacity}
+                  canCall={Boolean(canCallNode?.(node.nodeId))}
+                  isCallActive={activeCallNodeId === node.nodeId}
+                  onCall={onCallNode ? () => onCallNode(node.nodeId) : undefined}
                   onPress={() => onSelectMember(selectedMemberId === node.nodeId ? null : node.nodeId)}
                 />
               ))}

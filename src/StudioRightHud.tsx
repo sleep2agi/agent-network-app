@@ -89,6 +89,8 @@ export interface StudioRightHudProps {
   selectedMemberId: string | null;
   onSelectMember: (nodeId: string | null) => void;
   onChat?: () => void;
+  onCall?: () => void;
+  activeCallNodeId?: string | null;
   onLocateMember?: (nodeId: string) => void;
   onSelectBoardCard: (item: StudioRequirementItem) => void;
   onOpenScreenPreview: (page: StudioExternalPageRef) => void;
@@ -271,6 +273,8 @@ export default function StudioRightHud({
   selectedMemberId,
   onSelectMember,
   onChat,
+  onCall,
+  activeCallNodeId,
   onLocateMember = onSelectMember,
   onSelectBoardCard,
   onOpenScreenPreview,
@@ -483,19 +487,43 @@ export default function StudioRightHud({
             </View>
           </View>
 
-          {onChat && !externalSnapshot && (
-            <Pressable testID="studio-inspector-chat" accessibilityRole="button"
-              accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
-              style={({ pressed, hovered }: any) => ({
-                borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
-                backgroundColor: pressed || hovered ? P.blueSoft : P.workspace.activeBg,
-                flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
-              })}>
-              <Ionicons name="chatbubble-outline" size={16} color={P.workspace.accent} />
-              <Text style={{ color: P.workspace.accent, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
-                {t('studio.dispatch')}
-              </Text>
-            </Pressable>
+          {(onChat || onCall) && !externalSnapshot && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {onChat && (
+                <Pressable testID="studio-inspector-chat" accessibilityRole="button"
+                  accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
+                  style={({ pressed, hovered }: any) => ({
+                    flex: 1, borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
+                    backgroundColor: pressed || hovered ? P.blueSoft : P.workspace.activeBg,
+                    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
+                  })}>
+                  <Ionicons name="chatbubble-outline" size={16} color={P.workspace.accent} />
+                  <Text style={{ color: P.workspace.accent, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
+                    {t('studio.dispatch')}
+                  </Text>
+                </Pressable>
+              )}
+              {onCall && (() => {
+                const isCalling = activeCallNodeId === node.nodeId;
+                return (
+                  <Pressable testID="studio-inspector-call" accessibilityRole="button"
+                    accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
+                    accessibilityState={{ selected: isCalling }}
+                    onPress={onCall}
+                    style={({ pressed, hovered }: any) => ({
+                      flex: 1, borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
+                      borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+                      backgroundColor: pressed || hovered ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+                      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
+                    })}>
+                    <Ionicons name={isCalling ? 'call' : 'call-outline'} size={16} color={isCalling ? P.emerald : P.cyan} />
+                    <Text style={{ color: isCalling ? P.emerald : P.cyan, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
+                      {t(isCalling ? 'studio.call.connected' : 'studio.call.voiceCall')}
+                    </Text>
+                  </Pressable>
+                );
+              })()}
+            </View>
           )}
           {!externalSnapshot && node.member.status === 'working' && (
             <View testID="studio-inspector-current" style={{ gap: 5 }}>

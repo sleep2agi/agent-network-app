@@ -22,6 +22,17 @@ import { StudioOnStage } from './StudioOnStage';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
 import ProjectBoard from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
+import { StudioNodeCallPanel } from './StudioNodeCallPanel';
+import {
+  INITIAL_STUDIO_CALL_STATE,
+  canCallStudioNode,
+  dialStudioNode,
+  dismissStudioCall,
+  hangupStudioNode,
+  redialStudioNode,
+  type StudioCallControllerState,
+  type StudioCallTarget,
+} from './studio-node-call';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import StudioTeamMap from './StudioTeamMap';
@@ -98,6 +109,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [orgQuery, setOrgQuery] = useState('');
   const [topSearch, setTopSearch] = useState('');
   const [chat, setChat] = useState<{ id: string; networkId: string; alias: string; direct: boolean } | null>(null);
+  const [callState, setCallState] = useState<StudioCallControllerState>(INITIAL_STUDIO_CALL_STATE);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   // Keep the selected item (or the first one on a new page) in view even
   // when a pane unmounts or a resize changes the column count.
@@ -278,6 +290,36 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const canvasTargets = useMemo(() => teamMap && graphMode !== 'people' ? teamMapTargets(data.orgData, data.selectedOrgId, topology.groups) : groupTargets,
     [teamMap, graphMode, data.orgData, data.selectedOrgId, topology.groups, groupTargets]);
 
+  const callScopeKey = `${cfg.serverUrl}|${cfg.token}|${cfg.networkId ?? ''}|${data.resolvedNetworkId ?? ''}|${data.externalSnapshot ? 'ext' : 'live'}`;
+  const prevCallScopeRef = useRef(callScopeKey);
+  useEffect(() => {
+    if (prevCallScopeRef.current !== callScopeKey) {
+      prevCallScopeRef.current = callScopeKey;
+      setCallState(prev => (prev.target ? dismissStudioCall(prev) : prev));
+    }
+  }, [callScopeKey]);
+
+  const canCallNode = useCallback((nodeId: string) => {
+    const member = data.members.find(m => m.nodeId === nodeId);
+    return canCallStudioNode(member, data.chatAliases, data.externalSnapshot);
+  }, [data.members, data.chatAliases, data.externalSnapshot]);
+
+  const startNodeCall = useCallback((nodeId: string) => {
+    const member = data.members.find(m => m.nodeId === nodeId);
+    if (!member) return;
+    const deptName = member.departmentId ? teamNames.get(member.departmentId) ?? null : null;
+    setCallState(prev => dialStudioNode(prev, {
+      member,
+      chatAliases: data.chatAliases,
+      externalSnapshot: data.externalSnapshot,
+      resolvedNetworkId: data.resolvedNetworkId,
+      departmentName: deptName,
+      cfgNetworkId: cfg.networkId,
+    }));
+  }, [data.members, data.chatAliases, data.externalSnapshot, data.resolvedNetworkId, teamNames, cfg.networkId]);
+
+  const activeCallNodeId = callState.active && callState.target ? callState.target.nodeId : null;
+
   // Read-only Hub permission check when both A and B stars are selected in Panorama (#6414 + Hub #6417).
   const permFromId = showPanorama ? panoramaSelection.nodeAId : null;
   const permToId = showPanorama ? panoramaSelection.nodeBId : null;
@@ -384,6 +426,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     handleSelectMember(id);
     setChat({ id, networkId, alias, direct });
   }, [data.chatAliases, data.members, data.resolvedNetworkId, handleSelectMember]);
+
+  const handleCallOpenChat = useCallback((target: StudioCallTarget) => {
+    openChat(target.nodeId, false);
+  }, [openChat]);
 
   const handleSelectBoardCard = useCallback((item: StudioRequirementItem | null) => {
     setSelectedCardId(item?.id ?? null);
@@ -1047,6 +1093,20 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
         </Pressable>
       ) : null}
 
+      {callState.target && (
+        <View testID="studio-call-dock" style={{ paddingHorizontal: barInset, paddingTop: 8, paddingBottom: 4, backgroundColor: P.shellBg, zIndex: 18 }}>
+          <StudioNodeCallPanel
+            cfg={cfg}
+            state={callState}
+            desktop={Platform.OS === 'web' && !mobileVisit}
+            onHangup={info => setCallState(prev => hangupStudioNode(prev, info))}
+            onRedial={() => setCallState(prev => redialStudioNode(prev))}
+            onClose={() => setCallState(prev => dismissStudioCall(prev))}
+            onOpenChat={handleCallOpenChat}
+          />
+        </View>
+      )}
+
       {empty ? (
         <View testID="studio-empty" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
           {data.loading || data.refreshing || awaitingFirstPoll ? <ActivityIndicator color={P.cyan} /> : (
@@ -1161,6 +1221,27 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       externalSnapshot={data.externalSnapshot}
                       externalStatus={data.externalStatus}
                       onOpenScreenPreview={handleOpenScreenPreviewById} />
+                  ) : TeamCanvas === StudioTopologyCanvas ? (
+                    <StudioTopologyCanvas
+                      key={data.selectedOrgId}
+                      groupTargets={canvasTargets}
+                      onEnterGroup={openTeam}
+                      canCallNode={canCallNode}
+                      activeCallNodeId={activeCallNodeId}
+                      onCallNode={startNodeCall}
+                      topology={topology}
+                      selectedMemberId={selectedMemberId}
+                      boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
+                      boardHighlightedGroupId={boardHighlight?.groupId ?? null}
+                      onSelectMember={handleSelectMember}
+                      onClearCanvasSelection={handleClearCanvasSelection}
+                      onOpenScreenPreview={handleOpenScreenPreviewById}
+                      liveFlowEvents={data.liveFlowEvents}
+                      requirements={boardItems}
+                      externalSnapshot={data.externalSnapshot}
+                      externalStatus={data.externalStatus}
+                      orgLabel={data.selectedOrg.pathLabel}
+                    />
                   ) : (
                     <TeamCanvas
                       key={data.selectedOrgId}
@@ -1263,6 +1344,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               selectedMemberId={selectedMemberId}
               onSelectMember={handleSelectMember}
               onChat={recipient && selectedMemberId ? () => openChat(selectedMemberId) : undefined}
+              onCall={selectedMemberId && canCallNode(selectedMemberId) ? () => startNodeCall(selectedMemberId) : undefined}
+              activeCallNodeId={activeCallNodeId}
               onLocateMember={chooseNode}
               onSelectBoardCard={handleSelectBoardCard}
               onOpenScreenPreview={handleOpenScreenPreview}
