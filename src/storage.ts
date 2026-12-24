@@ -3,8 +3,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { HubConfig, Session } from './api';
 import { LEGACY_SESSION_ID, accountScopedFile as scopedFile, createSessionStore, type SessionKv } from './session-registry';
-import { loadDesktopThemeMode, loadDesktopThemeStyle, loadDesktopUiScale, saveDesktopThemeMode, saveDesktopThemeStyle, saveDesktopUiScale } from './desktop-theme-storage';
-export { onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, onDesktopUiScaleStorageChange } from './desktop-theme-storage';
+import { loadDesktopThemeMode, loadDesktopThemeStyle, loadDesktopThemeWhitePoint, loadDesktopUiScale, saveDesktopThemeMode, saveDesktopThemeStyle, saveDesktopThemeWhitePoint, saveDesktopUiScale } from './desktop-theme-storage';
+export { onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, onDesktopThemeWhitePointStorageChange, onDesktopUiScaleStorageChange } from './desktop-theme-storage';
+import { parseStoredWhitePoint, serializeWhitePoint, type WhitePointRgb } from './theme-white-point';
 import { UI_SCALE_STORAGE_KEY, parseStoredUiScale, serializeUiScale, type UiScalePrefs } from './ui-scale';
 import { hydrateOnlyMe, persistOnlyMe } from './chat-only-me-filter';
 import { acceptProfileCredential, serializeCredentialWrite, profileAuthRevision } from './profile-auth-state';
@@ -308,6 +309,37 @@ export const loadThemeStyle = async (): Promise<string | null> => {
       return localStorage.getItem(THEME_STYLE_KEY);
     }
     return await SecureStore.getItemAsync(THEME_STYLE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const THEME_WHITE_POINT_KEY = 'theme_white_point_v1';
+
+export const saveThemeWhitePoint = async (whitePoint: WhitePointRgb | string): Promise<void> => {
+  const raw = typeof whitePoint === 'string'
+    ? serializeWhitePoint(parseStoredWhitePoint(whitePoint))
+    : serializeWhitePoint(whitePoint);
+  try {
+    if (saveDesktopThemeWhitePoint(raw)) return;
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+      localStorage.setItem(THEME_WHITE_POINT_KEY, raw);
+      return;
+    }
+    await SecureStore.setItemAsync(THEME_WHITE_POINT_KEY, raw);
+  } catch {
+    /* theme white-point preference is best-effort */
+  }
+};
+
+export const loadThemeWhitePoint = async (): Promise<string | null> => {
+  try {
+    const desktop = loadDesktopThemeWhitePoint();
+    if (desktop !== undefined) return desktop;
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+      return localStorage.getItem(THEME_WHITE_POINT_KEY);
+    }
+    return await SecureStore.getItemAsync(THEME_WHITE_POINT_KEY);
   } catch {
     return null;
   }

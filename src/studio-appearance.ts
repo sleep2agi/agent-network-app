@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
-import { onThemeChange, themeMode, themeStyle } from './theme';
+import { onThemeChange, themeMode, themeStyle, themeVisualKey, themeWhitePoint } from './theme';
 import { parseStudioChoice, resolveStudioPalette, type StudioChoice } from './studio-client-theme';
 import { currentWindowLabel } from './window-shell';
 import { studioPalette, type StudioPalette } from './studio-palette';
@@ -64,8 +64,7 @@ export function useStudioChoice() {
 
 export function useStudioAppearance() {
   const selected = useStudioChoice();
-  const mode = useSyncExternalStore(onThemeChange, themeMode, themeMode);
-  const style = useSyncExternalStore(onThemeChange, themeStyle, themeStyle);
+  const visualKey = useSyncExternalStore(onThemeChange, themeVisualKey, themeVisualKey);
   useEffect(() => {
     if (loaded) return;
     loaded = true;
@@ -73,7 +72,10 @@ export function useStudioAppearance() {
       if (!changed) applyChoice(parseStudioChoice(raw));
     }).catch(() => {});
   }, []);
-  const palette = useMemo(() => resolveStudioPalette(selected, mode, style), [selected, mode, style]);
+  const palette = useMemo(
+    () => resolveStudioPalette(selected, themeMode(), themeStyle(), themeWhitePoint()),
+    [selected, visualKey],
+  );
   return { palette, toggle: () => chooseStudioTheme(palette.mode === 'dark' ? 'light' : 'dark') };
 }
 
