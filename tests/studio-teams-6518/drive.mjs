@@ -16,7 +16,10 @@ try {
 async function seedStudio(page) {
   await page.addInitScript(initScript, { theme: 'dark' });
   await page.addInitScript(() => {
-    if (window === window.top) localStorage.setItem('theme_mode_v1', 'dark');
+    if (window === window.top) {
+      localStorage.setItem('theme_mode_v1', 'dark');
+      localStorage.setItem('theme_style_v1', 'warm-glow');
+    }
     const departments = [['org','Factory',null], ['plant','MES','org'], ['line','Line','plant'], ['qa','QA','plant']]
       .map(([id, name, parent_id], sort) => ({ id, name, parent_id, sort, network_id: 'net-sweep' }));
     const nodes = ['plant', 'line', 'line', 'line', 'qa', 'qa'].map((department_id, i) => ({
@@ -134,9 +137,16 @@ async function checkDesktop() {
   await id('panorama-zoom-in').click();
   await stage.filter({ hasText: '156%' }).waitFor();
   const surface = () => id('studio-screen').evaluate(el => getComputedStyle(el).backgroundColor);
-  assert.equal(await surface(), 'rgb(8, 11, 18)');
+  assert.equal(await surface(), 'rgb(20, 18, 16)');
+  for (const key of ['classic', 'follow']) {
+    await id('studio-theme-menu').click();
+    await id('studio-theme-' + key).click();
+    await page.waitForFunction(value => localStorage.getItem('studio_appearance_v1') === value, key);
+    assert.equal(await surface(), key === 'classic' ? 'rgb(8, 11, 18)' : 'rgb(20, 18, 16)');
+    assert.match(await stage.innerText(), /156%/);
+  }
   await id('studio-appearance').click();
-  assert.equal(await surface(), 'rgb(244, 247, 252)');
+  assert.equal(await surface(), 'rgb(250, 246, 240)');
   assert.match(await stage.innerText(), /156%/);
   assert.equal(await page.evaluate(() => localStorage.getItem('theme_mode_v1')), 'dark');
   await id('panorama-fit').click();
@@ -180,6 +190,11 @@ async function checkDesktop() {
   assert.equal(await id('panorama-dept-drawer').count(), 0);
   const composer = chat.locator('textarea:visible').last();
   await composer.fill('Check the inspection result');
+  for (const key of ['classic', 'light']) {
+    await id('studio-theme-menu').click();
+    await id('studio-theme-' + key).click();
+    assert.equal(await composer.inputValue(), 'Check the inspection result');
+  }
   assert.deepEqual(await page.evaluate(() => window.studioSends), []);
   await id('desktop-composer-send').click();
   await page.waitForFunction(() => window.studioSends.length > 0);
@@ -200,7 +215,7 @@ async function checkDesktop() {
   await page.mouse.up();
   await id('panorama-subteam-line').waitFor();
   await id('studio-appearance').click();
-  assert.equal(await surface(), 'rgb(8, 11, 18)');
+  assert.equal(await surface(), 'rgb(20, 18, 16)');
   assert(await id('panorama-subteam-line').isVisible(), 'keep the selected team open when switching');
   await hover.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
@@ -583,6 +598,12 @@ async function checkFoldable() {
   const cdp = await page.context().newCDPSession(page);
   // The second finger may land on top of the first finger's team preview.
   // During the gesture the card must stay transparent to touch, then recover.
+  for (const key of ['classic', 'follow']) {
+    await id('studio-theme-menu').tap();
+    await id('studio-theme-' + key).tap();
+    await id('studio-theme-options').waitFor({ state: 'hidden' });
+    await page.waitForFunction(value => localStorage.getItem('studio_appearance_v1') === value, key);
+  }
   const mes = await id('panorama-team-anchor-plant').boundingBox();
   const first = { x: mes.x + mes.width / 2, y: mes.y + mes.height / 2, id: 1 };
   const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });

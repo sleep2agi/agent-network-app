@@ -256,7 +256,7 @@ function renderObservatoryCanvas2D(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  paintBackdrop(ctx, frame, day, opts.moving);
+  paintBackdrop(ctx, frame, day, opts.moving, P.sky);
 
   // Subpixel grains are deliberately fainter and smaller than the
   // dimmest node. They share the perspective of the distant dust.
@@ -557,7 +557,7 @@ function renderObservatoryCanvas2D(
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = day ? '#FFFFFF' : '#0A1734';
+  ctx.strokeStyle = P.sky?.middle ?? (day ? '#FFFFFF' : '#0A1734');
   ctx.lineWidth = 3.5;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
@@ -584,13 +584,13 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = Math.max(0.08, alpha);
     ctx.font = nameFont;
-    ctx.fillStyle = day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.fillStyle = P.sky ? P.text : day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     if (!opts.moving) ctx.strokeText(nameStr, startX, d.labelY);
     ctx.fillText(nameStr, startX, d.labelY);
 
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
+    ctx.fillStyle = P.sky ? P.textSecondary : day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
     if (!opts.moving) ctx.strokeText(countStr, startX + wName, d.labelY + 0.5);
     ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
   }
@@ -623,11 +623,12 @@ function renderObservatoryCanvas2D(
     const sx = td.labelX - (wN + wC) * 0.5;
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+    ctx.fillStyle = P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
+      : day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
     if (!opts.moving) ctx.strokeText(namePart, sx, td.labelY);
     ctx.fillText(namePart, sx, td.labelY);
     if (day) ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
+    ctx.fillStyle = P.sky ? P.textSecondary : day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
     if (!opts.moving) ctx.strokeText(countPart, sx + wN, td.labelY);
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
@@ -640,7 +641,7 @@ function renderObservatoryCanvas2D(
       ctx.globalAlpha = ucAlpha;
       ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = day ? P.textSecondary : '#7E95B8';
+      ctx.fillStyle = day || P.sky ? P.textSecondary : '#7E95B8';
       ctx.fillText(`${uc.nameText} ${uc.countText}`, uc.x, uc.y);
     }
   }
@@ -846,7 +847,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false,
 }: StudioPanoramaCanvasProps) {
   const P = useStudioPalette();
-  const sky = P.mode === 'light' ? PAPER_SKY : NIGHT_SKY;
+  const sky = P.sky ?? (P.mode === 'light' ? PAPER_SKY : NIGHT_SKY);
   const W = P.workspace;
   const { t } = useTranslation();
   const win = useWindowDimensions();

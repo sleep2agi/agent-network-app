@@ -1,3 +1,4 @@
+import type { StudioSky } from './studio-palette';
 import type { ProjectedPanorama3DFrame } from './studio-panorama-3d';
 
 // Keep the map background neutral in both the canvas and native SVG renderers.
@@ -8,11 +9,12 @@ export const NIGHT_SKY = { center: '#132C59', middle: '#0B1732', edge: '#060B16'
 // handoffs, and labels from the current projection at its own resolution.
 interface BackdropSurface {
   ctx: CanvasRenderingContext2D;
-  still?: { frame: ProjectedPanorama3DFrame; day: boolean };
+  still?: { frame: ProjectedPanorama3DFrame; day: boolean; sky: StudioSky };
 }
 const skies = new WeakMap<HTMLCanvasElement, BackdropSurface>();
 
-export function paintBackdrop(target: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean) {
+export function paintBackdrop(target: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean,
+  sky: StudioSky = day ? PAPER_SKY : NIGHT_SKY) {
   const { width, height } = frame;
   if (width <= 0 || height <= 0) return;
   const owner = target.canvas;
@@ -20,7 +22,7 @@ export function paintBackdrop(target: CanvasRenderingContext2D, frame: Projected
   if (!surface) {
     const ctx = owner.ownerDocument.createElement('canvas').getContext('2d', { alpha: false });
     if (!ctx) {
-      target.fillStyle = day ? PAPER_SKY.middle : NIGHT_SKY.middle;
+      target.fillStyle = sky.middle;
       target.fillRect(0, 0, width, height);
       return;
     }
@@ -32,7 +34,7 @@ export function paintBackdrop(target: CanvasRenderingContext2D, frame: Projected
   // Hover changes foreground emphasis, not the immutable projection.
   // Only the last full-quality background is reusable. A travel pass
   // overwrites this same surface, even if it ends on the very same frame.
-  if (!moving && still?.frame === frame && still.day === day) {
+  if (!moving && still?.frame === frame && still.day === day && still.sky === sky) {
     target.drawImage(ctx.canvas, 0, 0, width, height);
     return;
   }
@@ -44,15 +46,14 @@ export function paintBackdrop(target: CanvasRenderingContext2D, frame: Projected
   if (ctx.canvas.width !== w) ctx.canvas.width = w;
   if (ctx.canvas.height !== h) ctx.canvas.height = h;
   ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
-  const sky = day ? PAPER_SKY : NIGHT_SKY;
   const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
   shade.addColorStop(0, sky.center);
   shade.addColorStop(.56, sky.middle);
   shade.addColorStop(1, sky.edge);
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
-  drawRelief(ctx, frame, day, moving);
-  if (!moving) surface.still = { frame, day };
+  drawRelief(ctx, frame, day, moving, sky.tint);
+  if (!moving) surface.still = { frame, day, sky };
   target.drawImage(ctx.canvas, 0, 0, width, height);
 }
 
@@ -188,7 +189,7 @@ export function paperTeams(frame: ProjectedPanorama3DFrame) {
   return areas;
 }
 
-export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean) {
+export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean, tint?: string) {
   if (day) {
     if (!frame.teams.length || typeof Path2D === 'undefined') return;
     ctx.save();
@@ -212,26 +213,26 @@ export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanora
     const base = d.domain.tint === 'ice' ? '43,115,239' : d.domain.tint === 'champagne' ? '91,103,218' : '40,149,203';
     const r = Math.max(45, d.atmoR * .97);
     const fill = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
-    fill.addColorStop(0, `rgba(${base},${.10})`);
-    fill.addColorStop(.5, `rgba(${base},${.04})`);
-    fill.addColorStop(1, `rgba(${base},0)`);
+    fill.addColorStop(0, tint ? tint + '12' : `rgba(${base},${.10})`);
+    fill.addColorStop(.5, tint ? tint + '07' : `rgba(${base},${.04})`);
+    fill.addColorStop(1, tint ? tint + '00' : `rgba(${base},0)`);
     ctx.fillStyle = fill;
     ctx.fillRect(d.atmoX - r, d.atmoY - r, r * 2, r * 2);
   }
   if (!moving && typeof Path2D !== 'undefined') {
     const surface = ctx.createLinearGradient(0, 0, frame.width, frame.height * .2);
-    surface.addColorStop(0, '#2055AC14');
-    surface.addColorStop(.45, '#3879DF13');
-    surface.addColorStop(.76, '#4E74CC0E');
-    surface.addColorStop(1, '#485FD914');
+    surface.addColorStop(0, tint ? tint + '0B' : '#2055AC14');
+    surface.addColorStop(.45, tint ? tint + '10' : '#3879DF13');
+    surface.addColorStop(.76, tint ? tint + '09' : '#4E74CC0E');
+    surface.addColorStop(1, tint ? tint + '0C' : '#485FD914');
     const rim = ctx.createLinearGradient(0, 0, 0, frame.height);
-    rim.addColorStop(.15, '#A1C5FF30');
-    rim.addColorStop(.5, '#629EFF32');
-    rim.addColorStop(.9, '#4379D337');
+    rim.addColorStop(.15, tint ? tint + '3A' : '#A1C5FF30');
+    rim.addColorStop(.5, tint ? tint + '34' : '#629EFF32');
+    rim.addColorStop(.9, tint ? tint + '2A' : '#4379D337');
     for (const [i, path] of contours(frame).entries()) {
       ctx.save();
       ctx.translate(0, 3 - i * .5);
-      ctx.strokeStyle = '#08113255';
+      ctx.strokeStyle = tint ? '#00000028' : '#08113255';
       ctx.stroke(path);
       ctx.restore();
       ctx.fillStyle = surface;

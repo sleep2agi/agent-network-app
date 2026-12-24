@@ -1,5 +1,6 @@
-import { createContext, useContext, useMemo, useState, useSyncExternalStore } from 'react';
-import { themeMode, type ThemeMode } from './theme';
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { onThemeChange, themeMode, themeStyle } from './theme';
+import { parseStudioChoice, resolveStudioPalette, type StudioChoice } from './studio-client-theme';
 import { currentWindowLabel } from './window-shell';
 import { studioPalette, type StudioPalette } from './studio-palette';
 
@@ -35,9 +36,45 @@ export function useActiveStudioChromePalette() {
   return useSyncExternalStore(onActiveStudioChromeChange, getActiveStudioChromePalette, getActiveStudioChromePalette);
 }
 
+// The desktop shell and the map share a device preference. Read it once,
+// and never let a delayed native read replace a newer choice.
+let choice: StudioChoice = 'follow';
+let loaded = false;
+let changed = false;
+let writes = Promise.resolve();
+const listeners = new Set<() => void>();
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+function applyChoice(next: StudioChoice) {
+  if (choice === next) return;
+  choice = next;
+  for (const notify of listeners) notify();
+}
+export function chooseStudioTheme(next: StudioChoice) {
+  changed = true;
+  applyChoice(next);
+  writes = writes.then(async () => (await import('./storage')).saveStudioChoice(next))
+    .catch(() => { /* Storage unavailable. Keep this session's choice. */ });
+}
+export function useStudioChoice() {
+  return useSyncExternalStore(subscribe, () => choice, () => 'follow' as const);
+}
+
 export function useStudioAppearance() {
-  const [mode, setMode] = useState<ThemeMode>(themeMode);
-  return { palette: studioPalette(mode), toggle: () => setMode(m => m === 'dark' ? 'light' : 'dark') };
+  const selected = useStudioChoice();
+  const mode = useSyncExternalStore(onThemeChange, themeMode, themeMode);
+  const style = useSyncExternalStore(onThemeChange, themeStyle, themeStyle);
+  useEffect(() => {
+    if (loaded) return;
+    loaded = true;
+    void import('./storage').then(api => api.loadStudioChoice()).then(raw => {
+      if (!changed) applyChoice(parseStudioChoice(raw));
+    }).catch(() => {});
+  }, []);
+  const palette = useMemo(() => resolveStudioPalette(selected, mode, style), [selected, mode, style]);
+  return { palette, toggle: () => chooseStudioTheme(palette.mode === 'dark' ? 'light' : 'dark') };
 }
 
 export function useStudioPalette() {
