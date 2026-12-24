@@ -1127,12 +1127,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       ) : null}
 
       {callState.target && panelScope === callScopeKey && (
-        <View testID="studio-call-dock" style={{ paddingHorizontal: barInset, paddingTop: 8, paddingBottom: 4, backgroundColor: P.shellBg, zIndex: 18 }}>
+        <View testID="studio-call-dock" style={{
+          paddingHorizontal: barInset, paddingVertical: 7, backgroundColor: P.topbarBg,
+          borderBottomWidth: 1, borderBottomColor: P.border, zIndex: 18,
+        }}>
           <StudioNodeCallPanel
             cfg={cfg}
             state={callState}
             desktop={Platform.OS === 'web' && !mobileVisit}
-            compact={size.width < 600}
+            compact={size.width < 760}
             onHangup={info => setCallState(prev => hangupStudioNode(prev, info))}
             onRedial={() => setCallState(prev => redialStudioNode(prev))}
             onClose={() => setCallState(prev => dismissStudioCall(prev))}

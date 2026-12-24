@@ -340,4 +340,5 @@ registerTranslations({
   'studio.call.stateSpeaking': ['播报中', 'Speaking reply'],
   'studio.call.stateBuffering': ['准备播报', 'Preparing reply'],
   'studio.call.stateMuted': ['已静音', 'Muted'],
+  'studio.call.resumeHint': ['取消静音后可以继续说话。', 'Unmute to start speaking again.'],
 });
