@@ -2,15 +2,32 @@ import { compareVersions } from './android-update-core';
 import { downloadEta } from './download-eta';
 import { stopLocalHub } from './local-hub';
 import { atLeast, type DesktopMirrorUpdate, type DesktopUpdateSource, type DesktopUpdateState } from './update-check-state';
+import { otherRoute, routeOrder, type RoutePrefsStore, type UpdateRoute } from './update-route';
+import { routePrefs } from './update-route-prefs';
 import { APP_VERSION } from './version';
 export type { DesktopMirrorUpdate, DesktopUpdateState } from './update-check-state';
 
-/** #6094 方案 B′：ModelScope 桌面镜像清单地址与短超时（只读比对，绝不替代 anet.sh 成为自动安装主源）。 */
+export const DESKTOP_PRIMARY_MANIFEST_URL = 'https://anet.sh/desktop/update/latest.json';
+/** #6094 / #6737：ModelScope 桌面镜像清单地址与短超时。 */
 export const DESKTOP_MIRROR_MANIFEST_URL =
   'https://modelscope.cn/datasets/SmartFlowAI/agent-network-releases/resolve/master/desktop/latest/latest.json';
 export const DESKTOP_MIRROR_TIMEOUT_MS = 5_000;
+const DESKTOP_ROUTE_CHECK_TIMEOUT_MS = 15_000;
+const DESKTOP_MIRROR_ROUTE_TIMEOUT_MS = 8_000;
 
 export type DesktopPlatformFamily = 'macos' | 'windows' | 'linux' | 'unknown';
+
+export interface DesktopRouteUpdateHandle {
+  version: string;
+  currentVersion?: string;
+  body?: string | null;
+  rawJson?: unknown;
+  source?: DesktopUpdateSource;
+  downloadAndInstall: (onEvent?: (event: any) => void) => Promise<void>;
+  release?: () => void;
+}
+
+export type DesktopRouteCheckFn = (route: UpdateRoute, timeoutMs: number) => Promise<DesktopRouteUpdateHandle | null>;
 
 const MIRROR_PLATFORM_KEYS: Record<Exclude<DesktopPlatformFamily, 'unknown'>, readonly string[]> = {
   windows: ['windows-x86_64-nsis', 'windows-x86_64', 'windows-x86_64-msi'],
@@ -43,14 +60,19 @@ export function isTrustedModelScopeUrl(raw: unknown): raw is string {
 }
 
 /**
- * #6094 方案 B′ 纯解析函数：
- * 校验镜像 `latest.json` 版本严格高于 `currentVersion` 且严格高于主源本次检出的 `primaryVersion`（若有），
- * 同时校验当前桌面平台条目具备非空 `signature` 与可信 `https://modelscope.cn/...` 下载直链。
- * 任意异常/版本不高于主源/缺签名/非法域名一律返回 null，绝不报错打扰用户。
+ * 解析 ModelScope 镜像 `latest.json`：
+ * - 永远要求版本严格高于 `currentVersion`，且当前平台具备非空 `signature` 与可信 `https://modelscope.cn/...` 直链；
+ * - 默认（`allowEqualToPrimary` 为 false，兼容 #6094）要求严格高于 `primaryVersion`；
+ * - 开启 `allowEqualToPrimary: true`（#6737 错误态兜底）时允许 `>= primaryVersion`。
  */
 export function parseMirrorDesktopUpdate(
   manifest: unknown,
-  opts: { currentVersion: string; primaryVersion?: string | null; platform: DesktopPlatformFamily },
+  opts: {
+    currentVersion: string;
+    primaryVersion?: string | null;
+    platform: DesktopPlatformFamily;
+    allowEqualToPrimary?: boolean;
+  },
 ): DesktopMirrorUpdate | null {
   if (!manifest || typeof manifest !== 'object' || opts.platform === 'unknown') return null;
   const obj = manifest as {
@@ -62,7 +84,10 @@ export function parseMirrorDesktopUpdate(
   const rawVersion = typeof obj.version === 'string' ? obj.version.trim().replace(/^(?:desktop-)?v/i, '') : '';
   if (!rawVersion) return null;
   if (compareVersions(rawVersion, opts.currentVersion) !== 1) return null;
-  if (opts.primaryVersion && compareVersions(rawVersion, opts.primaryVersion) !== 1) return null;
+  if (opts.primaryVersion) {
+    const cmp = compareVersions(rawVersion, opts.primaryVersion);
+    if (cmp === null || (opts.allowEqualToPrimary ? cmp < 0 : cmp !== 1)) return null;
+  }
 
   const platforms = obj.platforms;
   if (!platforms || typeof platforms !== 'object') return null;
@@ -84,9 +109,35 @@ export function parseMirrorDesktopUpdate(
   return null;
 }
 
+/**
+ * #6737 双源决策（兼顾新鲜度与可达性）：
+ * - 版本严格更新的一方直接胜出（刚发版镜像滞后时不降级；anet.sh 回落旧版时直接取更新的镜像）；
+ * - 两源同为最新版时，按 `routeOrder(lastGood, 'mirror')` 选首选与无缝切源备份。
+ */
+export function selectDesktopRoutePlan(input: {
+  github: DesktopRouteUpdateHandle | null;
+  mirror: DesktopRouteUpdateHandle | null;
+  lastGood: UpdateRoute | null;
+}): { primary: DesktopRouteUpdateHandle | null; backup: DesktopRouteUpdateHandle | null } {
+  const { github, mirror, lastGood } = input;
+  if (github && mirror) {
+    const cmp = compareVersions(mirror.version, github.version);
+    if (cmp !== null && cmp > 0) return { primary: mirror, backup: null };
+    if (cmp !== null && cmp < 0) return { primary: github, backup: null };
+    const [first] = routeOrder(lastGood, 'mirror');
+    return first === 'github'
+      ? { primary: github, backup: mirror }
+      : { primary: mirror, backup: github };
+  }
+  if (github) return { primary: github, backup: null };
+  if (mirror) return { primary: mirror, backup: null };
+  return { primary: null, backup: null };
+}
+
 async function probeMirrorDesktopUpdate(opts: {
   currentVersion: string;
   primaryVersion?: string | null;
+  allowEqualToPrimary?: boolean;
   platform?: DesktopPlatformFamily;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -118,6 +169,7 @@ async function probeMirrorDesktopUpdate(opts: {
     return parseMirrorDesktopUpdate(json, {
       currentVersion: opts.currentVersion,
       primaryVersion: opts.primaryVersion,
+      allowEqualToPrimary: opts.allowEqualToPrimary,
       platform,
     });
   } catch {
@@ -127,21 +179,54 @@ async function probeMirrorDesktopUpdate(opts: {
   }
 }
 
-/**
- * 这次更新包从哪个来源下(内部记录,不展示)。Tauri updater 按 tauri.conf.json 的 endpoints 顺序取清单(anet.sh → ModelScope),
- * 插件的 JS `check()` 不能改 endpoints,所以桌面端**不做**强制来源,只在内部记下实际来源:
- *   anet.sh 的 latest.json 平台地址指向 github.com/…/releases/download → github;
- *   ModelScope 的 latest.json 被 modelscope-mirror 改写成 modelscope.cn/…/desktop/<ver>/… → mirror。
- * 看的是**本机平台**用到的那些地址:全是同一主机才下结论,混着或认不出 → undefined(不猜)。
- */
-/**
- * 桌面端这一版的发布日期（admin 2026-10-27：更新弹窗要有时间戳）。
- *
- * 来源是 Tauri 更新对象的 `rawJson` —— 它就是镜像那份 `latest.json` 的全文
- * （`desktop-update-manifest-normalize.test.ts` 里已经在断言它带 `pub_date`），
- * 所以**不需要额外请求**，和 `desktopUpdateSource` 读 `platforms` 同一个对象。
- * 取不到/解析不了就返回 undefined：宁可不显示，也不要显示一个假日期。
- */
+type RustRouteUpdateMetadata = {
+  handle: string;
+  currentVersion: string;
+  version: string;
+  body?: string | null;
+  rawJson?: unknown;
+};
+
+type RustRouteDownloadEvent = {
+  handle: string;
+  event: 'Started' | 'Progress' | 'Finished';
+  contentLength?: number;
+  chunkLength?: number;
+};
+
+async function checkDesktopRouteViaRust(route: UpdateRoute, timeoutMs: number): Promise<DesktopRouteUpdateHandle | null> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const meta = await invoke<RustRouteUpdateMetadata | null>('check_desktop_update_route', {
+    route,
+    timeoutMs,
+  });
+  if (!meta) return null;
+  return {
+    version: meta.version,
+    currentVersion: meta.currentVersion,
+    body: meta.body,
+    rawJson: meta.rawJson,
+    source: desktopUpdateSource(meta.rawJson) ?? route,
+    downloadAndInstall: async onEvent => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const unlisten = await listen<RustRouteDownloadEvent>('desktop-updater-progress', ({ payload }) => {
+        if (payload.handle !== meta.handle) return;
+        if (payload.event === 'Started') onEvent?.({ event: 'Started', data: { contentLength: payload.contentLength } });
+        else if (payload.event === 'Progress') onEvent?.({ event: 'Progress', data: { chunkLength: payload.chunkLength } });
+        else onEvent?.({ event: 'Finished' });
+      });
+      try {
+        await invoke('download_and_install_desktop_update_handle', { handle: meta.handle });
+      } finally {
+        unlisten();
+      }
+    },
+    release: () => {
+      void invoke('release_desktop_update_handle', { handle: meta.handle }).catch(() => undefined);
+    },
+  };
+}
+
 export function desktopUpdatePublishedAt(rawJson: unknown): string | undefined {
   const raw = (rawJson as { pub_date?: unknown } | null | undefined)?.pub_date;
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
@@ -165,11 +250,6 @@ export function desktopUpdateSource(rawJson: unknown): DesktopUpdateSource | und
   return only === 'other' ? undefined : only;
 }
 
-/**
- * 更新提示只展示**本次**新版本那一段(Vincent 2026-09-06 截图:发布说明是累计的,8 个版本全铺在
- * 弹窗里、没滚动、按钮被顶出窗口)。发布说明的形状由 release-desktop-auto-update.yml 固定:
- * 一行前言 + 若干段 `What's new in X.Y.Z:` + 结尾一句。这里取第一段;没有这种标题就退回整段。
- */
 export function latestReleaseNotes(body: string | null | undefined): string {
   const text = (body ?? '').replace(/\r\n/g, '\n').trim();
   if (!text) return '';
@@ -178,18 +258,19 @@ export function latestReleaseNotes(body: string | null | undefined): string {
   const start = headings[0].index ?? 0;
   const end = headings.length > 1 ? (headings[1].index ?? text.length) : text.length;
   let section = text.slice(start, end).trim();
-  // 只有一段时,结尾的「Existing installations can update in place…」那句属于全文尾注,不是本版内容。
   section = section.replace(/\n+Existing installations[^\n]*$/i, '').trim();
   return section;
 }
 
-
 let state: DesktopUpdateState = { kind: 'idle' };
-let pendingUpdate: any;
+let pendingUpdate: DesktopRouteUpdateHandle | undefined;
+let backupUpdate: DesktopRouteUpdateHandle | undefined;
+let fallbackMirrorUpdate: DesktopMirrorUpdate | undefined;
+let activeRouteChecker: DesktopRouteCheckFn | undefined;
+let activePlatform: DesktopPlatformFamily | undefined;
+let activeCurrentVersion: string | undefined;
 let lastCheckedAt: number | undefined;
 let checkInFlight: Promise<DesktopUpdateState> | undefined;
-// 当前这份结果是不是用户手动点出来的(设置窗的弹窗只认这种,见 update-prompt-model desktopPromptMode)。
-// 手动点击撞上正在跑的自动检查时,那次检查也算手动 —— 用户点了,结果就该看得见。
 let fromManualCheck = false;
 let dismissed = false;
 let dismissedVersion: string | undefined;
@@ -205,8 +286,15 @@ const publish = (next: DesktopUpdateState) => {
   return next;
 };
 
+function clearStagedUpdates() {
+  pendingUpdate?.release?.();
+  backupUpdate?.release?.();
+  pendingUpdate = undefined;
+  backupUpdate = undefined;
+  fallbackMirrorUpdate = undefined;
+}
+
 export const desktopUpdateSnapshot = () => state;
-/** 上一次检查**结束**的时间(成功或失败都算);设置页用它显示「刚刚检查 / N 分钟前检查」。 */
 export const desktopUpdateLastCheckedAt = () => lastCheckedAt;
 export const desktopUpdateFromManualCheck = () => fromManualCheck;
 export const desktopUpdatePromptDismissed = () => dismissed;
@@ -220,6 +308,7 @@ export function dismissDesktopUpdatePrompt(): void {
   if (state.kind === 'downloading') return;
   if (state.kind === 'available') dismissedVersion = state.version;
   else if (state.kind === 'up-to-date' && state.mirrorUpdate) dismissedVersion = state.mirrorUpdate.version;
+  else if (state.kind === 'error' && state.mirrorUpdate) dismissedVersion = state.mirrorUpdate.version;
   if (dismissed) return;
   dismissed = true;
   notify();
@@ -231,17 +320,39 @@ export type CheckDesktopUpdateOptions = {
   manual?: boolean;
   minVisibleMs?: number;
   sleep?: (ms: number) => Promise<void>;
-  /** 测试/运行时可注入当前版本号与镜像探测依赖，未注入 checkOverride 时默认在线探测 ModelScope 镜像。 */
   currentVersion?: string;
   mirrorFetch?: typeof fetch;
   mirrorPlatform?: DesktopPlatformFamily;
   mirrorTimeoutMs?: number;
+  /** #6737：按源检查函数与 routePrefs 注入点（默认走 Rust updater_builder + 全局 routePrefs）。 */
+  checkRoute?: DesktopRouteCheckFn;
+  routePrefs?: RoutePrefsStore;
 };
 
-/**
- * `manual: true` = 用户点的:「检查中…」至少可见 700ms,结果一定落到一个看得见的状态上。
- * 启动时的自动检查不传,没有新版本时安静地结束(设置页那一行不会自己跳变提醒)。
- */
+export type InstallDesktopUpdateOptions = {
+  checkRoute?: DesktopRouteCheckFn;
+  routePrefs?: RoutePrefsStore;
+  mirrorFetch?: typeof fetch;
+  mirrorPlatform?: DesktopPlatformFamily;
+  stopLocalHub?: () => Promise<unknown>;
+  relaunch?: () => Promise<void>;
+};
+
+function extractMirrorFallbackFromHandle(
+  handle: DesktopRouteUpdateHandle | null | undefined,
+  currentVersion: string,
+  targetVersion: string,
+  platform: DesktopPlatformFamily,
+): DesktopMirrorUpdate | undefined {
+  if (!handle?.rawJson) return undefined;
+  return parseMirrorDesktopUpdate(handle.rawJson, {
+    currentVersion,
+    primaryVersion: targetVersion,
+    platform,
+    allowEqualToPrimary: true,
+  }) ?? undefined;
+}
+
 export async function checkDesktopUpdate(
   checkOverride?: UpdateCheck,
   opts: CheckDesktopUpdateOptions = {},
@@ -272,42 +383,142 @@ export async function checkDesktopUpdate(
   }
   checkInFlight = (async () => {
     publish({ kind: 'checking' });
-    pendingUpdate = undefined;
-    try {
-      const check = checkOverride || (await import('@tauri-apps/plugin-updater')).check;
-      const found = check({ timeout: 20_000 });
-      pendingUpdate = opts.manual
-        ? await atLeast(found, opts.minVisibleMs ?? 700, {
-          now: () => Date.now(),
-          sleep: opts.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
-        })
-        : await found;
-      const shouldProbeMirror = !checkOverride || !!opts.mirrorFetch;
+    clearStagedUpdates();
+    const prefs = opts.routePrefs ?? routePrefs;
+    const platform = opts.mirrorPlatform ?? detectDesktopPlatform();
+    activePlatform = platform;
+    activeRouteChecker = opts.checkRoute ?? (!checkOverride ? checkDesktopRouteViaRust : undefined);
+
+    const runCheck = async (): Promise<DesktopUpdateState> => {
+      // Legacy / injected single-check path (preserves all existing unit test seams)
+      if (checkOverride && !opts.checkRoute) {
+        const found = await checkOverride({ timeout: 20_000 });
+        pendingUpdate = found ?? undefined;
+        const currentVersion =
+          (typeof pendingUpdate?.currentVersion === 'string' && pendingUpdate.currentVersion.trim())
+          || opts.currentVersion
+          || APP_VERSION;
+        activeCurrentVersion = currentVersion;
+        const primarySource = pendingUpdate ? (pendingUpdate.source ?? desktopUpdateSource(pendingUpdate.rawJson)) : undefined;
+        const rawMirror = opts.mirrorFetch && primarySource !== 'mirror'
+          ? await probeMirrorDesktopUpdate({
+              currentVersion,
+              primaryVersion: pendingUpdate ? String(pendingUpdate.version ?? '') : null,
+              allowEqualToPrimary: true,
+              platform,
+              fetchImpl: opts.mirrorFetch,
+              timeoutMs: opts.mirrorTimeoutMs,
+            })
+          : null;
+        if (rawMirror) fallbackMirrorUpdate = rawMirror;
+        const newerMirror = rawMirror && (!pendingUpdate || compareVersions(rawMirror.version, pendingUpdate.version) === 1)
+          ? rawMirror
+          : undefined;
+        lastCheckedAt = Date.now();
+        if (!pendingUpdate) {
+          if (newerMirror) {
+            if (fromManualCheck || (dismissed && newerMirror.version !== dismissedVersion)) {
+              dismissed = false;
+              dismissedVersion = undefined;
+            }
+            return publish({ kind: 'up-to-date', mirrorUpdate: newerMirror });
+          }
+          return publish({ kind: 'up-to-date' });
+        }
+        if (fromManualCheck || (dismissed && pendingUpdate.version !== dismissedVersion)) {
+          dismissed = false;
+          dismissedVersion = undefined;
+        }
+        return publish({
+          kind: 'available',
+          version: pendingUpdate.version,
+          notes: pendingUpdate.body || '此版本包含功能改进和问题修复。',
+          currentVersion: typeof pendingUpdate.currentVersion === 'string' ? pendingUpdate.currentVersion : undefined,
+          source: primarySource,
+          publishedAt: desktopUpdatePublishedAt(pendingUpdate.rawJson),
+          ...(newerMirror ? { mirrorUpdate: newerMirror } : {}),
+        });
+      }
+
+      // #6737 Dual-source route check: concurrently query anet.sh ("github") and ModelScope ("mirror").
+      await prefs.hydrate().catch(() => undefined);
+      const lastGood = prefs.snapshot().lastGood;
+      const routeChecker = opts.checkRoute ?? checkDesktopRouteViaRust;
+      const [ghRes, mirrorRes] = await Promise.allSettled([
+        routeChecker('github', DESKTOP_ROUTE_CHECK_TIMEOUT_MS),
+        routeChecker('mirror', opts.mirrorTimeoutMs ?? DESKTOP_MIRROR_ROUTE_TIMEOUT_MS),
+      ]);
+
+      const ghUpdate = ghRes.status === 'fulfilled' ? ghRes.value : null;
+      const mirrorUpdateHandle = mirrorRes.status === 'fulfilled' ? mirrorRes.value : null;
+
+      if (ghRes.status === 'rejected' && mirrorRes.status === 'rejected') {
+        // Fallback to standard plugin-updater check only if custom Rust commands are unavailable.
+        if (!opts.checkRoute) {
+          const { check } = await import('@tauri-apps/plugin-updater');
+          const fallback = await check({ timeout: 20_000 });
+          if (fallback) {
+            pendingUpdate = fallback as DesktopRouteUpdateHandle;
+          } else {
+            lastCheckedAt = Date.now();
+            return publish({ kind: 'up-to-date' });
+          }
+        } else {
+          throw ghRes.reason ?? mirrorRes.reason;
+        }
+      } else {
+        const plan = selectDesktopRoutePlan({ github: ghUpdate, mirror: mirrorUpdateHandle, lastGood });
+        if (ghUpdate && ghUpdate !== plan.primary && ghUpdate !== plan.backup) ghUpdate.release?.();
+        if (mirrorUpdateHandle && mirrorUpdateHandle !== plan.primary && mirrorUpdateHandle !== plan.backup) {
+          mirrorUpdateHandle.release?.();
+        }
+        pendingUpdate = plan.primary ?? undefined;
+        backupUpdate = plan.backup ?? undefined;
+      }
+
       const currentVersion =
         (typeof pendingUpdate?.currentVersion === 'string' && pendingUpdate.currentVersion.trim())
         || opts.currentVersion
         || APP_VERSION;
-      const primarySource = pendingUpdate ? desktopUpdateSource(pendingUpdate.rawJson) : undefined;
-      const mirrorUpdate = shouldProbeMirror && primarySource !== 'mirror'
-        ? await probeMirrorDesktopUpdate({
-            currentVersion,
-            primaryVersion: pendingUpdate ? String(pendingUpdate.version ?? '') : null,
-            platform: opts.mirrorPlatform,
-            fetchImpl: opts.mirrorFetch,
-            timeoutMs: opts.mirrorTimeoutMs,
-          })
-        : null;
+      activeCurrentVersion = currentVersion;
+
+      const primarySource = pendingUpdate ? (pendingUpdate.source ?? desktopUpdateSource(pendingUpdate.rawJson)) : undefined;
+      const mirrorHandleForFallback =
+        (pendingUpdate && (pendingUpdate.source === 'mirror' || desktopUpdateSource(pendingUpdate.rawJson) === 'mirror') ? pendingUpdate : null)
+        ?? (backupUpdate && (backupUpdate.source === 'mirror' || desktopUpdateSource(backupUpdate.rawJson) === 'mirror') ? backupUpdate : null);
+
+      if (pendingUpdate) {
+        fallbackMirrorUpdate = extractMirrorFallbackFromHandle(mirrorHandleForFallback, currentVersion, pendingUpdate.version, platform);
+      }
+      if (!fallbackMirrorUpdate && (!opts.checkRoute || opts.mirrorFetch)) {
+        const probed = await probeMirrorDesktopUpdate({
+          currentVersion,
+          primaryVersion: pendingUpdate ? String(pendingUpdate.version ?? '') : null,
+          allowEqualToPrimary: true,
+          platform,
+          fetchImpl: opts.mirrorFetch,
+          timeoutMs: opts.mirrorTimeoutMs,
+        });
+        if (probed) fallbackMirrorUpdate = probed;
+      }
+
+      const newerMirror = fallbackMirrorUpdate
+        && (!pendingUpdate || compareVersions(fallbackMirrorUpdate.version, pendingUpdate.version) === 1)
+        ? fallbackMirrorUpdate
+        : undefined;
+
       lastCheckedAt = Date.now();
       if (!pendingUpdate) {
-        if (mirrorUpdate) {
-          if (fromManualCheck || (dismissed && mirrorUpdate.version !== dismissedVersion)) {
+        if (newerMirror) {
+          if (fromManualCheck || (dismissed && newerMirror.version !== dismissedVersion)) {
             dismissed = false;
             dismissedVersion = undefined;
           }
-          return publish({ kind: 'up-to-date', mirrorUpdate });
+          return publish({ kind: 'up-to-date', mirrorUpdate: newerMirror });
         }
         return publish({ kind: 'up-to-date' });
       }
+
       if (fromManualCheck || (dismissed && pendingUpdate.version !== dismissedVersion)) {
         dismissed = false;
         dismissedVersion = undefined;
@@ -319,8 +530,17 @@ export async function checkDesktopUpdate(
         currentVersion: typeof pendingUpdate.currentVersion === 'string' ? pendingUpdate.currentVersion : undefined,
         source: primarySource,
         publishedAt: desktopUpdatePublishedAt(pendingUpdate.rawJson),
-        ...(mirrorUpdate ? { mirrorUpdate } : {}),
+        ...(newerMirror ? { mirrorUpdate: newerMirror } : {}),
       });
+    };
+
+    try {
+      return opts.manual
+        ? await atLeast(runCheck(), opts.minVisibleMs ?? 700, {
+          now: () => Date.now(),
+          sleep: opts.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
+        })
+        : await runCheck();
     } catch (error: any) {
       lastCheckedAt = Date.now();
       return publish({ kind: 'error', message: error?.message || String(error) });
@@ -331,40 +551,148 @@ export async function checkDesktopUpdate(
   return checkInFlight;
 }
 
-export async function installDesktopUpdate(): Promise<void> {
-  if (!pendingUpdate) throw new Error('没有待安装的更新');
-  dismissed = false;
-  dismissedVersion = undefined;
-  const version = pendingUpdate.version as string;
-  const from = state.kind === 'available' ? { currentVersion: state.currentVersion, source: state.source } : {};
+async function runDownloadWithProgress(
+  handle: DesktopRouteUpdateHandle,
+  meta: { version: string; currentVersion?: string; source?: DesktopUpdateSource },
+): Promise<void> {
   let downloaded = 0;
   let total: number | undefined;
   let startedAt = 0;
-  try {
-    await pendingUpdate.downloadAndInstall((event: any) => {
-      if (event.event === 'Started') { total = event.data.contentLength || undefined; startedAt = Date.now(); }
-      if (event.event === 'Progress') downloaded += event.data.chunkLength || 0;
-      publish({
-        kind: 'downloading',
-        version,
-        ...from,
-        percent: total ? Math.min(100, Math.round(downloaded * 100 / total)) : undefined,
-        downloaded,
-        total,
-        ...(() => {
-          const eta = downloadEta(downloaded, total, startedAt ? Date.now() - startedAt : 0);
-          return { etaSeconds: eta.etaSeconds, speedBps: eta.speedBps };
-        })(),
-      });
+  await handle.downloadAndInstall((event: any) => {
+    if (event.event === 'Started') { total = event.data?.contentLength || undefined; startedAt = Date.now(); }
+    if (event.event === 'Progress') downloaded += event.data?.chunkLength || 0;
+    publish({
+      kind: 'downloading',
+      version: meta.version,
+      currentVersion: meta.currentVersion,
+      source: meta.source,
+      percent: total ? Math.min(100, Math.round(downloaded * 100 / total)) : undefined,
+      downloaded,
+      total,
+      ...(() => {
+        const eta = downloadEta(downloaded, total, startedAt ? Date.now() - startedAt : 0);
+        return { etaSeconds: eta.etaSeconds, speedBps: eta.speedBps };
+      })(),
     });
-    // app#246:重启前先停掉本 app 托管的本地 Hub,否则旧版 sidecar 会以孤儿身份继续占着端口和
-    // ownership lock,新版 app 起来只看到「version mismatch」。停不掉也不阻塞更新(接管逻辑兜底)。
-    await stopLocalHub().catch(() => undefined);
+  });
+}
+
+export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {}): Promise<void> {
+  if (!pendingUpdate) throw new Error('没有待安装的更新');
+  dismissed = false;
+  dismissedVersion = undefined;
+  const primary = pendingUpdate;
+  const version = primary.version;
+  const currentVersion = state.kind === 'available'
+    ? (state.currentVersion ?? primary.currentVersion ?? activeCurrentVersion ?? APP_VERSION)
+    : (primary.currentVersion ?? activeCurrentVersion ?? APP_VERSION);
+  const primaryRoute: UpdateRoute | undefined =
+    (state.kind === 'available' ? state.source : undefined) ?? primary.source ?? desktopUpdateSource(primary.rawJson);
+  const prefs = opts.routePrefs ?? routePrefs;
+  const routeChecker = opts.checkRoute ?? activeRouteChecker;
+  const platform = opts.mirrorPlatform ?? activePlatform ?? detectDesktopPlatform();
+
+  let usedRoute: UpdateRoute | undefined = primaryRoute;
+  let lastError: unknown;
+
+  try {
+    await runDownloadWithProgress(primary, { version, currentVersion, source: primaryRoute });
+  } catch (primaryErr) {
+    lastError = primaryErr;
+    const fallbackRoute: UpdateRoute = primaryRoute ? otherRoute(primaryRoute) : 'mirror';
+    let candidate: DesktopRouteUpdateHandle | null = null;
+    const backupCmp = backupUpdate ? compareVersions(backupUpdate.version, version) : null;
+    if (backupUpdate && backupCmp !== null && backupCmp >= 0) {
+      candidate = backupUpdate;
+      backupUpdate = undefined;
+    } else if (routeChecker) {
+      const fresh = await routeChecker(fallbackRoute, DESKTOP_MIRROR_ROUTE_TIMEOUT_MS).catch(() => null);
+      const freshCmp = fresh ? compareVersions(fresh.version, version) : null;
+      if (fresh && freshCmp !== null && freshCmp >= 0) {
+        candidate = fresh;
+      } else {
+        fresh?.release?.();
+      }
+    }
+
+    if (!candidate) {
+      const mirrorFallback = fallbackMirrorUpdate ?? (
+        opts.mirrorFetch || !opts.checkRoute
+          ? (await probeMirrorDesktopUpdate({
+              currentVersion,
+              primaryVersion: version,
+              allowEqualToPrimary: true,
+              platform,
+              fetchImpl: opts.mirrorFetch,
+            })) ?? undefined
+          : undefined
+      );
+      publish({
+        kind: 'error',
+        message: (primaryErr as any)?.message || String(primaryErr),
+        version,
+        ...(mirrorFallback ? { mirrorUpdate: mirrorFallback } : {}),
+      });
+      throw primaryErr;
+    }
+
+    if (fallbackRoute === 'mirror' && !fallbackMirrorUpdate) {
+      fallbackMirrorUpdate = extractMirrorFallbackFromHandle(candidate, currentVersion, version, platform);
+    }
+
+    // Smoothly reset progress for the backup route without flashing an error modal.
+    publish({
+      kind: 'downloading',
+      version: candidate.version,
+      currentVersion,
+      source: fallbackRoute,
+      percent: 0,
+      downloaded: 0,
+    });
+    try {
+      await runDownloadWithProgress(candidate, {
+        version: candidate.version,
+        currentVersion,
+        source: fallbackRoute,
+      });
+      usedRoute = fallbackRoute;
+      lastError = undefined;
+    } catch (backupErr) {
+      lastError = backupErr;
+      const mirrorFallback = fallbackMirrorUpdate ?? (
+        opts.mirrorFetch || !opts.checkRoute
+          ? (await probeMirrorDesktopUpdate({
+              currentVersion,
+              primaryVersion: version,
+              allowEqualToPrimary: true,
+              platform,
+              fetchImpl: opts.mirrorFetch,
+            })) ?? undefined
+          : undefined
+      );
+      publish({
+        kind: 'error',
+        message: (backupErr as any)?.message || String(backupErr),
+        version,
+        ...(mirrorFallback ? { mirrorUpdate: mirrorFallback } : {}),
+      });
+      throw backupErr;
+    }
+  }
+
+  if (lastError) throw lastError;
+  backupUpdate?.release?.();
+  backupUpdate = undefined;
+  if (usedRoute) await prefs.recordSuccess(usedRoute).catch(() => undefined);
+  // app#246:重启前先停掉本 app 托管的本地 Hub,否则旧版 sidecar 会以孤儿身份继续占着端口和
+  // ownership lock,新版 app 起来只看到「version mismatch」。停不掉也不阻塞更新(接管逻辑兜底)。
+  if (opts.stopLocalHub) await opts.stopLocalHub().catch(() => undefined);
+  else await stopLocalHub().catch(() => undefined);
+  if (opts.relaunch) {
+    await opts.relaunch();
+  } else {
     const { relaunch } = await import('@tauri-apps/plugin-process');
     await relaunch();
-  } catch (error: any) {
-    publish({ kind: 'error', message: error?.message || String(error) });
-    throw error;
   }
 }
 
@@ -377,8 +705,11 @@ export function __showDesktopUpdateForFixture(next: DesktopUpdateState) {
 
 /** 测试用:把模块状态复位。 */
 export function __resetDesktopUpdaterForTest() {
+  clearStagedUpdates();
   state = { kind: 'idle' };
-  pendingUpdate = undefined;
+  activeRouteChecker = undefined;
+  activePlatform = undefined;
+  activeCurrentVersion = undefined;
   lastCheckedAt = undefined;
   checkInFlight = undefined;
   fromManualCheck = false;

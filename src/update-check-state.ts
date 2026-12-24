@@ -22,7 +22,7 @@ export type DesktopUpdateState =
   | { kind: 'downloading'; version: string; percent?: number; currentVersion?: string; source?: DesktopUpdateSource; downloaded?: number; total?: number
       /** 预计剩余秒数 / 速率(由 download-eta 算,桌面更新下载也一样显示,admin 2026-10-26)。 */
       etaSeconds?: number | null; speedBps?: number | null }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string; version?: string; mirrorUpdate?: DesktopMirrorUpdate };
 
 export type UpdateRowView = {
   /** 右侧主文案 */
@@ -125,6 +125,7 @@ export function describeUpdateRow(state: DesktopUpdateState, opts: UpdateRowOpti
       return {
         label: `${en ? 'Update check failed · ' : '检查更新失败：'}${updateErrorReason(state.message, en)}`,
         detail: en ? 'Try again' : '点击重试', tone: 'danger', busy: false, actionable: true,
+        ...(state.mirrorUpdate ? { mirrorUrl: state.mirrorUpdate.downloadUrl } : {}),
       };
     case 'unsupported':
       return { label: en ? 'Automatic updates unavailable' : '当前环境不支持自动更新', tone: 'muted', busy: false, actionable: false };

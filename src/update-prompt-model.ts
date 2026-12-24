@@ -5,7 +5,7 @@
 import { formatEta } from './download-eta';
 import { RELEASE_NOTES_LINK_LABEL, type AndroidUpdateState } from './android-update-core';
 import { parseReleaseNotes, type NoteGroup } from './release-notes';
-import type { DesktopMirrorUpdate, DesktopUpdateState } from './update-check-state';
+import { updateErrorReason, type DesktopMirrorUpdate, type DesktopUpdateState } from './update-check-state';
 import { formatProgressBytes, formatSize } from './update-route';
 
 const plain = (v: string | undefined) => String(v ?? '').replace(/^(?:desktop-)?v/, '');
@@ -116,9 +116,21 @@ export type DesktopPromptView = {
   /** #6094 方案 B′：主源回落旧版、镜像有更高版本时的手动下载信息。 */
   mirrorOnly?: boolean;
   mirrorUpdate?: DesktopMirrorUpdate;
+  /** #6737：双源自动下载均失败但同版 ModelScope 镜像直链可用时的可读错误原因。 */
+  errorMessage?: string;
 };
 
 export function desktopPromptView(state: DesktopUpdateState, fallbackCurrent: string): DesktopPromptView | null {
+  if (state.kind === 'error' && state.mirrorUpdate) {
+    const released = formatReleaseDate(state.mirrorUpdate.publishedAt);
+    return {
+      versions: versionLine(fallbackCurrent, state.version ?? state.mirrorUpdate.version),
+      ...(released ? { released: `${released} 发布` } : {}),
+      mirrorOnly: true,
+      mirrorUpdate: state.mirrorUpdate,
+      errorMessage: updateErrorReason(state.message),
+    };
+  }
   if (state.kind === 'up-to-date' && state.mirrorUpdate) {
     const released = formatReleaseDate(state.mirrorUpdate.publishedAt);
     return {
@@ -167,6 +179,9 @@ export function desktopPromptVisible(
   state: DesktopUpdateState,
   opts: { mode: Exclude<DesktopPromptMode, null>; fromManualCheck: boolean; dismissed?: boolean },
 ): boolean {
+  if (state.kind === 'error' && state.mirrorUpdate) {
+    return !opts.dismissed;
+  }
   if (state.kind === 'up-to-date' && state.mirrorUpdate) {
     if (opts.dismissed) return false;
     return opts.fromManualCheck;
