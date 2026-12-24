@@ -26,7 +26,7 @@ function fixture({ scenario, theme }) {
     daemon_capabilities: { runtime_install_capable: true, installable_runtimes: ['codex'] },
   };
   if (scenario === 'legacy') delete host.runtime_readiness;
-  if (scenario === 'manual') delete host.daemon_capabilities;
+  if (scenario === 'manual' || scenario === 'upgrade') delete host.daemon_capabilities;
   if (scenario === 'install' || scenario === 'member') {
     // The Hub REST response flattens these fields. Other scenarios exercise the nested format.
     Object.assign(host, host.daemon_capabilities);
@@ -40,6 +40,28 @@ function fixture({ scenario, theme }) {
     supported: true, daemonName: host.alias, profileExists: true, nodeId: id, hostname: host.hostname,
     hubEndpoint: 'http://mock-hub.invalid', localDaemonIds: [id], daemonDir: '/Users/tester/.anet/daemon',
   })) : invoke(cmd, ...args);
+  if (scenario === 'upgrade') {
+    const base = ipc.invoke.bind(ipc);
+    fx.scans = fx.updates = 0;
+    ipc.invoke = async (cmd, ...args) => {
+      if (cmd === 'load_active_desktop_profile' || cmd === 'start_local_hub') {
+        const session = { ...JSON.parse(await base('load_active_desktop_profile')), profileId: 'local-workspace' };
+        return JSON.stringify(cmd === 'start_local_hub' ? { session } : session);
+      }
+      if (cmd === 'local_daemon_scan_for_hub' && !args[0]?.identityOnly) {
+        fx.scans++;
+        const scan = JSON.parse(await base(cmd, ...args));
+        return JSON.stringify({ ...scan, agentNodeCompatible: false, agentNode: { version: '2.5.0-preview.210' } });
+      }
+      if (cmd === 'local_daemon_install') {
+        fx.updates++;
+        host.runtime_install_capable = true;
+        host.installable_runtimes = ['codex'];
+        return JSON.stringify({ ok: true, nodeId: id, steps: [] });
+      }
+      return base(cmd, ...args);
+    };
+  }
   const loginId = 'dpl_00000000-0000-0000-0000-000000000002';
   const envelope = payload => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
   window.__routeOverride = (url, raw, method) => {
@@ -47,7 +69,7 @@ function fixture({ scenario, theme }) {
     if (path === '/api/host-supervisors') return { ok: true, daemons: [host] };
     if (path === '/api/auth/me') return {
       ok: true, user: { username: 'tester', role: 'admin' }, current_network: 'net-sweep',
-      networks: [{ network_id: 'net-sweep', member_role: scenario === 'member' ? 'member' : 'owner' }],
+      networks: [{ network_id: 'net-sweep', member_role: scenario === 'member' || fx.revoked ? 'member' : 'owner' }],
     };
     if (method === 'GET' && path === '/api/nodes/d_local_mac/runtime-install/ri_6439') {
       return { ok: true, request_id: 'ri_6439', runtime: 'codex', state: fx.complete ? 'succeeded' : 'installing' };
@@ -118,6 +140,39 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
       await get('create-node-next').click();
       await get('create-runtime-search').waitFor();
     } else await get('quick-create-name-input').fill(name);
+    if (scenario === 'upgrade') {
+      await row(codex).click();
+      const visits = () => page.evaluate(() => {
+        const { scans, updates, installs } = window.__rg;
+        return [scans, updates, installs.length];
+      });
+      await get('local-service-check').waitFor();
+      assert.deepEqual(await visits(), [0, 0, 0]);
+      await get('local-service-check').click();
+      await get('local-service-update').waitFor();
+      await shot('service-confirm');
+      await get('local-service-cancel').click();
+      assert.deepEqual(await visits(), [1, 0, 0]);
+      await get('local-service-check').click();
+      // The owner can lose access while reading the restart warning.
+      await page.evaluate(() => { window.__rg.revoked = true; });
+      await get('local-service-update').click();
+      await el('status').getByText(/电脑或权限已变更/).waitFor();
+      assert.deepEqual(await visits(), [2, 0, 0]);
+      await page.keyboard.press('Escape');
+      await get('runtime-guide').waitFor({ state: 'hidden' });
+      await page.evaluate(() => { window.__rg.revoked = false; });
+      await row(codex).click();
+      await get('local-service-check').click();
+      await get('local-service-update').click();
+      await el('primary').filter({ hasText: '安装 Codex' }).waitFor();
+      assert.deepEqual(await visits(), [4, 1, 0]);
+      await shot('service-ready');
+      assert.equal(await get('quick-create-name-input').inputValue(), name);
+      assert.deepEqual(errors, []);
+      console.log('PASS separate service confirmation, cancel and install readiness');
+      return;
+    }
     if (scenario === 'unsupported') {
       await get('quick-create-runtime-list').waitFor();
       assert.equal(await el('open').count(), 0);
@@ -187,6 +242,7 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
       assert.equal(await row(codex).getAttribute('aria-checked'), 'true');
       assert.equal(await get('quick-create-name-input').inputValue(), name);
     } else if (scenario === 'manual' || scenario === 'member') {
+      assert.equal(await get('local-service-check').count(), 0);
       assert.equal(await el('primary').count(), 0);
       assert.match(await el('status').innerText(), scenario === 'manual' ? /后台服务未开放自动安装/ : /请联系管理员/);
       assert.match(await el('command').innerText(), /@openai\/codex/);
@@ -227,6 +283,7 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
 }
 
 try {
+  await run('upgrade');
   await run('mixed');
   await run('mixed', true);
   await run('login');

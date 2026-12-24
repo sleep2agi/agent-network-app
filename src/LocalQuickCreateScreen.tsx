@@ -21,6 +21,8 @@ import { Text, TextInput } from './ui-text';
 import RuntimeLogo from './RuntimeLogo';
 import { resolveRuntimeBrand } from './runtime-brand';
 import RuntimeSetupGuide from './RuntimeSetupGuide';
+import { LOCAL_HUB_PROFILE_ID } from './local-hub';
+import { canCheckLocalCodexService } from './local-codex-service';
 import { useTranslation } from './i18n-react';
 import { GuideEntry } from './GuidedSetupControls';
 import { Ionicons } from './icons';
@@ -1624,6 +1626,8 @@ export default function LocalQuickCreateScreen({
                         }}
                         install={installEntry}
                         onInstall={codexSetup.canOneClickCodexInstall ? handleStartCodexInstall : undefined}
+                        localWorkspace={isDesktopApp && cfg.profileId === LOCAL_HUB_PROFILE_ID && operatorAuth.allowed
+                          && !startingLocalDaemon && canCheckLocalCodexService(selectedDaemon, localScan) ? cfg : undefined}
                         onRefreshInstall={handleRefreshCodexInstall}
                         login={codexSetup.canInAppCodexLogin ? {
                           busy: codexLoginBusy, started: !!codexLoginSession, view: codexLoginView, note: codexLoginNote,
