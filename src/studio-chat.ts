@@ -25,10 +25,19 @@ type Contact = { nodeId: string; alias: string; displayName: string };
 // selects that employee in this team, with their actual alias on the button.
 export function studioCardContact(
   directory: ReadonlyMap<string, string> | undefined, lead: Contact | null | undefined,
-  query: string, match?: Contact | null,
+  query: string, matches: readonly Contact[] = [],
 ) {
   const name = query.trim().toLowerCase();
-  const target = name && match && [match.alias, match.displayName].some(v => v.toLowerCase() === name)
-    ? match : lead;
+  // Search also matches substrings, team names and employee codes. Only
+  // exact personal names can replace the lead. Never guess between namesakes.
+  let exact: Contact | undefined;
+  if (name) {
+    for (const m of matches) {
+      if (m.alias.toLowerCase() !== name && m.displayName.toLowerCase() !== name) continue;
+      if (exact) return null;
+      exact = m;
+    }
+  }
+  const target = exact ?? lead;
   return target && directory?.get(target.nodeId) === target.alias ? target : null;
 }

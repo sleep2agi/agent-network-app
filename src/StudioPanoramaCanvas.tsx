@@ -974,11 +974,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     });
   }, [hoveredTeamId, activeDrawerTeamId, scene, frame, members, requirements, liveFlowEvents]);
 
-  // Clicked Department Detail Drawer payload
-  const match = baseFocus.matchedCount === 1 && baseFocus.primaryMatchStar?.teamId === hoverSummary?.team.id
-    ? baseFocus.primaryMatchStar : null;
-  const recipient = onChat && studioCardContact(chatAliases, hoverSummary?.commanderMember, searchQuery, match);
+  const chatMatches = useMemo(() => hoveredTeamId && searchQuery.trim()
+    ? scene.stars.filter(s => s.teamId === hoveredTeamId && baseFocus.highlightedNodeIds.has(s.nodeId))
+    : [], [scene, hoveredTeamId, searchQuery, baseFocus]);
+  const recipient = onChat && studioCardContact(chatAliases, hoverSummary?.commanderMember, searchQuery, chatMatches);
 
+  // Clicked Department Detail Drawer payload
   const drawerSummary: PanoramaClusterSummary | null = useMemo(() => {
     if (!activeDrawerTeamId) return null;
     return buildPanoramaClusterSummary({
