@@ -95,6 +95,29 @@ export function canCallStudioNode(
   return resolveStudioCallAlias(member, chatAliases, externalSnapshot) !== null;
 }
 
+// Resolve trimmed alias collisions once for the entire picker, including aliases
+// outside the scoped team. dialStudioNode revalidates against the live roster.
+export function studioCallDirectory(
+  members: readonly StudioMember[], aliases: ReadonlyMap<string, string>,
+  teams: ReadonlyMap<string, string>, selectedId: string | null,
+) {
+  const counts = new Map<string, number>();
+  for (const raw of aliases.values()) {
+    const alias = raw.trim();
+    counts.set(alias, (counts.get(alias) ?? 0) + 1);
+  }
+  return members.flatMap(member => {
+    const alias = aliases.get(member.nodeId)?.trim();
+    if (member.status === 'offline' || !alias || counts.get(alias) !== 1) return [];
+    const name = member.displayName.trim() || alias;
+    const team = (member.departmentId && teams.get(member.departmentId)) || member.groupName;
+    const detail = [alias !== name && alias, team, member.code].filter(Boolean).join(' · ');
+    const search = [name, alias, team, member.code, member.role].filter(Boolean).join(' ').toLowerCase();
+    const rank = member.nodeId === selectedId ? 0 : member.status === 'working' ? 1 : 2;
+    return [{ member, name, detail, search, rank }];
+  }).sort((a, b) => a.rank - b.rank);
+}
+
 export function buildStudioCallScopedConfig(cfg: HubConfig, resolvedNetworkId?: string | null): HubConfig {
   return { ...cfg, networkId: resolvedNetworkId?.trim() || cfg.networkId?.trim() || undefined };
 }

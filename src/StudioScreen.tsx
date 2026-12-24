@@ -23,6 +23,7 @@ import { StudioOnStage } from './StudioOnStage';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
 import ProjectBoard from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
+import { StudioCallLauncher } from './StudioCallLauncher';
 import { StudioNodeCallPanel } from './StudioNodeCallPanel';
 import { peekResumableCall, releaseUnclaimedCall } from './useAgentCall';
 import {
@@ -102,6 +103,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const compactBar = size.width < 480;
+  // Keep the call button and search usable when the desktop rail is visible.
+  const tightBar = wide && size.width < 1200;
+  const inlineMapControls = wide && size.width >= 1400;
   const barInset = compactBar ? spacing.sm : spacing.md;
   const [pane, setPane] = useState<StudioPane>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | 'people' | null>(null);
@@ -513,7 +517,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     team={isAllOrg ? null : orgTitle} />;
   const allViewToggle = isAllOrg && !data.externalSnapshot && topology.allNodes.length > 0 && !data.loading ? (
     <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? {
-      gap: size.width < 1050 ? 1 : 5,
+      gap: tightBar ? 1 : 5,
     } : { borderRadius: radius.control, padding: 3, backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }]}>
       {(['panorama', 'organization', 'classic'] as const).map(mode => {
         const active = allViewMode === mode;
@@ -528,13 +532,13 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             }}
             style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
               flexDirection: 'row', alignItems: 'center', height: wide ? 36 : 28, gap: 6,
-              paddingHorizontal: wide && size.width < 1050 ? 6 : 9, borderRadius: radius.item,
+              paddingHorizontal: tightBar ? 6 : 9, borderRadius: radius.item,
               backgroundColor: pressed || hovered || focused || (active && !wide) ? P.cardHoverBg : 'transparent',
             })}>
             {wide && active && <View style={{ position: 'absolute', bottom: -6, height: 2, left: 8, right: 8,
               backgroundColor: P.cyan, borderRadius: radius.inline }} />}
-            <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
-              size={wide ? 16 : 14} color={active ? P.cyan : P.textSecondary} />
+            {(!tightBar || size.width >= 1040) && <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
+              size={wide ? 16 : 14} color={active ? P.cyan : P.textSecondary} />}
             <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: wide ? 13 : 12, fontWeight: active ? '600' : '500' }}>
               {t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic')}
             </Text>
@@ -604,7 +608,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           zIndex: 20,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide && size.width >= 1050 ? 16 : compactBar ? 4 : 8, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide && !tightBar ? 16 : compactBar ? 4 : 8, flex: 1, minWidth: 0 }}>
           {!isAllOrg && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar ? 0 : 5 }}>
               <Pressable testID="studio-back-panorama" accessibilityRole="button" accessibilityLabel={t('studio.backToPanorama')}
@@ -665,7 +669,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           )}
           {wide && allViewToggle && <View style={{ width: 1, height: 18, backgroundColor: P.border }} />}
           {wide && allViewToggle}
-          {wide && mapControls}
+          {inlineMapControls && mapControls}
           {wide && <View style={{ flex: 1 }} />}
           {desktopMap && !empty && executionCount}
           <View
@@ -721,14 +725,21 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {!data.externalSnapshot && panelScope === callScopeKey && (
+            <StudioCallLauncher key={data.selectedOrgId} members={data.members} aliases={data.chatAliases}
+              teams={teamNames} selectedId={selectedMemberId} loading={data.loading || awaitingFirstPoll}
+              activeTarget={callState.active ? callState.target : null} compact={size.width < 1120}
+              onOpen={() => { setShowResults(false); setDropdownOpen(false); }} onCall={startNodeCall} />
+          )}
           {size.width >= 540 && !empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
             <View
               testID="studio-live-pill"
+              accessibilityLabel={data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 6,
-                paddingHorizontal: compactBar ? 3 : 9,
+                paddingHorizontal: tightBar ? 2 : 9,
                 paddingVertical: 4,
                 borderRadius: radius.pill,
                 borderWidth: wide ? 0 : 1,
@@ -737,7 +748,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               }}
             >
               <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-              {size.width >= 640 && <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+              {!tightBar && size.width >= 640 && <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
                 {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
               </Text>}
             </View>
@@ -1199,9 +1210,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
               {(wide || pane === 'map') && (
                 <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, backgroundColor: P.canvasBg }}>
-                  {!wide && (
+                  {(!wide || (!inlineMapControls && mapControls)) && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingHorizontal: 12, paddingTop: 6 }}>
-                      {allViewToggle}
+                      {!wide && allViewToggle}
                       {mapControls}
                     </View>
                   )}

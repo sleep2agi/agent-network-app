@@ -22,6 +22,7 @@ import {
   resolveStudioCallPhase,
   resolveStudioCallVoiceActivity,
   shouldAutoStartStudioCall,
+  studioCallDirectory,
   type StudioCallStage,
 } from './studio-node-call';
 
@@ -82,6 +83,29 @@ const baseCfg: HubConfig = {
     ['n_2', 'same-alias'],
   ]);
   ck('duplicate/ambiguous alias in chatAliases is NOT callable', canCallStudioNode(online, dupAliases, null) === false);
+}
+
+// The launcher must never offer somebody the call controller would reject.
+{
+  const members = [
+    mkMember(), mkMember({ nodeId: 'n_2', status: 'working', alias: 'team-B' }),
+    mkMember({ nodeId: 'n_3', status: 'idle', alias: 'other' }),
+    mkMember({ nodeId: 'n_4', status: 'offline' }), mkMember({ nodeId: 'missing' }),
+    mkMember({ nodeId: 'duplicate' }), mkMember({ nodeId: 'blank' }),
+  ];
+  const aliases = new Map([
+    ['n_1', 'worker-alpha'], ['n_2', 'team-B'], ['n_3', 'other'], ['n_4', 'offline'],
+    ['duplicate', ' collision '], ['outside-team', 'collision'], ['blank', '  '],
+  ]);
+  const teams = new Map([['dept_rd', '研发部']]);
+  const rows = studioCallDirectory(members, aliases, teams, 'n_3');
+  assert.deepEqual(rows.map(row => row.member.nodeId), ['n_3', 'n_2', 'n_1']);
+  assert.deepEqual(rows.map(r => r.member.nodeId).sort(),
+    members.filter(m => canCallStudioNode(m, aliases)).map(m => m.nodeId).sort());
+  assert.ok(rows[1].search.includes('team-b') && rows[1].search.includes('研发部') && rows[1].search.includes('de-001'));
+  assert.ok(rows[1].detail.includes('team-B'), 'disambiguate people with the same display name');
+  assert.equal(studioCallDirectory(members, new Map(), teams, null).length, 0);
+  assert.equal(studioCallDirectory(members, aliases, teams, null)[0].member.nodeId, 'n_2');
 }
 
 // ── 2. Network scope isolation (buildStudioCallScopedConfig) ────────────────
