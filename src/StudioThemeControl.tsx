@@ -6,6 +6,7 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { chooseStudioTheme, useStudioChoice, useStudioPalette } from './studio-appearance';
 import { resolveStudioPalette, STUDIO_CHOICES } from './studio-client-theme';
 import { radius, themeMode, themeStyle } from './theme';
+import ThemeWhitePointEditor from './ThemeWhitePointEditor';
 import { Text } from './ui-text';
 
 // Keep the one-tap sun/moon shortcut. The adjacent menu also exposes the
@@ -22,8 +23,8 @@ export function StudioThemeControl({ onToggle, showName }: { onToggle: () => voi
   const label = t('studio.appearance.' + selected);
   const title = t('studio.appearance') + ' · ' + label;
   const shortcut = t(P.mode === 'dark' ? 'studio.dayMode' : 'studio.nightMode');
-  const top = Math.max(safe.paddingTop + 8, Math.min(anchor?.y ?? 0, height - safe.paddingBottom - 260));
-  const menuWidth = Math.min(224, width - safe.paddingLeft - safe.paddingRight - 16);
+  const top = Math.max(safe.paddingTop + 8, Math.min(anchor?.y ?? 0, height - safe.paddingBottom - 390));
+  const menuWidth = Math.min(284, width - safe.paddingLeft - safe.paddingRight - 16);
   const button = ({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
     backgroundColor: pressed || hovered || focused ? P.workspace.activeBg : 'transparent',
     justifyContent: 'center' as const, alignItems: 'center' as const,
@@ -53,7 +54,7 @@ export function StudioThemeControl({ onToggle, showName }: { onToggle: () => voi
             backgroundColor: P.dropdownBg, padding: 6, borderRadius: radius.control, borderWidth: 1, borderColor: P.border,
             boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
           }}>
-            <ScrollView>
+            <ScrollView keyboardShouldPersistTaps="handled">
               <Text accessibilityRole="header" style={{ padding: 10, color: P.textSecondary, fontSize: 12 }}>{t('studio.appearance')}</Text>
               {STUDIO_CHOICES.map(key => {
                 const sample = resolveStudioPalette(key, themeMode(), themeStyle());
@@ -71,6 +72,21 @@ export function StudioThemeControl({ onToggle, showName }: { onToggle: () => voi
                   {active && <Ionicons name="checkmark" size={17} color={P.cyan} />}
                 </Pressable>;
               })}
+              <View style={{ height: 1, backgroundColor: P.borderSubtle, marginVertical: 6, marginHorizontal: 6 }} />
+              <ThemeWhitePointEditor
+                compact
+                studioChoice={selected}
+                surface={{
+                  card: P.cardBg,
+                  inputBg: P.inputBg,
+                  border: P.borderBright,
+                  text: P.text,
+                  textMuted: P.textSecondary,
+                  accent: P.cyan,
+                  tonalBg: P.workspace.activeBg,
+                  failed: P.roseStrong,
+                }}
+              />
             </ScrollView>
           </View>
         </View>

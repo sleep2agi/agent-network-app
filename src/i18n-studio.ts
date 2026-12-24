@@ -84,6 +84,7 @@ registerTranslations({
   'studio.appearance.dark': ['深色', 'Dark'],
   'studio.appearance.light': ['浅色', 'Light'],
   'studio.appearance.classic': ['经典深蓝', 'Classic blue'],
+  'studio.appearance.whitePointClassicHint': ['经典深蓝使用固定配色，切换为「跟随客户端 / 浅色 / 深色」即可预览白点', 'Classic blue uses a fixed palette; switch to Match app, Light, or Dark to preview white point'],
   'studio.dayMode': ['切换到浅色作战台', 'Switch to light workspace'],
   'studio.nightMode': ['切换到深色作战台', 'Switch to dark workspace'],
   'studio.refresh': ['刷新', 'Refresh'],
