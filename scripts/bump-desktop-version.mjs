@@ -210,12 +210,18 @@ const run = (cmd, argv) => {
   return r.status === 0;
 };
 
+// Match the release metadata check before fetching dates or regenerating the bundle.
+const bun = process.env.BUN || 'bun';
+if (!run(bun, ['src/release-notes-hygiene.test.ts'])) {
+  restore();
+  fail('自检失败：src/release-notes-hygiene.test.ts');
+}
+
 if (!run('node', ['scripts/changelog-bundle.mjs'])) {
   restore();
   fail('changelog-bundle.mjs 失败（生成物没有更新）');
 }
 
-const bun = process.env.BUN || 'bun';
 for (const test of ['src/version-consistency.test.ts', 'src/changelog-bundled.test.ts']) {
   if (!run(bun, [test])) {
     restore();
