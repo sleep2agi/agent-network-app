@@ -18,7 +18,9 @@ import {
   buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
   FLOW_LABELS,
+  STUDIO_FEED_MAX_VISIBLE,
   studioHandoffPreview,
+  studioRightRailPreviewLimit,
   buildStudioHourlyPulse,
   studioMinuteActivity,
   detectLatestChangedScreen,
@@ -66,6 +68,7 @@ function MinuteTrend({ counts, peak, color }: { counts: readonly number[]; peak:
 export interface StudioRightHudProps {
   testID?: string;
   width: number;
+  height?: number;
   previewSize?: 3 | 4 | 5;
   wide: boolean;
   degraded: boolean;
@@ -247,6 +250,7 @@ const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
 export default function StudioRightHud({
   testID = 'studio-hud-zone',
   width,
+  height,
   previewSize = 3,
   wide,
   degraded,
@@ -309,21 +313,40 @@ export default function StudioRightHud({
   );
 
   const [showRoster, setShowRoster] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
   const [showFeed, setShowFeed] = useState(false);
+  const [measuredHeight, setMeasuredHeight] = useState(0);
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
+  const readingRail = !externalSnapshot && !inspector;
+  const roomy = readingRail && width >= 380;
   const active = useMemo(() => topology.allNodes.filter(node => node.member.status === 'working'), [topology.allNodes]);
   const byId = useMemo(() => new Map(topology.allNodes.map(node => [node.nodeId, node])), [topology.allNodes]);
   const visibleFeed = useMemo(
     () => buildStudioHandoffFeed({
       liveFlowEvents,
       externalSnapshot,
-      limit: 16,
+      limit: STUDIO_FEED_MAX_VISIBLE,
     }),
     [liveFlowEvents, externalSnapshot],
   );
 
-  const preview = useMemo(() => studioHandoffPreview(visibleFeed, previewSize), [visibleFeed, previewSize]);
+  const visibleWorkingCount = !externalSnapshot && active.length > 0
+    ? (showRoster ? active.length : Math.min(active.length, previewSize))
+    : 0;
+  const effectivePreviewSize = useMemo(
+    () => (readingRail
+      ? studioRightRailPreviewLimit({
+        railHeight: measuredHeight || height || 0,
+        basePreviewSize: previewSize,
+        visibleWorkingCount,
+        roomy,
+        hasQuickPeers: quickPeers.length > 0 && Boolean(onEnterTeam),
+        hasPeers: peers.length > 0 && Boolean(onEnterTeam),
+        degraded,
+      })
+      : previewSize),
+    [readingRail, measuredHeight, height, previewSize, visibleWorkingCount, roomy, quickPeers.length, peers.length, onEnterTeam, degraded],
+  );
+  const preview = useMemo(() => studioHandoffPreview(visibleFeed, effectivePreviewSize), [visibleFeed, effectivePreviewSize]);
   const feedRows = showFeed || externalSnapshot ? visibleFeed.map(event => ({ event, count: 1 })) : preview;
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
   const pages = externalSnapshot?.pages ?? [];
@@ -337,7 +360,6 @@ export default function StudioRightHud({
     [pages, externalSnapshot],
   );
 
-  const readingRail = !externalSnapshot && !inspector;
   const hudContainerStyle = {
     width: wide ? width : undefined,
     flex: wide ? undefined : 1,
@@ -620,7 +642,6 @@ export default function StudioRightHud({
   }
 
   // Short previews keep the work, its owners and recent handoffs together.
-  const roomy = readingRail && width >= 380;
   const gutter = roomy ? 22 : 16;
   const actionStyle = { ...studioReadingFont, color: W.secondary, fontSize: 12, fontWeight: '500' } as const;
   const titleStyle = { ...studioReadingFont, color: P.textBright, flexShrink: 1, fontSize: readingRail ? 16 : 13, fontWeight: '600', lineHeight: 22 } as const;
@@ -711,7 +732,10 @@ export default function StudioRightHud({
   ) : null;
 
   const stream = (
-    <View testID="studio-hud-stream" style={compactCard}>
+    <View
+      testID="studio-hud-stream"
+      style={readingRail ? { ...compactCard, borderBottomWidth: peers.length > 0 || degraded ? 1 : 0 } : compactCard}
+    >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Text style={titleStyle}>{t('studio.hudStreamTitle')}</Text>
         <View style={{ flex: 1 }} />
@@ -793,7 +817,14 @@ export default function StudioRightHud({
     ];
 
   return (
-    <View testID={testID} style={hudContainerStyle}>
+    <View
+      testID={testID}
+      style={hudContainerStyle}
+      onLayout={({ nativeEvent: { layout } }) => {
+        const next = Math.round(layout.height);
+        if (next > 0) setMeasuredHeight(prev => (Math.abs(prev - next) >= 8 ? next : prev));
+      }}
+    >
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={readingRail ? { paddingHorizontal: gutter, paddingBottom: 20 }
@@ -1059,24 +1090,34 @@ export default function StudioRightHud({
             </Text>
           </View>
         </View>
+      ) : readingRail ? (
+        degraded ? (
+          <View
+            testID="studio-hud-degraded-notice"
+            style={{
+              marginTop: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              borderRadius: radius.item,
+              borderWidth: 1,
+              borderColor: P.amberBorder,
+              backgroundColor: P.amberSoft,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Ionicons name="alert-circle-outline" size={14} color={W.attention} />
+            <Text style={{ flex: 1, color: W.attention, fontSize: 12, lineHeight: 17 }}>
+              {t('studio.errorHint')}
+            </Text>
+          </View>
+        ) : null
       ) : (
         <View
           testID="studio-hud-org-status"
-          style={readingRail ? { paddingVertical: 10, gap: 12 } : glassCardStyle}
+          style={glassCardStyle}
         >
-          {readingRail ? (
-            <Pressable testID="studio-summary-toggle" accessibilityRole="button" accessibilityState={{ expanded: showDetails }} aria-expanded={showDetails}
-              onPress={() => setShowDetails(value => !value)}
-              style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40, gap: 7 }}>
-              <Ionicons name="stats-chart-outline" size={15} color={W.secondary} />
-              <Text style={{ ...studioReadingFont, color: W.label, fontSize: 13 }}>{t('studio.hudSummary')}</Text>
-              <View style={{ flex: 1 }} />
-              <Text dense numberOfLines={1} style={{ fontSize: 12, color: degraded ? W.attention : W.secondary }}>
-                {t(degraded ? 'studio.hudOrgCardPartial' : 'studio.hudOrgCardSyncOk')}
-              </Text>
-              <Ionicons name={showDetails ? 'chevron-up' : 'chevron-down'} size={14} color={W.secondary} />
-            </Pressable>
-          ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
             <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
               {t('studio.hudOrgStatusTitle')}
@@ -1085,14 +1126,9 @@ export default function StudioRightHud({
               {orgLabel}
             </Text>
           </View>
-          )}
 
-          {(!readingRail || showDetails) && (
           <View testID="studio-summary-details" style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 12 }}>
             {[
-              ...(readingRail ? ledgerCells.filter(cell => cell.key !== 'online').map(cell => ({
-                key: cell.key, title: cell.label, val: cell.value,
-              })) : []),
               {
                 key: 'groups',
                 title: t('studio.hudOrgCardGroups'),
@@ -1144,7 +1180,6 @@ export default function StudioRightHud({
               </View>
             ))}
           </View>
-          )}
         </View>
       )}
 
