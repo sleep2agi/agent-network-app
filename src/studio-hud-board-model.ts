@@ -101,9 +101,46 @@ export interface StudioHandoffEntry {
   commitHint?: string;
 }
 
+export const STUDIO_FEED_MAX_VISIBLE = 40;
+export const STUDIO_FEED_MAX_PREVIEW = 30;
+
+export interface StudioRightRailFeedSizingInput {
+  railHeight: number;
+  basePreviewSize: number;
+  visibleWorkingCount: number;
+  roomy: boolean;
+  hasQuickPeers?: boolean;
+  hasPeers?: boolean;
+  degraded?: boolean;
+}
+
+/**
+ * Compute how many recent collaboration rows should render by default in the
+ * right rail so tall 1080p / 2K / 4K monitors fill naturally to the bottom
+ * instead of leaving a dark void below 3-4 clipped rows.
+ */
+export function studioRightRailPreviewLimit(input: StudioRightRailFeedSizingInput): number {
+  const floor = Math.max(3, Math.floor(input.basePreviewSize || 3));
+  if (!Number.isFinite(input.railHeight) || input.railHeight <= 0) return floor;
+  const ledgerHeight = 96 + (input.degraded ? 24 : 0);
+  const quickPeersHeight = input.hasQuickPeers ? 52 : 0;
+  const peersHeight = input.hasPeers ? 120 : 0;
+  const workingRowHeight = input.roomy ? 62 : 56;
+  const workingHeight = input.visibleWorkingCount > 0
+    ? 66 + input.visibleWorkingCount * workingRowHeight
+    : 0;
+  const streamHeaderAndPad = 84;
+  const rowHeight = input.roomy ? 64 : 58;
+  const available = input.railHeight - ledgerHeight - quickPeersHeight - workingHeight - peersHeight - streamHeaderAndPad;
+  if (available <= 0) return floor;
+  const fit = Math.ceil(available / rowHeight);
+  return Math.min(STUDIO_FEED_MAX_PREVIEW, Math.max(floor, fit));
+}
+
 /** Keep adjacent, indistinguishable receipts together only in the short preview.
  * The full feed, timestamps, action counts and animation source remain untouched. */
-export function studioHandoffPreview<T extends StudioHandoffEntry>(events: readonly T[], limit: 3 | 4 | 5 = 3) {
+export function studioHandoffPreview<T extends StudioHandoffEntry>(events: readonly T[], limit = 3) {
+  const cap = Math.max(1, Math.floor(limit));
   const groups: Array<{ event: T; count: number }> = [];
   for (const event of events) {
     const last = groups[groups.length - 1];
@@ -118,7 +155,7 @@ export function studioHandoffPreview<T extends StudioHandoffEntry>(events: reado
         continue;
       }
     }
-    if (groups.length === limit) break;
+    if (groups.length === cap) break;
     groups.push({ event, count: 1 });
   }
   return groups;
