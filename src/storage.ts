@@ -260,6 +260,10 @@ export const saveDetachedChatWindows = async (profileId: string | undefined, win
   await writeDesktopProfileJson(profileId, 'windows.json', windows);
 };
 
+const STUDIO_THEME_KEY = 'studio_appearance_v1';
+export const loadStudioChoice = () => sessionKv.get(STUDIO_THEME_KEY);
+export const saveStudioChoice = (value: string) => sessionKv.set(STUDIO_THEME_KEY, value);
+
 const THEME_KEY = 'theme_mode_v1';
 
 export const saveThemeMode = async (mode: string): Promise<void> => {

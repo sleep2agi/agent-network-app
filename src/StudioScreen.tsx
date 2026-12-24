@@ -16,6 +16,7 @@ import {
 import { useShowModelInfo } from './model-display-prefs';
 import './i18n-studio';
 import ChatScreen from './ChatScreen';
+import { StudioThemeControl } from './StudioThemeControl';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
 import { StudioOnStage } from './StudioOnStage';
@@ -758,19 +759,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             </Pressable>
           )}
           {onToggleAppearance && (
-            <Pressable
-              testID="studio-appearance"
-              accessibilityRole="button"
-              accessibilityLabel={t(P.mode === 'dark' ? 'studio.dayMode' : 'studio.nightMode')}
-              onPress={onToggleAppearance}
-              style={({ pressed }) => ({
-                width: 32, height: 32, borderRadius: radius.item,
-                alignItems: 'center', justifyContent: 'center',
-                backgroundColor: pressed ? P.cardHoverBg : wide ? 'transparent' : P.insetBg,
-              })}
-            >
-              <Ionicons name={P.mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={17} color={P.text} />
-            </Pressable>
+            <StudioThemeControl onToggle={onToggleAppearance} showName={wide && size.width >= 1260} />
           )}
           {fullscreenSupported && (
             <Pressable

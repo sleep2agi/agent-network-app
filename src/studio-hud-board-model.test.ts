@@ -37,7 +37,8 @@ import {
   type StudioRequirementItem,
 } from './studio-model';
 import { STUDIO_GROUP_ACCENTS, STUDIO_PALETTE, studioPalette, pickStudioGroupAccent } from './studio-palette';
-import { setThemeMode, themeMode } from './theme';
+import { resolvePalette, setThemeMode, themeMode, THEME_STYLE_IDS } from './theme';
+import { parseStudioChoice, resolveStudioPalette } from './studio-client-theme';
 import { fetchStudioBaseSnapshot } from './use-studio-data';
 
 let passed = 0;
@@ -375,24 +376,42 @@ test('Studio follows both appearances with readable text, distinct surfaces and 
   try {
     for (const mode of ['light', 'dark'] as const) {
       setThemeMode(mode);
-      const P = studioPalette(themeMode());
-      assert.equal(P.mode, mode);
-      for (const bg of [P.shellBg, P.canvasBg, P.panelBg, P.cardBg, P.railBg, P.topbarBg, P.workspace.surface]) {
-        assert(mode === 'light' ? lum(bg) > .85 : lum(bg) < .04, `${mode} ${bg}`);
-        for (const fg of [P.text, P.textBright, P.textSecondary, P.workspace.label, P.workspace.secondary]) {
-          const [lo, hi] = [lum(fg), lum(bg)].sort((x, y) => x - y);
-          assert((hi + .05) / (lo + .05) >= 4.5, `${mode} ${fg} on ${bg}`);
+      const classic = resolveStudioPalette('classic', mode, 'warm-glow');
+      assert.equal(classic, studioPalette('dark'));
+      assert.equal(parseStudioChoice('old-setting'), 'follow');
+      assert.equal(parseStudioChoice('classic'), 'classic');
+      const schemes = THEME_STYLE_IDS.map(style => {
+        const match = resolveStudioPalette('follow', mode, style);
+        const app = resolvePalette(mode, style);
+        assert.equal(match.shellBg, app.bg);
+        assert.equal(match.railBg, app.railBg);
+        assert.equal(match.workspace.accent, app.accent);
+        assert.equal(match.sky?.middle, app.bg);
+        assert.deepEqual(resolveStudioPalette(mode, mode === 'dark' ? 'light' : 'dark', style), match);
+        assert.equal(themeMode(), mode);
+        return match;
+      });
+      for (const P of [studioPalette(mode), ...schemes]) {
+        assert.equal(P.mode, mode);
+        for (const bg of [P.shellBg, P.canvasBg, P.panelBg, P.cardBg, P.railBg, P.topbarBg, P.workspace.surface]) {
+          // Client sidebars intentionally have a darker paper tint, checked
+          // against the exact client value above. Test all text on it below.
+          if (!P.sky || bg !== P.railBg) assert(mode === 'light' ? lum(bg) > .85 : lum(bg) < .04, `${mode} ${bg}`);
+          for (const fg of [P.text, P.textBright, P.textSecondary, P.workspace.label, P.workspace.secondary]) {
+            const [lo, hi] = [lum(fg), lum(bg)].sort((x, y) => x - y);
+            assert((hi + .05) / (lo + .05) >= 4.5, `${mode} ${fg} on ${bg}`);
+          }
         }
-      }
-      assert.equal(pickStudioGroupAccent(0, P).stroke, P.cyan);
-      for (const [fg, bg] of [
-        [P.workspace.accent, P.workspace.activeBg], [P.workspace.attention, P.amberSoft],
-        [P.workspace.success, P.emeraldSoft], [P.workspace.accent, P.cyanSoft], [P.rose, P.roseSoft],
-        [P.workspace.secondary, P.boardBg],
-      ]) {
-        for (const surface of [P.cardBg, P.railBg, P.cardHoverBg]) {
-          const [lo, hi] = [lum(fg), lum(bg, surface)].sort((a, b) => a - b);
-          assert((hi + .05) / (lo + .05) >= 4.5, `${mode} badge ${fg} on ${bg} over ${surface}`);
+        assert.equal(pickStudioGroupAccent(0, P).stroke, P.cyan);
+        for (const [fg, bg] of [
+          [P.workspace.accent, P.workspace.activeBg], [P.workspace.attention, P.amberSoft],
+          [P.workspace.success, P.emeraldSoft], [P.workspace.accent, P.cyanSoft], [P.rose, P.roseSoft],
+          [P.workspace.secondary, P.boardBg],
+        ]) {
+          for (const surface of [P.cardBg, P.railBg, P.cardHoverBg]) {
+            const [lo, hi] = [lum(fg), lum(bg, surface)].sort((a, b) => a - b);
+            assert((hi + .05) / (lo + .05) >= 4.5, `${mode} badge ${fg} on ${bg} over ${surface}`);
+          }
         }
       }
     }

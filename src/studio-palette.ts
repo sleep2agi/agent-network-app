@@ -108,7 +108,8 @@ export const STUDIO_PALETTE = {
 type StudioSwatch<T> = {
   readonly [K in keyof T]: K extends 'mode' ? 'light' | 'dark' : T[K] extends string ? string : StudioSwatch<T[K]>
 };
-export type StudioPalette = StudioSwatch<typeof STUDIO_PALETTE>;
+export type StudioSky = { center: string; middle: string; edge: string; tint?: string };
+export type StudioPalette = StudioSwatch<typeof STUDIO_PALETTE> & { readonly sky?: StudioSky };
 
 export const STUDIO_DAY: StudioPalette = {
   mode: 'light',
@@ -211,6 +212,6 @@ export const STUDIO_GROUP_ACCENTS = groupAccents(STUDIO_PALETTE);
 const DAY_GROUP_ACCENTS = groupAccents(STUDIO_DAY);
 
 export function pickStudioGroupAccent(index: number, palette: StudioPalette = STUDIO_PALETTE): StudioGroupAccent {
-  const accents = palette.mode === 'light' ? DAY_GROUP_ACCENTS : STUDIO_GROUP_ACCENTS;
+  const accents = palette.sky ? groupAccents(palette) : palette.mode === 'light' ? DAY_GROUP_ACCENTS : STUDIO_GROUP_ACCENTS;
   return accents[Math.abs(Math.floor(index)) % accents.length];
 }

@@ -670,6 +670,11 @@ await test('hover reuses only the same stationary terrain, never a travel pass o
   paintBackdrop(target, shifted, true, false);
   assert.deepEqual(painted, [1440, 1440, 160, 1440, 1440, 1440]);
   assert.deepEqual(shown, [1440, 1440, 1440, 160, 1440, 1440, 1440]);
+  const warm = { center: '#211d19', middle: '#141210', edge: '#100e0c', tint: '#f0b36a' };
+  paintBackdrop(target, shifted, false, false, warm);
+  paintBackdrop(target, shifted, false, false, warm);
+  paintBackdrop(target, shifted, false, false);
+  assert.equal(painted.length, 8, 'reuse the matching sky but repaint when returning to classic blue');
 });
 
 await test('team relief closes each footprint and its holes, including the edge of the viewport', () => {
