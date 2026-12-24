@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.793:
+            - 主题白点连续编辑：在客户端外观与作战室主题菜单中连续修改 R/G/B 白点或恢复默认时，只刷新配色，不再重挂工作区；菜单、输入焦点、画布与缩放保持，明暗/风格/缩放/账号切换仍正常重建。 / Continuous white-point editing: changing R/G/B values or resetting the white point now repaints colors without remounting the workspace, keeping the menu, input focus, canvas and zoom intact while light/dark, style, scale and account switches still rebuild as before.
+            - 组织矩阵在线人数：现代 Hub 组织矩阵首次打开先显示员工总数，随后按当前网络读取轻量在线状态并显示真实在线人数；消息流 304 仍刷新在线人数，旧 Hub 回退不重复获取，请求失败保留上次结果。 / Organization matrix presence: the desktop organization matrix shows total employees first, then loads network-scoped lightweight presence and displays the real online count; message-stream 304 still refreshes presence, legacy Hub fallback does not double-fetch, and failures keep the last result.
+            - 作战室员工详情：团队名与角色保持一行，运行时品牌（如 Antigravity、Codex）移到状态旁并以单一品牌名展示，不再把 adapter 挤成两行；桌面鼠标停留与读屏仍提供完整 adapter 全称。 / Studio employee details: team and role stay together while runtime brands such as Antigravity and Codex move beside presence as one unit instead of wrapping the adapter; desktop hover and accessibility labels retain the full adapter name.
+
             What's new in 0.2.792:
             - 主题白点 RGB：客户端「设置 → 外观」与作战室顶栏主题菜单新增手动输入 R/G/B（180–255 整数）白点，支持输入校验、即时预览、本机持久化/多窗口同步与一键恢复默认 255,255,255；作战室跟随客户端主题同步更新，经典深蓝保持固定配色。 / Theme white point RGB: Settings → Appearance and the Studio topbar theme menu now accept manual R/G/B white-point values (180–255 integers) with validation, live preview, local persistence and multi-window sync plus one-click reset to 255,255,255; Studio follow/light/dark palettes update with the app theme while classic blue stays fixed.
             - 组织矩阵提速：500 人组织矩阵复用中文排序器与成员排序结果，减少重复比较和头像排序，加载与排序更快；保留在线优先、中文姓名顺序与可读性。 / Faster organization matrix: the 500-person organization matrix now shares one Chinese collator and reuses sorted member order for avatars, cutting repeated comparisons and avatar sorting; online-first ordering, Chinese name order and readability stay intact.
@@ -2810,33 +2815,6 @@ jobs:
             - 改进：部门右栏显示直属 Agent 数量与成员搜索（名称、负责人、节点 ID），列表带头像，空态与「没有匹配」分开显示；「调整结构」收成默认收起的折叠面板，说明文字移到页面底部整行。
             - 改进：调度页「筛选节点」改成紧凑弹窗，可搜名称、拼音或节点 ID 并一键清除，顶部固定「全部节点」，重名节点补显节点 ID，每行显示头像与该节点的计划数。
             - 修复：共存节点不支持交由 daemon 管理时，显示明确拒绝提示，保留原启动方式，无需停止节点或会话（需 Hub 返回对应安全错误码）。
-
-            What's new in 0.2.284:
-            - 改进：定时任务卡片重新梳理信息层级，任务名称、执行状态和计划时间更容易一眼分清。
-            - 改进：「下次执行」与「上次执行」按真实执行数据显示时间和结果摘要，方便判断计划何时运行、最近一次是否成功。
-            - 改进：卡片操作更轻量，常用操作不再抢占任务内容；启用开关支持键盘操作与清晰的焦点提示，浅色、深色主题下都更易辨认。
-
-            What's new in 0.2.283:
-            - 修复：每天/每周的「时间」不再让你手打输入，改成选择器（小时网格 + 分钟网格 + 常用时刻）。单次的执行时间此前已换成日历 + 时分秒面板（0.2.282 之前），现在两处都不用手输。
-            - 修复：Agent 归属与人类部门是两个独立的 —— 只有显式指定部门才算归属，负责人属于哪个部门不再把 Agent 带过去（需要 Hub 0.9.0-preview.144 及以上）。
-            - 改进：同一个版本不再出现两个 release 对象；已发布过的版本重发会直接报错提示先 bump 版本号；iOS 构建卡住会在 4 小时内终止并自动重试一次。
-            - 改进：发版耗时与未发版积压各有一个可复跑的只读脚本（release-timeline.mjs / release-backlog.mjs），随仓交付。
-
-            What's new in 0.2.282:
-            - 修复：Hub 令牌 · API 密钥库里，名字只差大小写或下划线的密钥现在会互相提示（线上确实同时存在 TMPAT 与 TM_PAT 两个不同的密钥，肉眼分不出），并标出成对的那几行；Provider 选已存密钥时同样会提示。
-
-            What's new in 0.2.281:
-            - 修复：给别的网络里的 Agent 发消息不再「没有找到这个 Agent」。Agent 列表是跨网络的，发送却一直钉在登录时选中的那个网络上 —— 现在按目标 Agent 实际所在的网络发送。
-
-            What's new in 0.2.280:
-            - 修复：建节点的「选服务器」页好读了。标题不再露出 host_supervisor；卡片主标题是可辨认的名字，裸机器 ID 降成旁注；这台机器上没有的 runtime 改用中性灰（不再像报错）；选中态只留一处；点不动的「下一步」会说明为什么。
-            - 修复：节点页在「配置的模型不在这台机器上报的列表里」时给一句提醒（不拦提交，列表可能先于服务器更新）。
-
-            What's new in 0.2.279:
-            - 修复：任务仪表盘去掉「生成分享图」。手机底部那条按钮不再压住「最近完成」，桌面上的同一入口也一并撤掉。
-
-            What's new in 0.2.278:
-            - 建 OpenCode V2 节点时，这台机器已上报的模型可以直接点选，不必再对着一串不能点的名字手填。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
