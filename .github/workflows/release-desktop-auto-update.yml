@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.796:
+            - 作战室单行通话栏：接通后将通话面板收为顶栏下方的单行状态与静音、对话、挂断操作栏，留出全景画布空间；窄屏下姓名／计时与操作按钮自动分行展示，去除重复的系统状态提示，并在静音时提示取消静音后继续说话。 / Single-row Studio call bar: active calls fold into a single status and mute/chat/hangup row beneath the top bar to preserve panoramic canvas space; narrow screens stack identity/timer and actions cleanly, redundant status hints are removed, and muted calls show an unmute-to-speak prompt.
+            - 新建节点 Codex 安装入口：在本机新建节点且已有其他可用 AI 时，可直接点击未安装的 Codex 行打开对应电脑的安装确认或指引；仅在当前账号具备权限且目标电脑后台支持自动安装时开放安装，并在弹窗内点击确认后才发起安装，完成后引导进入登录，不影响当前已选 AI 与原有向导。 / Quick-create Codex install entry: when creating a local node with another AI already ready, clicking the uninstalled Codex row opens the host-scoped install confirmation or guide; automatic installation is offered only when permitted on a supported host and starts upon explicit confirmation, transitions cleanly to sign-in afterward, and preserves the selected AI and existing wizard flow.
+            - 任务看板阅读滚动条：阅读任务卡片时自动淡化列内常驻长滚动条，滚动时显现 2px 低干扰滑块，悬停恢复 4px 并保留 6px 拖拽热区及高对比度、触屏回退体验。 / Task board scrollbar: column scrollbars fade while reading cards, reveal a subtle 2px thumb during scrolling, expand to 4px on hover with a 6px drag target, and preserve high-contrast and touch fallbacks.
+
             What's new in 0.2.795:
             - 作战室语音通话：顶栏常驻电话图标与「语音通话」入口，打开后可按姓名、团队或工号搜索当前网络的可呼叫在线员工并进入现有通话面板；未选人前不请求麦克风，通话中返回原通话不重复开麦，挂断释放，切换网络或团队关闭选人窗口。 / Studio voice call: the top bar keeps a phone icon and Voice call entry; search callable online employees by name, team or employee ID in the current network and open the existing call panel. The mic is not requested before selecting someone; returning to an active call does not reopen the mic; hangup releases resources; switching network or team closes the picker.
             - 小屏通话栏：手机窄屏下员工姓名／计时与静音、对话、挂断操作分行显示，避免操作按钮遮挡身份信息；搜索弹窗由 ModalKeyboardAvoider 避让键盘，窄屏组织切换收起为图标控件并保留读屏名称。 / Compact call bar: on narrow phone screens identity/timer and mute/chat/hangup actions are laid out in separate rows so actions never cover identity; the picker uses ModalKeyboardAvoider for the keyboard, and the narrow organization switcher collapses to an icon control with its accessibility name preserved.
@@ -2775,21 +2780,6 @@ jobs:
             What's new in 0.2.297:
             - 修复：折叠屏 / 平板上的标签筛选，把「管理标签」钉在横向标签条外面 —— 标签一多，它原来被挤到最右端，看起来就像没有这个功能（项目筛选里的「管理项目」一直是能看到的）。
             - 改进：「管理标签」列表按父子层级缩进显示（父标签下面紧跟它的子标签），一眼能看出标签树；改色 / 改名 / 合并 / 删除 / 新建子标签 / 每个标签的任务用量都在同一页。
-
-            What's new in 0.2.296:
-            - 折叠屏/平板（安卓展开态）左侧导航改成和桌面端一样：只留图标、宽度 64、不再挤一行文字标签，内容区多出 46 dp；长按图标显示名字。 / On Android foldables and tablets the left rail now matches the desktop: icons only, 64 dp wide, no label under each icon; long-press an icon to see its name.
-
-            What's new in 0.2.295:
-            - 手机聊天顶部「原会话」那一条再收一档：只留「原会话 · 读取 · 转后台」三个短标签，一行放得下，不再挤掉标题、也不压住消息。
-
-            What's new in 0.2.294:
-            - 修复：「OpenCode 原会话」那一行的「转到后台」变灰时不说原因；现在状态超过 30 秒会写一句「状态已过期，重新读取后再转后台」。
-
-            What's new in 0.2.293:
-            - 修复：手机聊天顶部「OpenCode 原会话」那块卡片又高又压住消息，还写着 Ctrl+B。现在收成一行：标题 · 状态 · 阅读/转后台两个小按钮，解释只在出错时出现，手机上不再出现键盘提示。
-
-            What's new in 0.2.292:
-            - Ubuntu 24.04（amd64）安装包重新随本版发布，Linux 用户从 0.289 以后的版本都能继续升级。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
