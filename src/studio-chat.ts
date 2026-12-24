@@ -18,3 +18,17 @@ export function studioChatDirectory(
   for (const [id, alias] of targets) if (aliases.get(alias) !== id) targets.delete(id);
   return targets;
 }
+
+type Contact = { nodeId: string; alias: string; displayName: string };
+
+// The card normally names its lead. A single exact name in the search box
+// selects that employee in this team, with their actual alias on the button.
+export function studioCardContact(
+  directory: ReadonlyMap<string, string> | undefined, lead: Contact | null | undefined,
+  query: string, match?: Contact | null,
+) {
+  const name = query.trim().toLowerCase();
+  const target = name && match && [match.alias, match.displayName].some(v => v.toLowerCase() === name)
+    ? match : lead;
+  return target && directory?.get(target.nodeId) === target.alias ? target : null;
+}

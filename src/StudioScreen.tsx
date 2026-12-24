@@ -88,7 +88,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [orgQuery, setOrgQuery] = useState('');
   const [topSearch, setTopSearch] = useState('');
-  const [chat, setChat] = useState<{ id: string; networkId: string; alias: string } | null>(null);
+  const [chat, setChat] = useState<{ id: string; networkId: string; alias: string; direct: boolean } | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   // Keep the selected item (or the first one on a new page) in view even
   // when a pane unmounts or a resize changes the column count.
@@ -331,18 +331,17 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // Pin the conversation to one identity. Never retarget a live draft when
   // a roster refresh changes the selection, alias, or active network.
   const recipient = selectedMemberId && data.chatAliases.get(selectedMemberId);
-  const inChat = chat && recipient === chat.alias && chat.id === selectedMemberId &&
-    chat.networkId === data.resolvedNetworkId && data.members.some(m => m.nodeId === chat.id && m.alias === chat.alias);
+  const chatMember = chat && recipient === chat.alias && chat.id === selectedMemberId && chat.networkId === data.resolvedNetworkId
+    ? data.members.find(m => m.nodeId === chat.id && m.alias === chat.alias) : undefined;
+  const inChat = Boolean(chatMember);
   useEffect(() => { if (chat && !inChat) setChat(null); }, [chat, inChat]);
-  const closeChat = useCallback(() => setChat(null), []);
-  useEffect(() => {
-    if (!inChat || wide || pane !== 'activity' || Platform.OS !== 'android') return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { closeChat(); return true; });
-    return () => back.remove();
-  }, [inChat, pane, wide, closeChat]);
-
   const handleSelectMember = useCallback(
     (nodeId: string | null) => {
+      if (nodeId && showPanorama && navigationRef.current) {
+        // A narrow workspace temporarily unmounts the map for the activity tab.
+        savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter,
+          selection: panoramaSelection, view: navigationRef.current.snapshot() };
+      }
       setChat(null);
       setSelectedMemberId(nodeId);
       setShowResults(false);
@@ -351,15 +350,25 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       const found = nodeId ? topology.allNodes.find(n => n.nodeId === nodeId)?.member ?? null : null;
       onSelectMember?.(found);
     },
-    [topology.allNodes, onSelectMember],
+    [topology.allNodes, onSelectMember, showPanorama, panoramaSearch, panoramaFilter, panoramaSelection],
   );
 
-  const openChat = useCallback((id: string) => {
+  const closeChat = useCallback(() => {
+    if (chat?.direct) handleSelectMember(null);
+    else setChat(null);
+  }, [chat, handleSelectMember]);
+  useEffect(() => {
+    if (!inChat || wide || pane !== 'activity' || Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { closeChat(); return true; });
+    return () => back.remove();
+  }, [inChat, pane, wide, closeChat]);
+
+  const openChat = useCallback((id: string, direct = false) => {
     const alias = data.chatAliases.get(id);
     const networkId = data.resolvedNetworkId;
     if (!alias || !networkId || !data.members.some(m => m.nodeId === id && m.alias === alias)) return;
     handleSelectMember(id);
-    setChat({ id, networkId, alias });
+    setChat({ id, networkId, alias, direct });
   }, [data.chatAliases, data.members, data.resolvedNetworkId, handleSelectMember]);
 
   const handleSelectBoardCard = useCallback((item: StudioRequirementItem | null) => {
@@ -1045,6 +1054,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           onSwapPair={handleSwapPanoramaPair}
           onSelectTeam={handleEnterTeamFromPanorama}
           onInspectMember={handleSelectMember}
+          chatAliases={data.chatAliases}
+          onChat={id => openChat(id, true)}
           onDismissInspector={selectedMemberId ? () => handleSelectMember(null) : undefined}
           workspace={{ docked: wide, render: renderWorkspace }}
         />
@@ -1180,9 +1191,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                     backgroundColor: pressed || hovered ? P.cardHoverBg : P.railBg,
                   })}>
                   <Ionicons name="arrow-back" size={15} color={P.workspace.accent} />
-                  <Text style={{ fontSize: 13, color: P.workspace.accent }}>{t('studio.dispatchBack')}</Text>
+                  <Text style={{ fontSize: 13, color: P.workspace.accent }}>{t(chat.direct ? 'studio.inspectorBack' : 'studio.dispatchBack')}</Text>
                   <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', fontSize: 13, fontWeight: '600', color: P.text }}>
-                    {chat.alias}
+                    {chatMember?.departmentId
+                      ? teamNames.get(chatMember.departmentId) || chat.alias : chat.alias}
                   </Text>
                 </Pressable>
                 <ChatScreen key={JSON.stringify([chat.networkId, chat.id, chat.alias])}

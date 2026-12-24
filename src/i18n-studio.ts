@@ -203,6 +203,7 @@ registerTranslations({
   'studio.hudStreamLiveTail': ['最新', 'Latest'],
   'studio.hudStreamCount': ['{count} 条', '{count} events'],
   'studio.hudStreamEmpty': ['暂时没有新的协作记录', 'No recent handoffs'],
+  'studio.teamDetails': ['团队详情', 'Details'],
   'studio.dispatch': ['对话派活', 'Chat & assign'],
   'studio.dispatchTo': ['与 {name} 对话派活', 'Chat with {name}'],
   'studio.dispatchBack': ['返回员工详情', 'Back to employee'],
