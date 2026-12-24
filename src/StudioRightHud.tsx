@@ -1,6 +1,6 @@
 // Studio activity, live screens and the selected member's work share one rail.
 import { StudioHandoffLine } from './StudioHandoffLine';
-import { StudioPersonMark } from './StudioPersonMark';
+import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { studioRailFont, studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useId, useMemo, useState } from 'react';
@@ -62,6 +62,29 @@ function MinuteTrend({ counts, peak, color }: { counts: readonly number[]; peak:
       <Path d={d} stroke={color} strokeWidth={1.7} fill="none" strokeLinecap="round" />
       <Circle cx={174} cy={y(counts.length - 1)} r={3} fill={color} />
     </Svg>
+  );
+}
+
+type InspectorInteraction = { pressed: boolean; hovered?: boolean; focused?: boolean };
+
+function HandoffSummary({ summary }: { summary: string }) {
+  const P = useStudioPalette();
+  const [open, setOpen] = useState(false);
+  const style = { ...studioRailFont, color: P.text, fontSize: 14, lineHeight: 21 };
+  // Only offer expansion if there is more content, even when the rail is wide.
+  const chars = Array.from(summary.trim());
+  if (chars.length <= 56) return <Text style={style}>{summary}</Text>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={() => setOpen(!open)}
+      style={({ pressed, hovered, focused }: InspectorInteraction) => ({
+        flexDirection: 'row', alignItems: 'flex-start', gap: 6, minHeight: 40, borderRadius: radius.item,
+        backgroundColor: pressed || hovered || focused ? P.cardHoverBg : undefined,
+      })}>
+      <Text style={{ ...style, flex: 1 }} numberOfLines={open ? undefined : 2}>
+        {open ? summary : chars.slice(0, 52).join('').trimEnd() + '…'}
+      </Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={P.workspace.secondary} />
+    </Pressable>
   );
 }
 
@@ -392,91 +415,56 @@ export default function StudioRightHud({
       ? inspector.records.map(event => ({ event, count: 1 })) : historyPreview;
     // Layout buckets can group by role. Show the same actual affiliation as the roster.
     const affiliation = externalSnapshot ? inspector.groupName : workTeam(node.member.departmentId);
-    const statusBadgeColor = node.isFaulted
-      ? P.fault
-      : node.isWorkingLive
-        ? P.emerald
-        : P.cyan;
+    const font = studioRailFont;
+    const heading = { ...font, color: P.textBright, fontSize: 15, lineHeight: 22, fontWeight: '600' } as const;
+    const note = { ...font, color: W.secondary, fontSize: 13, lineHeight: 19 } as const;
+    const section = { borderTopWidth: 1, borderColor: P.border, paddingTop: 15, gap: 8 };
+    const statusBadgeColor = node.isFaulted ? P.fault : node.isWorkingLive ? W.success : W.secondary;
+    const current = node.member.statusDetail?.trim();
+    const primaryInk = P.railBg;
 
     return (
-      <View testID={testID} style={hudContainerStyle}>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={{ padding: 14, gap: 12 }}
-        >
-        <View testID="studio-inspector-drawer" style={{ gap: 12 }}>
+      <View testID={testID} style={[hudContainerStyle, { backgroundColor: P.railBg }]}>
+        <ScrollView key={node.nodeId} style={{ flex: 1 }}
+          contentContainerStyle={{ paddingHorizontal: wide && width >= 380 ? 22 : 16, paddingBottom: 24 }}>
+        <View testID="studio-inspector-drawer" accessibilityLabel={t('studio.inspectorTitle')} style={{ gap: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Ionicons name="person-circle-outline" size={16} color={P.cyan} />
-              <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
-                {t('studio.inspectorTitle')}
-              </Text>
-            </View>
-            <Pressable
-              testID="studio-inspector-back"
-              accessibilityRole="button"
+            <Pressable testID="studio-inspector-back" accessibilityRole="button"
               onPress={() => onSelectMember(null)}
-              style={({ pressed }) => ({
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 10,
-                paddingVertical: 4,
-                borderRadius: radius.pill,
-                borderWidth: 1,
-                borderColor: P.borderBright,
-                backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
-              })}
-            >
-              <Ionicons name="arrow-back" size={12} color={P.cyan} />
-              <Text style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>
-                {t('studio.inspectorBack')}
-              </Text>
+              style={({ pressed, hovered, focused }: InspectorInteraction) => ({
+                flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 44,
+                paddingHorizontal: 6, marginLeft: -8, borderRadius: radius.item,
+                backgroundColor: pressed || hovered || focused ? P.cardHoverBg : undefined,
+              })}>
+              <Ionicons name="chevron-back" size={16} color={W.secondary} />
+              <Text style={note}>{t('studio.inspectorBack')}</Text>
             </Pressable>
+            {!!node.member.code && <Text style={[note, { flexShrink: 1 }]} numberOfLines={1}>{node.code}</Text>}
           </View>
 
-          {/* Identity hero card */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: spacing.md,
-              padding: 12,
-              borderRadius: radius.control,
-              borderWidth: 1,
-              borderColor: node.isFaulted ? P.faultBorder : P.cyanBorder,
-              backgroundColor: P.cardBg,
-            }}
-          >
-            <StudioOpenArcAvatar
-              alias={node.member.alias}
-              avatarUrl={node.member.avatarUrl}
-              size={74}
-              strokeWidth={4.5}
-              progressPct={node.progressPct}
-              progressMeasured={node.member.progressMeasured}
-              tone={node.tone}
-              isFaulted={node.isFaulted}
-              isSelected
-              testIDPrefix="studio-inspector-arc"
-            />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            {node.member.progressMeasured || node.isFaulted ? (
+              <StudioOpenArcAvatar
+                alias={node.member.alias}
+                avatarUrl={node.member.avatarUrl}
+                size={72}
+                strokeWidth={3}
+                progressPct={node.progressPct}
+                progressMeasured={node.member.progressMeasured}
+                tone={node.tone}
+                isFaulted={node.isFaulted}
+                isSelected
+                testIDPrefix="studio-inspector-arc"
+              />
+            ) : <StudioPortrait alias={node.member.alias} avatarUrl={node.member.avatarUrl} size={60} />}
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <Text style={{ color: P.textBright, fontSize: 15, fontWeight: '600' }} numberOfLines={1}>
-                  {node.displayName}
-                </Text>
-                {node.member.code && (
-                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.mark, backgroundColor: P.cyanSoft, borderWidth: 1, borderColor: P.cyanBorder }}>
-                  <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{node.code}</Text>
-                </View>
-                )}
-              </View>
-              <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
+              <Text style={{ ...heading, fontSize: 20, lineHeight: 26 }} numberOfLines={2}>{node.displayName}</Text>
+              <Text style={note} numberOfLines={2}>
                 {[affiliation, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
               </Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
-                <Text style={{ color: statusBadgeColor, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
+                <Text style={{ ...note, flex: 1, color: node.isFaulted ? P.fault : W.label }} numberOfLines={2}>
                   {node.isFaulted
                     ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
                     : node.isWorkingLive
@@ -487,18 +475,23 @@ export default function StudioRightHud({
             </View>
           </View>
 
+          {!externalSnapshot && node.member.status === 'working' && (
+            <Text testID="studio-inspector-current" style={{ ...font, color: current ? P.text : W.secondary, fontSize: 15, lineHeight: 23 }}>
+              {current || t('studio.workNoTask')}
+            </Text>
+          )}
           {(onChat || onCall) && !externalSnapshot && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               {onChat && (
                 <Pressable testID="studio-inspector-chat" accessibilityRole="button"
                   accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
-                  style={({ pressed, hovered }: any) => ({
+                  style={({ pressed, hovered, focused }: InspectorInteraction) => ({
                     flex: 1, borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
-                    backgroundColor: pressed || hovered ? P.blueSoft : P.workspace.activeBg,
+                    backgroundColor: P.textBright, opacity: pressed ? .72 : hovered || focused ? .9 : 1,
                     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
                   })}>
-                  <Ionicons name="chatbubble-outline" size={16} color={P.workspace.accent} />
-                  <Text style={{ color: P.workspace.accent, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
+                  <Ionicons name="chatbubble-outline" size={17} color={primaryInk} />
+                  <Text style={{ ...font, color: primaryInk, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
                     {t('studio.dispatch')}
                   </Text>
                 </Pressable>
@@ -510,14 +503,13 @@ export default function StudioRightHud({
                     accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
                     accessibilityState={{ selected: isCalling }}
                     onPress={onCall}
-                    style={({ pressed, hovered }: any) => ({
+                    style={({ pressed, hovered, focused }: InspectorInteraction) => ({
                       flex: 1, borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
-                      borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
-                      backgroundColor: pressed || hovered ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+                      backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cardElevatedBg,
                       flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
                     })}>
-                    <Ionicons name={isCalling ? 'call' : 'call-outline'} size={16} color={isCalling ? P.emerald : P.cyan} />
-                    <Text style={{ color: isCalling ? P.emerald : P.cyan, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
+                    <Ionicons name={isCalling ? 'call' : 'call-outline'} size={16} color={isCalling ? W.success : P.text} />
+                    <Text style={{ ...font, color: isCalling ? W.success : P.text, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
                       {t(isCalling ? 'studio.call.connected' : 'studio.call.voiceCall')}
                     </Text>
                   </Pressable>
@@ -525,139 +517,106 @@ export default function StudioRightHud({
               })()}
             </View>
           )}
-          {!externalSnapshot && node.member.status === 'working' && (
-            <View testID="studio-inspector-current" style={{ gap: 5 }}>
-              <Text style={{ color: P.emerald, fontSize: 12, fontWeight: '600' }}>{t('studio.workNow')}</Text>
-              <Text style={{ color: node.member.statusDetail ? P.text : W.secondary, fontSize: 13, lineHeight: 19 }}>
-                {node.member.statusDetail?.trim() || t('studio.workNoTask')}
-              </Text>
+
+          {inspector.ownedTasks.length === 0 ? (
+            <Text style={note}>{t('studio.inspectorTasksEmpty')}</Text>
+          ) : (
+            <View style={section}>
+              <Text style={heading}>{t('studio.inspectorTasks', { count: inspector.ownedTasks.length })}</Text>
+              {inspector.ownedTasks.slice(0, 5).map(task => (
+                <Pressable
+                  key={task.id}
+                  testID={`studio-inspector-task-${task.id}`}
+                  accessibilityRole="button"
+                  onPress={() => onSelectBoardCard(task)}
+                  style={({ pressed, hovered, focused }: InspectorInteraction) => ({
+                    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8,
+                    marginHorizontal: -8, paddingHorizontal: 8, paddingVertical: 5,
+                    borderRadius: radius.item, backgroundColor: pressed || hovered || focused ? P.cardHoverBg : undefined,
+                  })}
+                >
+                  <Text style={{ ...note, maxWidth: '25%' }} numberOfLines={1}>
+                    {task.code || (task.seq ? `#${task.seq}` : task.priority)}
+                  </Text>
+                  <Text style={{ ...font, flex: 1, color: P.text, fontSize: 14, lineHeight: 21 }} numberOfLines={2}>
+                    {task.title}
+                  </Text>
+                  {task.progressMeasured && <Text style={note}>{task.progressPct}%</Text>}
+                  <Ionicons name="chevron-forward" size={15} color={W.secondary} />
+                </Pressable>
+              ))}
             </View>
           )}
 
-          {/* Assigned / Owned tasks */}
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '600' }}>
-              {t('studio.inspectorTasks', { count: inspector.ownedTasks.length })}
-            </Text>
-            {inspector.ownedTasks.length === 0 ? (
-              <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.cardBg }}>
-                <Text style={{ color: P.textMuted, fontSize: 11 }}>{t('studio.inspectorTasksEmpty')}</Text>
-              </View>
-            ) : inspector.ownedTasks.slice(0, 5).map(task => (
-              <Pressable
-                key={task.id}
-                testID={`studio-inspector-task-${task.id}`}
-                accessibilityRole="button"
-                onPress={() => onSelectBoardCard(task)}
-                style={({ pressed }) => ({
-                  padding: 10,
-                  borderRadius: radius.item,
-                  borderWidth: 1,
-                  borderColor: P.border,
-                  backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
-                  gap: 4,
-                })}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>
-                    {task.code || (task.seq ? `#${task.seq}` : task.priority)}
-                  </Text>
-                  {task.progressMeasured ? (
-                    <Text style={{ color: W.accent, fontSize: 11, fontWeight: '600' }}>{task.progressPct}%</Text>
-                  ) : null}
-                </View>
-                <Text style={{ color: P.text, fontSize: 12, fontWeight: '500' }} numberOfLines={2}>
-                  {task.title}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
           {/* Upstream / Downstream collaboration chain */}
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '600' }}>
-              {t('studio.inspectorChain')}
-            </Text>
+          <View style={section}>
             {inspector.upstream.length === 0 && inspector.downstream.length === 0 ? (
-              <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.cardBg }}>
-                <Text style={{ color: P.textMuted, fontSize: 11 }}>{t('studio.inspectorChainEmpty')}</Text>
-              </View>
+              <Text style={note}>{t('studio.inspectorChainEmpty')}</Text>
             ) : (
-              <View style={{ gap: 6 }}>
+              <>
+                <Text style={heading}>{t('studio.inspectorChain')}</Text>
                 {[
-                  { label: t('studio.inspectorUpstream'), list: inspector.upstream, tone: P.cyan, bg: P.cyanSoft },
-                  { label: t('studio.inspectorDownstream'), list: inspector.downstream, tone: P.emerald, bg: P.emeraldSoft },
+                  { label: t('studio.inspectorUpstream'), list: inspector.upstream },
+                  { label: t('studio.inspectorDownstream'), list: inspector.downstream },
                 ].map(row => (row.list.length > 0 ? (
-                  <View key={row.label} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
-                    <Text style={{ color: P.textMuted, fontSize: 11, fontWeight: '500' }}>{row.label}:</Text>
-                    {row.list.map(peer => (
-                      <Pressable
-                        key={`${row.label}-${peer.nodeId}`}
-                        accessibilityRole="button"
-                        onPress={() => onSelectMember(peer.nodeId)}
-                        style={({ pressed }) => ({
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 4,
-                          paddingHorizontal: 8,
-                          paddingVertical: 3,
-                          borderRadius: radius.pill,
-                          borderWidth: 1,
-                          borderColor: P.borderBright,
-                          maxWidth: '100%',
-                          backgroundColor: pressed ? P.cardHoverBg : row.bg,
-                        })}
-                      >
-                        <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 11, flexShrink: 1, fontWeight: '500' }}>{peer.displayName}</Text>
-                        <Text style={{ color: row.tone, fontSize: 11, fontWeight: '600' }}>×{peer.weight}</Text>
-                      </Pressable>
-                    ))}
+                  <View key={row.label} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+                    <Text style={{ ...note, maxWidth: '35%', paddingTop: 10 }}>{row.label}</Text>
+                    <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }}>
+                      {row.list.map(peer => {
+                        const person = byId.get(peer.nodeId)?.member;
+                        return <Pressable
+                          key={`${row.label}-${peer.nodeId}`}
+                          accessibilityRole="button"
+                          onPress={() => onSelectMember(peer.nodeId)}
+                          style={({ pressed, hovered, focused }: InspectorInteraction) => ({
+                            flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40,
+                            paddingHorizontal: 4, borderRadius: radius.item, maxWidth: '100%',
+                            backgroundColor: pressed || hovered || focused ? P.cardHoverBg : undefined,
+                          })}
+                        >
+                          {person && <StudioPersonMark alias={person.alias} avatarUrl={person.avatarUrl}
+                            working={person.status === 'working'} offline={person.status === 'offline'} size={23} />}
+                          <Text numberOfLines={1} style={{ ...font, color: P.text, fontSize: 14, flexShrink: 1 }}>{peer.displayName}</Text>
+                          <Text style={note}>×{peer.weight}</Text>
+                        </Pressable>;
+                      })}
+                    </View>
                   </View>
                 ) : null))}
-              </View>
+              </>
             )}
           </View>
 
-          {/* Recent delivery / handoff records */}
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '600' }}>
-              {t('studio.inspectorRecords', { count: inspector.records.length })}
-            </Text>
+          <View style={section}>
+            {inspector.records.length > 0 && (
+              <Text style={heading}>{t('studio.inspectorRecords', { count: inspector.records.length })}</Text>
+            )}
             {inspector.records.length === 0 ? (
-              <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.cardBg }}>
-                <Text style={{ color: P.textMuted, fontSize: 11 }}>{t('studio.inspectorRecordsEmpty')}</Text>
-              </View>
+              <Text style={note}>{t('studio.inspectorRecordsEmpty')}</Text>
             ) : history.map(({ event: rec, count }) => (
               <View
                 testID={`studio-record-${rec.id}`}
                 key={rec.id}
-                style={{
-                  padding: 9,
-                  borderRadius: radius.item,
-                  borderWidth: 1,
-                  borderColor: P.border,
-                  backgroundColor: P.cardBg,
-                  gap: 2,
-                }}
+                style={{ paddingVertical: 5, gap: 4 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500', flex: 1 }} numberOfLines={1}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={{ ...note, color: W.label, fontWeight: '500', flex: 1 }} numberOfLines={2}>
                     {rec.source === 'external'
                       ? t(RECORD_LABELS[rec.action]) + ' · ' + rec.peerLabel
                       : t(FLOW_LABELS[rec.phase]) + (count > 1 ? ' ×' + count : '') + ' · '
                         + label(rec.sourceId, rec.fromLabel) + ' → ' + label(rec.targetId, rec.toLabel)}
                   </Text>
                   {rec.timeLabel ? (
-                    <Text style={{ color: P.textMuted, fontSize: 11 }}>{rec.timeLabel}</Text>
+                    <Text style={{ ...note, fontSize: 12 }}>{rec.timeLabel}</Text>
                   ) : null}
                 </View>
-                {!!rec.summary && <Text style={{ color: P.text, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>{rec.summary}</Text>}
+                {!!rec.summary && <HandoffSummary summary={rec.summary} />}
               </View>
             ))}
             {!externalSnapshot && historyPreview.length < inspector.records.length ? (
-              <Pressable testID="studio-records-expand" accessibilityRole="button" accessibilityState={{ expanded: historyOpen }}
-                hitSlop={6} onPress={() => setExpandedHistory(historyOpen ? null : node.nodeId)}>
-                <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>
+              <Pressable testID="studio-records-expand" accessibilityRole="button" accessibilityState={{ expanded: historyOpen }} aria-expanded={historyOpen}
+                style={{ minHeight: 40, justifyContent: 'center' }} onPress={() => setExpandedHistory(historyOpen ? null : node.nodeId)}>
+                <Text style={{ ...note, color: W.accent, textAlign: 'center' }}>
                   {historyOpen ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: inspector.records.length })}
                 </Text>
               </Pressable>

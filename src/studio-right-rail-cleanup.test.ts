@@ -90,6 +90,7 @@ mock.module('react-native-svg', () => ({
 }));
 mock.module('./StudioPersonMark', () => ({
   StudioPersonMark: () => h('span', { 'data-mark': 'person' }),
+  StudioPortrait: ({ alias }: { alias: string }) => h('span', { 'data-portrait': alias }),
   StudioMiniPortrait: ({ label }: { label: string }) => h('span', { 'data-portrait': label }),
 }));
 mock.module('./StudioTopologyCanvas', () => ({ StudioOpenArcAvatar: () => h('span', null) }));
