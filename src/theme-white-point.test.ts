@@ -24,6 +24,7 @@ import {
   setThemeStyle,
   setThemeWhitePoint,
   themeVisualKey,
+  themeWorkspaceKey,
   themeWhitePoint,
   validateWhitePointChannel,
   validateWhitePointInputs,
@@ -237,12 +238,14 @@ const contrast = (a: string, b: string): number => {
   resetThemeWhitePoint();
 
   const defaultKey = themeVisualKey();
+  const workspace = themeWorkspaceKey();
   const fired: string[] = [];
   const off = onThemeChange(() => fired.push(themeVisualKey()));
 
   setThemeWhitePoint({ r: 255, g: 242, b: 224 });
   const customCard = colors.card;
   const customKey = themeVisualKey();
+  const editedWorkspace = themeWorkspaceKey();
   const customWinBg = windowBackgroundFor('light', 'neutral');
   setThemeWhitePoint({ r: 255, g: 242, b: 224 }); // duplicate no-op
   resetThemeWhitePoint();
@@ -250,6 +253,17 @@ const contrast = (a: string, b: string): number => {
   const restoredKey = themeVisualKey();
   const restoredWinBg = windowBackgroundFor('light', 'neutral');
   off();
+
+  ck('白点输入和恢复默认刷新配色，保留编辑器所在工作区',
+    customKey !== defaultKey && restoredKey === defaultKey
+    && editedWorkspace === workspace && themeWorkspaceKey() === workspace);
+  setThemeMode('dark');
+  const darkWorkspace = themeWorkspaceKey();
+  setThemeStyle('neutral');
+  ck('明暗和风格切换仍分别重建工作区',
+    darkWorkspace !== workspace && themeWorkspaceKey() !== darkWorkspace);
+  setThemeMode('light');
+  setThemeStyle('warm-glow');
 
   ck('setThemeWhitePoint / resetThemeWhitePoint 正确更新 colors、themeVisualKey、窗口底色并避免重复通知',
     defaultKey === 'light:warm-glow'

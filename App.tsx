@@ -96,7 +96,7 @@ import { loadDesktopThemeStyle } from './src/desktop-theme-storage';
 import { loadDesktopThemeWhitePoint } from './src/desktop-theme-storage';
 import { loadDesktopUiScale } from './src/desktop-theme-storage';
 import { onUiScaleChange, parseStoredUiScale, parseUiScaleSim, setOsFontScale, setUiScaleLayoutWide, setUiScaleLegacySim, setUiScalePrefs, ds, uiScale, uiScaleKey } from './src/ui-scale';
-import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, parseStoredWhitePoint, setThemeMode, setThemePreference, setThemeStyle, setThemeWhitePoint, spacing, themeMode, themeVisualKey, appIconRadius, radius } from './src/theme';
+import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, parseStoredWhitePoint, setThemeMode, setThemePreference, setThemeStyle, setThemeWhitePoint, spacing, themeMode, themeVisualKey, themeWorkspaceKey, appIconRadius, radius } from './src/theme';
 import { installSystemThemeFollower } from './src/system-color-scheme';
 import { installWebScrollbarTheme } from './src/web-scrollbar';
 import MacTitleStrip from './src/mac-title-strip';
@@ -563,9 +563,9 @@ function AppRoot() {
   // 应用多开(Vincent 2026-09-07):?workspace=<profileId> 的窗口只「借用」那个账号,不动全局「当前账号」。
   const initialWorkspaceProfile = useMemo(() => requestedWorkspaceProfileId(), []);
   const borrowedProfile = initialWorkspaceProfile ?? initialChatProfile;
-  // Keyed remount on theme switch: module-level styles were already
-  // rebuilt by the onThemeChange listeners, the new key re-renders the tree.
-  const [theme, setTheme] = useState(themeVisualKey());
+  // Repaint after each valid channel edit without losing the open menu, input focus or map.
+  useSyncExternalStore(onThemeChange, themeVisualKey, themeVisualKey);
+  const theme = themeWorkspaceKey();
   // 字体大小 / 界面密度 (src/ui-scale.ts): part of the same keyed remount. The module-level styles were
   // already rebuilt by ui-scale's restyleAll() when this key changes.
   const scaleKey = useSyncExternalStore(onUiScaleChange, uiScaleKey, uiScaleKey);
@@ -579,7 +579,6 @@ function AppRoot() {
       installHarmonyBackHandlerShim(BackHandler);
     }
     return onThemeChange((m) => {
-      setTheme(themeVisualKey());
       void applyWindowBackground(m);
       if (Platform.OS === 'web') syncHarmonyTheme(m);
     });
