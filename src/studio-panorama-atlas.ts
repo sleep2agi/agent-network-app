@@ -1,7 +1,7 @@
 import type { ProjectedPanorama3DFrame } from './studio-panorama-3d';
 
 // Keep the map background neutral in both the canvas and native SVG renderers.
-export const PAPER_SKY = { center: '#E3EEFF', middle: '#F3F7FF', edge: '#FFFFFF' };
+export const PAPER_SKY = { center: '#FFFEFC', middle: '#FBFCFC', edge: '#F6F8FA' };
 export const NIGHT_SKY = { center: '#132C59', middle: '#0B1732', edge: '#060B16' };
 
 // Cap only the background. The main canvas always paints the people,
@@ -134,33 +134,104 @@ function contours(frame: ProjectedPanorama3DFrame) {
   return paths;
 }
 
+// A quiet wash for each actual group, using the same geometry for Canvas
+// and Android SVG. Tints identify the domain. Status remains on the person.
+export const PAPER_DOMAINS = {
+  ice: { ink: '#537590', fill: '#E4EFF6', rim: '#CBDDEB' },
+  champagne: { ink: '#746D99', fill: '#ECE9F5', rim: '#D8D3E9' },
+  periwinkle: { ink: '#517D79', fill: '#E3F1ED', rim: '#C8E2DC' },
+} as const;
+
+const directions = Array.from({ length: 20 }, (_, i) => {
+  const bearing = Math.PI * i / 10;
+  return { x: Math.cos(bearing), y: Math.sin(bearing) };
+});
+
+export function paperTeams(frame: ProjectedPanorama3DFrame) {
+  const groups = new Map<string, typeof frame.stars>();
+  for (const person of frame.stars) {
+    if (person.star.isUngrouped) continue;
+    const id = person.star.teamId;
+    const team = groups.get(id);
+    if (team) team.push(person);
+    else groups.set(id, [person]);
+  }
+  const pad = Math.min(26, Math.max(10, frame.width / 79 * frame.camera.zoom ** .77));
+  const areas = [];
+  for (const [id, people] of groups) {
+    if (people.length < 2) continue;
+    if (!people.some(p => p.x >= -pad && p.x <= frame.width + pad && p.y >= -pad && p.y <= frame.height + pad)) continue;
+    // Sample the outermost person in each direction, then round the rim
+    // between adjacent samples. Linear in roster size, independent of DPI.
+    const rim = directions.map(d => {
+      let anchor = people[0], furthest = -Infinity;
+      for (const p of people) {
+        const distance = p.x * d.x + p.y * d.y;
+        if (distance > furthest) { anchor = p; furthest = distance; }
+      }
+      return { x: anchor.x + d.x * pad, y: anchor.y + d.y * pad };
+    });
+    // Smooth the samples cyclically so the first and last edges meet
+    // with identical curvature, even for a team of just two.
+    const curve = rim.map((point, i) => {
+      const prev = rim[(i + rim.length - 1) % rim.length], next = rim[(i + 1) % rim.length];
+      return { x: (prev.x + 2 * point.x + next.x) / 4, y: (prev.y + 2 * point.y + next.y) / 4 };
+    });
+    const halfway = (p: typeof curve[number], q: typeof curve[number]) =>
+      `${((p.x + q.x) / 2).toFixed(1)} ${((p.y + q.y) / 2).toFixed(1)}`;
+    let path = 'M' + halfway(curve[curve.length - 1], curve[0]);
+    for (const [i, p] of curve.entries()) {
+      path += `Q${p.x.toFixed(1)} ${p.y.toFixed(1)} ${halfway(p, curve[(i + 1) % curve.length])}`;
+    }
+    areas.push({ id, path: path + 'Z', ...PAPER_DOMAINS[people[0].star.domainTint] });
+  }
+  return areas;
+}
+
 export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, day: boolean, moving: boolean) {
+  if (day) {
+    if (!frame.teams.length || typeof Path2D === 'undefined') return;
+    ctx.save();
+    for (const area of paperTeams(frame)) {
+      const path = new Path2D(area.path);
+      ctx.globalAlpha = .72;
+      ctx.fillStyle = area.fill;
+      ctx.fill(path);
+      if (!moving) {
+        ctx.strokeStyle = area.rim;
+        ctx.lineWidth = .8;
+        ctx.stroke(path);
+      }
+    }
+    ctx.restore();
+    return;
+  }
   if (frame.zoomStage !== 'out' || !frame.teams.length) return;
   ctx.save();
   for (const d of frame.domains.slice(0, 6)) {
     const base = d.domain.tint === 'ice' ? '43,115,239' : d.domain.tint === 'champagne' ? '91,103,218' : '40,149,203';
     const r = Math.max(45, d.atmoR * .97);
     const fill = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
-    fill.addColorStop(0, `rgba(${base},${day ? .065 : .10})`);
-    fill.addColorStop(.5, `rgba(${base},${day ? .024 : .04})`);
+    fill.addColorStop(0, `rgba(${base},${.10})`);
+    fill.addColorStop(.5, `rgba(${base},${.04})`);
     fill.addColorStop(1, `rgba(${base},0)`);
     ctx.fillStyle = fill;
     ctx.fillRect(d.atmoX - r, d.atmoY - r, r * 2, r * 2);
   }
   if (!moving && typeof Path2D !== 'undefined') {
     const surface = ctx.createLinearGradient(0, 0, frame.width, frame.height * .2);
-    surface.addColorStop(0, day ? '#FFFFFFAA' : '#2055AC14');
-    surface.addColorStop(.45, day ? '#F1F7FF88' : '#3879DF13');
-    surface.addColorStop(.76, day ? '#FBFDFF9C' : '#4E74CC0E');
-    surface.addColorStop(1, day ? '#FFFFFFA8' : '#485FD914');
+    surface.addColorStop(0, '#2055AC14');
+    surface.addColorStop(.45, '#3879DF13');
+    surface.addColorStop(.76, '#4E74CC0E');
+    surface.addColorStop(1, '#485FD914');
     const rim = ctx.createLinearGradient(0, 0, 0, frame.height);
-    rim.addColorStop(.15, day ? '#FFFFFFB3' : '#A1C5FF30');
-    rim.addColorStop(.5, day ? '#FFFFFF95' : '#629EFF32');
-    rim.addColorStop(.9, day ? '#447DE332' : '#4379D337');
+    rim.addColorStop(.15, '#A1C5FF30');
+    rim.addColorStop(.5, '#629EFF32');
+    rim.addColorStop(.9, '#4379D337');
     for (const [i, path] of contours(frame).entries()) {
       ctx.save();
       ctx.translate(0, 3 - i * .5);
-      ctx.strokeStyle = day ? '#2155A616' : '#08113255';
+      ctx.strokeStyle = '#08113255';
       ctx.stroke(path);
       ctx.restore();
       ctx.fillStyle = surface;

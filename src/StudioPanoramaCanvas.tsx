@@ -63,7 +63,7 @@ import {
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
-import { NIGHT_SKY, PAPER_SKY, paintBackdrop } from './studio-panorama-atlas';
+import { NIGHT_SKY, PAPER_SKY, PAPER_DOMAINS, paintBackdrop, paperTeams } from './studio-panorama-atlas';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -145,8 +145,8 @@ function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint,
     if (status === 'working') return P.emeraldStrong;
     if (status === 'idle') return P.amberStrong;
     if (status === 'fault') return P.roseStrong;
-    if (status === 'offline') return '#879AB9';
-    return tint === 'champagne' ? '#485FB7' : tint === 'periwinkle' ? '#167DA8' : '#265FD0';
+    if (status === 'offline') return '#A8B2B6';
+    return PAPER_DOMAINS[tint].ink;
   }
   if (status === 'working') return '#52E3B8';
   if (status === 'idle') return '#E8B57D';
@@ -274,7 +274,7 @@ function renderObservatoryCanvas2D(
   const isHoverHighlight = !selActive && baseFocus.isHoverOnly;
   const isFilterHighlight = !selActive && baseFocus.active && !baseFocus.isHoverOnly;
   const pairActive = selActive && !!selection.nodeBId;
-  const nonMatchDim = pairActive ? (day ? .68 : .60) : selActive || isFilterHighlight ? .20 : isHoverHighlight ? .92 : 1;
+  const nonMatchDim = pairActive ? (day ? .68 : .60) : selActive || isFilterHighlight ? (day ? .38 : .20) : isHoverHighlight ? .92 : 1;
 
   // Soft celestial spotlight halo localized strictly behind the single hovered or flown-in star-system
   const spotlightTeamId = hoveredTeamId ?? activeDrawerTeamId;
@@ -336,7 +336,7 @@ function renderObservatoryCanvas2D(
           ? 1 - 0.68 * frame.lodT
           : 1.0;
 
-    const rgb = sp.kind === 'delivery' ? (day ? '173, 86, 36' : '233, 176, 123') : (day ? '37, 104, 221' : '70, 138, 250');
+    const rgb = sp.kind === 'delivery' ? (day ? '176, 97, 41' : '233, 176, 123') : (day ? '38, 105, 133' : '70, 138, 250');
     const baseLineAlpha = (hot ? 0.64 : 0.36) * dimMult;
     if (baseLineAlpha <= 0.02) continue;
 
@@ -384,9 +384,9 @@ function renderObservatoryCanvas2D(
     const featured = arc.id === opts.featuredEdgeId;
     const stopped = opts.stopped.has(arc.id);
     const secondary = opts.featuredEdgeId && !featured;
-    if (secondary) mult *= pairActive ? .38 : .76;
+    if (secondary) mult *= pairActive ? .38 : day ? .58 : .76;
     const hot = featured || involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? (day ? '227, 92, 17' : '255, 170, 82') : (day ? '19, 94, 237' : '93, 161, 255');
+    const rgb = arc.kind === 'delivery' ? (day ? '185, 92, 29' : '255, 170, 82') : (day ? '23, 108, 160' : '93, 161, 255');
 
     if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
@@ -401,7 +401,7 @@ function renderObservatoryCanvas2D(
     for (let i = 1; i < arc.points.length; i++) {
       ctx.lineTo(arc.points[i].x, arc.points[i].y);
     }
-    if (featured && !stopped && !opts.moving) {
+    if (featured && !stopped && !opts.moving && !day) {
       ctx.save();
       ctx.lineCap = 'round';
       for (const [width, opacity] of [[9, .08], [4, .24]]) {
@@ -446,7 +446,7 @@ function renderObservatoryCanvas2D(
   }
 
   // The star core radius and hit area encode grade, not animation.
-  const sprites = getGlowSprites();
+  const sprites = day ? undefined : getGlowSprites();
   const route = opts.featuredEdgeId ? frame.arcs.find(a => a.id === opts.featuredEdgeId && !opts.stopped.has(a.id)) : null;
   for (const ps of frame.stars) {
     const s = ps.star;
@@ -505,14 +505,26 @@ function renderObservatoryCanvas2D(
     ctx.beginPath();
     ctx.arc(ps.x, ps.y, drawR, 0, Math.PI * 2);
     ctx.fill();
+    if (day && (focus || isStrongHot || s.visualStatus === 'working')) {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      if (!focus) {
+        ctx.strokeStyle = isStrongHot ? '#257499' : ink;
+        ctx.lineWidth = isStrongHot ? 1.8 : 1;
+        ctx.beginPath();
+        ctx.arc(ps.x, ps.y, drawR + (isStrongHot ? 4 : 2), 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
     if (s.gradeRank >= 3 && s.visualStatus !== 'offline') {
       ctx.fillStyle = '#fff';
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR * 0.65, 0, 2 * Math.PI);
       ctx.fill();
     }
-    if (s.visualStatus === 'working' && !focus) {
-      ctx.strokeStyle = day ? P.emerald : '#52E3B8';
+    if (!day && s.visualStatus === 'working' && !focus) {
+      ctx.strokeStyle = '#52E3B8';
       ctx.globalAlpha = effAlpha * (frame.zoomStage === 'out' ? .36 : .58);
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -547,10 +559,11 @@ function renderObservatoryCanvas2D(
   for (const d of frame.domains) {
     if (!d.showLabel) continue;
     const domHot =
-      (isHoverHighlight && (hoveredTeamId === d.domain.coreTeamId || hoveredTeamId === d.domain.id))
+      (day && isFilterHighlight && d.domain.teamIds.some(id => baseFocus.highlightedTeamIds.has(id)))
+      || (isHoverHighlight && (hoveredTeamId === d.domain.coreTeamId || hoveredTeamId === d.domain.id))
       || (frame.focusedSubtreeTeamIds.size > 0 && d.domain.teamIds.some(tid => frame.focusedSubtreeTeamIds.has(tid)));
     let alpha = 0.94;
-    if ((selActive || isFilterHighlight) && !domHot) alpha = pairActive ? .9 : .34;
+    if ((selActive || isFilterHighlight) && !domHot) alpha = pairActive ? .9 : day ? .55 : .34;
     else if (frame.focusedSubtreeTeamIds.size > 0 && !domHot) alpha = 1 - 0.66 * frame.lodT;
 
     const nameFont = frame.domains.length > 6 && !domHot
@@ -566,13 +579,13 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = Math.max(0.08, alpha);
     ctx.font = nameFont;
-    ctx.fillStyle = day ? P.textBright : domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.fillStyle = day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     if (!opts.moving) ctx.strokeText(nameStr, startX, d.labelY);
     ctx.fillText(nameStr, startX, d.labelY);
 
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = day ? P.blue : domHot ? '#C4DCE6' : '#96AECB';
+    ctx.fillStyle = day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
     if (!opts.moving) ctx.strokeText(countStr, startX + wName, d.labelY + 0.5);
     ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
   }
@@ -582,13 +595,14 @@ function renderObservatoryCanvas2D(
     if (!td.showLabel) continue;
     const tm = td.team;
     const hot =
-      hoveredTeamId === tm.id
+      (day && isFilterHighlight && baseFocus.highlightedTeamIds.has(tm.id))
+      || hoveredTeamId === tm.id
       || activeDrawerTeamId === tm.id
       || frame.focusedSubtreeTeamIds.has(tm.id);
     let alpha = tm.orgLevel === 3 ? 0.84 : 0.90;
     if (hot) alpha = 1.0;
     else if (isHoverHighlight) alpha *= 0.92;
-    else if (selActive || isFilterHighlight) alpha *= pairActive ? .91 : .28;
+    else if (selActive || isFilterHighlight) alpha *= pairActive ? .91 : day ? .52 : .28;
     else if (frame.focusedSubtreeTeamIds.size > 0) alpha *= 1 - 0.72 * frame.lodT;
     if (alpha <= 0.08) continue;
 
@@ -604,10 +618,11 @@ function renderObservatoryCanvas2D(
     const sx = td.labelX - (wN + wC) * 0.5;
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = day ? (hot ? P.blue : P.text) : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+    ctx.fillStyle = day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
     if (!opts.moving) ctx.strokeText(namePart, sx, td.labelY);
     ctx.fillText(namePart, sx, td.labelY);
-    ctx.fillStyle = day ? P.textSecondary : hot ? '#B0D3DE' : '#7D95B6';
+    if (day) ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
     if (!opts.moving) ctx.strokeText(countPart, sx + wN, td.labelY);
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
@@ -628,6 +643,25 @@ function renderObservatoryCanvas2D(
   // 8. Semantic Zoom Stage 'mid' & 'in': Collision-Free Member Names + Grade Badges + Active Task Chips
   for (const ml of frame.memberLabels) {
     if (ml.alpha <= 0.04) continue;
+    if (day) {
+      const y = ml.y - (ml.taskChip ? 7 : 0);
+      ctx.globalAlpha = ml.alpha;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const nameWidth = ctx.measureText(ml.nameText).width;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1E3F56';
+      ctx.fillText(ml.nameText, ml.x - nameWidth / 2 - 8, y);
+      ctx.font = '500 9px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillStyle = '#556B6E';
+      ctx.fillText(ml.badgeText, ml.x + nameWidth / 2 - 4, y);
+      if (ml.taskChip) {
+        ctx.textAlign = 'center';
+        ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = '#435E73';
+        ctx.fillText(ml.taskChip, ml.x, ml.y + 7);
+      }
+      continue;
+    }
     const rowY = ml.taskChip ? ml.y - 5.5 : ml.y;
     ctx.globalAlpha = ml.alpha;
     ctx.font = '600 10.4px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -1715,8 +1749,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               )}
             </Defs>
             <Rect x={0} y={0} width={width} height={height} fill="url(#v4-bg)" />
-            <Path d={frame.ambientDust.map(p => `M${p.x.toFixed(1)} ${p.y.toFixed(1)}h0.6`).join(' ')}
-              stroke={P.blue} strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />
+            {P.mode === 'light' ? paperTeams(frame).map(area => (
+              <Path key={area.id} d={area.path} fill={area.fill} stroke={area.rim} strokeWidth={.8} opacity={.72} />
+            )) : <Path d={frame.ambientDust.map(p => `M${p.x.toFixed(1)} ${p.y.toFixed(1)}h0.6`).join(' ')}
+              stroke={P.blue} strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />}
             {P.mode !== 'light' && frame.hierarchyEdges.map((he, idx) => (
               <Path
                 key={`he-${idx}`}
@@ -1762,7 +1798,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   stroke="#789B96" strokeWidth={.9} opacity={alpha * .8} />
               ))}
             </G>
-            {frame.stars.filter(p => p.star.gradeRank >= 3 && p.star.visualStatus !== 'offline').map(p => (
+            {P.mode !== 'light' && frame.stars.filter(p => p.star.gradeRank >= 3 && p.star.visualStatus !== 'offline').map(p => (
               <G key={`halo-${p.star.nodeId}`} opacity={p.alpha * .46}>
                 <Circle cx={p.x} cy={p.y} r={p.r * 2.6} fill="url(#star-light)" />
                 <Path d={`M${p.x - p.r * 3.6} ${p.y}h${p.r * 7.2} M${p.x} ${p.y - p.r * 2}v${p.r * 4}`}
