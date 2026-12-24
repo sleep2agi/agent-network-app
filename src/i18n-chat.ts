@@ -312,6 +312,9 @@ export const chatTranslations = {
   // #632 会话列表:有没发出去的字的会话,红色「[草稿]」+ 草稿开头(微信同款)。
   'chat.draftTag': ['[草稿]', '[Draft]'],
   'chat.draftKept': ['附件未上传，草稿已保留', 'Attachment not uploaded. Your draft was kept.'],
+  'chat.list.hide': ['收起列表栏', 'Hide conversation list'],
+  'chat.list.show': ['展开列表栏', 'Show conversation list'],
+  'chat.statusBlocked': ['等待处理', 'Blocked'],
   'chat.processing': ['••• 正在处理…', '••• Working…'],
   'chat.cannotOpen': ['无法打开', 'Could not open'],
   // 已知的 Android 系统级选择器失效(expo/expo#50386)：说清楚怎么办，而不是扔一段 Java 异常。

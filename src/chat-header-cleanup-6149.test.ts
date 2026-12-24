@@ -32,6 +32,7 @@ import {
   recordContextOpenFocus,
   recordInfoOpenFocus,
   resolveChatHeaderLayout,
+  splitHeaderStatus,
 } from './chat-header-layout';
 import {
   computeContextRingState,
@@ -69,6 +70,22 @@ function contrast(a: string, b: string): number {
   const la = lum(a);
   const lb = lum(b);
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+// In the wide touch layout the status moves from the avatar to the caption.
+{
+  ck('分栏保留任务进度文案', splitHeaderStatus('working').label === null
+    && splitHeaderStatus('running').tone === 'accent'
+    && splitHeaderStatus('idle', true).tone === 'accent');
+  ck('分栏正常待命与异常状态可区分', splitHeaderStatus('idle').tone === 'running'
+    && splitHeaderStatus('blocked').label === 'chat.statusBlocked'
+    && splitHeaderStatus('offline').label === 'chat.statusOffline'
+    && splitHeaderStatus('error').label === 'chat.progress.error'
+    && splitHeaderStatus('failed').tone === 'failed');
+  const toggle = readFileSync(join(import.meta.dir, 'ListPaneToggleButton.tsx'), 'utf8');
+  ck('分栏按钮独立热区与读屏展开状态', !toggle.includes('hitSlop')
+    && toggle.includes('width: PHONE_HEADER_TOUCH_MIN') && toggle.includes('height: PHONE_HEADER_TOUCH_MIN')
+    && toggle.includes('aria-expanded={!collapsed}') && toggle.includes('accessibilityLabel={label}'));
 }
 
 // ── 1. 390px 顶栏几何预算与桌面响应优先级（DoD #1） ──
