@@ -6572,7 +6572,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 {execution || subtitle || (headerLayout.showSubtitleDescription && nodeDescription) ? (
                   <View style={[styles.subtitleRow, headerLayout.isPhone && styles.subtitleRowMobile]}>
                     {splitStatus && subtitle && !execution ? (
-                      <View testID="chat-split-status" style={[styles.splitStatusDot, { backgroundColor: colors[splitStatus.tone] }]} />
+                      <View testID="chat-split-status" style={[styles.splitStatusDot, { backgroundColor: colors[splitStatus.tone] }]}></View>
                     ) : null}
                     <NodeExecutionCount value={execution} compact nodeId={matchedControlNodeId} />
                     {execution && subtitle ? <Text style={{ color: colors.textMuted, fontSize: typeScale.caption, marginRight: 4 }}>·</Text> : null}
@@ -8624,7 +8624,7 @@ const makeStyles = (B = bubbleLayout()) =>
   headerIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 0, borderRadius: radius.item },
   headerIdentityMobile: { gap: PHONE_HEADER_IDENTITY_GAP },
   headerIdentitySplit: { minHeight: 44, gap: 10, marginLeft: 4 },
-  splitStatusDot: { width: 6, height: 6, borderRadius: 3, marginRight: 5, flexShrink: 0 },
+  splitStatusDot: { width: 6, height: 6, borderRadius: radius.pill, marginRight: 5, flexShrink: 0 },
   headerIdentityCentered: { justifyContent: 'center' },
   headerTitleCol: { flex: 1, minWidth: 0 },
   headerTitleColCentered: { flexGrow: 0, flexShrink: 1, minWidth: 0 },
