@@ -21,7 +21,7 @@ import {
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
 import { compactHeadlineScale, exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
-import { lightPhase, tracePoint } from './studio-starlight';
+import { lightPhase, tracePhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
 const test = async (name: string, fn: () => void | Promise<void>) => {
@@ -449,6 +449,23 @@ await test('a reply between adjacent teammates stays visible and points back to 
   assert(distance > 0 && points.every(p => Math.hypot(p.x - start.x, p.y - start.y) <= distance * 1.05),
     'a short exchange must not loop over other seats');
   assert.equal(featuredExchange(frame, [], Date.now()), undefined);
+});
+
+await test('a still featured arrow clears the light label mask without snapping live motion', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const frame = projectPanorama3DFrame({ scene, width: 1410, height: 764, camera: PANORAMA_3D_HOME_CAMERA });
+  const arc = { ...frame.arcs[0], points: [{ x: 0, y: 0 }, { x: 300, y: 0 }] };
+  const label = { x: 132, y: 24, half: 22, halfHeight: 14 };
+  const trace = { arc, alpha: 1, day: true, featured: true, headings: [label] };
+  const phase = tracePhase(null, 0, trace);
+  assert(Math.abs(tracePoint(arc.points, phase).x - label.x) >= label.half + 13);
+  assert(Math.abs(phase - .44) <= .121);
+  assert.equal(tracePhase(null, 0, { ...trace, day: false }), .44);
+  assert.equal(tracePhase(null, 0, { ...trace, featured: false }), .44);
+  assert.equal(tracePhase(null, 0, { ...trace, headings: [] }), .44);
+  assert.equal(tracePhase(null, 0, { ...trace, headings: [{ ...label, half: 300 }] }), .44);
+  assert.equal(tracePhase(1.2, 0, trace), .5);
 });
 
 await test('featured work uses actual sender direction, readable room and current employee identities', () => {

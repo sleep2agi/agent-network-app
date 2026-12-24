@@ -5,7 +5,7 @@ import type { ProjectedArc3D } from './studio-panorama-3d';
 export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number }
 export interface Trace {
   arc: ProjectedArc3D; alpha: number; day?: boolean; featured?: boolean;
-  headings?: { x: number; y: number; half: number }[];
+  headings?: { x: number; y: number; half: number; halfHeight?: number }[];
 }
 
 export function lightPhase(id: string): number {
@@ -50,7 +50,7 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, h
   let strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);
   // Fade under a team name instead of crossing it with an opaque arrow.
   if (headings) for (const label of headings) {
-    const gap = Math.max(Math.abs(label.x - x) - label.half, Math.abs(label.y - y) - 8);
+    const gap = Math.max(Math.abs(label.x - x) - label.half, Math.abs(label.y - y) - (label.halfHeight ?? 8));
     if (gap < 10) strength *= Math.max(.08, gap / 10);
   }
   ctx.strokeStyle = color;
@@ -115,13 +115,26 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, h
   ctx.fill();
 }
 
-function tracePhase(seconds: number | null, offset: number) {
-  return seconds === null ? 0.44 + offset * 0.27 : (seconds / (2.4 + offset * 1.7) + offset) % 1;
+export function tracePhase(seconds: number | null, offset: number, trace: Trace) {
+  if (seconds !== null) return (seconds / (2.4 + offset * 1.7) + offset) % 1;
+  const base = .44 + offset * .27;
+  const { day, featured, headings, arc } = trace;
+  if (!day || !featured || !headings?.length) return base;
+  // A moving arrow soon clears a label. A still one would stay clipped forever.
+  // Search outwards on this very path for room for its 11px tip and 1.5px stroke.
+  for (let i = 0; i <= 28; i++) {
+    const phase = base + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * .04;
+    if (phase < .15 || phase > .85) continue;
+    const { x, y } = tracePoint(arc.points, phase);
+    if (headings.every(h => Math.abs(h.x - x) >= h.half + 13 ||
+      Math.abs(h.y - y) >= (h.halfHeight ?? 8) + 13)) return phase;
+  }
+  return base;
 }
 
 export function paintMovingTraces(ctx: CanvasRenderingContext2D, traces: Trace[]) {
   const seconds = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? null : performance.now() / 1000;
-  for (const trace of traces) drawTrace(ctx, trace, tracePhase(seconds, lightPhase(trace.arc.id)));
+  for (const trace of traces) drawTrace(ctx, trace, tracePhase(seconds, lightPhase(trace.arc.id), trace));
 }
 
 export function illuminate(
@@ -159,7 +172,7 @@ export function illuminate(
       glint(ctx, s.x, s.y, s.r);
     }
     for (const { trace, offset } of paths) {
-      const phase = tracePhase(seconds, offset);
+      const phase = tracePhase(seconds, offset, trace);
       drawTrace(ctx, trace, phase);
     }
     ctx.globalAlpha = 1;

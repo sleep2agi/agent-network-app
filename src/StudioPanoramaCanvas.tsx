@@ -425,7 +425,9 @@ function renderObservatoryCanvas2D(
       continue;
     }
     if (secondary) continue;
-    traces.push({ arc, alpha: mult, day, featured, headings: featured ? [
+    traces.push({ arc, alpha: mult, day, featured, headings: featured ? frame.labelBoxes?.map(({ x, y, w, h }) => ({
+      x, y, half: w / 2, halfHeight: h / 2,
+    })) ?? [
       ...frame.domains.filter(d => d.showLabel).map(d => ({ x: d.labelX, y: d.labelY, half: d.domain.name.length * 8 + 20 })),
       ...frame.teams.filter(t => t.showLabel).map(t => ({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 5 })),
     ] : undefined });
