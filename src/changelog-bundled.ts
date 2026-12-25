@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.802:",
+  "- 演示全景：大屏演示模式突出真实数字员工总数、在线与当前工作人数，并让当前交接与未分组员工更醒目；保留分页与点击定位。 / Presentation panorama: large-screen presentation now highlights the real digital workforce total, online and working counts, and makes live handoffs and ungrouped teammates easier to follow; paging and click-to-locate stay intact.",
+  "- 桌面任务看板：顶部新增待办提示条，按当前账号汇总「等我处理」、已逾期和无人负责的任务；可翻页查看下一条未完成检查项并直接打开对应任务，收起列保留清晰标题与数量。 / Desktop task board: a new attention strip summarizes items tagged for you, overdue, and unassigned for the signed-in account; page through them, preview the next unfinished checklist step, and open the exact task, while collapsed columns keep their title and count.",
+  "- 桌面外观设置：在桌面窗口一屏内显示字体大小、界面密度、浅深模式和全部五款主题配色；预览只保留真实会话列表行，重置仅恢复字号和密度，桌面不再显示平板导航选项。 / Desktop appearance: font size, density, light/dark mode, and all five themes fit on one desktop screen; the preview keeps only a real conversation list row, Reset restores just font size and density, and tablet navigation options are hidden on desktop.",
+  "",
   "What's new in 0.2.801:",
   "- 作战室通话入口与刷新耗时：语音通话按钮跟随作战室主题，通话中高亮听筒；在电脑上把鼠标悬停在刷新按钮上，或安卓端长按刷新按钮，可查看上次数据刷新耗时。 / Studio call entry and refresh timing: the Voice call button follows the Studio theme and highlights the handset during a call; hover the Refresh button on desktop or long-press it on Android to see how long the last data refresh took.",
   "",
