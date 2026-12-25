@@ -21,6 +21,7 @@ import {
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
 import { compactHeadlineScale, exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
+import { placePortraits } from './studio-panorama-portraits';
 import { lightPhase, tracePhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -878,6 +879,58 @@ await test('light team footprints follow only their own members and survive zoom
   const zoomed = projectPanorama3DFrame({ scene, paper: true, width: 1240, height: 790, camera: { ...frame.camera, zoom: 1.63 } });
   assert(paperTeams(zoomed).some(a => areas.some(b => a.id === b.id && a.path !== b.path)));
   assert.deepEqual(paperTeams({ ...frame, stars: [frame.stars[0]] }), []);
+});
+
+await test('588 employees start as points, then bounded photos share the map hit test on both themes', () => {
+  const { members, orgData, events, requirements } = build583Fixture();
+  for (let i = 0; i < 5; i++) members.push({ ...members[i], nodeId: 'extra-' + i, alias: 'extra-' + i });
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const project = (paper: boolean, zoom: number) => projectPanorama3DFrame({
+    scene, width: 1476, height: 960, camera: { ...PANORAMA_3D_HOME_CAMERA, zoom }, requirements, paper,
+  });
+  for (const paper of [true, false]) {
+    for (const zoom of [1, 1.31, 1.35, 2.65, 3.2, 1]) {
+      const frame = project(paper, zoom);
+      assert.equal(frame.stars.length, 588);
+      if (zoom < 1.32) {
+        assert.equal(frame.portraits, undefined, 'no photo plan at overview or after reset');
+        continue;
+      }
+      const photos = frame.portraits;
+      assert(photos && photos.size > 0 && photos.size <= (zoom >= 2.15 ? 36 : 20));
+      for (const [point, r] of photos) {
+        assert(frame.stars.includes(point));
+        assert(r >= 9 && r <= 18);
+        const hit = hitTestPanorama3D(frame, point.x + r - .5, point.y);
+        assert(hit?.kind === 'star' && hit.star === point);
+        for (const label of frame.memberLabels) {
+          assert(Math.abs(point.x - label.x) >= r + label.w / 2 || Math.abs(point.y - label.y) >= r + label.h / 2);
+        }
+        for (const other of frame.stars) {
+          if (point === other) continue;
+          assert(Math.hypot(point.x - other.x, point.y - other.y) >= r + (photos.get(other) ?? other.r));
+        }
+      }
+    }
+  }
+});
+
+await test('selected and busy employees get priority, with no off-screen or cross-team portraits', () => {
+  const scene = buildPanorama3DScene(build583Fixture());
+  const ref = projectPanorama3DFrame({ scene, width: 900, height: 600, camera: PANORAMA_3D_HOME_CAMERA }).stars[0];
+  const employee = (id: string, x: number, working = false) => ({
+    ...ref, x, y: 164, r: 3, star: { ...ref.star, nodeId: id, teamId: 'one', isUngrouped: false,
+      isInteracting: false, visualStatus: working ? 'working' as const : 'online' as const },
+  });
+  const a = employee('a', 100);
+  const b = employee('b', 121, true);
+  const adjacent = employee('c', 304);
+  adjacent.star.teamId = 'two';
+  const group = [a, b, adjacent, employee('cropped', 510), employee('covered', 209)];
+  const arrange = (priority?: Set<string>) => placePortraits(group, 500, 350, 1.35, new Set(['one']),
+    [{ x: 205, y: 160, w: 100, h: 24 }], priority);
+  assert.deepEqual([...arrange().keys()], [b]);
+  assert.deepEqual([...arrange(new Set(['a'])).keys()], [a]);
 });
 
 console.log(`ALL ${passed}/${passed} checks passed (studio-panorama-3d v4)`);

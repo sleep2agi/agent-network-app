@@ -1,11 +1,10 @@
 import { connectZoom } from './src/desktop-zoom';
 import { DesktopZoomNotice } from './src/DesktopZoom';
 import ProfileCardHost from './src/ProfileCardHost';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
 import { StudioAppearance, useStudioAppearance, useStudioPalette } from './src/studio-appearance';
-import type { MobileStudioVisit } from './src/StudioScreen';
-const StudioScreen = lazy(() => import('./src/StudioScreen'));
+import type { MobileStudioVisit, StudioScreenProps } from './src/StudioScreen';
 import { createDefaultStudioExternalAdapters } from './src/studio-model';
 import { HttpAddressHint } from './src/HttpAddressHint';
 import { useRailHidden, visibleRailTabs } from './src/rail-prefs';
@@ -251,18 +250,32 @@ const MOBILE_RAIL_TABS = [
   MOBILE_TABS[4],
 ] as const;
 
-// Keep the same data source, access checks, and lazy loading as desktop.
-function MobileStudio({ cfg, visit, onToggleAppearance, spinnerColor }: {
-  cfg: HubConfig;
-  visit: MobileStudioVisit;
-  onToggleAppearance: () => void;
-  spinnerColor: string;
-}) {
-  return (
-    <Suspense fallback={<ActivityIndicator style={{ flex: 1 }} color={spinnerColor} />}>
-      <StudioScreen cfg={cfg} onToggleAppearance={onToggleAppearance} mobileVisit={visit} />
-    </Suspense>
-  );
+// Keep the module out of chat startup. A newly suspended route can hold
+// back the first Hub read even after its chunk arrives. Mount it on
+// resolution and cache only the component, never account data or props.
+let loadedStudio: typeof import('./src/StudioScreen').default | undefined;
+function StudioEntry(props: StudioScreenProps) {
+  const [Screen, setScreen] = useState(() => loadedStudio);
+  const [failed, setFailed] = useState(false);
+  const P = useStudioPalette();
+  const { t } = useTranslation();
+  useEffect(() => {
+    if (Screen || failed) return;
+    let active = true;
+    void import('./src/StudioScreen').then(module => {
+      loadedStudio = module.default;
+      if (active) setScreen(() => module.default);
+    }, () => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [Screen, failed]);
+  if (Screen) return <Screen {...props} />;
+  return <View testID="studio-opening" style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: P.shellBg }}>
+    {failed ? (
+      <Pressable accessibilityRole="button" onPress={() => setFailed(false)} style={{ padding: 16 }}>
+        <Text style={{ color: P.cyan }}>{t('teams.retry')}</Text>
+      </Pressable>
+    ) : <ActivityIndicator color={P.cyan} />}
+  </View>;
 }
 
 const DESKTOP_MAIN_TABS = DESKTOP_TABS.filter(tab => tab.key !== 'settings');
@@ -1536,7 +1549,7 @@ function AppRoot() {
                   ) : screen.name === 'scheduled' ? (
                     <ScheduledTasksScreen key={screen.open ? `scheduled:${screen.open.seq}` : 'scheduled'} cfg={cfg} open={screen.open} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} />
                   ) : androidStudio && screen.name === 'studio' ? (
-                    <MobileStudio cfg={cfg} visit={studioVisit} onToggleAppearance={toggleStudio} spinnerColor={studioPalette.cyan} />
+                    <StudioEntry cfg={cfg} mobileVisit={studioVisit} onToggleAppearance={toggleStudio} />
                   ) : screen.name === 'org' ? (
                     <OrgWorkspace cfg={cfg} phone={layout === 'phone'}
                       onOpenStudio={androidStudio ? () => setScreen({ name: 'studio' }) : undefined}
@@ -1894,7 +1907,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
         });
       }}
       onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
-  : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} externalAdapters={studioExternalAdapters} onToggleAppearance={toggleStudio} /></Suspense>
+  : screen.name === 'studio' ? <StudioEntry cfg={cfg} externalAdapters={studioExternalAdapters} onToggleAppearance={toggleStudio} />
   : hubSectionForScreen(screen.name) ? <HubScopeScreen key={screen.name} section={hubSectionForScreen(screen.name)!} />
   : emptyScope === agentQueryScope(cfg) ? <FirstMessageRoute /> : (
     <View style={desktopStyles.empty}>

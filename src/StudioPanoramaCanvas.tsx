@@ -175,6 +175,77 @@ function statusDotColor(status: PanoramaStarStatus, P: StudioPalette) {
   return P.blue;
 }
 
+// A constant image size keeps the image subtree intact through wheel
+// and pinch gestures. Only the anchor transform moves on each frame.
+const PHOTO_SIZE = 32;
+const MapPhoto = memo(function MapPhoto({ alias, avatarUrl, status, highlight }: {
+  alias: string; avatarUrl?: string | null; status: PanoramaStarStatus; highlight?: boolean;
+}) {
+  const P = useStudioPalette();
+  const active = status === 'working' || status === 'fault';
+  const ink = statusDotColor(status, P);
+  return <>
+    <StudioPortrait alias={alias} avatarUrl={avatarUrl} size={PHOTO_SIZE} />
+    <View style={{ position: 'absolute', inset: highlight || active ? -1 : 0,
+      borderRadius: radius.pill, borderWidth: highlight || active ? 2 : 1,
+      borderColor: highlight ? P.amber : active ? ink : P.borderSubtle }} />
+    {active && <View style={{ position: 'absolute', right: -1, bottom: -1, width: 9, height: 9,
+      borderRadius: radius.pill, backgroundColor: ink, borderColor: P.cardBg, borderWidth: 1.5 }} />}
+  </>;
+});
+
+function PanoramaPortraits({ portraits, selected, related, filtered }: {
+  portraits: NonNullable<ProjectedPanorama3DFrame['portraits']>;
+  selected?: ReadonlySet<string>;
+  related?: ReadonlySet<string>;
+  filtered?: ReadonlySet<string>;
+}) {
+  // Don't launch image work mid-gesture. Keep existing photos attached to
+  // their live points and mount new ones in small groups once the map rests.
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
+  const shown = useRef(visible);
+  useEffect(() => {
+    const ids = [...portraits.keys()].map(point => point.star.nodeId);
+    const fresh = ids.filter(id => !shown.current.has(id));
+    if (!fresh.length) return;
+    const next = new Set(ids.filter(id => shown.current.has(id)));
+    let raf: number | undefined;
+    const reveal = () => {
+      for (const id of fresh.splice(0, 6)) next.add(id);
+      shown.current = new Set(next);
+      setVisible(shown.current);
+      if (fresh.length) raf = requestAnimationFrame(reveal);
+    };
+    const timer = setTimeout(reveal, 145);
+    return () => {
+      clearTimeout(timer);
+      if (raf !== undefined) cancelAnimationFrame(raf);
+    };
+  }, [portraits]);
+
+  return <>{Array.from(portraits, ([point, r]) => {
+    const { star } = point;
+    if (!visible.has(star.nodeId)) return null;
+    const highlight = selected?.has(star.nodeId);
+    const dim = !highlight && (related ? !related.has(star.nodeId) : filtered && !filtered.has(star.nodeId));
+    const photo = <MapPhoto alias={star.alias} avatarUrl={star.avatarUrl} status={star.visualStatus} highlight={highlight} />;
+    const x = point.x - PHOTO_SIZE / 2;
+    const y = point.y - PHOTO_SIZE / 2;
+    const scale = 2 * r / PHOTO_SIZE;
+    const opacity = dim ? .2 : star.visualStatus === 'offline' ? .58 : 1;
+    return Platform.OS === 'web' ? (
+      <div key={star.nodeId} data-testid="panorama-portrait" aria-hidden="true" style={{
+        position: 'absolute', pointerEvents: 'none', left: 0, top: 0, opacity,
+        transform: `translate(${x}px,${y}px) scale(${scale})`,
+      }}>{photo}</div>
+    ) : (
+      <View key={star.nodeId} testID="panorama-portrait" pointerEvents="none" aria-hidden style={{
+        position: 'absolute', left: x, top: y, opacity, transform: [{ scale }],
+      }}>{photo}</View>
+    );
+  })}</>;
+}
+
 function easeOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return 1 - Math.pow(1 - c, 3);
@@ -458,6 +529,10 @@ function renderObservatoryCanvas2D(
   const sprites = day ? undefined : getGlowSprites();
   const route = opts.featuredEdgeId ? frame.arcs.find(a => a.id === opts.featuredEdgeId && !opts.stopped.has(a.id)) : null;
   for (const ps of frame.stars) {
+    // Include the largest halo. Keep off-screen points in the projection
+    // for hit tests and incoming paths, but skip their canvas work.
+    const margin = Math.max(16, ps.r * 6);
+    if (ps.x < -margin || ps.x > width + margin || ps.y < -margin || ps.y > height + margin) continue;
     const s = ps.star;
     const tint = s.isUngrouped ? 'ice' : s.domainTint;
     const ink = starCoreColor(s.visualStatus, tint, P);
@@ -622,19 +697,25 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = alpha;
     ctx.font = `${weight} ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-    const wN = ctx.measureText(namePart).width;
-    const wC = ctx.measureText(countPart).width;
-    const sx = td.labelX - (wN + wC) * 0.5;
-
-    ctx.textAlign = 'left';
     ctx.fillStyle = onStage ? (hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#B8D4F3' : '#F0F7FF')
       : P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
       : day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
-    if (!opts.moving) ctx.strokeText(namePart, sx, td.labelY);
+    // Avoid measuring and laying out two separate fonts per visible
+    // team on every wheel tick. Restore the styled count at rest.
+    if (opts.moving) {
+      ctx.textAlign = 'center';
+      ctx.fillText(tm.displayLabel, td.labelX, td.labelY);
+      continue;
+    }
+    const wN = ctx.measureText(namePart).width;
+    const wC = ctx.measureText(countPart).width;
+    const sx = td.labelX - (wN + wC) * 0.5;
+    ctx.textAlign = 'left';
+    ctx.strokeText(namePart, sx, td.labelY);
     ctx.fillText(namePart, sx, td.labelY);
     if (day) ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillStyle = onStage ? '#A6C7E8' : P.sky ? P.textSecondary : day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
-    if (!opts.moving) ctx.strokeText(countPart, sx + wN, td.labelY);
+    ctx.strokeText(countPart, sx + wN, td.labelY);
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
 
@@ -654,6 +735,14 @@ function renderObservatoryCanvas2D(
   // 8. Semantic Zoom Stage 'mid' & 'in': Collision-Free Member Names + Grade Badges + Active Task Chips
   for (const ml of frame.memberLabels) {
     if (ml.alpha <= 0.04) continue;
+    if (opts.moving && !ml.taskChip) {
+      ctx.globalAlpha = ml.alpha;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = day ? '#1E3F56' : P.textBright;
+      ctx.fillText(ml.nameText, ml.x, ml.y);
+      continue;
+    }
     if (day) {
       const y = ml.y - (ml.taskChip ? 7 : 0);
       ctx.globalAlpha = ml.alpha;
@@ -959,6 +1048,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [members, orgData, mapEvents, reviewing, liveFlowEdges, ungroupedLabel],
   );
 
+  const baseFocus = useMemo(
+    () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
+    [scene, hoveredTeamId, statusFilter, searchQuery],
+  );
+
+  const portraitPriority = useMemo(() => {
+    if (selection.nodeAId || focusedMemberId) {
+      return new Set([selection.nodeAId, selection.nodeBId, focusedMemberId].filter((id): id is string => !!id));
+    }
+    return baseFocus.active && !baseFocus.isHoverOnly ? baseFocus.highlightedNodeIds : undefined;
+  }, [selection, focusedMemberId, baseFocus]);
+
   const projected = useMemo(
     () =>
       projectPanorama3DFrame({
@@ -970,8 +1071,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         docked,
         requirements,
         paper: P.mode === 'light',
+        portraitPriority,
       }),
-    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode],
+    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode, portraitPriority],
   );
 
   const frame = useMemo(() => pairFrame(projected, selection), [projected, selection]);
@@ -1028,11 +1130,6 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     onDismissInspector?.();
     setSelection(pairSelected ? EMPTY_PANORAMA_SELECTION : { nodeAId, nodeBId });
   }, [setSelection, onDismissInspector, pairSelected, reviewing, preview]);
-
-  const baseFocus = useMemo(
-    () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
-    [scene, hoveredTeamId, statusFilter, searchQuery],
-  );
 
   // Hover Summary Float-Card payload (hidden if hovering the exact cluster already open in the drawer)
   const hoverSummary: PanoramaClusterSummary | null = useMemo(() => {
@@ -1908,6 +2005,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
       {/* Zero-footprint non-interactive anchor markers for accessibility & E2E coordinate resolution */}
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height }}>
+        {frame.portraits?.size ? (
+          <PanoramaPortraits portraits={frame.portraits}
+            selected={selection.nodeAId || focusedMemberId ? portraitPriority : undefined}
+            related={selOverlay.active ? selOverlay.relatedNodeIds : undefined}
+            filtered={hasSearchOrFilter ? baseFocus.highlightedNodeIds : undefined} />
+        ) : null}
         {frame.teams.map(td => Platform.OS === 'web' ? (
           <div
             key={td.team.id}

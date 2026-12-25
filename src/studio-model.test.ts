@@ -203,8 +203,13 @@ test('desktop navigation places independent studio tab right below org and above
   const desktopKeys = [...desktopBlock.matchAll(/key:\s*'([a-z]+)'/g)].map(m => m[1]);
   assert.deepEqual(desktopKeys, ['agents', 'tasks', 'scheduled', 'messages', 'server', 'org', 'studio', 'settings']);
   assert(desktopBlock.includes("key: 'studio', label: 'nav.studio', icon: 'pulse-outline', iconActive: 'pulse'"));
-  assert(appSrc.includes("lazy(() => import('./src/StudioScreen'))"));
-  assert(appSrc.includes("screen.name === 'studio' ? <Suspense"));
+  const entry = appSrc.slice(appSrc.indexOf('function StudioEntry('), appSrc.indexOf('const DESKTOP_MAIN_TABS'));
+  assert(!/^import (?!type ).*from '\.\/src\/StudioScreen'/m.test(appSrc), 'keep Studio code off the chat startup path');
+  assert(entry.includes("import('./src/StudioScreen').then"));
+  assert(entry.includes('if (active) setScreen(() => module.default)'), 'mount on module readiness only while the route is active');
+  assert(entry.includes('testID="studio-opening"') && entry.includes("t('teams.retry')"));
+  assert(appSrc.includes("screen.name === 'studio' ? <StudioEntry"));
+  assert(appSrc.includes('mobileVisit={studioVisit}'));
 
   // Mobile tabs remain untouched
   const mobileBlock = appSrc.slice(appSrc.indexOf('const MOBILE_TABS = ['), appSrc.indexOf('] as const;', appSrc.indexOf('const MOBILE_TABS = [')));
