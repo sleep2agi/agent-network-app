@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.805:
+            - 桌面独立设置窗会话与组织与权限：切换账号或重新登录后，独立设置窗会同步最新登录态、令牌与有效网络；读取组织遇到登录失效（401）、权限不足（403）或服务异常时会显示真实原因，401 提供前往「账号」重新登录入口，不再误报「没有保存成功」。 / Desktop settings session and Org permissions: the dedicated Settings window now syncs the latest session, token and effective network after account switches or re-login; Org read failures show honest 401/403/5xx reasons with a 401 account re-login action instead of the write-fallback message.
+            - 团队全景快速打开：当任务或协作记录接口较慢时，先显示已经返回的员工团队全景与在线概览，数据到齐后再补齐任务与协作面板，并保持当前地图与缩放倍率不重建。 / Faster team panorama opening: when tasks or recent handoffs are slow, the returned roster map and online overview appear first; tasks and handoff panels fill in as data arrives without rebuilding the current map or zoom.
+
             What's new in 0.2.804:
             - 团队全景缩放与打开速度：缩放全景时在原有圆点基础上按空间显示最多 20 / 36 个真实员工头像，优先选中、协作中和正在工作的同事，点照片沿用原选人与协作操作；打开作战室仍按需加载并在就绪后直接显示，减少首次等待。 / Studio panorama zoom and faster opening: zooming the panorama now reveals real employee portraits on top of the original points (up to 20, then 36) with priority for selected, collaborating and working teammates, while photo clicks keep the existing selection and collaboration actions; the Studio page still loads on demand and mounts as soon as ready to reduce first-open wait.
 
@@ -2619,36 +2623,6 @@ jobs:
 
             What's new in 0.2.359:
             - 新增：权限分区里可展开「被拒绝时会看到什么」，把 6 个原因码各自的排查动作摊开写清楚（不再一律说「权限不足」）。
-
-            What's new in 0.2.358:
-            - 新增：节点「权限」分区可以设置**可通信节点**与**可用工具**两张白名单 —— 不填 = 不限制，清空按钮可一键解除；保活类工具不可禁用（挡掉会让节点变成"假活"）。
-
-            What's new in 0.2.357:
-            - 新增：军团每个分组标题显示**未读总数**（>99 显示 99+），一眼看出哪一团在喊你。
-
-            What's new in 0.2.356:
-            - 新增：设置 → 关于「复制诊断信息」—— 版本、平台、更新渠道、更新状态、服务器（脱敏），反馈问题时贴一行就够；**不含账号与 token**。
-
-            What's new in 0.2.355:
-            - 改进：下载中也会显示包来源（国内镜像 / GitHub），排查慢速或失败时不用再问。
-
-            What's new in 0.2.354:
-            - 改进：发现新版本时写明包来自「国内镜像」还是「GitHub」，排查更新问题少问一轮。
-
-            What's new in 0.2.353:
-            - 改进：更新日志搜索也能按日期找（例如输入 10-29）。
-
-            What's new in 0.2.352:
-            - 改进：点左栏「全部项目」/「全部标签」会把过滤框一起清空（否则列表看起来像被点坏了）。
-
-            What's new in 0.2.351:
-            - 改进：左栏项目 / 标签过滤框有内容时显示清除按钮（不用删字或按 Esc）。
-
-            What's new in 0.2.350:
-            - 新增：设置 → 关于多一行「复制版本号」（含平台），反馈问题时不用手打。
-
-            What's new in 0.2.349:
-            - 改进：手机端更新日志搜索也有清除按钮（和桌面一致）。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
