@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Requirement } from './requirements-model';
-import { attentionGroups, firstOpenStep } from './task-attention';
+import { attentionComment, attentionGroups, firstOpenStep } from './task-attention';
 
 const row = (id: string, extra: Partial<Requirement> = {}): Requirement => ({
   id, name: 'Example', column: 'doing', due: '2026-02-01', priority: 'normal', createdAt: '',
@@ -32,4 +32,10 @@ assert.equal(firstOpenStep(row('steps', { checklist: [
   { id: 'done', text: 'Old', done: true }, { id: 'blank', text: ' ', done: false },
   { id: 'todo', text: ' Next\n step  ', done: false }, { id: 'last', text: 'Other', done: false },
 ] })), 'Next step');
+const event = { type: 'comment', field: null, actor: null, actorName: null, at: '2026-02-02T11:00:00Z', summary: '**Ready**\n  for review' };
+assert.equal(attentionComment(row('reply', { lastEvent: event, updatedAt: '2026-02-02T10:30:00Z' })), 'Ready for review');
+assert.equal(attentionComment(row('stale', { lastEvent: event, updatedAt: '2026-02-02T11:10:00Z' })), undefined);
+assert.equal(attentionComment(row('edited', { lastEvent: { ...event, type: 'changed' } })), undefined);
+assert.equal(attentionComment(row('empty', { lastEvent: { ...event, summary: ' ' } })), undefined);
+assert.equal(attentionComment(undefined), undefined);
 console.log('task attention OK');

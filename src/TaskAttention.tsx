@@ -9,7 +9,8 @@ import { Ionicons } from './icons';
 import type { RequirementPerson } from './requirement-people';
 import { getRequirementOnHub } from './requirements-hub';
 import { titleText, type Requirement } from './requirements-model';
-import { attentionGroups, firstOpenStep, reasons, type AttentionReason } from './task-attention';
+import { canAssignPeople } from './task-assign';
+import { attentionComment, attentionGroups, firstOpenStep, reasons, type AttentionReason } from './task-attention';
 import { colors, radius, spacing } from './theme';
 import { Text } from './ui-text';
 
@@ -33,9 +34,9 @@ function useOpenStep(cfg: HubConfig, row: Requirement | undefined) {
   return firstOpenStep(full);
 }
 
-export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen }: {
+export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen, onAssign }: {
   rows: readonly Requirement[]; cfg: HubConfig; meId: string | null;
-  people: readonly RequirementPerson[]; today: string; partial: boolean; onOpen: (id: string) => void;
+  people: readonly RequirementPerson[]; today: string; partial: boolean; onOpen: (id: string) => void; onAssign: (id: string) => void;
 }) {
   useTranslation();
   const [cursor, setCursor] = useState<{ reason: AttentionReason; id: string }>();
@@ -45,13 +46,16 @@ export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen 
   const group = groups[reason] ?? [];
   const index = cursor?.reason === reason ? Math.max(0, group.findIndex(it => it.id === cursor.id)) : 0;
   const row = group[index];
-  const step = useOpenStep(cfg, reason === 'waiting' ? row : undefined);
+  const comment = attentionComment(row);
+  const step = useOpenStep(cfg, reason === 'waiting' && !comment ? row : undefined);
   if (!row) return null;
   const title = titleText(row);
-  const owner = ownerLabel(row, people);
-  const hint = reason === 'waiting' ? (step || t('tasks.attentionRequest', { name: cfg.username ?? '' }))
-    : reason === 'overdue' ? dueInfo(row.due, today, row.column).label + ' · ' + owner
-    : t('tasks.attentionAssign');
+  const assignable = reason === 'unassigned' && canAssignPeople(row);
+  const latest = comment && t('tasks.attentionLatest', { text: comment });
+  const hint = reason === 'overdue'
+    ? [dueInfo(row.due, today, row.column).label, ownerLabel(row, people), latest].filter(Boolean).join(' · ')
+    : latest || (reason === 'unassigned' ? t('tasks.attentionAssign')
+      : step ? t('tasks.attentionStep', { text: step }) : t('tasks.attentionRequest', { name: cfg.username ?? '' }));
   const advance = (delta: number) => setCursor({ reason, id: group[(index + delta + group.length) % group.length].id });
   const pageButton = (d: -1 | 1) => (
     <Pressable accessibilityRole="button" testID={d < 0 ? 'attention-prev' : 'attention-next'}
@@ -88,8 +92,16 @@ export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen 
           </Text>
           <Text numberOfLines={1} style={{ fontSize: 13, color: colors.textSecondary }}>{hint}</Text>
         </View>
-        <Text style={{ marginLeft: 8, fontSize: 13, fontWeight: '600', color: colors.accent }}>{t('tasks.attentionOpen')}</Text>
+        {!assignable && <Text style={{ marginLeft: 8, fontSize: 13, fontWeight: '600', color: colors.accent }}>{t('tasks.attentionOpen')}</Text>}
       </Pressable>
+      {assignable && (
+        <Pressable testID="attention-assign" accessibilityRole="button" accessibilityLabel={t('assign.owner') + ' ' + title}
+          onPress={() => onAssign(row.id)}
+          style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ minHeight: 36, paddingHorizontal: 10, justifyContent: 'center',
+            borderRadius: radius.control, backgroundColor: pressed || hovered ? colors.rowHover : colors.accent + '14' })}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: colors.accent }}>{t('assign.owner')}</Text>
+        </Pressable>
+      )}
       {group.length > 1 && <View style={{ flexDirection: 'row', alignItems: 'center', borderLeftWidth: 1, borderColor: colors.border }}>
         {pageButton(-1)}
         <Text style={{ color: colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>{index + 1} / {group.length}</Text>

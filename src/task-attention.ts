@@ -1,4 +1,6 @@
 import { dueMarker, dueSettled, type DueAt } from './due-marker';
+import { markdownToPlainText } from './markdown-plain-text';
+import { usableEvent } from './requirement-last-event';
 import { REQ_PRIORITIES, type Requirement } from './requirements-model';
 
 export const reasons = ['waiting', 'overdue', 'unassigned'] as const;
@@ -30,4 +32,12 @@ export function attentionGroups(rows: readonly Requirement[], username: string, 
 
 export function firstOpenStep(row: Requirement) {
   return row.checklist?.find(step => !step.done && step.text.trim())?.text.trim().replace(/\s+/g, ' ');
+}
+
+// Comments can supersede an unchecked step without changing updatedAt.
+// Use the same freshness rule as the card, never an older discussion.
+export function attentionComment(row: Requirement | undefined) {
+  const ev = row && usableEvent(row)?.ev;
+  if (ev?.type !== 'comment' || !ev.summary) return;
+  return markdownToPlainText(ev.summary).replace(/\s+/g, ' ').trim() || undefined;
 }
