@@ -1396,7 +1396,8 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     return (
       <>
       {pointer && width >= 720 && !terms.length && <TaskAttention rows={visible} cfg={cfg}
-        meId={meId} people={people} today={today} partial={truncated} onOpen={openDetail} onAssign={id => { void openAssign(id, 'owner'); }} />}
+        meId={meId} people={people} today={today} partial={truncated} eventsCapable={eventsCapable} onOpen={openDetail}
+        onAssign={id => { void openAssign(id, 'owner'); }} />}
       <View style={s.board} testID="req-board">
         {columns.map(renderColumn)}
         {abandonedOk && abandonedHidden > 0 ? (

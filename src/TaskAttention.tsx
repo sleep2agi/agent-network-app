@@ -4,13 +4,13 @@ import type { HubConfig } from './api';
 import { needsFullText } from './board-sync';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
-import { dueInfo, ownerLabel } from './i18n-task-presentation';
+import { dueInfo, ownerLabel, personDisplay } from './i18n-task-presentation';
 import { Ionicons } from './icons';
 import type { RequirementPerson } from './requirement-people';
-import { getRequirementOnHub } from './requirements-hub';
+import { fetchRequirementEvents, getRequirementOnHub } from './requirements-hub';
 import { titleText, type Requirement } from './requirements-model';
 import { canAssignPeople } from './task-assign';
-import { attentionComment, attentionGroups, firstOpenStep, reasons, type AttentionReason } from './task-attention';
+import { attentionComment, attentionGroups, firstOpenStep, reasons, recentReplies, type AttentionReason } from './task-attention';
 import { colors, radius, spacing } from './theme';
 import { Text } from './ui-text';
 
@@ -34,9 +34,10 @@ function useOpenStep(cfg: HubConfig, row: Requirement | undefined) {
   return firstOpenStep(full);
 }
 
-export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen, onAssign }: {
+export function TaskAttention({ rows, cfg, meId, people, today, partial, eventsCapable, onOpen, onAssign }: {
   rows: readonly Requirement[]; cfg: HubConfig; meId: string | null;
-  people: readonly RequirementPerson[]; today: string; partial: boolean; onOpen: (id: string) => void; onAssign: (id: string) => void;
+  people: readonly RequirementPerson[]; today: string; partial: boolean; eventsCapable: boolean;
+  onOpen: (id: string) => void; onAssign: (id: string) => void;
 }) {
   useTranslation();
   const [cursor, setCursor] = useState<{ reason: AttentionReason; id: string }>();
@@ -48,6 +49,10 @@ export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen,
   const row = group[index];
   const comment = attentionComment(row);
   const step = useOpenStep(cfg, reason === 'waiting' && !comment ? row : undefined);
+  const [progressId, setProgressId] = useState<string | null>(null);
+  const canPreview = eventsCapable && reason === 'waiting';
+  const expanded = canPreview && row?.id === progressId;
+  useEffect(() => { if (!expanded) setProgressId(null); }, [expanded]);
   if (!row) return null;
   const title = titleText(row);
   const assignable = reason === 'unassigned' && canAssignPeople(row);
@@ -65,10 +70,8 @@ export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen,
       <Ionicons name={d < 0 ? 'chevron-back' : 'chevron-forward'} size={16} color={colors.textSecondary} />
     </Pressable>
   );
-  return (
-    <View testID="task-attention" style={{ marginHorizontal: spacing.xl, marginTop: spacing.xs, marginBottom: 4,
-      flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6, borderRadius: radius.control,
-      backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+  const strip = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       {tabs.map(key => {
         const active = reason === key;
         const label = t('tasks.attention.' + key);
@@ -94,6 +97,15 @@ export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen,
         </View>
         {!assignable && <Text style={{ marginLeft: 8, fontSize: 13, fontWeight: '600', color: colors.accent }}>{t('tasks.attentionOpen')}</Text>}
       </Pressable>
+      {canPreview && (
+        <Pressable testID="attention-progress" accessibilityRole="button" accessibilityState={{ expanded }}
+          accessibilityLabel={t(expanded ? 'tasks.attentionHide' : 'tasks.attentionProgress')}
+          onPress={() => setProgressId(expanded ? null : row.id)}
+          style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 8, borderRadius: radius.control, justifyContent: 'center',
+            backgroundColor: expanded || pressed ? colors.rowHover : 'transparent' })}>
+          <Text style={{ fontSize: 13, color: colors.accent }}>{t(expanded ? 'tasks.attentionHide' : 'tasks.attentionProgress')}</Text>
+        </Pressable>
+      )}
       {assignable && (
         <Pressable testID="attention-assign" accessibilityRole="button" accessibilityLabel={t('assign.owner') + ' ' + title}
           onPress={() => onAssign(row.id)}
@@ -107,6 +119,45 @@ export function TaskAttention({ rows, cfg, meId, people, today, partial, onOpen,
         <Text style={{ color: colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>{index + 1} / {group.length}</Text>
         {pageButton(1)}
       </View>}
+    </View>
+  );
+  return (
+    <View testID="task-attention" style={{ marginHorizontal: spacing.xl, marginTop: spacing.xs, marginBottom: 4,
+      padding: 6, borderRadius: radius.control, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+      {strip}
+      {expanded && <RecentReplies key={row.id} cfg={cfg} id={row.id} people={people} />}
+    </View>
+  );
+}
+
+function RecentReplies({ cfg, id, people }: { cfg: HubConfig; id: string; people: readonly RequirementPerson[] }) {
+  const [replies, setReplies] = useState<ReturnType<typeof recentReplies> | null>();
+  useEffect(() => {
+    let active = true;
+    setReplies(undefined);
+    void fetchRequirementEvents(cfg, { requirementId: id, limit: 8 })
+      .then(raw => { if (active) setReplies(recentReplies(raw, id)); })
+      .catch(() => { if (active) setReplies(null); });
+    return () => { active = false; };
+  }, [cfg.serverUrl, cfg.networkId, cfg.token, id]);
+  return (
+    <View testID="attention-replies" accessibilityLiveRegion="polite" style={{ margin: spacing.sm, marginBottom: 0,
+      paddingVertical: spacing.sm, gap: spacing.sm, borderTopWidth: 1, borderColor: colors.border }}>
+      {replies?.length ? replies.map(reply => (
+        <View key={reply.id} style={{ flexDirection: 'row', gap: spacing.md }}>
+          <View style={{ width: 124 }}>
+            <Text numberOfLines={1} style={{ color: colors.textSecondary, fontWeight: '600', fontSize: 13 }}>
+              {reply.actor ? personDisplay(reply.actor, people).name : t('act.unknown')}
+            </Text>
+            <Text style={{ fontSize: 11, color: colors.textMuted }}>{reply.at}</Text>
+          </View>
+          <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: 13, lineHeight: 18 }}>{reply.text}</Text>
+        </View>
+      )) : (
+        <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+          {t(replies === undefined ? 'act.loading' : replies === null ? 'tasks.attentionFailed' : 'tasks.attentionNoReply')}
+        </Text>
+      )}
     </View>
   );
 }

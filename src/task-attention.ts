@@ -1,6 +1,8 @@
 import { dueMarker, dueSettled, type DueAt } from './due-marker';
 import { markdownToPlainText } from './markdown-plain-text';
 import { usableEvent } from './requirement-last-event';
+import { parseEvents } from './task-activity-model';
+import { cardComments } from './task-comments-model';
 import { REQ_PRIORITIES, type Requirement } from './requirements-model';
 
 export const reasons = ['waiting', 'overdue', 'unassigned'] as const;
@@ -40,4 +42,13 @@ export function attentionComment(row: Requirement | undefined) {
   const ev = row && usableEvent(row)?.ev;
   if (ev?.type !== 'comment' || !ev.summary) return;
   return markdownToPlainText(ev.summary).replace(/\s+/g, ' ').trim() || undefined;
+}
+
+// An edit to tags can hide the answer immediately preceding it. Preview
+// only this card's last two replies when explicitly requested.
+export function recentReplies(raw: unknown, id: string) {
+  return cardComments(parseEvents(raw).events.filter(ev => ev.requirementId === id))
+    .slice(-2).reverse().map(reply => ({
+      ...reply, text: markdownToPlainText(reply.text.slice(0, 400)).replace(/\s+/g, ' ').trim(),
+    }));
 }
