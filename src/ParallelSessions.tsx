@@ -160,7 +160,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
         return <Pressable key={i} testID={'parallel-slot-' + (i + 1)} disabled={!jump} accessibilityRole={jump ? 'button' : undefined}
           onPress={jump} style={({ pressed }) => ({ minHeight: jump ? 44 : 33, flexDirection: 'row', alignItems: 'center',
             gap: spacing.sm, opacity: pressed ? 0.65 : 1 })}>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: slot ? colors.running : colors.border }} />
+          <View style={{ width: 7, height: 7, borderRadius: radius.mark, backgroundColor: slot ? colors.running : colors.border }} />
           <Text style={[hint, { fontWeight: weight.strong, color: colors.text }]}>{i ? t('parallel.extra', { n: i + 1 }) : t('parallel.main')}</Text>
           <Text style={[hint, { flex: 1 }]} numberOfLines={1}>{caption?.text}</Text>
           <Text style={[hint, { color: slot ? colors.running : colors.textSecondary }]}>{t('parallel.' + (slot?.phase || 'idle'))}</Text>
