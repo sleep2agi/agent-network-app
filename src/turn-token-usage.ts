@@ -7,7 +7,8 @@
 // 3. 三态费用（实付 / API 估算 / 订阅 API 等效）严格分列，pricing_status === 'unknown' 时严禁格式化成 $0 / $0.00；
 // 4. 按 [serverUrl, token, networkId] 严格隔离缓存，老 Hub 404/405 静默降级不重复请求。
 import { appFetch } from './app-fetch';
-import type { HubConfig } from './api';
+import type { HubConfig, HubTask } from './api';
+import { isOutgoingRow } from './chat-outgoing';
 
 export type PricingStatus = 'known' | 'partial' | 'unknown';
 export type BillingMode = 'api' | 'subscription' | 'unknown';
@@ -176,7 +177,7 @@ export function formatCompactTokenCount(n: number): string {
 }
 
 export function formatUsdAmount(amount: number): string {
-  if (!Number.isFinite(amount) || amount < 0) return '$0.00';
+  if (!Number.isFinite(amount) || amount < 0) return '—';
   if (amount > 0 && amount < 0.0001) return '<$0.0001';
   if (amount > 0 && amount < 0.01) {
     return `$${amount.toFixed(4).replace(/0+$/, '').replace(/\.$/, '.00')}`;
@@ -280,76 +281,89 @@ export function schedulePostFirstPaint(
   timerApi: {
     setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
     clearTimeout: (id: ReturnType<typeof setTimeout>) => void;
-  } = { setTimeout, clearTimeout },
+  } = globalThis,
 ): () => void {
   if (!ready) return () => {};
   const id = timerApi.setTimeout(run, Math.max(0, delayMs));
   return () => timerApi.clearTimeout(id);
 }
 
-// ── 按 [serverUrl, token, networkId] 严格隔离的缓存与老 Hub 404 熔断 ──
-const taskUsageCache = new Map<string, Map<string, TaskTurnTokenUsage | null>>();
-const sessionUsageCache = new Map<string, Map<string, SessionTurnTokenUsage | null>>();
-const unsupportedScopes = new Set<string>();
-
-export const turnUsageScopeKey = (cfg: Pick<HubConfig, 'serverUrl' | 'token'>, networkId: string): string =>
-  JSON.stringify([cfg.serverUrl, cfg.token, networkId]);
-
-const sessionCompositeKey = (nodeId: string, sessionKey: string): string => `${nodeId}\0${sessionKey}`;
-
-export const isTurnUsageUnsupported = (cfg: Pick<HubConfig, 'serverUrl' | 'token'>, networkId: string): boolean =>
-  unsupportedScopes.has(turnUsageScopeKey(cfg, networkId));
-
-export function peekTaskTurnTokenUsage(
-  cfg: Pick<HubConfig, 'serverUrl' | 'token'>,
-  networkId: string,
-  taskId: string,
-): TaskTurnTokenUsage | null | undefined {
-  return taskUsageCache.get(turnUsageScopeKey(cfg, networkId))?.get(taskId);
+// Chat rows are newest first (the FlatList is inverted). Prioritise the newest
+// reply, then the visible window, so scrolling back can also load older turns.
+type UsageRow = HubTask & { _pending?: boolean; _failed?: boolean; _proactive?: boolean };
+export function repliedUsageIds(rows: readonly UsageRow[], alias: string, network: string, firstVisible = 0): string[] {
+  const ids: string[] = [];
+  const start = Math.max(0, firstVisible);
+  for (let i = start; i < rows.length && ids.length < 12; i++) {
+    const m = rows[i];
+    if (!m.task_id || !(m.result || m.reply) || m._pending || m._failed || m._proactive
+      || (m.network_id && m.network_id !== network) || isOutgoingRow(m, alias)) continue;
+    if (!ids.includes(m.task_id)) ids.push(m.task_id);
+  }
+  return ids;
 }
 
-export function peekSessionTurnTokenUsage(
-  cfg: Pick<HubConfig, 'serverUrl' | 'token'>,
-  networkId: string,
-  nodeId: string,
-  sessionKey: string,
-): SessionTurnTokenUsage | null | undefined {
-  return sessionUsageCache.get(turnUsageScopeKey(cfg, networkId))?.get(sessionCompositeKey(nodeId, sessionKey));
+type Entry<T> = { value: T | null; expires: number };
+type UsageCache = {
+  tasks: Map<string, Entry<TaskTurnTokenUsage>>;
+  sessions: Map<string, Entry<SessionTurnTokenUsage>>;
+  unsupportedUntil: number;
+};
+const scopes = new Map<string, UsageCache>();
+type Account = Pick<HubConfig, 'serverUrl' | 'token'>;
+export const turnUsageScopeKey = (cfg: Account, networkId: string) =>
+  JSON.stringify([cfg.serverUrl, cfg.token, networkId]);
+
+function cacheFor(scope: string): UsageCache {
+  const current = scopes.get(scope);
+  if (current) return current;
+  const cache = { tasks: new Map(), sessions: new Map(), unsupportedUntil: 0 };
+  if (scopes.size >= 8) scopes.delete(scopes.keys().next().value!);
+  scopes.set(scope, cache);
+  return cache;
+}
+
+function read<T>(map: Map<string, Entry<T>> | undefined, key: string) {
+  const hit = map?.get(key);
+  if (hit && hit.expires > Date.now()) return hit.value;
+  return undefined;
+}
+
+function write<T>(map: Map<string, Entry<T>>, key: string, value: T | null) {
+  map.delete(key);
+  if (map.size >= 200) map.delete(map.keys().next().value!);
+  // A reply can arrive before the node has finished reporting its usage.
+  map.set(key, { value, expires: Date.now() + (value ? 60_000 : 5_000) });
+}
+
+const sessionCompositeKey = (nodeId: string, sessionKey: string) => JSON.stringify([nodeId, sessionKey]);
+export const isTurnUsageUnsupported = (cfg: Account, networkId: string) =>
+  (scopes.get(turnUsageScopeKey(cfg, networkId))?.unsupportedUntil ?? 0) > Date.now();
+
+export function peekTaskTurnTokenUsage(cfg: Account, networkId: string, taskId: string) {
+  return read(scopes.get(turnUsageScopeKey(cfg, networkId))?.tasks, taskId);
+}
+
+export function peekSessionTurnTokenUsage(cfg: Account, networkId: string, nodeId: string, sessionKey: string) {
+  return read(scopes.get(turnUsageScopeKey(cfg, networkId))?.sessions, sessionCompositeKey(nodeId, sessionKey));
 }
 
 export function clearTurnTokenUsageCache(scopeKey?: string): void {
-  if (scopeKey) {
-    taskUsageCache.delete(scopeKey);
-    sessionUsageCache.delete(scopeKey);
-    unsupportedScopes.delete(scopeKey);
-    return;
-  }
-  taskUsageCache.clear();
-  sessionUsageCache.clear();
-  unsupportedScopes.clear();
+  if (scopeKey) scopes.delete(scopeKey);
+  else scopes.clear();
 }
 
-function setTaskCache(scope: string, taskId: string, value: TaskTurnTokenUsage | null): void {
-  let bucket = taskUsageCache.get(scope);
-  if (!bucket) {
-    bucket = new Map();
-    taskUsageCache.set(scope, bucket);
-  }
-  bucket.set(taskId, value);
+function isMissingRoute(status: number, data: { error?: string } | null) {
+  // These resource-level 404s are issued by a Hub that *supports* usage.
+  if (status === 404 && (data?.error === 'task_not_found' || data?.error === 'node_not_found')) return false;
+  return status === 404 || status === 405 || (status === 200 && !data);
 }
 
-function setSessionCache(scope: string, nodeId: string, sessionKey: string, value: SessionTurnTokenUsage | null): void {
-  let bucket = sessionUsageCache.get(scope);
-  if (!bucket) {
-    bucket = new Map();
-    sessionUsageCache.set(scope, bucket);
-  }
-  bucket.set(sessionCompositeKey(nodeId, sessionKey), value);
-}
-
-async function fetchJsonSafe(cfg: HubConfig, path: string): Promise<{ status: number; ok: boolean; data: any }> {
+async function fetchJsonSafe(cfg: HubConfig, path: string, signal?: AbortSignal): Promise<{ status: number; ok: boolean; data: any }> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const abort = () => ctrl.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, TIMEOUT_MS);
   try {
     const res = await appFetch(`${cfg.serverUrl}${path}`, {
       method: 'GET',
@@ -363,6 +377,7 @@ async function fetchJsonSafe(cfg: HubConfig, path: string): Promise<{ status: nu
   } catch {
     return { status: 0, ok: false, data: null };
   } finally {
+    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
   }
 }
@@ -371,33 +386,35 @@ export async function fetchTaskTurnTokenUsage(
   cfg: HubConfig,
   networkId: string,
   taskId: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; signal?: AbortSignal } = {},
 ): Promise<TaskTurnTokenUsage | null> {
   if (!networkId || !taskId) return null;
   const scope = turnUsageScopeKey(cfg, networkId);
-  if (unsupportedScopes.has(scope)) return null;
+  if (opts.signal?.aborted || isTurnUsageUnsupported(cfg, networkId)) return null;
+  const cache = cacheFor(scope);
   if (!opts.force) {
-    const cached = taskUsageCache.get(scope)?.get(taskId);
+    const cached = read(cache.tasks, taskId);
     if (cached !== undefined) return cached;
   }
-  const { status, ok, data } = await fetchJsonSafe(cfg, `/api/tasks/${encodeURIComponent(taskId)}/token-usage`);
-  if (status === 404 || status === 405 || (status >= 200 && status < 300 && !data)) {
-    unsupportedScopes.add(scope);
+  const { status, ok, data } = await fetchJsonSafe(cfg, `/api/tasks/${encodeURIComponent(taskId)}/token-usage`, opts.signal);
+  if (opts.signal?.aborted || scopes.get(scope) !== cache) return null;
+  if (isMissingRoute(status, data)) {
+    cache.unsupportedUntil = Date.now() + 60_000;
     return null;
   }
   if (!ok || !data || typeof data !== 'object' || data.ok === false) return null;
-  if (data.network_id != null && data.network_id !== networkId) return null;
+  if (data.network_id !== networkId || data.task_id !== taskId) return null;
   const summary = normalizeTurnTokenUsageSummary(data);
   if (!summary || !summary.has_turn_usage) {
-    setTaskCache(scope, taskId, null);
+    write(cache.tasks, taskId, null);
     return null;
   }
   const result: TaskTurnTokenUsage = {
     ...summary,
     network_id: networkId,
-    task_id: typeof data.task_id === 'string' && data.task_id ? data.task_id : taskId,
+    task_id: taskId,
   };
-  setTaskCache(scope, taskId, result);
+  write(cache.tasks, taskId, result);
   return result;
 }
 
@@ -406,35 +423,37 @@ export async function fetchSessionTurnTokenUsage(
   networkId: string,
   nodeId: string,
   sessionKey: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; signal?: AbortSignal } = {},
 ): Promise<SessionTurnTokenUsage | null> {
   if (!networkId || !nodeId || !sessionKey) return null;
   const scope = turnUsageScopeKey(cfg, networkId);
-  if (unsupportedScopes.has(scope)) return null;
+  if (opts.signal?.aborted || isTurnUsageUnsupported(cfg, networkId)) return null;
+  const cache = cacheFor(scope);
   if (!opts.force) {
-    const cached = sessionUsageCache.get(scope)?.get(sessionCompositeKey(nodeId, sessionKey));
+    const cached = read(cache.sessions, sessionCompositeKey(nodeId, sessionKey));
     if (cached !== undefined) return cached;
   }
   const query = `network_id=${encodeURIComponent(networkId)}&node_id=${encodeURIComponent(nodeId)}&session_key=${encodeURIComponent(sessionKey)}`;
-  const { status, ok, data } = await fetchJsonSafe(cfg, `/api/sessions/token-usage?${query}`);
-  if (status === 404 || status === 405 || (status >= 200 && status < 300 && !data)) {
-    unsupportedScopes.add(scope);
+  const { status, ok, data } = await fetchJsonSafe(cfg, `/api/sessions/token-usage?${query}`, opts.signal);
+  if (opts.signal?.aborted || scopes.get(scope) !== cache) return null;
+  if (isMissingRoute(status, data)) {
+    cache.unsupportedUntil = Date.now() + 60_000;
     return null;
   }
   if (!ok || !data || typeof data !== 'object' || data.ok === false) return null;
-  if (data.network_id != null && data.network_id !== networkId) return null;
+  if (data.network_id !== networkId || data.node_id !== nodeId || data.session_key !== sessionKey) return null;
   const summary = normalizeTurnTokenUsageSummary(data);
   if (!summary || !summary.has_turn_usage) {
-    setSessionCache(scope, nodeId, sessionKey, null);
+    write(cache.sessions, sessionCompositeKey(nodeId, sessionKey), null);
     return null;
   }
   const result: SessionTurnTokenUsage = {
     ...summary,
     network_id: networkId,
-    node_id: typeof data.node_id === 'string' && data.node_id ? data.node_id : nodeId,
-    session_key: typeof data.session_key === 'string' && data.session_key ? data.session_key : sessionKey,
+    node_id: nodeId,
+    session_key: sessionKey,
     task_count: nonNegInt(data.task_count),
   };
-  setSessionCache(scope, nodeId, sessionKey, result);
+  write(cache.sessions, sessionCompositeKey(nodeId, sessionKey), result);
   return result;
 }

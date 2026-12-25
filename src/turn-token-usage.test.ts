@@ -21,6 +21,7 @@ import {
   peekSessionTurnTokenUsage,
   peekTaskTurnTokenUsage,
   resolveTurnCostDisplay,
+  repliedUsageIds,
   schedulePostFirstPaint,
   type SessionTurnTokenUsage,
   type TaskTurnTokenUsage,
@@ -277,6 +278,79 @@ const baseSummary = (over: Partial<TurnTokenUsageSummary> = {}): TurnTokenUsageS
   scheduled?.();
   ck('首屏非阻塞调度：首屏落地前绝不触发请求，落地后异步延后且切会话/卸载可立即取消',
     blockedBeforeFirstPaint && deferredNotSync && cancelledCleanly && ran === 1);
+}
+
+// Web timer methods are Web IDL operations and reject the wrong receiver.
+{
+  const originalStart = globalThis.setTimeout, originalStop = globalThis.clearTimeout;
+  const seen: boolean[] = [];
+  try {
+    globalThis.setTimeout = function () { seen.push(this === globalThis); return 1; };
+    globalThis.clearTimeout = function () { seen.push(this === globalThis); };
+    schedulePostFirstPaint(true, 100, () => {})();
+  } finally {
+    globalThis.setTimeout = originalStart;
+    globalThis.clearTimeout = originalStop;
+  }
+  ck('浏览器计时器的注册和取消必须保留全局对象接收者', seen.length === 2 && seen.every(Boolean));
+}
+
+// The inverted chat list starts with the newest row, even after pagination.
+{
+  const rows = Array.from({ length: 25 }, (_, i) => ({ task_id: 't' + (25 - i), result: 'ok' }));
+  const ids = repliedUsageIds([
+    { task_id: 'pending', _pending: true, result: 'draft' },
+    { task_id: 'outbound', from_name: 'agent', to_name: 'other', result: 'ok' },
+    { task_id: 'foreign', network_id: 'net_2', result: 'ok' },
+    rows[0], ...rows,
+  ], 'agent', 'net_1');
+  ck('倒序聊天优先查最新 12 条，跳过重复、跨网和出站任务，支持上滑到历史',
+    ids.length === 12 && ids[0] === 't25' && ids[11] === 't14'
+    && repliedUsageIds(rows, 'agent', 'net_1', 22).join(',') === 't3,t2,t1');
+}
+
+{
+  const cfg = { serverUrl: 'https://fixture.invalid', token: 'fixture' };
+  const prev = globalThis.fetch;
+  clearTurnTokenUsageCache();
+  try {
+    const get = (id: string, signal?: AbortSignal) => fetchTaskTurnTokenUsage(cfg, 'net', id, { signal });
+    const session = (id: string, signal?: AbortSignal) => fetchSessionTurnTokenUsage(cfg, 'net', 'node', id, { signal });
+    const reply = { ok: true, network_id: 'net', task_id: 'ok', node_id: 'node', session_key: 'S',
+      has_turn_usage: true, output_tokens: 60, turn_count: 1 };
+    globalThis.fetch = async url => String(url).includes('missing')
+      ? Response.json({ error: String(url).includes('/tasks/') ? 'task_not_found' : 'node_not_found' }, { status: 404 })
+      : Response.json(reply);
+    ck('单个任务或节点 404 不得禁用整个网络的用量统计',
+      await get('missing') === null && await session('missing') === null
+      && !isTurnUsageUnsupported(cfg, 'net') && (await get('ok'))?.output_tokens === 60);
+    ck('同网不同任务和会话的响应不进缓存',
+      await get('other') === null && await session('other') === null
+      && peekTaskTurnTokenUsage(cfg, 'net', 'other') === undefined
+      && peekSessionTurnTokenUsage(cfg, 'net', 'node', 'other') === undefined);
+    clearTurnTokenUsageCache();
+    let release: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    globalThis.fetch = async () => { await delayed; return Response.json(reply); };
+    const ctrl = new AbortController();
+    const old = Promise.all([get('ok', ctrl.signal), session('S', ctrl.signal)]);
+    ctrl.abort();
+    globalThis.fetch = async () => Response.json({ ...reply, output_tokens: 90 });
+    await Promise.all([get('ok'), session('S')]);
+    release!();
+    ck('A→B→A 后即使底层忽略 abort，旧回包也不能覆盖新任务或新会话',
+      (await old).every(v => v === null)
+      && peekTaskTurnTokenUsage(cfg, 'net', 'ok')?.output_tokens === 90
+      && peekSessionTurnTokenUsage(cfg, 'net', 'node', 'S')?.output_tokens === 90);
+    clearTurnTokenUsageCache();
+    globalThis.fetch = async () => Response.json({ ...reply, has_turn_usage: false });
+    await get('ok');
+    globalThis.fetch = async () => Response.json(reply);
+    ck('回复先到、上报后到时允许限次重查', (await fetchTaskTurnTokenUsage(cfg, 'net', 'ok', { force: true }))?.output_tokens === 60);
+  } finally {
+    globalThis.fetch = prev;
+    clearTurnTokenUsageCache();
+  }
 }
 
 // 5. UI component rendering (low-interference chip/strip + silent empty return + bilingual copy)

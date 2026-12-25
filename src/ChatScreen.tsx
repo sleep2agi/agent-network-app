@@ -298,7 +298,7 @@ import {
   peekSessionTurnTokenUsage,
   peekTaskTurnTokenUsage,
   schedulePostFirstPaint,
-  turnUsageScopeKey,
+  repliedUsageIds,
   type SessionTurnTokenUsage,
   type TaskTurnTokenUsage,
 } from './turn-token-usage';
@@ -5705,64 +5705,78 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // Later directory updates are checked by useAgentCall, never reopen a call.
   }, [alias, localChatScope, desktop, studioDocked]);
   const chatNetworkId = controlSession?.network_id ?? cfg.networkId ?? fallbackNetworkId ?? null;
-  // #6721 / #6775 — 聊天单轮与当前会话 Token/三态费用低干扰展示（首屏零阻塞，延后低优按需拉取，按账号/网络/会话隔离）。
-  const chatSessionKey = (((controlSession as { session_key?: string | null } | null)?.session_key ?? controlSession?.session_id) ?? '').trim();
-  const turnUsageScope = chatNetworkId ? turnUsageScopeKey(cfg, chatNetworkId) : '';
-  const [sessionTurnUsage, setSessionTurnUsage] = useState<SessionTurnTokenUsage | null>(null);
-  const [taskTurnUsageMap, setTaskTurnUsageMap] = useState<Record<string, TaskTurnTokenUsage>>({});
-  const recentRepliedTaskIds = useMemo(() => {
-    if (!loaded) return [] as string[];
-    const out: string[] = [];
-    for (let i = messages.length - 1; i >= 0 && out.length < 12; i--) {
-      const m = messages[i];
-      if (!m?.task_id || m._pending || m._failed || m._proactive || isOutgoingRow(m, alias)) continue;
-      if (!(m.result || m.reply)) continue;
-      if (!out.includes(m.task_id)) out.push(m.task_id);
-    }
-    return out;
-  }, [loaded, messages, alias]);
-  const recentRepliedKey = recentRepliedTaskIds.join('\0');
-
+  // Only start accounting after the message list can paint. A view change
+  // invalidates both pending reads and deferred React updates (including A→B→A).
+  const chatSessionKey = controlSession?.session_key?.trim() || controlSession?.session_id?.trim() || '';
+  const usageOwner = useMemo(() => ({}), [composerModelScope, chatNetworkId, chatNodeId, chatSessionKey]);
+  const [usageView, setUsageView] = useState<{
+    owner: object;
+    session: SessionTurnTokenUsage | null;
+    tasks: Record<string, TaskTurnTokenUsage>;
+  } | null>(null);
+  const sessionTurnUsage = usageView?.owner === usageOwner ? usageView.session : null;
+  const taskTurnUsageMap = usageView?.owner === usageOwner ? usageView.tasks : {};
+  const [usageStart, setUsageStart] = useState(0);
+  const onUsageViewChange = useCallback(({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
+    const first = viewableItems[0]?.index;
+    if (first != null) setUsageStart(first);
+  }, []);
+  useEffect(() => setUsageStart(0), [composerModelScope]);
+  const recentRepliedKey = useMemo(() => loaded && chatNetworkId
+    ? JSON.stringify(repliedUsageIds(visibleMessages, alias, chatNetworkId, usageStart)) : '[]',
+    [loaded, visibleMessages, alias, chatNetworkId, usageStart]);
+  const latestReply = useMemo(() => loaded && chatNetworkId
+    ? repliedUsageIds(visibleMessages, alias, chatNetworkId)[0] : undefined,
+    [loaded, visibleMessages, alias, chatNetworkId]);
   useEffect(() => {
-    setTaskTurnUsageMap({});
-    setSessionTurnUsage(
-      chatNetworkId && chatNodeId && chatSessionKey
-        ? (peekSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey) ?? null)
-        : null,
-    );
-  }, [turnUsageScope, alias, chatNodeId, chatSessionKey]);
-
-  useEffect(() => {
-    if (!chatNetworkId || !chatNodeId || !chatSessionKey) return;
-    let live = true;
-    return schedulePostFirstPaint(loaded && !isTurnUsageUnsupported(cfg, chatNetworkId), 120, () => {
-      void fetchSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey, { force: recentRepliedTaskIds.length > 0 })
-        .then(res => { if (live) setSessionTurnUsage(res); });
-    });
-  }, [loaded, cfg, chatNetworkId, chatNodeId, chatSessionKey, recentRepliedKey]);
-
-  useEffect(() => {
-    if (!chatNetworkId || recentRepliedTaskIds.length === 0) return;
-    let live = true;
+    if (!chatNetworkId || !foreground || isTurnUsageUnsupported(cfg, chatNetworkId)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ids: string[] = JSON.parse(recentRepliedKey);
     const seeded: Record<string, TaskTurnTokenUsage> = {};
-    const missing: string[] = [];
-    for (const tid of recentRepliedTaskIds) {
-      const cached = peekTaskTurnTokenUsage(cfg, chatNetworkId, tid);
-      if (cached) seeded[tid] = cached;
-      else if (cached === undefined) missing.push(tid);
+    for (const id of ids) {
+      const hit = peekTaskTurnTokenUsage(cfg, chatNetworkId, id);
+      if (hit) seeded[id] = hit;
     }
-    if (Object.keys(seeded).length > 0) setTaskTurnUsageMap(prev => ({ ...prev, ...seeded }));
-    if (missing.length === 0) return;
-    return schedulePostFirstPaint(loaded && !isTurnUsageUnsupported(cfg, chatNetworkId), 160, () => {
+    const session = chatNodeId && chatSessionKey
+      ? peekSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey) ?? null : null;
+    setUsageView({ owner: usageOwner, tasks: seeded, session });
+    const refreshSession = async (force: boolean) => {
+      if (!chatNodeId || !chatSessionKey || signal.aborted) return;
+      const next = await fetchSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey, { force, signal });
+      if (!signal.aborted) setUsageView(prev =>
+        signal.aborted || prev?.owner !== usageOwner ? prev : { ...prev, session: next });
+    };
+    const refreshTask = async (id: string, force = false) => {
+      const row = await fetchTaskTurnTokenUsage(cfg, chatNetworkId, id, { force, signal });
+      if (!signal.aborted && row) setUsageView(prev => signal.aborted || prev?.owner !== usageOwner
+        ? prev : { ...prev, tasks: { ...prev.tasks, [id]: row } });
+      return row;
+    };
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const cancel = schedulePostFirstPaint(loaded, 150, () => {
       void (async () => {
-        for (const tid of missing) {
-          if (!live || isTurnUsageUnsupported(cfg, chatNetworkId)) break;
-          const res = await fetchTaskTurnTokenUsage(cfg, chatNetworkId, tid);
-          if (live && res) setTaskTurnUsageMap(prev => ({ ...prev, [tid]: res }));
+        const newest = latestReply && ids.includes(latestReply) ? latestReply : null;
+        if (newest && !seeded[newest]) {
+          const row = await refreshTask(newest);
+          if (signal.aborted || isTurnUsageUnsupported(cfg, chatNetworkId)) return;
+          // The node reports independently of the reply. One bounded retry only
+          // for an explicitly empty latest turn, never for a denial or old Hub.
+          if (!row && peekTaskTurnTokenUsage(cfg, chatNetworkId, newest) === null) {
+            retry = setTimeout(async () => {
+              if (await refreshTask(newest, true)) await refreshSession(true);
+            }, 2000);
+          }
+        }
+        void refreshSession(Boolean(newest && !seeded[newest]));
+        for (const id of ids) {
+          if (signal.aborted || isTurnUsageUnsupported(cfg, chatNetworkId)) return;
+          if (id !== newest && !seeded[id]) await refreshTask(id);
         }
       })();
     });
-  }, [loaded, cfg, chatNetworkId, recentRepliedKey]);
+    return () => { controller.abort(); cancel(); clearTimeout(retry); };
+  }, [loaded, foreground, cfg, usageOwner, chatNetworkId, chatNodeId, chatSessionKey, recentRepliedKey, latestReply]);
   const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
   const codexActiveNode = codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode;
   const codexProjection = useMemo(
@@ -7009,6 +7023,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           {...CHAT_LIST_PERF}
           keyboardShouldPersistTaps="handled"
           data={visibleMessages}
+          onViewableItemsChanged={onUsageViewChange}
           // 高亮(定位 / 搜索)只改 state 不改 data:不传 extraData,列表不重画格子,高亮根本画不出来(#463 量到的)。
           extraData={highlightExtra}
           keyExtractor={(m, i) => m._localId ?? m.task_id ?? String(i)}

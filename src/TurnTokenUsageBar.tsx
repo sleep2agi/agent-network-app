@@ -84,10 +84,10 @@ function TurnTokenUsageDetailDialog({
         {usage.actual_cost_usd !== null ? (
           <DetailRow label={t('turnUsage.row.actualCost')} value={formatUsdAmount(usage.actual_cost_usd)} />
         ) : null}
-        {usage.estimated_cost_usd !== null ? (
+        {usage.pricing_status !== 'unknown' && usage.estimated_cost_usd !== null ? (
           <DetailRow label={t('turnUsage.row.estimatedCost')} value={`≈ ${formatUsdAmount(usage.estimated_cost_usd)}`} />
         ) : null}
-        {usage.api_equivalent_usd !== null ? (
+        {usage.pricing_status !== 'unknown' && usage.api_equivalent_usd !== null ? (
           <DetailRow label={t('turnUsage.row.apiEquivalent')} value={`≈ ${formatUsdAmount(usage.api_equivalent_usd)}`} />
         ) : null}
         <DetailRow
@@ -224,9 +224,9 @@ export function SessionTokenUsageStrip({
 }
 
 const makeStyles = () => StyleSheet.create({
-  chipWrap: { alignSelf: 'flex-start', marginTop: 2 },
+  chipWrap: { alignSelf: 'flex-start', maxWidth: '100%', marginTop: 2 },
   chipBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
-  chipText: { fontSize: typeScale.caption, lineHeight: 15 },
+  chipText: { flexShrink: 1, fontSize: typeScale.caption, lineHeight: 15 },
   stripWrap: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingVertical: 3 },
   stripBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
   stripBtnCompact: { paddingHorizontal: 4 },
@@ -234,8 +234,8 @@ const makeStyles = () => StyleSheet.create({
   sectionCard: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, padding: spacing.md, gap: spacing.xs },
   sectionTitle: { fontSize: typeScale.small, fontWeight: weight.strong, marginBottom: 2 },
   detailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  detailLabel: { fontSize: typeScale.small },
-  detailValue: { fontSize: typeScale.small, fontWeight: weight.medium },
+  detailLabel: { flexShrink: 1, fontSize: typeScale.small },
+  detailValue: { flexShrink: 1, textAlign: 'right', fontSize: typeScale.small, fontWeight: weight.medium },
   footnote: { fontSize: typeScale.caption, lineHeight: 16, marginTop: 2 },
   modelRow: { gap: 2 },
   modelName: { fontSize: typeScale.small, fontWeight: weight.medium },
