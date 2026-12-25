@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.807:",
+  "- 聊天长协作回执收起为一行：已回复成功的数字员工长协作默认收成一行，显示双方名称与回复时间；点击可展开恢复原消息、任务详情与时间线，搜索命中时自动展开；普通对话、附件、失败、进行中与关联任务内容保持可见。 / Collapse long completed agent exchanges: long successful agent-to-agent replies now appear as a single expandable row showing both names and the reply time; tap to reveal the original messages, task details and timeline, and search matches reveal automatically, while direct conversations, attachments, failures, active work and related task content stay visible.",
+  "",
   "What's new in 0.2.806:",
   "- 桌面任务看板长列优化：Web 宽屏看板长列首屏只挂载屏内及附近的任务卡片，滚动时按组补齐；保留完整排序、总数与滚动范围，拖拽目标、键盘焦点及底部末张卡片仍正常可达。 / Desktop board long-column optimization: wide web board columns now mount only nearby task cards initially and reveal groups while scrolling, keeping the full order, totals and scroll range while drag targets, keyboard focus and reaching the last card continue to work.",
   "- 作战室一键切换到完整对话：员工详情操作区与右侧内嵌对话顶栏新增切换到完整对话窗口的入口，窄侧栏自动收紧文字/只留图标，保留原内嵌对话。 / One-click full chat from Studio: the employee inspector and docked Studio chat header now include a shortcut to open the full Agent chat workspace, with compact narrow-rail controls while keeping the docked chat.",

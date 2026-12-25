@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.807:
+            - 聊天长协作回执收起为一行：已回复成功的数字员工长协作默认收成一行，显示双方名称与回复时间；点击可展开恢复原消息、任务详情与时间线，搜索命中时自动展开；普通对话、附件、失败、进行中与关联任务内容保持可见。 / Collapse long completed agent exchanges: long successful agent-to-agent replies now appear as a single expandable row showing both names and the reply time; tap to reveal the original messages, task details and timeline, and search matches reveal automatically, while direct conversations, attachments, failures, active work and related task content stay visible.
+
             What's new in 0.2.806:
             - 桌面任务看板长列优化：Web 宽屏看板长列首屏只挂载屏内及附近的任务卡片，滚动时按组补齐；保留完整排序、总数与滚动范围，拖拽目标、键盘焦点及底部末张卡片仍正常可达。 / Desktop board long-column optimization: wide web board columns now mount only nearby task cards initially and reveal groups while scrolling, keeping the full order, totals and scroll range while drag targets, keyboard focus and reaching the last card continue to work.
             - 作战室一键切换到完整对话：员工详情操作区与右侧内嵌对话顶栏新增切换到完整对话窗口的入口，窄侧栏自动收紧文字/只留图标，保留原内嵌对话。 / One-click full chat from Studio: the employee inspector and docked Studio chat header now include a shortcut to open the full Agent chat workspace, with compact narrow-rail controls while keeping the docked chat.
@@ -2585,21 +2588,6 @@ jobs:
 
             What's new in 0.2.373:
             - 修复：OpenCode V2 共存节点上「切模型」不再被 `config_update_capable=false` 误挡（那个开关只该挡重启级变更；切模型是 hot 的）。
-
-            What's new in 0.2.372:
-            - 改进：节点「模型」区新增一行「当前：provider / 模型」，切之前先知道自己现在在哪。
-
-            What's new in 0.2.371:
-            - 改进：节点的「模型」区按 **Provider 分组**展示（provider/model 两级），不再是一长串平铺——朝「像 OpenCode 一样切 Provider / 模型」的第一步。
-
-            What's new in 0.2.370:
-            - 改进：任务详情里迟到补回的结果，点一下即可复制那一行文本。
-
-            What's new in 0.2.369:
-            - 改进：左栏过滤框提示写明「支持拼音」；更新日志搜索提示写明可按日期搜 —— 能力早就在，只是没人知道。
-
-            What's new in 0.2.368:
-            - 修复：聊天右侧工具条暂时**隐藏**（上一版它在输入框下面留出一条空白带、还会压住气泡）；定位已修，确认不影响气泡后再放出来。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
