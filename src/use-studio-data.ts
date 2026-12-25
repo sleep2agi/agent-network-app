@@ -46,10 +46,21 @@ export interface UseStudioDataOptions {
   allLabel: string;
   showModelInfo?: boolean;
   pollMs?: number;
+  progressiveMap?: boolean;
   externalAdapters?: readonly StudioExternalAdapter[];
 }
 
+interface StudioRosterPreview {
+  network: string;
+  org: OrgData;
+  nodes: HubNode[];
+  sessions: Session[];
+  requirements?: Requirement[];
+  activity?: OrgLiveFlowSnapshot;
+}
+
 export interface StudioDataState {
+  pendingDetails?: { tasks: boolean; activity: boolean };
   execution?: ObservedExecution | null;
   resolvedNetworkId: string | null;
   selectedOrgId: string;
@@ -143,6 +154,7 @@ async function resolveEffectiveNetworkId(
 export async function fetchStudioBaseSnapshot(
   cfg: HubConfig,
   opts: {
+    onRoster?: (preview: StudioRosterPreview) => void;
     prevLiveFlow?: OrgLiveFlowSnapshot | null;
     signal?: AbortSignal;
     deps?: Partial<StudioBaseFetchDeps>;
@@ -156,14 +168,42 @@ export async function fetchStudioBaseSnapshot(
     ? { ...cfg, networkId: effectiveNetworkId }
     : { ...cfg, networkId: undefined };
 
-  const runCoreBatch = async (targetCfg: HubConfig, targetNetId: string | null) =>
-    Promise.allSettled([
+  const runCoreBatch = async (targetCfg: HubConfig, targetNetId: string | null) => {
+    const roster = Promise.allSettled([
       targetNetId ? deps.fetchOrg(targetCfg, targetNetId) : Promise.resolve(null),
       deps.fetchHubNodes(targetCfg, { light: true }),
       targetNetId ? deps.fetchScopedStatus(targetCfg) : deps.fetchStatus(targetCfg),
-      deps.listRequirementsFull(targetCfg, { summary: true }),
-      deps.fetchOrgLiveFlow(targetCfg, { includeExecution: true, prev: opts.prevLiveFlow ?? null, signal: opts.signal }),
     ]);
+    const ready: Pick<StudioRosterPreview, 'requirements' | 'activity'> = {};
+    const details = Promise.allSettled([
+      deps.listRequirementsFull(targetCfg, { summary: true }).then(result => {
+        if (Array.isArray(result.rows)) ready.requirements = result.rows;
+        return result;
+      }),
+      deps.fetchOrgLiveFlow(targetCfg, { includeExecution: true, prev: opts.prevLiveFlow ?? null, signal: opts.signal }).then(result => {
+        if (result.kind === 'ok') ready.activity = result.snapshot;
+        return result;
+      }),
+    ]);
+    const [org, people, status] = await roster;
+    // Keep the normal five responses in a single render. Only surface a
+    // scoped, nonempty roster if the other two requests are actually slow.
+    let preview: ReturnType<typeof setTimeout> | undefined;
+    if (opts.onRoster && targetNetId && !opts.signal?.aborted &&
+        org.status === 'fulfilled' && org.value &&
+        people.status === 'fulfilled' && Array.isArray(people.value?.nodes) && people.value.nodes.length &&
+        status.status === 'fulfilled' && Array.isArray(status.value?.sessions)) {
+      const tree = org.value;
+      preview = setTimeout(() => {
+        if (!opts.signal?.aborted) opts.onRoster?.({
+          network: targetNetId, org: tree, nodes: people.value.nodes, sessions: status.value.sessions, ...ready,
+        });
+      }, 90);
+    }
+    const [tasks, flow] = await details;
+    clearTimeout(preview);
+    return [org, people, status, tasks, flow] as const;
+  };
 
   let [orgRes, nodesRes, statusRes, reqsRes, flowRes] = await runCoreBatch(scopedCfg, effectiveNetworkId);
 
@@ -284,6 +324,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const pollMs = opts.pollMs ?? DEFAULT_POLL_MS;
   const adapters = opts.externalAdapters ?? [];
 
+  const progressiveMap = useRef(opts.progressiveMap);
+  progressiveMap.current = opts.progressiveMap;
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
   const { value: execution, begin: beginExecution } = useExecutionCounts(cfg, null);
@@ -307,6 +349,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const [storedExternalSnapshot, setExternalSnapshot] = useState<StudioExternalSnapshot | null>(null);
   const [storedExternalStatus, setExternalStatus] = useState<StudioExternalAdapterStatus>('idle');
   const [externalRefreshTick, setExternalRefreshTick] = useState(0);
+  const [pendingDetails, setPendingDetails] = useState<StudioDataState['pendingDetails']>();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -316,8 +359,11 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const epochRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Reset scope cleanly when server, token, profile, or network changes.
-  useEffect(() => {
+  // Drop a partial roster before a changed account or network can paint.
+  useLayoutEffect(() => {
+    abortRef.current?.abort();
+    setPendingDetails(undefined);
+    setRefreshing(false);
     setSelectedOrgId(STUDIO_ALL_ORG_ID);
     setResolvedNetworkId(cfgRef.current.networkId ?? null);
     setOrgData(null);
@@ -335,6 +381,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     setExternalSnapshot(null);
     setExternalStatus('idle');
     setError(null);
+    setLastUpdatedAt(null);
     setLatencyMs(null);
     setLoading(true);
   }, [cfgKey]);
@@ -376,6 +423,18 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     try {
       const res = await fetchStudioBaseSnapshot(activeCfg, {
         prevLiveFlow: liveFlowRef.current,
+        // The preview is for navigation only. The complete poll below
+        // still owns chat/call routing, execution counts and timestamps.
+        onRoster: !progressiveMap.current || hasGoodDataRef.current ? undefined : preview => {
+          if (ctrl.signal.aborted || epochRef.current !== run || !progressiveMap.current) return;
+          setResolvedNetworkId(preview.network);
+          setOrgData(preview.org);
+          setNodes(preview.nodes);
+          setSessions(preview.sessions);
+          if (preview.activity) setLiveFlow(preview.activity);
+          if (preview.requirements) setAllRequirements(preview.requirements);
+          setPendingDetails({ tasks: !preview.requirements, activity: !preview.activity });
+        },
         signal: ctrl.signal,
       });
       if (ctrl.signal.aborted || epochRef.current !== run) return;
@@ -623,6 +682,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     externalStatus,
     retryExternal,
     loading,
+    pendingDetails: loading ? pendingDetails : undefined,
     refreshing,
     error,
     lastUpdatedAt,
