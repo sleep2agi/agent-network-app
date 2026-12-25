@@ -5,6 +5,7 @@ import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo,
 import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { fullTextTitleRef } from './full-text-title';
+import { pointerUi } from './pointer-ui';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { isMacKeyboard } from './shortcuts-store';
@@ -104,9 +105,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const compactBar = size.width < 480;
-  // Unfolded foldables (~620–911 dp beside the rail) keep the single-row desktop bar
-  // with tighter spacing so inline tabs, execution count and search never wrap or clip.
-  const compactWide = wide && size.width < 912;
+  // Reserve room for search and Call before adding tab icons or full-length labels.
+  const compactWide = wide && size.width < 1040;
+  const shortTabs = compactWide && size.width < 820;
   // Keep the call button and search usable when the desktop rail is visible.
   const tightBar = wide && size.width < 1200;
   const inlineMapControls = wide && size.width >= 1400;
@@ -303,6 +304,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     && (data.externalStatus === 'idle' || data.externalStatus === 'ready')
     ? t('studio.refreshDuration', { ms: data.latencyMs }) : null;
   const refreshLabel = refreshDetail ? t('studio.refresh') + ' · ' + refreshDetail : t('studio.refresh');
+  const revealRefreshTime = refreshDetail ? () => setShowRefreshTime(true) : undefined;
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
   const teamMap = prefersTeamMap(isAllOrg, topology, data.externalSnapshot);
   const TeamCanvas = teamMap && graphMode !== 'people' ? StudioTeamMap : StudioTopologyCanvas;
@@ -532,8 +534,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     } : { borderRadius: radius.control, padding: 3, backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }]}>
       {(['panorama', 'organization', 'classic'] as const).map(mode => {
         const active = allViewMode === mode;
+        const title = t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic');
         return (
-          <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+          <Pressable key={mode} accessibilityRole="tab" accessibilityLabel={title} accessibilityState={{ selected: active }}
             testID={`studio-view-${mode}`} onPress={() => {
               if (active) return;
               if (showPanorama) savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter,
@@ -548,10 +551,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             })}>
             {wide && active && <View style={{ position: 'absolute', bottom: -6, height: 2, left: compactWide ? 4 : 8, right: compactWide ? 4 : 8,
               backgroundColor: P.cyan, borderRadius: radius.inline }} />}
-            {(!tightBar || size.width >= 1040) && <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
+            {!compactWide && <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
               size={wide ? 16 : 14} color={active ? P.cyan : P.textSecondary} />}
             <Text numberOfLines={1} style={{ color: active ? P.textBright : P.textSecondary, fontSize: compactWide ? 12 : wide ? 13 : 12, fontWeight: active ? '600' : '500' }}>
-              {t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic')}
+              {shortTabs ? t(mode === 'panorama' ? 'studio.shortMap' : mode === 'organization' ? 'studio.shortOrg' : 'studio.shortFlow') : title}
             </Text>
           </Pressable>
         );
@@ -785,7 +788,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             accessibilityRole="button"
             accessibilityLabel={refreshLabel}
             ref={fullTextTitleRef(refreshLabel)}
-            onLongPress={Platform.OS !== 'web' && refreshDetail ? () => setShowRefreshTime(true) : undefined}
+            onLongPress={pointerUi() ? undefined : revealRefreshTime}
             onPressOut={() => setShowRefreshTime(false)}
             onPress={data.refresh}
             hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}

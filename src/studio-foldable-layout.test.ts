@@ -589,6 +589,23 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
   }
 });
 
+test('English view tabs leave space to search and call in narrow workspaces', () => {
+  setLanguagePreference('en');
+  try {
+    for (const [os, width] of [['android', 620], ['android', 704], ['web', 916]] as const) {
+      const res = renderStudioViewport({ os, workspaceWidth: width, workspaceHeight: 560 });
+      const bar = res.boxes.get('studio-topbar')!;
+      const search = res.boxes.get('studio-top-search')!;
+      const call = res.boxes.get('studio-call-launcher')!;
+      const labels = res.texts.filter(t => t.y < bar.y + bar.height).map(t => t.text);
+      assert(labels.includes(width < 820 ? 'Map' : 'Team map') && labels.includes('Call'), `${width}: tabs and Call visible`);
+      assert(search.width > 0 && search.x + search.width <= call.x, `${width}: search stays left of Call`);
+    }
+  } finally {
+    setLanguagePreference('zh');
+  }
+});
+
 // ── 4. MobileNavRail syncs with StudioAppearance dark/light palette ──────────
 test('MobileNavRail syncs rail surface, border, icons, labels and BrandMark mode with StudioAppearance when studio=true', () => {
   setThemeMode('light');
