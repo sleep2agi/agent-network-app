@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.804:",
+  "- 团队全景缩放与打开速度：缩放全景时在原有圆点基础上按空间显示最多 20 / 36 个真实员工头像，优先选中、协作中和正在工作的同事，点照片沿用原选人与协作操作；打开作战室仍按需加载并在就绪后直接显示，减少首次等待。 / Studio panorama zoom and faster opening: zooming the panorama now reveals real employee portraits on top of the original points (up to 20, then 36) with priority for selected, collaborating and working teammates, while photo clicks keep the existing selection and collaboration actions; the Studio page still loads on demand and mounts as soon as ready to reduce first-open wait.",
+  "",
   "What's new in 0.2.803:",
   "- 桌面任务看板进展与指派：提示条优先显示最新评论；标签修改后可点「看进展」按需查看该任务近期动态中的最新两条回复，并可直接为无人负责的可编辑任务打开原负责人选择器；过时评论会回退显示未勾选项。 / Desktop task board replies and assignment: the attention strip now leads with the latest comment, opens Replies on demand to show the two most recent replies after a tag change, and opens the existing owner picker for editable unassigned cards; outdated comments fall back to the unchecked step.",
   "",
