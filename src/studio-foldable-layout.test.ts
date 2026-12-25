@@ -519,7 +519,6 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
     'studio-executing-count',
     'studio-top-search',
     'studio-call-launcher',
-    'studio-live-pill',
     'studio-present',
     'studio-appearance',
     'studio-theme-menu',
@@ -568,6 +567,13 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
       prevRight = box.x + box.width;
       prevId = id;
     }
+
+    // Data status belongs to the refresh control and takes no space beside Call.
+    const refresh = res.boxes.get('studio-refresh')!;
+    const dot = res.boxes.get('studio-refresh-status');
+    assert(dot && dot.width > 0 && dot.x >= refresh.x && dot.x + dot.width <= refresh.x + refresh.width,
+      `${vp.label}: sync indicator inside refresh button`);
+    assert(!res.boxes.has('studio-live-pill'), `${vp.label}: no separate latency badge`);
 
     // Zero-width text guard on every visible topbar text node
     const topbarTexts = res.texts.filter(t => t.y >= topbar.y && t.y < topbar.y + topbar.height);

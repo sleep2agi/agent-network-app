@@ -4,6 +4,7 @@ import { setActiveStudioChromePalette, useStudioPalette } from './studio-appeara
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
+import { fullTextTitleRef } from './full-text-title';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { isMacKeyboard } from './shortcuts-store';
@@ -296,6 +297,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const empty = data.externalStatus === 'idle' && !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
   // A failed initial poll gets one automatic retry before the hook reports an error.
   const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
+  // The measured time is for fetching the workspace, not for the voice connection.
+  const [showRefreshTime, setShowRefreshTime] = useState(false);
+  const refreshDetail = !empty && !data.loading && !data.refreshing && !data.error && data.latencyMs !== null
+    && (data.externalStatus === 'idle' || data.externalStatus === 'ready')
+    ? t('studio.refreshDuration', { ms: data.latencyMs }) : null;
+  const refreshLabel = refreshDetail ? t('studio.refresh') + ' · ' + refreshDetail : t('studio.refresh');
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
   const teamMap = prefersTeamMap(isAllOrg, topology, data.externalSnapshot);
   const TeamCanvas = teamMap && graphMode !== 'people' ? StudioTeamMap : StudioTopologyCanvas;
@@ -737,28 +744,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               activeTarget={callState.active ? callState.target : null} compact={size.width < 1120}
               onOpen={() => { setShowResults(false); setDropdownOpen(false); }} onCall={startNodeCall} />
           )}
-          {size.width >= 540 && !empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
-            <View
-              testID="studio-live-pill"
-              accessibilityLabel={data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-                paddingHorizontal: tightBar ? 2 : 9,
-                paddingVertical: 4,
-                borderRadius: radius.pill,
-                borderWidth: wide ? 0 : 1,
-                borderColor: P.emeraldBorder,
-                backgroundColor: wide ? 'transparent' : P.emeraldSoft,
-              }}
-            >
-              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-              {!tightBar && size.width >= 640 && <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-                {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
-              </Text>}
-            </View>
-          )}
           {canPresent && (
             <Pressable testID="studio-present" accessibilityRole="button"
               accessibilityLabel={t(presenting ? 'studio.exitStage' : 'studio.present')}
@@ -798,8 +783,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           <Pressable
             testID="studio-refresh"
             accessibilityRole="button"
-            accessibilityLabel={t('studio.refresh')}
+            accessibilityLabel={refreshLabel}
+            ref={fullTextTitleRef(refreshLabel)}
+            onLongPress={Platform.OS !== 'web' && refreshDetail ? () => setShowRefreshTime(true) : undefined}
+            onPressOut={() => setShowRefreshTime(false)}
             onPress={data.refresh}
+            hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
             disabled={data.refreshing}
             style={({ pressed }) => ({
               flexDirection: 'row',
@@ -812,11 +801,19 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               opacity: data.refreshing ? 0.55 : 1,
             })}
           >
-            {data.refreshing ? (
-              <ActivityIndicator size="small" color={P.cyan} />
-            ) : (
-              <Ionicons name="refresh-outline" size={17} color={P.textSecondary} />
-            )}
+            <View style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
+              {data.refreshing ? <ActivityIndicator size="small" color={P.cyan} /> :
+                <Ionicons name="refresh-outline" size={17} color={P.textSecondary} />}
+              {refreshDetail && <View testID="studio-refresh-status" style={{
+                position: 'absolute', top: -2, right: -2, width: 7, height: 7, borderRadius: radius.pill,
+                borderWidth: 1, borderColor: P.topbarBg, backgroundColor: P.emerald,
+              }} />}
+              {showRefreshTime && refreshDetail &&
+                <View pointerEvents="none" style={{ position: 'absolute', top: 34, right: 0, width: 196,
+                  padding: 8, borderRadius: radius.item, backgroundColor: P.dropdownBg, borderWidth: 1, borderColor: P.border }}>
+                  <Text style={{ color: P.text, textAlign: 'center', fontSize: 12 }}>{refreshDetail}</Text>
+                </View>}
+            </View>
           </Pressable>
         </View>
       </View>
