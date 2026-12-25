@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.803:",
+  "- 桌面任务看板进展与指派：提示条优先显示最新评论；标签修改后可点「看进展」按需查看该任务近期动态中的最新两条回复，并可直接为无人负责的可编辑任务打开原负责人选择器；过时评论会回退显示未勾选项。 / Desktop task board replies and assignment: the attention strip now leads with the latest comment, opens Replies on demand to show the two most recent replies after a tag change, and opens the existing owner picker for editable unassigned cards; outdated comments fall back to the unchecked step.",
+  "",
   "What's new in 0.2.802:",
   "- 演示全景：大屏演示模式突出真实数字员工总数、在线与当前工作人数，并让当前交接与未分组员工更醒目；保留分页与点击定位。 / Presentation panorama: large-screen presentation now highlights the real digital workforce total, online and working counts, and makes live handoffs and ungrouped teammates easier to follow; paging and click-to-locate stay intact.",
   "- 桌面任务看板：顶部新增待办提示条，按当前账号汇总「等我处理」、已逾期和无人负责的任务；可翻页查看下一条未完成检查项并直接打开对应任务，收起列保留清晰标题与数量。 / Desktop task board: a new attention strip summarizes items tagged for you, overdue, and unassigned for the signed-in account; page through them, preview the next unfinished checklist step, and open the exact task, while collapsed columns keep their title and count.",
