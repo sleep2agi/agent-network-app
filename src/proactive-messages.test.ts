@@ -28,7 +28,7 @@ const render = chat.slice(chat.indexOf('renderItem={({ item, index }) => {'));
 // 0.2.72:请求气泡按发送方分两支(自己→右侧,别的节点→左侧),主动项仍两支都不画
 // 2026-11-12：发送侧条件多了 outgoing（本 agent 发给别的节点的行也画在发送侧），
 // 但「主动项不画发送气泡」这条不变。
-check('渲染:主动项不画发送气泡', /\{!item\._proactive \? \(sender\.isCurrentUser \|\| outgoing\) \? \(/.test(render));
+check('渲染:主动项不画发送气泡', /\{!folded && !item\._proactive \? \(sender\.isCurrentUser \|\| outgoing\) \? \(/.test(render));
 check('渲染:主动项回复气泡带翻译后的主动汇报标', render.includes("t('chat.proactive')"));
 // admin 2026-11-22 截图「这是谁发出来的？」：主动项的 from_name/to_name 形状恰好满足
 // isOutgoingRow（from_name===alias 且 to_name!==alias），回复气泡的作者/头像被当成

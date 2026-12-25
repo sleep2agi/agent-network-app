@@ -88,6 +88,8 @@ export const chatTranslations = {
   'chat.codexIdle.collapse': ['收起原始报错', 'Hide original error'],
   'chat.peer.title': ['节点任务详情', 'Node task details'],
   'chat.peer.close': ['关闭任务详情', 'Close task details'],
+  'chat.peer.showExchange': ['展开协作记录', 'Show exchange'],
+  'chat.peer.hideExchange': ['收起协作记录', 'Collapse exchange'],
   'chat.peer.more': ['详情', 'Details'],
   'chat.peer.request': ['任务摘要', 'Request preview'],
   'chat.peer.result': ['回复摘要', 'Reply preview'],
