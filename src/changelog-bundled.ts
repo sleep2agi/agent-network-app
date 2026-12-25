@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.806:",
+  "- 桌面任务看板长列优化：Web 宽屏看板长列首屏只挂载屏内及附近的任务卡片，滚动时按组补齐；保留完整排序、总数与滚动范围，拖拽目标、键盘焦点及底部末张卡片仍正常可达。 / Desktop board long-column optimization: wide web board columns now mount only nearby task cards initially and reveal groups while scrolling, keeping the full order, totals and scroll range while drag targets, keyboard focus and reaching the last card continue to work.",
+  "- 作战室一键切换到完整对话：员工详情操作区与右侧内嵌对话顶栏新增切换到完整对话窗口的入口，窄侧栏自动收紧文字/只留图标，保留原内嵌对话。 / One-click full chat from Studio: the employee inspector and docked Studio chat header now include a shortcut to open the full Agent chat workspace, with compact narrow-rail controls while keeping the docked chat.",
+  "",
   "What's new in 0.2.805:",
   "- 桌面独立设置窗会话与组织与权限：切换账号或重新登录后，独立设置窗会同步最新登录态、令牌与有效网络；读取组织遇到登录失效（401）、权限不足（403）或服务异常时会显示真实原因，401 提供前往「账号」重新登录入口，不再误报「没有保存成功」。 / Desktop settings session and Org permissions: the dedicated Settings window now syncs the latest session, token and effective network after account switches or re-login; Org read failures show honest 401/403/5xx reasons with a 401 account re-login action instead of the write-fallback message.",
   "- 团队全景快速打开：当任务或协作记录接口较慢时，先显示已经返回的员工团队全景与在线概览，数据到齐后再补齐任务与协作面板，并保持当前地图与缩放倍率不重建。 / Faster team panorama opening: when tasks or recent handoffs are slow, the returned roster map and online overview appear first; tasks and handoff panels fill in as data arrives without rebuilding the current map or zoom.",
