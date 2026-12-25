@@ -1,3 +1,4 @@
+import { ParallelSessions } from './ParallelSessions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { fetchTasks, type HubConfig, type HubTask } from './api';
@@ -90,6 +91,8 @@ export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, c
       </Pressable>
       {open ? <ScrollView testID="chat-my-tasks-list" keyboardShouldPersistTaps="handled" nestedScrollEnabled
         style={{ maxHeight: Math.min(402, height * 0.42) }} contentContainerStyle={{ paddingHorizontal: spacing.lg }}>
+        <ParallelSessions cfg={cfg} nodeId={nodeId} alias={alias} onLocate={taskId => { setOpen(false); onLocate(taskId); }}
+          rows={tasks.filter(item => item.state === 'running' || item.state === 'waiting').map(item => item.row)} />
         {tasks.map(item => {
           const { row, state } = item;
           const live = state === 'running' || state === 'waiting' || state === 'stale';

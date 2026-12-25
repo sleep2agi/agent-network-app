@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, Switch, View } from 'react-native';
+import { fetchNodeConfig, updateNodeConfig, type HubConfig, type NodeConfigRead } from './api';
+import { useTranslation } from './i18n-react';
+import './i18n-parallel-sessions';
+import { Ionicons } from './icons';
+import { taskCaption } from './node-task-progress';
+import { taskPreview } from './node-task-view';
+import type { NodeTaskRow } from './node-tasks';
+import { currentSetting, sessionBlock, sessionResult, taskRef, type ParallelDraft, type SessionRequest } from './parallel-sessions';
+import { colors, radius, spacing, type as size, weight } from './theme';
+import { Text } from './ui-text';
+import { usePoll } from './usePoll';
+
+type Props = {
+  cfg: HubConfig; nodeId?: string | null; alias: string; active?: boolean; readOnly?: boolean;
+  rows: NodeTaskRow[]; onLocate?: (taskId: string) => void;
+};
+
+export function ParallelSessions(props: Props) {
+  const { cfg, nodeId, alias } = props;
+  const stableConfig = useMemo(() => cfg,
+    [cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token, cfg.username, cfg.displayName]);
+  if (!nodeId || props.active === false) return null;
+  return <CapacityPanel key={JSON.stringify([cfg.serverUrl, cfg.profileId, cfg.networkId, cfg.username, nodeId, alias])}
+    {...props} cfg={stableConfig} nodeId={nodeId} />;
+}
+
+function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props & { nodeId: string }) {
+  const { t } = useTranslation();
+  const [wide, setWide] = useState(false);
+  const [node, setNode] = useState<NodeConfigRead | null>(null);
+  const [draft, setDraft] = useState<ParallelDraft | null>(null);
+  const editingRevision = useRef<number | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<ReturnType<typeof sessionResult> | 'unavailable' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const request = useRef<SessionRequest | null>(null);
+  const writing = useRef(false);
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  const lastRead = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    setNode(null);
+    setDraft(null);
+    setNotice(null);
+    editingRevision.current = undefined;
+    request.current = null;
+    writing.current = false;
+    setSaving(false);
+    lastRead.current = 0;
+    return () => { generation.current++; mounted.current = false; };
+  }, [cfg.token]);
+
+  const refresh = useCallback(async () => {
+    if (writing.current) return;
+    const seq = ++generation.current;
+    try {
+      const next = await fetchNodeConfig(cfg, nodeId);
+      if (seq !== generation.current || !mounted.current || writing.current) return;
+      if (!next || next.node_id !== nodeId || (next.alias && next.alias !== alias)) throw new Error('unavailable');
+      lastRead.current = Date.now();
+      setNode(next);
+      if (editingRevision.current !== undefined && editingRevision.current !== next.config_revision) {
+        setDraft(null);
+        setNotice('changed');
+        editingRevision.current = undefined;
+      }
+      if (request.current) {
+        const result = sessionResult(next, request.current, Date.now());
+        if (result !== 'pending' && result !== 'unconfirmed') request.current = null;
+        setNotice(result);
+      } else {
+        setNotice(v => v === 'unavailable' ? null : v);
+      }
+    } catch {
+      if (seq !== generation.current || !mounted.current) return;
+      setNode(null);
+      setNotice(request.current ? 'unconfirmed' : 'unavailable');
+    }
+  }, [cfg, nodeId, alias]);
+  const state = node?.multi_session;
+  const waiting = saving || notice === 'pending';
+  const interval = waiting ? 2_000 : state?.enabled ? 5_000 : 30_000;
+  // Changing the interval runs the poll immediately, even right after a receipt.
+  usePoll(() => { if (Date.now() - lastRead.current >= 1000) return refresh(); }, interval, [refresh, interval]);
+  const captions = useMemo(() => {
+    const out = new Map<string, { id: string; text: string }>();
+    if (state?.enabled && state.slots.length) for (const r of rows) {
+      const ref = taskRef(r.taskId);
+      if (!state.slots.some(s => s.task_ref === ref)) continue;
+      const { text, names } = taskCaption(r.content || r.summary);
+      out.set(ref, { id: r.taskId, text: taskPreview(text || names[0], r.from, 58) });
+    }
+    return out;
+  }, [state, rows]);
+
+  if (!node && !notice && !saving) return null;
+  const block = readOnly ? 'admin' : node ? sessionBlock(node) : 'unavailable';
+  const current = node && currentSetting(node);
+  const proposed = draft || current;
+  const dirty = !!(current && draft && (draft.enabled !== current.enabled ||
+    (draft.enabled && draft.maxWriteWorkers !== current.maxWriteWorkers)));
+  const canEdit = !block && !waiting && !request.current;
+  const edit = (next: ParallelDraft | null) => {
+    editingRevision.current = next ? node?.config_revision : undefined;
+    setDraft(next);
+    if (next) setNotice(null);
+  };
+  const submit = async () => {
+    if (!node || !draft || !dirty || writing.current || !canEdit) return;
+    editingRevision.current = undefined;
+    const operation = ++generation.current;
+    writing.current = true;
+    setSaving(true);
+    setNotice('pending');
+    const record: SessionRequest = { base: node.config_revision, draft, at: Date.now() };
+    try {
+      const result = await updateNodeConfig(cfg, { nodeId, baseRevision: record.base,
+        patch: { flags: { experimentalMultiSession: draft } } });
+      if (!mounted.current || operation !== generation.current) return;
+      if (result.ok) request.current = { ...record, id: result.update_id };
+      else if (result.conflict) setNotice('changed');
+      else if (result.uncertain) request.current = record;
+      else setNotice('rejected');
+    } catch {
+      if (mounted.current && operation === generation.current) request.current = record;
+    } finally {
+      if (mounted.current && operation === generation.current) {
+        writing.current = false;
+        setSaving(false);
+        setDraft(null);
+        void refresh();
+      }
+    }
+  };
+  const hint = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
+  const label = { color: colors.text, fontSize: size.body, fontWeight: weight.strong } as const;
+  const show = open || !!state?.enabled;
+  return <View testID="parallel-sessions" onLayout={e => setWide(e.nativeEvent.layout.width >= 600)} style={{ marginBottom: spacing.sm, paddingHorizontal: spacing.md,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, backgroundColor: colors.card }}>
+    <Pressable accessibilityRole="button" testID="parallel-toggle" accessibilityState={{ expanded: open }}
+      onPress={() => { setOpen(!open); edit(null); if (!open && !node) void refresh(); }}
+      style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', minHeight: 46 }}>
+      <Ionicons name="git-branch-outline" size={17} color={state?.enabled ? colors.accent : colors.textSecondary} />
+      <Text style={label}>{t('parallel.title')}</Text>
+      <Text style={[hint, { color: colors.textMuted }]}>{t('parallel.experimental')}</Text>
+      <Text style={[hint, { flex: 1, textAlign: 'right' }]}>{dirty ? t('parallel.unsaved') : state?.enabled ?
+        t('parallel.on', { count: state.slots.length, max: state.max_slots }) +
+          (state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '') :
+        state && !block ? t('parallel.off') : t('parallel.settings')}</Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
+    </Pressable>
+    {state?.enabled && <View style={{ paddingBottom: spacing.sm }}>
+      {Array.from({ length: state.max_slots }, (_, i) => {
+        const slot = state.slots.find(s => s.slot === i + 1);
+        const caption = slot?.task_ref ? captions.get(slot.task_ref) : undefined;
+        const jump = caption && onLocate ? () => onLocate(caption.id) : undefined;
+        return <Pressable key={i} testID={'parallel-slot-' + (i + 1)} disabled={!jump} accessibilityRole={jump ? 'button' : undefined}
+          onPress={jump} style={({ pressed }) => ({ minHeight: jump ? 44 : 33, flexDirection: 'row', alignItems: 'center',
+            gap: spacing.sm, opacity: pressed ? 0.65 : 1 })}>
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: slot ? colors.running : colors.border }} />
+          <Text style={[hint, { fontWeight: weight.strong, color: colors.text }]}>{i ? t('parallel.extra', { n: i + 1 }) : t('parallel.main')}</Text>
+          <Text style={[hint, { flex: 1 }]} numberOfLines={1}>{caption?.text}</Text>
+          <Text style={[hint, { color: slot ? colors.running : colors.textSecondary }]}>{t('parallel.' + (slot?.phase || 'idle'))}</Text>
+          {jump && <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />}
+        </Pressable>;
+      })}
+    </View>}
+    {open && <View style={{ paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm }}>
+      {proposed && state && !state.blocked && <View style={{ gap: spacing.sm }}>
+        <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.xl : spacing.sm }}>
+          <View style={{ flex: wide ? 1 : undefined, gap: spacing.xs }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40, gap: spacing.sm }}>
+              <Text style={[label, { flex: 1 }]}>{t('parallel.enable')}</Text>
+              <Switch testID="parallel-switch" accessibilityLabel={t('parallel.enable')} value={proposed.enabled} disabled={!canEdit}
+                thumbColor={colors.card} {...(Platform.OS === 'web' ? { activeThumbColor: colors.card } : {})}
+                trackColor={{ true: colors.accent, false: colors.border }}
+                onValueChange={enabled => edit({ ...proposed, enabled })} />
+            </View>
+            <Text style={hint}>{t('parallel.help')}</Text>
+          </View>
+          {proposed.enabled && <View style={{ width: wide ? 260 : '100%', gap: spacing.sm }}>
+            <Text style={label}>{t('parallel.limit')}</Text>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              {([2, 3, 4] as const).map(n => {
+                const selected = n === proposed.maxWriteWorkers;
+                return <Pressable key={n} accessibilityRole="radio" accessibilityState={{ selected, disabled: !canEdit }}
+                  testID={'parallel-limit-' + n} accessibilityLabel={t('parallel.count', { n })} disabled={!canEdit}
+                  onPress={() => edit({ ...proposed, maxWriteWorkers: n })}
+                  style={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item,
+                    backgroundColor: selected ? colors.tonalBg : colors.bg, borderWidth: 1, borderColor: selected ? colors.accent : colors.border }}>
+                  <Text style={[label, { color: selected ? colors.accent : colors.text }]}>{n}</Text>
+                </Pressable>;
+              })}
+            </View>
+          </View>}
+        </View>
+        {proposed.enabled && <Text style={hint}>{t('parallel.cost')} {t('parallel.pin')}</Text>}
+      </View>}
+      {block && !notice && <Text style={hint}>{t('parallel.' + block)}</Text>}
+      {dirty && canEdit && <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: wide ? 'flex-end' : 'stretch' }}>
+        <Pressable accessibilityRole="button" testID="parallel-cancel" onPress={() => edit(null)}
+          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md }}>
+          <Text style={label}>{t('parallel.cancel')}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" testID="parallel-save" onPress={() => void submit()}
+          style={{ flex: wide ? undefined : 1, paddingHorizontal: spacing.lg, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item, backgroundColor: colors.accent }}>
+          <Text style={[label, { color: colors.onAccent }]}>{t('parallel.apply')}</Text>
+        </Pressable>
+      </View>}
+    </View>}
+    {notice && (show || notice !== 'unavailable') && <View style={{ paddingBottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+      <Text accessibilityLiveRegion="polite" testID="parallel-notice" style={[hint, { flex: 1,
+        color: notice === 'applied' ? colors.running : notice === 'rejected' ? colors.failed : colors.textSecondary }]}>{t('parallel.' + notice)}</Text>
+      {notice !== 'pending' && notice !== 'applied' && <Pressable accessibilityRole="button" onPress={() => void refresh()}
+        style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
+    </View>}
+  </View>;
+}

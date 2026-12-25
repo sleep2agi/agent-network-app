@@ -1,3 +1,4 @@
+import { ParallelSessions } from './ParallelSessions';
 // app#157 —— 节点页「任务」区:进行中 + 排队;2026-09-25 重做(Vincent「任务的展示也非常难看」):
 //   - 签收后超过一天没动静的件从「进行中」拆到「可能卡住」(默认折叠),见 node-task-view.ts 的 splitStale(;
 //   - 预览去掉 markdown 符号和与「来自 X」重复的【X → Y】抬头;发件人头像 + 相对时间;优先级只在非常态时出标签;
@@ -187,7 +188,7 @@ function Group({ title, count, children, collapsible, defaultOpen = true, hint, 
   );
 }
 
-export default function NodeTasksSection({ cfg, alias, embedded = false, isActive, onJumpToTask }: { cfg: HubConfig; alias: string; embedded?: boolean; isActive?: boolean; onJumpToTask?: (taskId: string) => void }) {
+export default function NodeTasksSection({ cfg, alias, nodeId, readOnly, embedded = false, isActive, onJumpToTask }: { cfg: HubConfig; alias: string; nodeId?: string | null; readOnly?: boolean; embedded?: boolean; isActive?: boolean; onJumpToTask?: (taskId: string) => void }) {
   const swrKey = nodeTasksSwrKey(cfg, alias);
   const { value: execution, begin: beginExecution } = useExecutionCounts(cfg, alias, isActive);
   const [state, setState] = useState<Load>(() => {
@@ -250,6 +251,8 @@ export default function NodeTasksSection({ cfg, alias, embedded = false, isActiv
 
   return (
     <View style={{ paddingTop: embedded ? 0 : spacing.xl }}>
+      <ParallelSessions cfg={cfg} nodeId={nodeId} alias={alias} active={isActive} readOnly={readOnly}
+        rows={split.active} onLocate={onJumpToTask} />
       {state.kind === 'loading' ? (
         <View style={{ backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <ActivityIndicator color={colors.textMuted} />

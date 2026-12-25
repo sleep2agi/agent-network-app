@@ -1,3 +1,4 @@
+import { readCapacity, type SessionCapacity } from './parallel-sessions';
 import type { RuntimeReadinessMap } from './runtime-readiness';
 import {
   normalizeHostSupervisorWindowsFields,
@@ -2694,6 +2695,7 @@ export const runNodeLifecycleAction = async (
 // 启动器原地拉起),所以调用方拿到 ok 只表示「已下发」,是否生效要轮询 config。
 
 export interface NodeConfigRead {
+  multi_session?: SessionCapacity;
   node_id: string;
   alias?: string;
   config_revision: number;
@@ -2775,6 +2777,7 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
     config_revision: d.config_revision,
     model: typeof d.model === 'string' ? d.model : null,
     flags: d.flags && typeof d.flags === 'object' ? d.flags : undefined,
+    multi_session: readCapacity(d.multi_session),
     config_update_capable: d.config_update_capable === true,
     opencode_agent_config_capable: d.opencode_agent_config_capable === true,
     agent: typeof d.agent === 'string' ? d.agent : undefined,
