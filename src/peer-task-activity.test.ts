@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { HubTask } from './api';
-import { isPeerDispatch, peerActivity, peerHistory, peerPreview, peerTimeline, recentPeerActions, recordPeerReport } from './peer-task-activity';
+import { canFoldPeerExchange, isPeerDispatch, peerActivity, peerHistory, peerPreview, peerTimeline, recentPeerActions, recordPeerReport } from './peer-task-activity';
 
 const now = Date.parse('2026-12-14T15:00:00Z');
 const peer: HubTask = {
@@ -30,6 +30,20 @@ assert.deepEqual(log.stamps.map(entry => entry.key), ['created', 'started', 'arr
 assert.equal(log.durationMs, 360_000);
 assert(!isPeerDispatch({ ...peer, _failed: true }, true));
 assert(!isPeerDispatch({ ...peer, _pending: true }, false));
+// Both endpoints must be known agents. A long human reply or pending
+// request stays in the main transcript even with an identical display name.
+const exchange = { ...peer, to_node_id: 'n_b', status: 'replied', content: 'sync', result: 'a'.repeat(176) };
+assert(canFoldPeerExchange(exchange, false));
+assert(canFoldPeerExchange({ ...exchange, result: '', reply: '1\n2\n3\n4\n5' }, false));
+assert(!canFoldPeerExchange(exchange, true));
+for (const patch of [
+  { result: 'a'.repeat(175) }, { result: '1\n2\n3\n4' }, { result: '   ', content: 'a'.repeat(300) },
+  { status: 'started' }, { status: 'failed' }, { status: 'timeout' }, { status: 'canceled' },
+  { task_id: '' }, { from_node_id: null }, { to_node_id: '' }, { to_node_id: 'n_a' }, { from_name: '' },
+  { late: true }, { _pending: true }, { _localId: 'echo' }, { _severity: 'error' }, { _taskNotice: {} },
+  { _proactive: true }, { _failed: true }, { parent_task_id: 'for-owner' },
+]) assert(!canFoldPeerExchange({ ...exchange, ...patch }, false), JSON.stringify(patch));
+
 const phase = (patch: Partial<HubTask>) => peerActivity({ ...peer, ...patch }, now).state;
 assert.equal(phase({}), 'delivered');
 assert.equal(phase({ status: 'queued', queue_ahead: 3 }), 'queued');

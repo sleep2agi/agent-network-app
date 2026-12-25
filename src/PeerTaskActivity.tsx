@@ -186,8 +186,8 @@ function ExecutionLog({ stamps, tone, id }: { stamps: Stamps; tone: string; id?:
 
 // Read only the task already visible to this viewer. No extra polling, task controls,
 // guessed runtime state, or access to local process streams from other sessions.
-function PeerTaskActivity({ task, outgoing, request, result }: {
-  task: HubTask; outgoing: boolean; request: string; result: string;
+function PeerTaskActivity({ task, outgoing, request, result, folded }: {
+  task: HubTask; outgoing: boolean; request: string; result: string; folded?: boolean;
 }) {
   const { t } = useTranslation();
   const s = useMemo(makeStyles, []);
@@ -210,6 +210,8 @@ function PeerTaskActivity({ task, outgoing, request, result }: {
       setObserved(old => recordPeerReport(old, task));
     }
   }, [task.stage, task.detail, task.stage_updated_at, task.stage_steps, task.steps]);
+  // Keep the observed steps and any open detail dialog when the reply arrives.
+  if (folded && !open) return null;
   const tone = done ? colors.running : accent;
   const timeline = open ? peerTimeline(task) : null;
   const replyText = open ? peerPreview(result) : '';
@@ -332,5 +334,31 @@ const makeStyles = () => StyleSheet.create({
   copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 1, minHeight: 44, minWidth: 44, gap: 7 },
   id: { minWidth: 0, ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
 });
+
+export function PeerExchangeToggle({ from, to, time, expanded, onPress }: {
+  from: string; to: string; time: string; expanded: boolean; onPress: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = t(expanded ? 'chat.peer.hideExchange' : 'chat.peer.showExchange');
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
+      accessibilityLabel={[label, from + ' → ' + to, time].filter(Boolean).join(' · ')}
+      testID="chat-peer-exchange" onPress={onPress}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+        flexDirection: 'row', alignItems: 'center', alignSelf: 'center', minHeight: 44,
+        maxWidth: '100%', gap: 6, paddingHorizontal: 10, borderRadius: radius.control,
+        backgroundColor: pressed || hovered ? colors.rowHover : 'transparent',
+      })}>
+      <Ionicons name="chatbubbles-outline" color={colors.textMuted} size={15} />
+      <Text dense style={{ color: colors.textSecondary, fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
+        {expanded ? label : from + ' → ' + to}
+      </Text>
+      {!expanded && <Text dense style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+        {[t('chat.peer.replied'), time].filter(Boolean).join(' · ')}
+      </Text>}
+      <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
+    </Pressable>
+  );
+}
 
 export default memo(PeerTaskActivity);

@@ -57,6 +57,37 @@ try {
     await part('task').waitFor({ state: 'detached' });
     await ctx.close();
   }
+  // A long peer receipt should not push a human question out of the conversation.
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: TEST_LOCALE, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(initScript, { theme: 'light' });
+    await page.addInitScript(() => {
+      const result = '检查安装包，确认首次登录和更新操作正常。\n'.repeat(10);
+      const base = { to_name: '示例-A', to_node_id: 'n_sweep_a', status: 'replied', result };
+      window.__chatTasksFixture = [
+        { ...base, from_name: 'tester', task_id: 'question', content: '测试结果怎么样？', created_at: new Date().toISOString() },
+        { ...base, from_name: '示例-B', from_node_id: 'n_sweep_b', task_id: 'handoff',
+          content: '请核验安装包', created_at: new Date(Date.now() - 60_000).toISOString() },
+      ];
+    });
+    await page.goto(web.url);
+    await page.locator('[data-agent-alias="示例-A"]').first().click();
+    const toggle = page.getByTestId('chat-peer-exchange');
+    const handoff = page.getByTestId('chat-item-handoff');
+    await toggle.waitFor();
+    assert.match(await page.getByTestId('chat-item-question').innerText(), /检查安装包/);
+    assert.doesNotMatch(await handoff.innerText(), /请核验|检查安装包/);
+    await toggle.tap();
+    await handoff.getByTestId('chat-peer-task-open').waitFor();
+    assert.match(await handoff.innerText(), /请核验安装包[\s\S]*检查安装包/);
+    await toggle.tap();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await page.getByTestId('chat-only-me-toggle').first().tap();
+    await handoff.waitFor({ state: 'detached' });
+    assert.match(await page.getByTestId('chat-item-question').innerText(), /测试结果/);
+    await page.close();
+  }
   for (const width of [390, 1024, 1440, 320]) for (const theme of ['light', 'dark']) {
     const ctx = await browser.newContext({ viewport: { width, height: width === 320 ? 568 : 900 }, colorScheme: theme, locale: TEST_LOCALE,
       ...(width <= 390 ? { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36' } : {}) });
