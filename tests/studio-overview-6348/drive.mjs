@@ -284,7 +284,7 @@ try {
   await page.setViewportSize({ width: 1024, height: 560 });
   await item('hud-zone').waitFor();
   assert.equal(await item('tab-board').count(), 0);
-  await page.setViewportSize({ width: 1024, height: 472 });
+  await page.setViewportSize({ width: 1024, height: 458 });
   await item('tab-activity').click();
   await item('hud-pulse').waitFor();
   await item('tab-board').click();
@@ -295,7 +295,7 @@ try {
   const compactCards = await pageTwo.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
   assert.equal(new Set(compactCards.map(card => card.y)).size, 2);
   assert.equal(new Set(compactCards.map(card => card.x)).size, 5);
-  assert(compactCards.every(card => card.height >= 130 && card.bottom <= 472 && card.right <= 1024));
+  assert(compactCards.every(card => card.height >= 128 && card.bottom <= 458 && card.right <= 1024));
   const anchor = await pageTwo.last().getAttribute('data-testid');
   const border = () => page.getByTestId(anchor).evaluate(el => getComputedStyle(el).borderTopColor);
   const before = await border();
