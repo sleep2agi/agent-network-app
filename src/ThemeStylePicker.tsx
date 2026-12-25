@@ -23,6 +23,7 @@ import {
 import { saveThemeStyle } from './storage';
 import ThemeWhitePointEditor from './ThemeWhitePointEditor';
 import { useTranslation } from './i18n-react';
+import { isTauriShell } from './window-shell';
 import './i18n-theme-styles';
 
 function ThemeSwatchPreview({
@@ -104,6 +105,8 @@ export default function ThemeStylePicker({
 
   const currentStyle = themeStyle();
   const dark = themeMode() === 'dark';
+  const desktop = !compact && isTauriShell();
+  const active = THEME_STYLES.find(preset => preset.id === currentStyle);
 
   return (
     <View
@@ -117,7 +120,7 @@ export default function ThemeStylePicker({
           {t('themeStyle.title')}
         </Text>
         <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-          {t('themeStyle.subtitle')}
+          {desktop && active ? t(active.descKey) : t('themeStyle.subtitle')}
         </Text>
       </View>
 
@@ -131,6 +134,8 @@ export default function ThemeStylePicker({
               testID={`settings-theme-style-${preset.id}`}
               accessibilityRole="radio"
               accessibilityState={{ selected, checked: selected }}
+              aria-checked={selected}
+              accessibilityHint={t(preset.descKey)}
               accessibilityLabel={label}
               onPress={() => {
                 if (selected) return;
@@ -139,11 +144,11 @@ export default function ThemeStylePicker({
               }}
               style={({ pressed, hovered }: any) => [
                 styles.tile,
-                compact ? styles.tileCompact : styles.tileWide,
+                desktop ? styles.tileDesktop : compact ? styles.tileCompact : styles.tileWide,
                 {
                   backgroundColor: selected ? colors.tonalBg : colors.card,
                   borderColor: selected ? colors.accent : colors.border,
-                  borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
+                  borderWidth: desktop ? 1 : selected ? 1.5 : StyleSheet.hairlineWidth,
                 },
                 hovered && !selected && { backgroundColor: colors.rowHover },
                 pressed && { opacity: 0.78 },
@@ -164,12 +169,12 @@ export default function ThemeStylePicker({
                   <Ionicons name="checkmark-circle" size={15} color={colors.accent} />
                 ) : null}
               </View>
-              <Text
+              {!desktop && <Text
                 style={[styles.tileDesc, { color: colors.textMuted }]}
                 numberOfLines={2}
               >
                 {t(preset.descKey)}
-              </Text>
+              </Text>}
             </Pressable>
           );
         })}
@@ -208,6 +213,11 @@ const makeStyles = () => StyleSheet.create({
     padding: spacing.sm,
     gap: spacing.xs,
     minWidth: 0,
+  },
+  tileDesktop: {
+    flexGrow: 1,
+    flexBasis: 108,
+    padding: 6,
   },
   tileWide: {
     width: '31.5%',

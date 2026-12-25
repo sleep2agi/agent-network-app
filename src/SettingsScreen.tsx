@@ -31,7 +31,7 @@ export function platformShortLabel(os: string): string {
   }
 }
 import { localizedThemeSummary } from './i18n-settings-presentation';
-import { Children, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Children, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
@@ -329,9 +329,18 @@ export default function SettingsScreen({
   // 本地工作区的账号是本机自动建的,没有给人记的密码 —— 不出现「修改密码」。
   const canChangePassword = cfg.profileId !== LOCAL_HUB_PROFILE_ID;
   const paneScrollRef = useRef<ScrollView>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const { scrollY } = rememberedSettingsView();
-    if (scrollY > 0) requestAnimationFrame(() => paneScrollRef.current?.scrollTo({ y: scrollY, animated: false }));
+    if (scrollY <= 0) return;
+    // Theme and scale changes remount the pane. Restore web scroll before
+    // paint so a scrolled picker never flashes at the top for one frame.
+    const restore = () => paneScrollRef.current?.scrollTo({ y: scrollY, animated: false });
+    if (Platform.OS === 'web') {
+      restore();
+      return;
+    }
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
   }, []);
   const { width } = useWindowDimensions();
   const dialogSafe = useModalSafePadding('fullScreen'); // the two confirm dialogs (safe-area rule 2)
@@ -1205,6 +1214,7 @@ export default function SettingsScreen({
                             key={option}
                             accessibilityRole="radio"
                             accessibilityState={{ selected, checked: selected }}
+                            aria-checked={selected}
                             accessibilityLabel={settingsText(THEME_PREFERENCE_LABEL[option])}
                             testID={`settings-theme-${option}`}
                             style={({ pressed }) => [styles.segment, selected && styles.segmentSelected, pressed && !selected && { opacity: 0.6 }]}

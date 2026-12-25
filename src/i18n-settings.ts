@@ -335,6 +335,8 @@ export function settingsPair(value: string): readonly [string, string] | undefin
 
 // Self-names. Do not reuse core language.system (跟随系统 / Follow system).
 const languageOptionCopy = {
+  'settings.scale.fontHint': ['调整聊天和界面的文字大小', 'Text in chats and across the app'],
+  'settings.scale.example': ['会话列表预览', 'Conversation preview'],
   'settings.legion3d.show': ['查看军团 3D', 'Show legion 3D'],
   'settings.legion3d.hide': ['收起军团 3D', 'Hide legion 3D'],
   'settings.language.system': ['跟随系统', 'Follow system'],
