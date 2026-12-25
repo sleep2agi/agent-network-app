@@ -55,6 +55,15 @@ export function sessionBlock(node: NodeConfigRead) {
   return null;
 }
 
+/** No guess about why a task is waiting when a worker is free. */
+export function sessionOccupancy(state: SessionCapacity) {
+  return state.slots.length === state.max_slots ? 'parallel.full' : 'parallel.on';
+}
+
+export function confirmationStillCurrent(node: NodeConfigRead, revision: number | null) {
+  return node.config_revision === revision && sessionBlock(node) === null;
+}
+
 export type SessionRequest = { base: number; id?: string; draft: ParallelDraft; at: number };
 
 export function sessionResult(node: NodeConfigRead, request: SessionRequest, now: number) {

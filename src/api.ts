@@ -2775,6 +2775,7 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
     node_id: typeof d.node_id === 'string' ? d.node_id : nodeId,
     alias: typeof d.alias === 'string' ? d.alias : undefined,
     config_revision: d.config_revision,
+    runtime: typeof d.runtime === 'string' ? d.runtime : undefined,
     model: typeof d.model === 'string' ? d.model : null,
     flags: d.flags && typeof d.flags === 'object' ? d.flags : undefined,
     multi_session: readCapacity(d.multi_session),

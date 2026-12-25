@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, Switch, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { AppSwitch } from './AppSwitch';
 import { fetchNodeConfig, updateNodeConfig, type HubConfig, type NodeConfigRead } from './api';
 import { useTranslation } from './i18n-react';
 import './i18n-parallel-sessions';
@@ -7,7 +8,7 @@ import { Ionicons } from './icons';
 import { taskCaption } from './node-task-progress';
 import { taskPreview } from './node-task-view';
 import type { NodeTaskRow } from './node-tasks';
-import { currentSetting, sessionBlock, sessionResult, taskRef, type ParallelDraft, type SessionRequest } from './parallel-sessions';
+import { sessionOccupancy, confirmationStillCurrent, currentSetting, sessionBlock, sessionResult, taskRef, type ParallelDraft, type SessionRequest } from './parallel-sessions';
 import { colors, radius, spacing, type as size, weight } from './theme';
 import { Text } from './ui-text';
 import { usePoll } from './usePoll';
@@ -37,6 +38,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
   const [saving, setSaving] = useState(false);
   const request = useRef<SessionRequest | null>(null);
   const writing = useRef(false);
+  const confirmedRevision = useRef<number | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
   const lastRead = useRef(0);
@@ -46,6 +48,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
     setDraft(null);
     setNotice(null);
     editingRevision.current = undefined;
+    confirmedRevision.current = null;
     request.current = null;
     writing.current = false;
     setSaving(false);
@@ -70,9 +73,12 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
       if (request.current) {
         const result = sessionResult(next, request.current, Date.now());
         if (result !== 'pending' && result !== 'unconfirmed') request.current = null;
-        setNotice(result);
+        const applied = result === 'applied' && !sessionBlock(next);
+        confirmedRevision.current = applied ? next.config_revision : null;
+        setNotice(result === 'applied' && !applied ? null : result);
       } else {
-        setNotice(v => v === 'unavailable' ? null : v);
+        const valid = confirmationStillCurrent(next, confirmedRevision.current);
+        setNotice(v => v === 'unavailable' || (v === 'applied' && !valid) ? null : v);
       }
     } catch {
       if (seq !== generation.current || !mounted.current) return;
@@ -138,18 +144,26 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
   const hint = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
   const label = { color: colors.text, fontSize: size.body, fontWeight: weight.strong } as const;
   const show = open || !!state?.enabled;
+  const codex = ['codex', 'codex-sdk', 'codex-app-server', 'codex-app-server-sdk'].includes(node?.runtime ?? '');
   return <View testID="parallel-sessions" onLayout={e => setWide(e.nativeEvent.layout.width >= 600)} style={{ marginBottom: spacing.sm, paddingHorizontal: spacing.md,
     borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, backgroundColor: colors.card }}>
     <Pressable accessibilityRole="button" testID="parallel-toggle" accessibilityState={{ expanded: open }}
       onPress={() => { setOpen(!open); edit(null); if (!open && !node) void refresh(); }}
       style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', minHeight: 46 }}>
       <Ionicons name="git-branch-outline" size={17} color={state?.enabled ? colors.accent : colors.textSecondary} />
-      <Text style={label}>{t('parallel.title')}</Text>
-      <Text style={[hint, { color: colors.textMuted }]}>{t('parallel.experimental')}</Text>
-      <Text style={[hint, { flex: 1, textAlign: 'right' }]}>{dirty ? t('parallel.unsaved') : state?.enabled ?
-        t('parallel.on', { count: state.slots.length, max: state.max_slots }) +
-          (state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '') :
-        state && !block ? t('parallel.off') : t('parallel.settings')}</Text>
+      <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.md : 1,
+        alignItems: wide ? 'center' : 'flex-start', paddingVertical: spacing.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Text style={label}>{t('parallel.title')}</Text>
+          <Text style={hint}>{t('parallel.experimental')}</Text>
+        </View>
+        <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: wide ? 'auto' : 0 }]}>
+          {dirty ? t('parallel.unsaved') : state?.enabled ?
+            t(sessionOccupancy(state), { count: state.slots.length, max: state.max_slots }) +
+              (state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '') :
+            state && !block ? t('parallel.off') : t('parallel.settings')}
+        </Text>
+      </View>
       <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
     </Pressable>
     {state?.enabled && <View style={{ paddingBottom: spacing.sm }}>
@@ -172,14 +186,12 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
       {proposed && state && !state.blocked && <View style={{ gap: spacing.sm }}>
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.xl : spacing.sm }}>
           <View style={{ flex: wide ? 1 : undefined, gap: spacing.xs }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40, gap: spacing.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm }}>
               <Text style={[label, { flex: 1 }]}>{t('parallel.enable')}</Text>
-              <Switch testID="parallel-switch" accessibilityLabel={t('parallel.enable')} value={proposed.enabled} disabled={!canEdit}
-                thumbColor={colors.card} {...(Platform.OS === 'web' ? { activeThumbColor: colors.card } : {})}
-                trackColor={{ true: colors.accent, false: colors.border }}
+              <AppSwitch hitSlop={12} testID="parallel-switch" accessibilityLabel={t('parallel.enable')} value={proposed.enabled} disabled={!canEdit}
                 onValueChange={enabled => edit({ ...proposed, enabled })} />
             </View>
-            <Text style={hint}>{t('parallel.help')}</Text>
+            <Text style={hint}>{t(dirty && !proposed.enabled ? 'parallel.disable' : 'parallel.help')}</Text>
           </View>
           {proposed.enabled && <View style={{ width: wide ? 260 : '100%', gap: spacing.sm }}>
             <Text style={label}>{t('parallel.limit')}</Text>
@@ -197,9 +209,9 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
             </View>
           </View>}
         </View>
-        {proposed.enabled && <Text style={hint}>{t('parallel.cost')} {t('parallel.pin')}</Text>}
+        {proposed.enabled && <Text style={hint}>{t('parallel.cost')} {t(codex ? 'parallel.codexPin' : 'parallel.pin')}</Text>}
       </View>}
-      {block && !notice && <Text style={hint}>{t('parallel.' + block)}</Text>}
+      {block && notice !== block && <Text testID="parallel-reason" style={hint}>{t('parallel.' + block)}</Text>}
       {dirty && canEdit && <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: wide ? 'flex-end' : 'stretch' }}>
         <Pressable accessibilityRole="button" testID="parallel-cancel" onPress={() => edit(null)}
           style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md }}>

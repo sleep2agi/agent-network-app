@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { NodeConfigRead } from './api';
-import { currentSetting, readCapacity, sessionBlock, sessionResult, taskRef, type SessionRequest } from './parallel-sessions';
+import { sessionOccupancy, confirmationStillCurrent, currentSetting, readCapacity, sessionBlock, sessionResult, taskRef, type SessionRequest } from './parallel-sessions';
 
 const off = { version: 1, primary_slot: 1, enabled: false, max_slots: 1, waiting: 0, slots: [], can_manage: true, supervised: true };
 const three = { ...off, enabled: true, max_slots: 3, slots: [{ slot: 1, phase: 'running' }, { slot: 3, phase: 'repairing' }] };
@@ -13,6 +13,11 @@ const confirmed: NodeConfigRead = { ...node, config_revision: 8,
   last_update: { update_id: 'A', status: 'applied', terminal: true }, multi_session: readCapacity(three) };
 
 assert.equal(sessionBlock(node), null);
+assert.equal(confirmationStillCurrent(node, 7), true);
+assert.equal(confirmationStillCurrent(node, 6), false);
+assert.equal(confirmationStillCurrent(confirmed, 8), false); // busy beats a stale receipt
+assert.equal(sessionOccupancy(readCapacity({ ...three, waiting: 1 })!), 'parallel.on');
+assert.equal(sessionOccupancy(readCapacity({ ...three, waiting: 1, slots: [...three.slots, { slot: 2, phase: 'running' }] })!), 'parallel.full');
 assert.deepEqual(currentSetting(node), { enabled: false, maxWriteWorkers: 2 });
 assert.equal(currentSetting({ ...node, flags: { experimentalMultiSession: { enabled: false, maxWriteWorkers: 4 } } }).maxWriteWorkers, 4);
 for (const max_slots of [2, 3, 4]) {
