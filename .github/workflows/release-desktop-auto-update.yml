@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.800:
+            - 折叠屏与平板作战室：展开状态或平板横屏时，作战室采用与桌面端一致的宽屏布局，包含单行顶栏、右侧动态栏与底部需求看板；手机竖屏和横屏保持原来的三标签布局。左侧导航栏也会随作战室的浅色或深色主题同步。 / Unfolded foldables and tablets: Studio now uses the desktop layout with a single-row top bar, right-hand HUD and bottom requirements board. Phones keep the original three-tab layout, and the left navigation rail now matches the Studio light or dark theme.
+
             What's new in 0.2.799:
             - 在本机新建节点时，请先等当前任务结束，再确认更新本机服务。现在桌面版会自动刷新这台电脑的 Codex 状态。安装和登录仍需你分别确认。 / When creating a local node, let active tasks finish before you confirm the local service update. The desktop app now refreshes Codex status on this computer automatically. Installation and sign-in each require your confirmation.
 
@@ -2723,21 +2726,6 @@ jobs:
 
             What's new in 0.2.319:
             - 新增：左栏项目和标签的右键菜单都能「复制名称」，方便把名字贴到聊天里。
-
-            What's new in 0.2.318:
-            - 新增：左栏「标签」组头右侧也有 ＋（新建标签），和「项目」一致 —— 不用再翻到底部的「管理标签」。
-
-            What's new in 0.2.317:
-            - 新增：手机 / 平板端下载附件也显示进度与剩余时长（`下载中 · 62% · 剩余约 8 秒`），原来只有转圈；桌面端 0.314 已有。
-
-            What's new in 0.2.316:
-            - 改进：军团列表的分组更醒目 —— 每个团之间一条细分隔线，组名前一条 brand 色微光竖条，标题从灰字改成正文色。
-
-            What's new in 0.2.315:
-            - 修复：左栏「项目」组头右侧新增 **＋新建项目**；项目行右键菜单第一项也是「新建项目」。之前只有改名 / 颜色 / 归档，建不了项目。
-
-            What's new in 0.2.314:
-            - 新增：桌面端下载附件时显示进度与**剩余时长**（例如「下载中 · 62% · 剩余约 8 秒」），大文件不用再干等转圈。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
