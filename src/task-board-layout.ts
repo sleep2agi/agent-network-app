@@ -49,3 +49,15 @@ export function pageAt(offsetX: number, pageWidth: number, count: number): numbe
   const i = Math.round((Number.isFinite(offsetX) ? offsetX : 0) / pageWidth);
   return Math.min(count - 1, Math.max(0, i));
 }
+
+// Desktop columns keep the complete sort order for shift-select and drag/drop.
+// Group indices and card indices are deliberately distinct.
+export const BOARD_GROUP_SIZE = 8;
+export function boardCardGroups(total: number, near: ReadonlySet<number>, pinnedIndex: number) {
+  return Array.from({ length: Math.ceil(total / BOARD_GROUP_SIZE) }, (_, index) => {
+    const start = index * BOARD_GROUP_SIZE;
+    const end = Math.min(total, start + BOARD_GROUP_SIZE);
+    const visible = index === 0 || near.has(index) || (pinnedIndex >= start && pinnedIndex < end);
+    return { index, start, end, visible };
+  });
+}

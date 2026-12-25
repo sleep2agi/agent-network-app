@@ -68,6 +68,7 @@ import TaskSideItemMenu from './TaskSideItemMenu';
 import { canEditProject } from './task-side-menu';
 import { setDraggingCursor, useTaskCardDom } from './task-board-dom';
 import { boardLayout, pageAt } from './task-board-layout';
+import { BoardCardWindow } from './BoardCardWindow';
 import { ParentLine, ProjectSelect, projectOptions } from './TaskFieldPickers';
 import { SelectMenu } from './TaskSelectMenu';
 import { changeConcernsMe, parseTaskChanged } from './task-window-model';
@@ -700,10 +701,15 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     if (step.commit) void move(step.commit.id, step.commit.to);
   };
   useEffect(() => () => setDraggingCursor(false), []);
-  const focusCard = (id: string) => setTimeout(() => {
-    const el = (globalThis as { document?: any }).document?.querySelector?.(`[data-task-card="${id}"]`);
-    el?.focus?.();
-  }, 30);
+  // A keyboard move can land far below the visible section of a long column.
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  const focusCard = (id: string) => {
+    setFocusTarget(id);
+    setTimeout(() => {
+      const el = (globalThis as { document?: any }).document?.querySelector?.(`[data-task-card="${id}"]`);
+      el?.focus?.();
+    }, 30);
+  };
   useTaskCardDom(pointer && phase === 'ready' && section !== 'dispatch' && !selectedId && !draft && !menu, {
     onDrag,
     dragging: () => drag.current.phase === 'dragging',
@@ -1254,6 +1260,12 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         )}</>
       );
       const quickAddControl = col.column === 'abandoned' ? null : quickAddNode;
+      const renderCard = (item: Requirement, i: number) => (
+        <View key={item.id}>
+          {i === at ? <View style={[s.dropLine, { marginBottom: spacing.sm }]} testID="req-drop-indicator" /> : null}
+          {card(item)}
+        </View>
+      );
       return (
         <View
           key={col.column}
@@ -1306,18 +1318,20 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
               renderItem={({ item }) => <View>{card(item)}</View>}
             />
           ) : (
-            <ScrollView style={s.columnBody} contentContainerStyle={layout.mode === 'paged' ? s.columnBodyContentPaged : s.columnBodyContent}>
+            <ScrollView {...({ dataSet: { taskScroll: col.column } } as object)} style={s.columnBody} contentContainerStyle={layout.mode === 'paged' ? s.columnBodyContentPaged : s.columnBodyContent}>
               {col.items.length === 0 && at < 0 ? (
                 <View style={s.columnEmpty} testID={`req-empty-${col.column}`}>
                   <Text style={s.columnEmptyText}>{pointer ? tr('tasks.copy.45') : filterActive(filter) ? tr('tasks.copy.46') : tr('tasks.copy.8')}</Text>
                 </View>
               ) : null}
-              {col.items.map((item, i) => (
-                <View key={item.id}>
-                  {i === at ? <View style={[s.dropLine, { marginBottom: spacing.sm }]} testID="req-drop-indicator" /> : null}
-                  {card(item)}
-                </View>
-              ))}
+              {Platform.OS === 'web' && !narrow && col.items.length > 24 && typeof IntersectionObserver === 'function' ? (
+                <BoardCardWindow
+                  items={col.items}
+                  gap={spacing.sm}
+                  renderCard={renderCard}
+                  pinnedIndex={at >= 0 ? at : col.items.findIndex(row => row.id === (draggingItem?.id ?? focusTarget))}
+                />
+              ) : col.items.map(renderCard)}
               {at >= 0 && at >= col.items.length ? <View style={s.dropLine} testID="req-drop-indicator" /> : null}
               {layout.mode === 'paged' ? quickAddControl : null}
             </ScrollView>

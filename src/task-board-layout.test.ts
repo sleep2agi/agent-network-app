@@ -1,10 +1,20 @@
 // 手机看板宽度模型 + 横向分页里不许出现 flex / flexBasis / 百分比宽的静态检查。
 // 起因:0.2.143 安卓真机看板列塌成约 10px 竖条(原生 Yoga:flex: 1 + flexBasis: 'auto' ⇒ 基准 0,width 被忽略)。
 import { readFileSync } from 'node:fs';
-import { boardLayout, boardWidth, FALLBACK_WIDTH, MIN_PHONE_COLUMN, NARROW, pageAt } from './task-board-layout';
+import { boardCardGroups, boardLayout, boardWidth, FALLBACK_WIDTH, MIN_PHONE_COLUMN, NARROW, pageAt } from './task-board-layout';
 let p = 0, t = 0;
 const ck = (name: string, ok: boolean) => { t++; if (ok) p++; console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}`); };
 const G = 16;
+
+// #6807: off-screen groups keep their absolute indices and scroll range.
+const large = boardCardGroups(414, new Set([25, 51]), 87);
+ck('empty column has no phantom rows', boardCardGroups(0, new Set(), -1).length === 0);
+ck('first group does not depend on an observer callback', boardCardGroups(414, new Set(), -1).filter(g => g.visible).length === 1);
+ck('only visible and pinned groups render', large.filter(g => g.visible).map(g => g.start).join(',') === '0,80,200,408');
+ck('card 414 belongs to a partial last group', large[51]?.end === 414);
+ck('no gaps or duplicate indices after deep jumps', large.every((g, i) => g.start === (large[i - 1]?.end ?? 0) && g.end > g.start));
+ck('pin at a group boundary activates exactly one extra group', boardCardGroups(500, new Set(), 408).filter(g => g.visible).map(g => g.start).join(',') === '0,408');
+ck('stale indices after filtering do not create extra groups', boardCardGroups(29, new Set([5, 32]), 415).filter(g => g.visible).length === 1);
 
 // ── 宽度来源 ──
 ck('container 0 ⇒ window width', boardWidth(0, 390) === 390);
