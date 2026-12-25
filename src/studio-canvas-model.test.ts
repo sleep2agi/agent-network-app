@@ -576,8 +576,16 @@ test('the workspace owns the activity width and short windows use tabs', () => {
   assert.equal(studioLayout(1440, 710).boardRows, 1);
   assert.equal(studioLayout(1536, 940).side, 448);
   assert.equal(studioLayout(2560, 1280).side, 448);
-  assert.equal(studioLayout(896, 768).wide, false);
-  assert.equal(studioLayout(960, 560).wide, false);
+  // Unfolded foldable / tablet workspaces enter the desktop wide layout (#6791).
+  assert.deepEqual(studioLayout(688, 487), { wide: true, side: 234, boardRows: 1 });
+  assert.deepEqual(studioLayout(790, 562), { wide: true, side: 256, boardRows: 1 });
+  assert.deepEqual(studioLayout(896, 768), { wide: true, side: 269, boardRows: 2 });
+  assert.deepEqual(studioLayout(960, 560), { wide: true, side: 308, boardRows: 1 });
+  // Portrait phones / folded cover screens and landscape phones keep the three-tab mobile layout.
+  assert.equal(studioLayout(390, 740).wide, false);
+  assert.equal(studioLayout(600, 820).wide, false);
+  assert.equal(studioLayout(772, 390).wide, false);
+  assert.equal(studioLayout(960, 459).wide, false);
 });
 
 test('a large network keeps all members available without introducing fake activity', () => {

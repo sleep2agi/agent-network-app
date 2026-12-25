@@ -252,14 +252,16 @@ const MOBILE_RAIL_TABS = [
 ] as const;
 
 // Keep the same data source, access checks, and lazy loading as desktop.
-function MobileStudio({ cfg, visit }: { cfg: HubConfig; visit: MobileStudioVisit }) {
-  const { palette, toggle } = useStudioAppearance();
+function MobileStudio({ cfg, visit, onToggleAppearance, spinnerColor }: {
+  cfg: HubConfig;
+  visit: MobileStudioVisit;
+  onToggleAppearance: () => void;
+  spinnerColor: string;
+}) {
   return (
-    <StudioAppearance.Provider value={palette}>
-      <Suspense fallback={<ActivityIndicator style={{ flex: 1 }} color={palette.cyan} />}>
-        <StudioScreen cfg={cfg} onToggleAppearance={toggle} mobileVisit={visit} />
-      </Suspense>
-    </StudioAppearance.Provider>
+    <Suspense fallback={<ActivityIndicator style={{ flex: 1 }} color={spinnerColor} />}>
+      <StudioScreen cfg={cfg} onToggleAppearance={onToggleAppearance} mobileVisit={visit} />
+    </Suspense>
   );
 }
 
@@ -666,6 +668,8 @@ function AppRoot() {
   // above the density key for this visit and login only.
   const studioVisit = useMemo<MobileStudioVisit>(() => ({ current: null }),
     [screen.name, cfg?.serverUrl, cfg?.profileId, cfg?.networkId, cfg?.username, cfg?.token]);
+  const { palette: studioPalette, toggle: toggleStudio } = useStudioAppearance();
+  const mobileStudioActive = Boolean(cfg && androidStudio && screen.name === 'studio');
   const railShown = navChrome === 'rail';
   // Vincent 2026-10-24 (Xiaomi foldable, Hub 设置):「跟那个桌面端它不太一样」— on a wide window the rail
   // drops its labels and takes the desktop's 64 dp box (src/nav-chrome.ts railIconsOnly).
@@ -1200,10 +1204,11 @@ function AppRoot() {
   }
 
   return (
-    <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, mobileGlowActive() && { backgroundColor: 'transparent' }]}>
+    <StudioAppearance.Provider value={studioPalette}>
+    <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, mobileStudioActive ? { backgroundColor: studioPalette.shellBg } : mobileGlowActive() && { backgroundColor: 'transparent' }]}>
       <StatusBar
-        barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'}
-        backgroundColor={colors.bg}
+        barStyle={(mobileStudioActive ? studioPalette.mode : themeMode()) === 'light' ? 'dark-content' : 'light-content'}
+        backgroundColor={mobileStudioActive ? studioPalette.shellBg : colors.bg}
       />
       <IncomingShareHost scope={screen.name === 'login' ? '' : paneScope} choose={() => setScreen({ name: 'agents' })}>
       {screen.name !== 'dm' && screen.name !== 'group' &&
@@ -1315,6 +1320,7 @@ function AppRoot() {
                 insetBottom={tabBarInset}
                 showBrand={railShowsBrand(height)}
                 iconsOnly={iconsOnlyRail}
+                studio={mobileStudioActive}
               />
             ) : null}
             <View style={[styles.navContent, railShown ? { paddingRight: insets.right } : { paddingLeft: insets.left, paddingRight: insets.right }, { paddingBottom: contentBottomInset }]}>
@@ -1530,7 +1536,7 @@ function AppRoot() {
                   ) : screen.name === 'scheduled' ? (
                     <ScheduledTasksScreen key={screen.open ? `scheduled:${screen.open.seq}` : 'scheduled'} cfg={cfg} open={screen.open} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} />
                   ) : androidStudio && screen.name === 'studio' ? (
-                    <MobileStudio cfg={cfg} visit={studioVisit} />
+                    <MobileStudio cfg={cfg} visit={studioVisit} onToggleAppearance={toggleStudio} spinnerColor={studioPalette.cyan} />
                   ) : screen.name === 'org' ? (
                     <OrgWorkspace cfg={cfg} phone={layout === 'phone'}
                       onOpenStudio={androidStudio ? () => setScreen({ name: 'studio' }) : undefined}
@@ -1616,6 +1622,7 @@ function AppRoot() {
       {screen.name !== 'login' && cfg ? <LastCrashChip cfg={cfg} /> : null}
       </IncomingShareHost>
     </SafeAreaView>
+    </StudioAppearance.Provider>
   );
 }
 
