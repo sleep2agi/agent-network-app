@@ -1205,6 +1205,7 @@ export default function SettingsScreen({
                             key={option}
                             accessibilityRole="radio"
                             accessibilityState={{ selected, checked: selected }}
+                            aria-checked={selected}
                             accessibilityLabel={settingsText(THEME_PREFERENCE_LABEL[option])}
                             testID={`settings-theme-${option}`}
                             style={({ pressed }) => [styles.segment, selected && styles.segmentSelected, pressed && !selected && { opacity: 0.6 }]}

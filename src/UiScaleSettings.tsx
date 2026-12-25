@@ -6,7 +6,8 @@ import { localizedScaleSummary } from './i18n-settings-presentation';
 // The model (options, defaults, OS-scale composition, storage) is src/ui-scale.ts. Choosing an
 // option re-keys the whole tree (App.tsx), so the preview below — built from the same Text /
 // Ionicons / AliasAvatar / ds() as the real screens — is always rendered at the chosen scale.
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
+import { isTauriShell } from './window-shell';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -28,7 +29,6 @@ import {
   uiScaleLayoutWide,
   uiScalePrefs,
   uiScalePrefsKey,
-  uiScaleSummary,
   type UiScalePrefs,
 } from './ui-scale';
 
@@ -63,6 +63,7 @@ function Segmented<K extends string>({ label, options, selectedKey, isDefault, o
             key={o.key}
             accessibilityRole="radio"
             accessibilityState={{ selected, checked: selected }}
+            aria-checked={selected}
             accessibilityLabel={settingsText(o.label)}
             testID={`${testPrefix}-${o.key}`}
             style={({ pressed }) => [s.segment, selected && s.segmentSelected, pressed && !selected && { opacity: 0.6 }]}
@@ -87,29 +88,44 @@ export default function UiScaleSettings({ s, showFont, showDensity }: { s: Share
   // 这一项只在「会出现左侧 rail」的宽度上有意义(折叠屏/平板 ≥900 dp)。桌面端 rail 恒为纯图标、
   // 手机上根本没有 rail,在这里显示只会让人困惑。
   const winWidth = useWindowDimensions().width;
-  const railRowApplies = railIconsOnly(winWidth);
+  const desktop = isTauriShell();
+  const railRowApplies = !desktop && railIconsOnly(winWidth);
   const r = uiScale();
   const wide = uiScaleLayoutWide();
   const summary = localizedScaleSummary(r, wide);
   const anyStored = !r.fontIsDefault || !r.densityIsDefault;
   if (!showFont && !showDensity) return null;
+  const reset = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tr('settings.copy.103')}
+      testID="settings-ui-scale-reset"
+      accessibilityState={{ disabled: !anyStored }}
+      aria-disabled={!anyStored}
+      disabled={!anyStored}
+      onPress={() => persistUiScale({ font: null, density: null })}
+      style={({ pressed }) => [{ paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 34, justifyContent: 'center' }, !anyStored && { opacity: 0.45 }, pressed && { opacity: 0.6 }]}
+    >
+      <Text style={{ color: anyStored ? colors.accent : colors.textSecondary, fontSize: 13 }}>{tr('settings.copy.102')}</Text>
+    </Pressable>
+  );
   return (
     <View testID="settings-ui-scale">
       {showFont ? (
         <View style={[s.row, s.themeRow]} testID="settings-font-size-row">
           <View style={[s.rowCopy, s.themeRowCopy]}>
-            <Text style={s.rowLabel}>{tr('settings.copy.99')}</Text>
-            <Text style={s.rowHint} testID="settings-font-size-summary">{summary.font}</Text>
+            <Text style={[s.rowLabel, desktop && { fontSize: 15, fontWeight: '600' }]}>{tr('settings.copy.99')}</Text>
+            <Text style={s.rowHint} testID="settings-font-size-summary">{desktop ? tr('settings.scale.fontHint') : summary.font}</Text>
             {summary.osNote ? <Text style={s.rowHint} testID="settings-font-size-os">{summary.osNote}</Text> : null}
           </View>
           <Segmented label={tr('settings.copy.99')} options={FONT_SIZE_OPTIONS} selectedKey={r.font} isDefault={r.fontIsDefault} s={s} testPrefix="settings-font-size" onPick={font => persistUiScale({ font })} />
         </View>
       ) : null}
       {showDensity ? (
-        <View style={[s.row, s.themeRow]} testID="settings-density-row">
+        <View style={[s.row, s.themeRow, desktop && showFont && { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }]} testID="settings-density-row">
           <View style={[s.rowCopy, s.themeRowCopy]}>
-            <Text style={s.rowLabel}>{tr('settings.copy.100')}</Text>
-            <Text style={s.rowHint} testID="settings-density-summary">{summary.density}</Text>
+            <Text style={[s.rowLabel, desktop && { fontSize: 15, fontWeight: '600' }]}>{tr('settings.copy.100')}</Text>
+            {!desktop && <Text style={s.rowHint} testID="settings-density-summary">{summary.density}</Text>}
             <Text style={s.rowHint}>{tr('settings.copy.155')}</Text>
           </View>
           <Segmented label={tr('settings.copy.100')} options={DENSITY_OPTIONS} selectedKey={r.density} isDefault={r.densityIsDefault} s={s} testPrefix="settings-density" onPick={density => persistUiScale({ density })} />
@@ -130,31 +146,25 @@ export default function UiScaleSettings({ s, showFont, showDensity }: { s: Share
           onPick={setRailLabels}
         />
       </View> : null}
-      <UiScalePreview />
-      <View style={[s.row, { justifyContent: 'flex-end' }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tr('settings.copy.103')}
-          testID="settings-ui-scale-reset"
-          disabled={!anyStored}
-          onPress={() => persistUiScale({ font: null, density: null })}
-          style={({ pressed }) => [{ paddingHorizontal: spacing.md, paddingVertical: spacing.sm }, !anyStored && { opacity: 0.45 }, pressed && { opacity: 0.6 }]}
-        >
-          <Text style={{ color: colors.textSecondary }}>{tr('settings.copy.102')}</Text>
-        </Pressable>
-      </View>
+      <UiScalePreview compact={desktop} action={desktop ? reset : undefined} />
+      {!desktop && <View style={[s.row, { justifyContent: 'flex-end' }]}>{reset}</View>}
     </View>
   );
 }
 
-/** A sample agent row + a chat bubble pair + a button, built from the real primitives. */
-export function UiScalePreview() {
+/** Use the same list metrics as chat. Desktop shows just the row to keep theme controls in view. */
+export function UiScalePreview({ compact = false, action }: { compact?: boolean; action?: ReactNode } = {}) {
   useTranslation();
   const st = makePreviewStyles();
   return (
-    <View style={st.frame} testID="settings-ui-scale-preview" accessibilityLabel={tr('settings.copy.101')}>
-      <Text style={st.caption}>{tr('settings.copy.101')}</Text>
-      <View style={st.row}>
+    <View style={[st.frame, compact && st.compactFrame]} testID="settings-ui-scale-preview" accessibilityLabel={tr('settings.copy.101')}>
+      {compact ? (
+        <View style={st.previewHead}>
+          <Text style={st.previewTitle}>{tr('settings.scale.example')}</Text>
+          {action}
+        </View>
+      ) : <Text style={st.caption}>{tr('settings.copy.101')}</Text>}
+      <View style={[st.row, compact && st.sample]}>
         <View style={st.avatar}>
           <AliasAvatar alias={tr('settings.copy.156')} size={agentRowGeometry(uiScale().listDense, uiScale().densityFactor).avatar} fixedSize />
           <View style={[st.dot, { backgroundColor: colors.running, borderColor: colors.card }]} />
@@ -162,25 +172,27 @@ export function UiScalePreview() {
         <View style={st.body}>
           <View style={st.line}>
             <Text dense numberOfLines={1} style={st.name}>{tr('settings.copy.156')}</Text>
-            <Ionicons name="pin" size={12} color={colors.textMuted} />
+            {!compact && <Ionicons name="pin" size={12} color={colors.textMuted} />}
             <Text dense style={st.time}>10:24</Text>
           </View>
           <View style={st.line}>
             <Text dense numberOfLines={1} style={st.preview}>{tr('settings.copy.157')}</Text>
-            <View style={st.badge}><Text dense style={st.badgeText}>2</Text></View>
+            {!compact && <View style={st.badge}><Text dense style={st.badgeText}>2</Text></View>}
           </View>
         </View>
       </View>
-      <View style={st.chat}>
-        <View style={[st.bubble, st.bubbleThem]}><Text style={st.bubbleText}>{tr('settings.copy.158')}</Text></View>
-        <View style={[st.bubble, st.bubbleMe]}><Text style={[st.bubbleText, { color: colors.onBubbleMine }]}>{tr('settings.copy.159')}</Text></View>
-      </View>
-      <View style={st.buttons}>
-        <View style={st.button}>
-          <Ionicons name="send" size={16} color={colors.textSecondary} />
-          <Text style={st.buttonText}>{tr('settings.copy.72')}</Text>
+      {!compact && <>
+        <View style={st.chat}>
+          <View style={[st.bubble, st.bubbleThem]}><Text style={st.bubbleText}>{tr('settings.copy.158')}</Text></View>
+          <View style={[st.bubble, st.bubbleMe]}><Text style={[st.bubbleText, { color: colors.onBubbleMine }]}>{tr('settings.copy.159')}</Text></View>
         </View>
-      </View>
+        <View style={st.buttons}>
+          <View style={st.button}>
+            <Ionicons name="send" size={16} color={colors.textSecondary} />
+            <Text style={st.buttonText}>{tr('settings.copy.72')}</Text>
+          </View>
+        </View>
+      </>}
     </View>
   );
 }
@@ -188,6 +200,10 @@ export function UiScalePreview() {
 // Built per render (cheap, a handful of entries): it must follow both the theme and the scale.
 const makePreviewStyles = () => { const g = agentRowGeometry(uiScale().listDense, uiScale().densityFactor); return StyleSheet.create({
   frame: { marginHorizontal: spacing.md, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.surface, backgroundColor: colors.card, overflow: 'hidden' },
+  compactFrame: { marginTop: 0, marginHorizontal: 0, borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent', marginBottom: spacing.md },
+  previewHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: spacing.lg, paddingRight: spacing.xs, flexWrap: 'wrap' },
+  previewTitle: { color: colors.textSecondary, fontSize: 12, fontWeight: '500' },
+  sample: { marginHorizontal: spacing.lg, backgroundColor: colors.subtleFill, borderRadius: radius.control },
   caption: { color: colors.textMuted, fontSize: 11, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   // Same geometry and list text as AgentsScreen's phone row (makeRowStyles / agentRowGeometry).
   row: { flexDirection: 'row', alignItems: 'center', gap: g.gap, minHeight: g.height, paddingHorizontal: g.padX, paddingVertical: g.padY },
