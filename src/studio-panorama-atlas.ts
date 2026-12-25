@@ -1,9 +1,42 @@
 import type { StudioSky } from './studio-palette';
-import type { ProjectedPanorama3DFrame } from './studio-panorama-3d';
+import type { ProjectedPanorama3DFrame, ProjectedStar3D } from './studio-panorama-3d';
 
 // Keep the map background neutral in both the canvas and native SVG renderers.
 export const PAPER_SKY = { center: '#FFFEFC', middle: '#FBFCFC', edge: '#F6F8FA' };
 export const NIGHT_SKY = { center: '#132C59', middle: '#0B1732', edge: '#060B16' };
+
+// Projector mode draws light from the existing team centres, leaving the
+// roster, hierarchy and interaction geometry entirely in the projection.
+export const STAGE_SKY: StudioSky = { center: '#0B2035', middle: '#071426', edge: '#030915' };
+
+export function stageOpacity(person: ProjectedStar3D, overview: boolean) {
+  if (!overview || !person.star.isUngrouped || person.star.visualStatus === 'offline') return person.alpha;
+  return Math.max(person.alpha, .41 + .24 * person.depthNorm);
+}
+
+function teamLight(ctx: CanvasRenderingContext2D, frame: ProjectedPanorama3DFrame, moving: boolean) {
+  if (frame.zoomStage !== 'out' || !frame.teams.length) return;
+  // Large atmospheric patches follow departments, small pools follow teams.
+  // Bake them into the existing background once, never in the animation loop.
+  const wash = (x: number, y: number, radius: number, color: string, alpha: number) => {
+    const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    light.addColorStop(0, `rgba(${color},${alpha})`);
+    light.addColorStop(.46, `rgba(${color},${alpha * .40})`);
+    light.addColorStop(1, `rgba(${color},0)`);
+    ctx.fillStyle = light;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  };
+  const tints = { ice: '40,138,245', periwinkle: '82,104,225', champagne: '16,165,184' };
+  for (const d of frame.domains.slice(0, 6)) {
+    wash(d.atmoX, d.atmoY, Math.max(70, d.atmoR), tints[d.domain.tint], .14);
+  }
+  if (moving) return;
+  for (const { x, y, r, team } of frame.teams) {
+    const radius = Math.min(165, Math.max(40, r * 1.86));
+    wash(x, y, radius, tints[team.domainTint], .30);
+    wash(x, y, radius * .54, '112,206,255', .12);
+  }
+}
 
 // Cap only the background. The main canvas always paints the people,
 // handoffs, and labels from the current projection at its own resolution.
@@ -52,7 +85,8 @@ export function paintBackdrop(target: CanvasRenderingContext2D, frame: Projected
   shade.addColorStop(1, sky.edge);
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
-  drawRelief(ctx, frame, day, moving, sky.tint);
+  if (!day && sky === STAGE_SKY) teamLight(ctx, frame, moving);
+  else drawRelief(ctx, frame, day, moving, sky.tint);
   if (!moving) surface.still = { frame, day, sky };
   target.drawImage(ctx.canvas, 0, 0, width, height);
 }

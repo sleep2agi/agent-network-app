@@ -22,6 +22,7 @@ export function StudioOnStage({ members, width, online, total, onLocate }: {
   const W = P.workspace;
   const working = members.filter(m => m.status === 'working');
   const [offset, setOffset] = useState(0);
+  const spacious = width >= 900;
   const count = Math.min(4, Math.max(1, Math.floor((width - 260) / 304)));
   const index = offset >= working.length ? 0 : Math.floor(offset / count) * count;
   const more = working.length > count;
@@ -29,12 +30,13 @@ export function StudioOnStage({ members, width, online, total, onLocate }: {
   return (
     <View testID="studio-on-stage" style={{ flexDirection: 'row', alignItems: 'center', gap: 12,
       paddingHorizontal: 22, height: 82, borderTopColor: W.line, borderTopWidth: 1, backgroundColor: P.topbarBg }}>
-      <View style={{ gap: 3, minWidth: 126, marginRight: 8 }}>
-        <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 18, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-          {t('studio.liveTeamStatus', { count: working.length })}
-        </Text>
+      <View style={{ gap: 2, minWidth: 144, marginRight: 4, borderRightWidth: 1, borderRightColor: W.line, paddingRight: spacious ? 24 : 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
+          <Text fixedSize style={{ color: P.textBright, fontSize: spacious ? 31 : 23, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{total}</Text>
+          <Text numberOfLines={1} style={{ color: P.text, fontSize: spacious ? 15 : 13, fontWeight: '500' }}>{t('studio.teamMembers')}</Text>
+        </View>
         <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 13, fontVariant: ['tabular-nums'] }}>
-          {t('studio.orgOnline', { n: online })} / {total}
+          {t('studio.orgOnline', { n: online })} · {t('studio.liveTeamStatus', { count: working.length })}
         </Text>
       </View>
       {working.slice(index, next).map(m => (

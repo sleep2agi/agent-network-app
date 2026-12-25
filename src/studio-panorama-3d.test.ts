@@ -4,7 +4,7 @@
 //   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
 //   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
 import assert from 'node:assert/strict';
-import { coastlines, paintBackdrop, paperTeams } from './studio-panorama-atlas';
+import { coastlines, paintBackdrop, paperTeams, stageOpacity, STAGE_SKY } from './studio-panorama-atlas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import type { StudioMember, StudioRequirementItem } from './studio-model';
@@ -675,6 +675,34 @@ await test('hover reuses only the same stationary terrain, never a travel pass o
   paintBackdrop(target, shifted, false, false, warm);
   paintBackdrop(target, shifted, false, false);
   assert.equal(painted.length, 8, 'reuse the matching sky but repaint when returning to classic blue');
+});
+
+await test('presentation shows the existing roster and caches light without adding work on hover', () => {
+  const { members, orgData } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData });
+  const frame = projectPanorama3DFrame({ scene, width: 1920, height: 1000, camera: PANORAMA_3D_HOME_CAMERA });
+  const before = frame.stars.map(p => [p.star.nodeId, p.x, p.y, p.r, p.alpha]);
+  const fills: number[] = [];
+  const scratch = Object.assign(new EventTarget(), { width: 0, height: 0 });
+  const ctx = {
+    canvas: scratch, setTransform() {}, createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect: () => fills.push(scratch.width),
+  };
+  const target = { canvas: { ownerDocument: { createElement: () => ({ getContext: () => ctx }) } }, drawImage() {} } as unknown as CanvasRenderingContext2D;
+  paintBackdrop(target, frame, false, false, STAGE_SKY);
+  const first = fills.length;
+  assert.ok(first > 1);
+  paintBackdrop(target, frame, false, false, STAGE_SKY);
+  assert.equal(fills.length, first);
+  paintBackdrop(target, frame, false, true, STAGE_SKY);
+  assert.ok(fills.length - first < first);
+  assert.equal(fills.at(-1), 160);
+  assert.ok(frame.stars.some(p => stageOpacity(p, true) > p.alpha));
+  for (const p of frame.stars) {
+    assert.equal(stageOpacity(p, false), p.alpha);
+    if (!p.star.isUngrouped || p.star.visualStatus === 'offline') assert.equal(stageOpacity(p, true), p.alpha);
+  }
+  assert.deepEqual(frame.stars.map(p => [p.star.nodeId, p.x, p.y, p.r, p.alpha]), before);
 });
 
 await test('team relief closes each footprint and its holes, including the edge of the viewport', () => {
