@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { AppSwitch } from './AppSwitch';
 import { fetchNodeConfig, updateNodeConfig, type HubConfig, type NodeConfigRead } from './api';
 import { useTranslation } from './i18n-react';
@@ -25,6 +25,18 @@ export function ParallelSessions(props: Props) {
   if (!nodeId || props.active === false) return null;
   return <CapacityPanel key={JSON.stringify([cfg.serverUrl, cfg.profileId, cfg.networkId, cfg.username, nodeId, alias])}
     {...props} cfg={stableConfig} nodeId={nodeId} />;
+}
+
+// RN Web's Switch only covers the track. A wrapping label delegates the
+// entire row to its one native checkbox, including disabled and keyboard use.
+function SwitchRow({ children, disabled }: { children: React.ReactNode; disabled: boolean }) {
+  const row = { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm } as const;
+  if (Platform.OS === 'web') {
+    return <label style={{ ...row, display: 'flex', cursor: disabled ? 'default' : 'pointer', userSelect: 'none' }}>
+      {children}
+    </label>;
+  }
+  return <View style={row}>{children}</View>;
 }
 
 function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props & { nodeId: string }) {
@@ -187,11 +199,11 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
       {proposed && state && !state.blocked && <View style={{ gap: spacing.sm }}>
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.xl : spacing.sm }}>
           <View style={{ flex: wide ? 1 : undefined, gap: spacing.xs }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm }}>
+            <SwitchRow disabled={!canEdit}>
               <Text style={[label, { flex: 1 }]}>{t('parallel.enable')}</Text>
               <AppSwitch hitSlop={12} testID="parallel-switch" accessibilityLabel={t('parallel.enable')} value={proposed.enabled} disabled={!canEdit}
                 onValueChange={enabled => edit({ ...proposed, enabled })} />
-            </View>
+            </SwitchRow>
             <Text style={hint}>{t(freshAfterRestart ? 'parallel.renew' : dirty && !proposed.enabled ? 'parallel.disable' : 'parallel.help')}</Text>
           </View>
           {proposed.enabled && <View style={{ width: wide ? 260 : '100%', gap: spacing.sm }}>
