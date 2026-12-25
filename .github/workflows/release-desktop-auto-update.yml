@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.804:
+            - 团队全景缩放与打开速度：缩放全景时在原有圆点基础上按空间显示最多 20 / 36 个真实员工头像，优先选中、协作中和正在工作的同事，点照片沿用原选人与协作操作；打开作战室仍按需加载并在就绪后直接显示，减少首次等待。 / Studio panorama zoom and faster opening: zooming the panorama now reveals real employee portraits on top of the original points (up to 20, then 36) with priority for selected, collaborating and working teammates, while photo clicks keep the existing selection and collaboration actions; the Studio page still loads on demand and mounts as soon as ready to reduce first-open wait.
+
             What's new in 0.2.803:
             - 桌面任务看板进展与指派：提示条优先显示最新评论；标签修改后可点「看进展」按需查看该任务近期动态中的最新两条回复，并可直接为无人负责的可编辑任务打开原负责人选择器；过时评论会回退显示未勾选项。 / Desktop task board replies and assignment: the attention strip now leads with the latest comment, opens Replies on demand to show the two most recent replies after a tag change, and opens the existing owner picker for editable unassigned cards; outdated comments fall back to the unchecked step.
 
@@ -2646,30 +2649,6 @@ jobs:
 
             What's new in 0.2.349:
             - 改进：手机端更新日志搜索也有清除按钮（和桌面一致）。
-
-            What's new in 0.2.348:
-            - 新增：手机上也能搜更新日志（和桌面同一套：版本号或内容，`v` 前缀可省）。
-
-            What's new in 0.2.347:
-            - 改进：更新日志搜索框有内容时显示清除按钮（不用记 Esc）。
-
-            What's new in 0.2.346:
-            - 改进：左栏项目 / 标签过滤支持拼音首字母（例如 `yh` 能搜到「用户管理」），和军团搜索同一套规则。
-
-            What's new in 0.2.345:
-            - 改进：更新日志搜索没有结果时显示「没有匹配的版本或内容」，不再是一片空白。
-
-            What's new in 0.2.344:
-            - 改进：更新日志搜索可以照抄界面上的写法输入（`v0.2.343` 与 `0.2.343` 都能搜到）。
-
-            What's new in 0.2.343:
-            - 改进：左栏项目 / 标签过滤没有结果时显示「无匹配项目 / 无匹配标签」，不再是空白一片。
-
-            What's new in 0.2.342:
-            - 新增：更新日志页顶部可以搜索（版本号或内容），不用再从 280+ 条里一路滚。
-
-            What's new in 0.2.341:
-            - 改进：看板列的收起状态会被记住，重开客户端不用每次重新收一遍。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
