@@ -157,7 +157,7 @@ export function UiScalePreview({ compact = false, action }: { compact?: boolean;
   useTranslation();
   const st = makePreviewStyles();
   return (
-    <View style={[st.frame, compact && st.compactFrame]} testID="settings-ui-scale-preview" accessibilityLabel={tr('settings.copy.101')}>
+    <View style={compact ? st.compactFrame : st.frame} testID="settings-ui-scale-preview" accessibilityLabel={tr('settings.copy.101')}>
       {compact ? (
         <View style={st.previewHead}>
           <Text style={st.previewTitle}>{tr('settings.scale.example')}</Text>
@@ -200,7 +200,7 @@ export function UiScalePreview({ compact = false, action }: { compact?: boolean;
 // Built per render (cheap, a handful of entries): it must follow both the theme and the scale.
 const makePreviewStyles = () => { const g = agentRowGeometry(uiScale().listDense, uiScale().densityFactor); return StyleSheet.create({
   frame: { marginHorizontal: spacing.md, marginTop: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.surface, backgroundColor: colors.card, overflow: 'hidden' },
-  compactFrame: { marginTop: 0, marginHorizontal: 0, borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent', marginBottom: spacing.md },
+  compactFrame: { marginBottom: spacing.md, overflow: 'hidden' },
   previewHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: spacing.lg, paddingRight: spacing.xs, flexWrap: 'wrap' },
   previewTitle: { color: colors.textSecondary, fontSize: 12, fontWeight: '500' },
   sample: { marginHorizontal: spacing.lg, backgroundColor: colors.subtleFill, borderRadius: radius.control },
