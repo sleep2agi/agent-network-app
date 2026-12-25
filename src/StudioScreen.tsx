@@ -56,7 +56,7 @@ import {
   type PanoramaPermissionUiState,
 } from './studio-panorama-interaction';
 import type { PanoramaStatusFilter, PanoramaTeamDisc } from './studio-panorama-model';
-import { studioLayout } from './studio-layout';
+import { studioBoardShelf, studioLayout } from './studio-layout';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
   resolveBoardCardTarget,
@@ -150,7 +150,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     [externalAdapters, cfg.serverUrl, cfg.token, cfg.networkId],
   );
   const showModelInfo = useShowModelInfo();
-  const data = useStudioData(cfg, { allLabel, externalAdapters: effectiveAdapters, showModelInfo });
+  const data = useStudioData(cfg, {
+    allLabel, externalAdapters: effectiveAdapters, showModelInfo,
+    progressiveMap: Platform.OS === 'web' && wide && !mobileVisit,
+  });
 
   // Restore after the Hub has returned the departments visible to this user.
   // No cached staff, tasks or permissions are carried across a remount.
@@ -506,6 +509,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   }, []);
 
   const desktopMap = wide && showPanorama;
+  const openingMap = desktopMap && topology.allNodes.length > 0 ? data.pendingDetails : undefined;
   const fullscreen = useWindowFullscreen();
   const fullscreenSupported = isWindowFullscreenSupported(Platform.OS);
   const fullscreenLabel = t(fullscreen ? 'nav.fullscreenExit' : 'nav.fullscreenEnter', {
@@ -1171,7 +1175,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             </>
           )}
         </View>
-      ) : showPanorama && (wide || pane === 'map') && !data.loading && topology.allNodes.length > 0 ? (
+      ) : showPanorama && (wide || pane === 'map') && (!data.loading || openingMap) && topology.allNodes.length > 0 ? (
         <StudioPanoramaCanvas
           members={data.members}
           presenting={presenting}
@@ -1227,7 +1231,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       {mapControls}
                     </View>
                   )}
-                  {data.loading ? (
+                  {data.loading && !openingMap ? (
                     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
                       <ActivityIndicator color={P.cyan} />
                     </View>
@@ -1318,6 +1322,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 <StudioOnStage members={data.members} online={data.metrics.onlineCount} total={data.metrics.totalMembers}
                   width={size.width} onLocate={chooseNode} />
               )}
+              {openingMap?.tasks && (
+                <View testID="studio-roster-progress" style={{
+                  height: studioBoardShelf(1, false, true).height, flexDirection: 'row', gap: 10,
+                  alignItems: 'center', justifyContent: 'center', borderTopWidth: 1,
+                  borderTopColor: P.workspace.line, backgroundColor: P.railBg,
+                }}>
+                  <ActivityIndicator size="small" color={P.workspace.accent} />
+                  <Text style={{ color: P.workspace.secondary, fontSize: 13 }}>{t('studio.syncTasks')}</Text>
+                </View>
+              )}
               {(wide ? !showOrg && !presenting && boardItems.length > 0 : pane === 'board') && (
                 <StudioProjectBoard
                   key={data.selectedOrgId}
@@ -1369,6 +1383,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   cfg={cfg} networkId={chat.networkId} alias={chat.alias}
                   desktop={Platform.OS === 'web' && !mobileVisit} hideBack studioDocked
                   estimatedPaneWidth={wide ? side : size.width} onBack={closeChat} />
+              </View>
+            ) : openingMap?.activity && !selectedMemberId ? (
+              <View style={{ width: side, padding: 20, gap: 10, backgroundColor: P.railBg,
+                borderLeftWidth: 1, borderLeftColor: P.railBorder }}>
+                <Text style={{ color: P.workspace.secondary, fontSize: 13 }}>{t('studio.hudOnline')}</Text>
+                <Text style={{ color: P.text, fontSize: 23, fontWeight: '500', fontVariant: ['tabular-nums'] }}>
+                  {data.metrics.onlineCount} / {data.metrics.totalMembers}
+                </Text>
+                <Text style={{ color: P.workspace.secondary, fontSize: 13 }}>{t('studio.syncHandoffs')}</Text>
               </View>
             ) : <StudioRightHud
               key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}

@@ -80,6 +80,8 @@ registerTranslations({
   'studio.modeExternal': ['实时实景增强模式', 'Live snapshot enhanced mode'],
   'studio.statsMembers': ['全部 {total} · 运行中 {working} · 在线 {online}', 'Total {total} · Working {working} · Online {online}'],
   'studio.statsReqs': ['未完成 {active} · 已完成 {done}', 'Open {active} · Done {done}'],
+  'studio.syncTasks': ['正在同步任务…', 'Loading tasks…'],
+  'studio.syncHandoffs': ['正在同步协作记录…', 'Loading recent handoffs…'],
   'studio.refreshDuration': ['上次数据刷新用时 {ms} 毫秒', 'Last data refresh took {ms} ms'],
   'studio.liveOnline': ['LIVE · {online}/{total} 在岗', 'LIVE · {online}/{total} online'],
   'studio.appearance': ['作战室主题', 'Room theme'],

@@ -39,7 +39,7 @@ import {
 import { STUDIO_GROUP_ACCENTS, STUDIO_PALETTE, studioPalette, pickStudioGroupAccent } from './studio-palette';
 import { resolvePalette, setThemeMode, themeMode, THEME_STYLE_IDS } from './theme';
 import { parseStudioChoice, resolveStudioPalette } from './studio-client-theme';
-import { fetchStudioBaseSnapshot } from './use-studio-data';
+import { fetchStudioBaseSnapshot, type StudioBaseFetchDeps } from './use-studio-data';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -551,6 +551,67 @@ await (async () => {
   assert.equal(resNoNet.nodes.length, 1);
   assert.equal(resNoNet.sessions.length, 1);
   assert.equal(resNoNet.orgData?.departments.length, 1);
+
+  // #6805 A slow optional panel must not gate the map or cause a second
+  // Hub read. Keep the other panel when its data is already available.
+  const cfg = { ...noNetCfg, networkId: 'net_anet' };
+  const deps: StudioBaseFetchDeps = {
+    fetchAuthMe: async () => null,
+    fetchOrg: async () => sampleOrg,
+    fetchHubNodes: async () => ({ nodes: liveNodes }),
+    fetchScopedStatus: async () => ({ sessions: liveSessions }),
+    fetchStatus: async () => ({ sessions: [] }),
+    listRequirementsFull: async () => ({ rows: [], capabilities: [], truncated: false }),
+    fetchOrgLiveFlow: async () => ({ kind: 'ok', snapshot: {
+      window_minutes: 15, events: [], cursor: null, etag: null, source: 'live-flow', edges: [],
+    } }),
+  };
+  for (const slow of ['tasks', 'activity', 'both', 'neither', 'aborted', 'no-org', 'unscoped']) {
+    const ctrl = new AbortController();
+    let reads = 0;
+    let taskReads = 0;
+    let feedReads = 0;
+    const partial: string[] = [];
+    const gate = new Promise<void>(resolve => setTimeout(resolve, 140));
+    const complete = await fetchStudioBaseSnapshot(cfg, {
+      signal: ctrl.signal,
+      onRoster: preview => {
+        assert.equal(preview.network, 'net_anet');
+        assert.equal(preview.org, sampleOrg);
+        assert.equal(preview.nodes, liveNodes);
+        assert.equal(preview.sessions, liveSessions);
+        partial.push([preview.requirements && 'tasks', preview.activity && 'activity'].filter(Boolean).join(','));
+      },
+      deps: {
+        ...deps,
+        fetchOrg: async () => slow === 'no-org' ? null : sampleOrg,
+        fetchHubNodes: async c => {
+          reads++;
+          return { nodes: slow === 'unscoped' && c.networkId ? [] : liveNodes };
+        },
+        fetchScopedStatus: async () => {
+          if (slow === 'aborted') queueMicrotask(() => ctrl.abort());
+          return { sessions: slow === 'unscoped' ? [] : liveSessions };
+        },
+        listRequirementsFull: async c => {
+          taskReads++;
+          if (slow !== 'neither' && slow !== 'activity') await gate;
+          return deps.listRequirementsFull(c);
+        },
+        fetchOrgLiveFlow: async c => {
+          feedReads++;
+          if (slow === 'both' || slow === 'activity') await gate;
+          return deps.fetchOrgLiveFlow(c);
+        },
+      },
+    });
+    assert.deepEqual(partial, slow === 'tasks' ? ['activity'] : slow === 'activity' ? ['tasks'] : slow === 'both' ? [''] : [], slow);
+    assert.equal(complete.rosterNetwork, slow === 'unscoped' ? null : cfg.networkId);
+    assert.equal(complete.nodes, liveNodes);
+    assert.equal(reads, slow === 'unscoped' ? 2 : 1);
+    assert.equal(taskReads, reads);
+    assert.equal(feedReads, 1);
+  }
 
   // 2) Stale cfg.networkId where scoped calls fail/return empty must recover via unscoped fallback
   //    AND normalizeStudioMembers must synthesize members from live sessions if nodes[] is empty.
