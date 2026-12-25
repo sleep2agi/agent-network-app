@@ -519,7 +519,6 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
     'studio-executing-count',
     'studio-top-search',
     'studio-call-launcher',
-    'studio-live-pill',
     'studio-present',
     'studio-appearance',
     'studio-theme-menu',
@@ -569,6 +568,13 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
       prevId = id;
     }
 
+    // Data status belongs to the refresh control and takes no space beside Call.
+    const refresh = res.boxes.get('studio-refresh')!;
+    const dot = res.boxes.get('studio-refresh-status');
+    assert(dot && dot.width > 0 && dot.x >= refresh.x && dot.x + dot.width <= refresh.x + refresh.width,
+      `${vp.label}: sync indicator inside refresh button`);
+    assert(!res.boxes.has('studio-live-pill'), `${vp.label}: no separate latency badge`);
+
     // Zero-width text guard on every visible topbar text node
     const topbarTexts = res.texts.filter(t => t.y >= topbar.y && t.y < topbar.y + topbar.height);
     assert(topbarTexts.length >= 5, `${vp.label}: topbar labels rendered (${topbarTexts.length})`);
@@ -580,6 +586,23 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
       `hud=${Math.round(hud.width)}×${Math.round(hud.height)}, board=${Math.round(board.width)}×${Math.round(board.height)}, ` +
       `topbarEnd=${Math.round(prevRight)}/${vp.w}`,
     );
+  }
+});
+
+test('English view tabs leave space to search and call in narrow workspaces', () => {
+  setLanguagePreference('en');
+  try {
+    for (const [os, width] of [['android', 620], ['android', 704], ['web', 916]] as const) {
+      const res = renderStudioViewport({ os, workspaceWidth: width, workspaceHeight: 560 });
+      const bar = res.boxes.get('studio-topbar')!;
+      const search = res.boxes.get('studio-top-search')!;
+      const call = res.boxes.get('studio-call-launcher')!;
+      const labels = res.texts.filter(t => t.y < bar.y + bar.height).map(t => t.text);
+      assert(labels.includes(width < 820 ? 'Map' : 'Team map') && labels.includes('Call'), `${width}: tabs and Call visible`);
+      assert(search.width > 0 && search.x + search.width <= call.x, `${width}: search stays left of Call`);
+    }
+  } finally {
+    setLanguagePreference('zh');
   }
 });
 

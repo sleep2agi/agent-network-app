@@ -31,17 +31,19 @@ export function StudioCallLauncher(props: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const label = t('studio.call.voiceCall');
+  const inCall = !!props.activeTarget;
   return <>
     <Pressable testID="studio-call-launcher" accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ expanded: open }} hitSlop={4}
+      accessibilityState={{ expanded: open }} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
       onPress={() => { props.onOpen(); setOpen(true); }}
       style={({ pressed, hovered, focused }: Interaction) => ({
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-        height: 34, paddingHorizontal: props.compact ? 9 : 14, borderRadius: radius.item,
-        backgroundColor: P.workspace.success, opacity: pressed ? .72 : hovered || focused ? .88 : 1,
+        height: Platform.OS === 'web' ? 32 : 40, paddingHorizontal: props.compact ? 7 : 10, borderRadius: radius.item,
+        borderWidth: 1, borderColor: focused ? P.cyan : hovered ? P.cyanBorder : 'transparent',
+        backgroundColor: pressed ? P.cardHoverBg : inCall ? P.emeraldSoft : P.cyanSoft,
       })}>
-      <Ionicons name="call" size={16} color={P.shellBg} />
-      <Text numberOfLines={1} style={{ color: P.shellBg, fontSize: 13, fontWeight: '600' }}>
+      <Ionicons name={inCall ? 'call' : 'call-outline'} size={16} color={inCall ? P.workspace.success : P.cyan} />
+      <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '500' }}>
         {props.compact ? t('studio.call.short') : label}
       </Text>
     </Pressable>
@@ -69,7 +71,7 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading
         borderRadius: radius.surface, borderWidth: 1, borderColor: P.border, backgroundColor: P.panelBg,
       }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Ionicons name="call" size={19} color={P.workspace.success} />
+          <Ionicons name="call-outline" size={19} color={P.cyan} />
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: 18, fontWeight: '600', color: P.textBright }}>
             {t('studio.call.voiceCall')}
           </Text>
@@ -87,7 +89,7 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading
           </Pressable>
         ) : <>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 40,
-            backgroundColor: P.inputBg, borderRadius: radius.item, borderWidth: 1, borderColor: focused ? P.workspace.success : P.borderBright }}>
+            backgroundColor: P.inputBg, borderRadius: radius.item, borderWidth: 1, borderColor: focused ? P.cyan : P.borderBright }}>
             <Ionicons name="search-outline" size={16} color={P.textSecondary} />
             <TextInput testID="studio-call-search" accessibilityLabel={t('studio.call.search')} placeholder={t('studio.call.search')}
               placeholderTextColor={P.textMuted} autoFocus={Platform.OS === 'web'} autoCorrect={false} autoCapitalize="none"
@@ -117,7 +119,7 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading
                       {[t(member.status === 'working' ? 'studio.nodeWorkingLive' : 'studio.nodeStatusOnline'), detail].filter(Boolean).join(' · ')}
                     </Text>
                   </View>
-                  <Ionicons name="call-outline" size={19} color={P.workspace.success} />
+                  <Ionicons name="call-outline" size={19} color={P.cyan} />
                 </Pressable>
               )} />
           </> : (

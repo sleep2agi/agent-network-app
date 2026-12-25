@@ -129,6 +129,7 @@ try {
   await page.addInitScript({ content: `if (window === window.top) (${initScript})({ theme: 'light' });` });
   await page.addInitScript(() => {
     if (window !== window.top) return;
+    localStorage.setItem('theme_style_v1', 'warm-glow');
     const now = new Date().toISOString();
     const count = Number(new URL(location.href).searchParams.get('people')) || 495;
     const groupCount = count === 21 ? 8 : count === 14 ? 6 : 45;
@@ -181,17 +182,20 @@ try {
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
   // #6414: All-network default lands on Panorama with one-click fallback to Classic view.
   await page.getByTestId('studio-panorama-canvas').waitFor();
+  await item('refresh-status').waitFor();
+  assert(await item('call-launcher').isVisible());
+  assert.doesNotMatch(await item('topbar').innerText(), /\d+\s*(ms|毫秒)/);
+  assert.match(await item('refresh').getAttribute('title'), /\d+\s*(ms|毫秒)/);
   await item('board-rows').waitFor();
   const firstPage = page.locator('[data-testid^="studio-req-"]');
   assert.equal(await firstPage.count(), 3);
   const preview = await firstPage.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
   assert.equal(new Set(preview.map(card => card.y)).size, 1);
   assert(preview.every(card => card.width >= 246 && card.height >= 80 && card.bottom <= page.viewportSize().height));
-  await item('summary-toggle').click();
-  assert.equal(await item('summary-toggle').getAttribute('aria-expanded'), 'true');
-  assert(await item('summary-details').isVisible());
-  await item('summary-toggle').click();
-  assert.equal(await item('summary-toggle').getAttribute('aria-expanded'), 'false');
+  // The reading rail shows the roster and activity directly, without a summary toggle.
+  assert(await item('hud-ledger').isVisible());
+  assert(await item('hud-pulse').isVisible());
+  assert.equal(await item('summary-toggle').count(), 0);
   assert.equal(await item('summary-details').count(), 0);
   assert.equal(await item('board-zone').getByTestId('studio-progress-pct').count(), 1);
   const heightBefore = (await item('canvas-zone').boundingBox()).height;
@@ -234,14 +238,14 @@ try {
 
   const surface = () => item('screen').evaluate(el => getComputedStyle(el).backgroundColor);
   const rail = () => page.getByTestId('desktop-rail').evaluate(el => getComputedStyle(el).backgroundColor);
-  assert.equal(await surface(), 'rgb(244, 247, 252)');
-  assert.equal(await rail(), 'rgb(255, 255, 255)');
+  assert.equal(await surface(), 'rgb(250, 246, 240)');
+  assert.equal(await rail(), 'rgb(243, 236, 226)');
   await item('appearance').click();
-  assert.equal(await surface(), 'rgb(8, 11, 18)');
-  assert.equal(await rail(), 'rgb(13, 17, 26)');
+  assert.equal(await surface(), 'rgb(20, 18, 16)');
+  assert.equal(await rail(), 'rgb(16, 14, 12)');
   await item('appearance').click();
-  assert.equal(await surface(), 'rgb(244, 247, 252)');
-  assert.equal(await rail(), 'rgb(255, 255, 255)');
+  assert.equal(await surface(), 'rgb(250, 246, 240)');
+  assert.equal(await rail(), 'rgb(243, 236, 226)');
   const recent = await page.evaluate(mapGeometry);
   assert.equal(recent.nodes, 7);
   assert(recent.edges > 0);
@@ -276,7 +280,11 @@ try {
   assert.deepEqual(full.hits, []);
   await item('recent').click();
   await item('overview-node-n_0').waitFor();
+  // An unfolded device now uses the docked layout. A phone-height workspace still has tabs.
   await page.setViewportSize({ width: 1024, height: 560 });
+  await item('hud-zone').waitFor();
+  assert.equal(await item('tab-board').count(), 0);
+  await page.setViewportSize({ width: 1024, height: 458 });
   await item('tab-activity').click();
   await item('hud-pulse').waitFor();
   await item('tab-board').click();
@@ -287,7 +295,7 @@ try {
   const compactCards = await pageTwo.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
   assert.equal(new Set(compactCards.map(card => card.y)).size, 2);
   assert.equal(new Set(compactCards.map(card => card.x)).size, 5);
-  assert(compactCards.every(card => card.height >= 130 && card.bottom <= 560 && card.right <= 1024));
+  assert(compactCards.every(card => card.height >= 128 && card.bottom <= 458 && card.right <= 1024));
   const anchor = await pageTwo.last().getAttribute('data-testid');
   const border = () => page.getByTestId(anchor).evaluate(el => getComputedStyle(el).borderTopColor);
   const before = await border();
@@ -351,7 +359,8 @@ try {
   await item('hud-screen-stock').waitFor();
   assert.equal(await frames.count(), 2);
   await chooseOrg('d1');
-  await item('hud-org-status').waitFor();
+  await item('hud-screens').waitFor({ state: 'detached' });
+  await item('hud-ledger').waitFor();
   assert.equal(await page.locator('iframe').count(), 0);
   await chooseOrg('d0');
   await item('hud-screen-line').click();
@@ -363,7 +372,7 @@ try {
   }, version);
   await waitForStock(1);
   const modal = item('screen-preview-modal');
-  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(246, 249, 253)');
+  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(250, 246, 240)');
   assert((await stage.boundingBox()).height > (await modal.boundingBox()).height * 0.70);
   // Drive the refresh handler without changing the current screen.
   const refresh = async next => {
@@ -382,7 +391,8 @@ try {
   await item('preview-retry-btn').waitFor();
   await item('hud-screens-unauthorized').waitFor({ state: 'attached' });
   assert.equal(await item('preview-live-badge').count(), 0);
-  assert.equal(await item('live-pill').count(), 0);
+  assert.equal(await item('refresh-status').count(), 0);
+  assert.doesNotMatch(await item('refresh').getAttribute('title'), /\d+\s*(ms|毫秒)/);
   assert.equal(await page.locator('iframe').count(), 0);
   await page.evaluate(() => { window.__screens.denied = false; });
   await item('preview-retry-btn').click();

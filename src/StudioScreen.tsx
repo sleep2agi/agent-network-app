@@ -4,6 +4,8 @@ import { setActiveStudioChromePalette, useStudioPalette } from './studio-appeara
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
+import { fullTextTitleRef } from './full-text-title';
+import { pointerUi } from './pointer-ui';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { isMacKeyboard } from './shortcuts-store';
@@ -103,9 +105,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const compactBar = size.width < 480;
-  // Unfolded foldables (~620–911 dp beside the rail) keep the single-row desktop bar
-  // with tighter spacing so inline tabs, execution count and search never wrap or clip.
-  const compactWide = wide && size.width < 912;
+  // Reserve room for search and Call before adding tab icons or full-length labels.
+  const compactWide = wide && size.width < 1040;
+  const shortTabs = compactWide && size.width < 820;
   // Keep the call button and search usable when the desktop rail is visible.
   const tightBar = wide && size.width < 1200;
   const inlineMapControls = wide && size.width >= 1400;
@@ -296,6 +298,13 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const empty = data.externalStatus === 'idle' && !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
   // A failed initial poll gets one automatic retry before the hook reports an error.
   const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
+  // The measured time is for fetching the workspace, not for the voice connection.
+  const [showRefreshTime, setShowRefreshTime] = useState(false);
+  const refreshDetail = !empty && !data.loading && !data.refreshing && !data.error && data.latencyMs !== null
+    && (data.externalStatus === 'idle' || data.externalStatus === 'ready')
+    ? t('studio.refreshDuration', { ms: data.latencyMs }) : null;
+  const refreshLabel = refreshDetail ? t('studio.refresh') + ' · ' + refreshDetail : t('studio.refresh');
+  const revealRefreshTime = refreshDetail ? () => setShowRefreshTime(true) : undefined;
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
   const teamMap = prefersTeamMap(isAllOrg, topology, data.externalSnapshot);
   const TeamCanvas = teamMap && graphMode !== 'people' ? StudioTeamMap : StudioTopologyCanvas;
@@ -525,8 +534,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     } : { borderRadius: radius.control, padding: 3, backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }]}>
       {(['panorama', 'organization', 'classic'] as const).map(mode => {
         const active = allViewMode === mode;
+        const title = t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic');
         return (
-          <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+          <Pressable key={mode} accessibilityRole="tab" accessibilityLabel={title} accessibilityState={{ selected: active }}
             testID={`studio-view-${mode}`} onPress={() => {
               if (active) return;
               if (showPanorama) savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter,
@@ -541,10 +551,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             })}>
             {wide && active && <View style={{ position: 'absolute', bottom: -6, height: 2, left: compactWide ? 4 : 8, right: compactWide ? 4 : 8,
               backgroundColor: P.cyan, borderRadius: radius.inline }} />}
-            {(!tightBar || size.width >= 1040) && <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
+            {!compactWide && <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
               size={wide ? 16 : 14} color={active ? P.cyan : P.textSecondary} />}
             <Text numberOfLines={1} style={{ color: active ? P.textBright : P.textSecondary, fontSize: compactWide ? 12 : wide ? 13 : 12, fontWeight: active ? '600' : '500' }}>
-              {t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic')}
+              {shortTabs ? t(mode === 'panorama' ? 'studio.shortMap' : mode === 'organization' ? 'studio.shortOrg' : 'studio.shortFlow') : title}
             </Text>
           </Pressable>
         );
@@ -737,28 +747,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               activeTarget={callState.active ? callState.target : null} compact={size.width < 1120}
               onOpen={() => { setShowResults(false); setDropdownOpen(false); }} onCall={startNodeCall} />
           )}
-          {size.width >= 540 && !empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
-            <View
-              testID="studio-live-pill"
-              accessibilityLabel={data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-                paddingHorizontal: tightBar ? 2 : 9,
-                paddingVertical: 4,
-                borderRadius: radius.pill,
-                borderWidth: wide ? 0 : 1,
-                borderColor: P.emeraldBorder,
-                backgroundColor: wide ? 'transparent' : P.emeraldSoft,
-              }}
-            >
-              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-              {!tightBar && size.width >= 640 && <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-                {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
-              </Text>}
-            </View>
-          )}
           {canPresent && (
             <Pressable testID="studio-present" accessibilityRole="button"
               accessibilityLabel={t(presenting ? 'studio.exitStage' : 'studio.present')}
@@ -798,8 +786,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           <Pressable
             testID="studio-refresh"
             accessibilityRole="button"
-            accessibilityLabel={t('studio.refresh')}
+            accessibilityLabel={refreshLabel}
+            ref={fullTextTitleRef(refreshLabel)}
+            onLongPress={pointerUi() ? undefined : revealRefreshTime}
+            onPressOut={() => setShowRefreshTime(false)}
             onPress={data.refresh}
+            hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
             disabled={data.refreshing}
             style={({ pressed }) => ({
               flexDirection: 'row',
@@ -812,11 +804,19 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               opacity: data.refreshing ? 0.55 : 1,
             })}
           >
-            {data.refreshing ? (
-              <ActivityIndicator size="small" color={P.cyan} />
-            ) : (
-              <Ionicons name="refresh-outline" size={17} color={P.textSecondary} />
-            )}
+            <View style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
+              {data.refreshing ? <ActivityIndicator size="small" color={P.cyan} /> :
+                <Ionicons name="refresh-outline" size={17} color={P.textSecondary} />}
+              {refreshDetail && <View testID="studio-refresh-status" style={{
+                position: 'absolute', top: -2, right: -2, width: 7, height: 7, borderRadius: radius.pill,
+                borderWidth: 1, borderColor: P.topbarBg, backgroundColor: P.emerald,
+              }} />}
+              {showRefreshTime && refreshDetail &&
+                <View pointerEvents="none" style={{ position: 'absolute', top: 34, right: 0, width: 196,
+                  padding: 8, borderRadius: radius.item, backgroundColor: P.dropdownBg, borderWidth: 1, borderColor: P.border }}>
+                  <Text style={{ color: P.text, textAlign: 'center', fontSize: 12 }}>{refreshDetail}</Text>
+                </View>}
+            </View>
           </Pressable>
         </View>
       </View>
