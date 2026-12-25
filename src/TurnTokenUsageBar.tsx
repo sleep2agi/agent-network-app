@@ -17,7 +17,7 @@ import './i18n-turn-token-usage';
 import {
   formatCompactTokenCount,
   formatOutputWithReasoning,
-  formatTurnUsageCompactLine,
+  formatTurnUsageParts,
   formatUsdAmount,
   resolveTurnCostDisplay,
   type SessionTurnTokenUsage,
@@ -126,7 +126,7 @@ function TurnTokenUsageDetailDialog({
   );
 }
 
-/** 单轮回复气泡下方极克制弱色单行摘要（无数据时返回 null，零占位）。 */
+/** 单轮回复摘要，窄屏按金额整组换行（无数据时返回 null，零占位）。 */
 export function TurnTokenUsageChip({
   taskId,
   usage,
@@ -140,7 +140,7 @@ export function TurnTokenUsageChip({
   useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
 
   if (!usage || !usage.has_turn_usage) return null;
-  const summaryLine = formatTurnUsageCompactLine(usage, t);
+  const { tokens, fee } = formatTurnUsageParts(usage, t);
 
   return (
     <View style={styles.chipWrap}>
@@ -154,10 +154,11 @@ export function TurnTokenUsageChip({
           (hovered || pressed) && { backgroundColor: colors.rowHover },
         ]}
       >
-        <Text dense numberOfLines={1} style={[styles.chipText, { color: colors.textMuted }]}>
-          {summaryLine}
-        </Text>
-        <Ionicons name="chevron-forward" size={11} color={colors.textMuted} />
+        <Text dense style={[styles.chipText, { color: colors.textMuted }]}>{tokens}</Text>
+        <View style={styles.chipAmount}>
+          <Text dense style={[styles.chipText, { color: colors.textSecondary }]}>{fee}</Text>
+          <Ionicons name="chevron-forward" size={11} color={colors.textMuted} />
+        </View>
       </Pressable>
       {open ? (
         <TurnTokenUsageDetailDialog
@@ -188,7 +189,7 @@ export function SessionTokenUsageStrip({
   const prefix = usage.task_count > 0
     ? t('turnUsage.sessionPrefix', { tasks: usage.task_count })
     : t('turnUsage.sessionPrefixNoCount');
-  const line = `${prefix} · ${formatTurnUsageCompactLine(usage, t)}`;
+  const { tokens, fee } = formatTurnUsageParts(usage, t);
 
   return (
     <View style={[styles.stripWrap, { borderBottomColor: colors.border }]}>
@@ -204,9 +205,19 @@ export function SessionTokenUsageStrip({
         ]}
       >
         <Ionicons name="analytics-outline" size={12} color={colors.textMuted} />
-        <Text dense numberOfLines={1} style={[styles.stripText, { color: colors.textMuted }]}>
-          {line}
-        </Text>
+        {compact ? (
+          <View style={styles.compactSummary}>
+            <View style={styles.compactMeta}>
+              <Text dense style={[styles.stripText, { color: colors.textSecondary }]}>{prefix}</Text>
+              <Text dense style={[styles.stripText, styles.fee, { color: colors.text }]}>{fee}</Text>
+            </View>
+            <Text dense style={[styles.stripText, { color: colors.textMuted }]}>{tokens}</Text>
+          </View>
+        ) : (
+          <Text dense numberOfLines={1} style={[styles.stripText, { color: colors.textMuted }]}>
+            {`${prefix} · ${tokens} · ${fee}`}
+          </Text>
+        )}
         <Ionicons name="chevron-forward" size={11} color={colors.textMuted} />
       </Pressable>
       {open ? (
@@ -225,11 +236,15 @@ export function SessionTokenUsageStrip({
 
 const makeStyles = () => StyleSheet.create({
   chipWrap: { alignSelf: 'flex-start', maxWidth: '100%', marginTop: 2 },
-  chipBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
+  chipAmount: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
+  chipBtn: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
   chipText: { flexShrink: 1, fontSize: typeScale.caption, lineHeight: 15 },
   stripWrap: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingVertical: 3 },
   stripBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
-  stripBtnCompact: { paddingHorizontal: 4 },
+  stripBtnCompact: { paddingHorizontal: 4, alignSelf: 'stretch', minHeight: 40 },
+  compactSummary: { flex: 1, minWidth: 0, gap: 1 },
+  compactMeta: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 8, justifyContent: 'space-between' },
+  fee: { fontWeight: weight.medium, fontVariant: ['tabular-nums'] },
   stripText: { fontSize: typeScale.caption, lineHeight: 16, flexShrink: 1 },
   sectionCard: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, padding: spacing.md, gap: spacing.xs },
   sectionTitle: { fontSize: typeScale.small, fontWeight: weight.strong, marginBottom: 2 },

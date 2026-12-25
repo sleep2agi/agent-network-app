@@ -390,8 +390,15 @@ const baseSummary = (over: Partial<TurnTokenUsageSummary> = {}): TurnTokenUsageS
     emptyHtml === ''
     && nullSessionHtml === ''
     && okHtml.includes('14.2k tokens') && okHtml.includes('缓存 82%') && okHtml.includes('API 等效 ≈ $0.04')
+    && !okHtml.includes('text-overflow:ellipsis')
     && unkHtml.includes('价格未知') && !unkHtml.includes('$0')
     && sessHtml.includes('本会话累计（3 次任务）') && sessHtml.includes('API 等效 ≈ $0.12'));
+
+  const compactHtml = renderToStaticMarkup(h(SessionTokenUsageStrip, { usage: validSession, compact: true }));
+  ck('手机顶部独立显示会话费用和用量，长文本换行不省略金额',
+    compactHtml.includes('本会话累计（3 次任务）') && compactHtml.includes('14.2k tokens')
+    && compactHtml.includes('API 等效 ≈ $0.12') && compactHtml.includes('缓存 82%')
+    && !compactHtml.includes('text-overflow:ellipsis'));
 
   // Bilingual i18n check
   const dict = turnTokenUsageTranslations as Record<string, readonly [string, string]>;

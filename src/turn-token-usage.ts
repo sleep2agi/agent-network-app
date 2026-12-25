@@ -246,10 +246,12 @@ export function formatOutputWithReasoning(
   return out;
 }
 
-export function formatTurnUsageCompactLine(
-  summary: TurnTokenUsageSummary,
-  tr: Translator,
-): string {
+export function formatTurnUsageCompactLine(summary: TurnTokenUsageSummary, tr: Translator): string {
+  const { tokens, fee } = formatTurnUsageParts(summary, tr);
+  return `${tokens} · ${fee}`;
+}
+
+export function formatTurnUsageParts(summary: TurnTokenUsageSummary, tr: Translator) {
   const displayTokens = summary.total_tokens_with_cache > 0
     ? summary.total_tokens_with_cache
     : summary.total_tokens;
@@ -257,20 +259,21 @@ export function formatTurnUsageCompactLine(
   if (summary.cache_hit_ratio !== null && summary.cache_hit_ratio > 0) {
     parts.push(tr('turnUsage.cacheHit', { pct: Math.round(summary.cache_hit_ratio * 100) }));
   }
+  const fees: string[] = [];
   const cost = resolveTurnCostDisplay(summary);
   if (cost.kind === 'actual' && cost.formattedUsd) {
-    parts.push(tr('turnUsage.cost.actual', { usd: cost.formattedUsd }));
+    fees.push(tr('turnUsage.cost.actual', { usd: cost.formattedUsd }));
   } else if (cost.kind === 'estimated' && cost.formattedUsd) {
-    parts.push(tr('turnUsage.cost.estimated', { usd: cost.formattedUsd }));
+    fees.push(tr('turnUsage.cost.estimated', { usd: cost.formattedUsd }));
   } else if (cost.kind === 'api_equivalent' && cost.formattedUsd) {
-    parts.push(tr('turnUsage.cost.apiEquivalent', { usd: cost.formattedUsd }));
+    fees.push(tr('turnUsage.cost.apiEquivalent', { usd: cost.formattedUsd }));
   } else {
-    parts.push(tr('turnUsage.cost.unknown'));
+    fees.push(tr('turnUsage.cost.unknown'));
   }
   if (cost.partial) {
-    parts.push(tr('turnUsage.cost.partialShort'));
+    fees.push(tr('turnUsage.cost.partialShort'));
   }
-  return parts.join(' · ');
+  return { tokens: parts.join(' · '), fee: fees.join(' · ') };
 }
 
 /** 聊天首屏零阻塞低优调度器：仅在首屏消息列表落地后异步延后触发，卸载或切会话即时取消。 */
