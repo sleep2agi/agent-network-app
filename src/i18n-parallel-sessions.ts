@@ -17,6 +17,7 @@ registerTranslations({
   'parallel.verifying': ['质检中', 'Verifying'],
   'parallel.repairing': ['修正中', 'Revising'],
   'parallel.enable': ['允许并行执行', 'Allow parallel work'],
+  'parallel.renew': ['Antigravity 重启后会新建主会话。请在保存前记下需要保留的上下文。', 'Antigravity starts a new primary session on restart. Save any context you need before applying.'],
   'parallel.help': ['主会话保留上下文。忙时，新任务可用独立会话同时处理。', 'The primary keeps its context. When busy, independent sessions can take new tasks.'],
   'parallel.limit': ['同时运行上限（含主会话）', 'Max tasks, including primary'],
   'parallel.count': ['最多同时运行 {n} 个任务，含主会话', 'Run up to {n} tasks including primary'],

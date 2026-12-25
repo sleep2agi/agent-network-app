@@ -144,6 +144,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
   const hint = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
   const label = { color: colors.text, fontSize: size.body, fontWeight: weight.strong } as const;
   const show = open || !!state?.enabled;
+  const freshAfterRestart = /^(?:antigravity(?:-acp|-sdk|-cli)?|agy)$/i.test(node?.runtime ?? '');
   const codex = ['codex', 'codex-sdk', 'codex-app-server', 'codex-app-server-sdk'].includes(node?.runtime ?? '');
   return <View testID="parallel-sessions" onLayout={e => setWide(e.nativeEvent.layout.width >= 600)} style={{ marginBottom: spacing.sm, paddingHorizontal: spacing.md,
     borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, backgroundColor: colors.card }}>
@@ -191,7 +192,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
               <AppSwitch hitSlop={12} testID="parallel-switch" accessibilityLabel={t('parallel.enable')} value={proposed.enabled} disabled={!canEdit}
                 onValueChange={enabled => edit({ ...proposed, enabled })} />
             </View>
-            <Text style={hint}>{t(dirty && !proposed.enabled ? 'parallel.disable' : 'parallel.help')}</Text>
+            <Text style={hint}>{t(freshAfterRestart ? 'parallel.renew' : dirty && !proposed.enabled ? 'parallel.disable' : 'parallel.help')}</Text>
           </View>
           {proposed.enabled && <View style={{ width: wide ? 260 : '100%', gap: spacing.sm }}>
             <Text style={label}>{t('parallel.limit')}</Text>
