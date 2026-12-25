@@ -63,7 +63,7 @@ import {
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
-import { NIGHT_SKY, PAPER_SKY, PAPER_DOMAINS, paintBackdrop, paperTeams } from './studio-panorama-atlas';
+import { NIGHT_SKY, PAPER_SKY, STAGE_SKY, stageOpacity, PAPER_DOMAINS, paintBackdrop, paperTeams } from './studio-panorama-atlas';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -75,6 +75,7 @@ export interface StudioPanoramaNavigation {
 export interface StudioPanoramaCanvasProps {
   members: readonly StudioMember[];
   paused?: boolean;
+  presenting?: boolean;
   orgData?: OrgData | null;
   liveFlowEvents?: readonly OrgLiveFlowEvent[];
   liveFlowEdges?: readonly OrgLiveFlowEdge[];
@@ -222,6 +223,7 @@ function renderObservatoryCanvas2D(
   frame: ProjectedPanorama3DFrame,
   opts: {
     palette: StudioPalette;
+    presenting: boolean;
     dpr: number;
     hoveredTeamId: string | null;
     activeDrawerTeamId: string | null;
@@ -256,7 +258,9 @@ function renderObservatoryCanvas2D(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  paintBackdrop(ctx, frame, day, opts.moving, P.sky);
+  const onStage = opts.presenting && !day;
+  const overview = opts.presenting && frame.zoomStage === 'out';
+  paintBackdrop(ctx, frame, day, opts.moving, onStage ? STAGE_SKY : P.sky);
 
   // Subpixel grains are deliberately fainter and smaller than the
   // dimmest node. They share the perspective of the distant dust.
@@ -314,7 +318,7 @@ function renderObservatoryCanvas2D(
     const inFocusSubtree =
       frame.focusedSubtreeTeamIds.size > 0
       && (frame.focusedSubtreeTeamIds.has(he.toTeamId) || frame.focusedSubtreeTeamIds.has(he.fromTeamId));
-    let alpha = he.alpha;
+    let alpha = overview ? Math.min(.46, he.alpha * 1.72) : he.alpha;
     if (selActive || isFilterHighlight) alpha *= pairActive ? .74 : .25;
     else if (inFocusSubtree && frame.lodT > 0.2) alpha = Math.max(alpha, 0.32);
 
@@ -389,7 +393,7 @@ function renderObservatoryCanvas2D(
     const secondary = opts.featuredEdgeId && !featured;
     if (secondary) mult *= pairActive ? .38 : day ? .58 : .76;
     const hot = featured || involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? (day ? '185, 92, 29' : '255, 170, 82') : (day ? '23, 108, 160' : '93, 161, 255');
+    const rgb = arc.kind === 'delivery' ? (day ? '185, 92, 29' : '255, 170, 82') : (day ? '23, 108, 160' : onStage ? '74, 221, 255' : '93, 161, 255');
 
     if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
@@ -407,7 +411,7 @@ function renderObservatoryCanvas2D(
     if (featured && !stopped && !opts.moving && !day) {
       ctx.save();
       ctx.lineCap = 'round';
-      for (const [width, opacity] of [[9, .08], [4, .24]]) {
+      for (const [width, opacity] of onStage ? [[28, .06], [13, .16], [5, .4]] : [[9, .08], [4, .24]]) {
         ctx.lineWidth = width;
         ctx.strokeStyle = `rgba(${rgb},${opacity * mult})`;
         ctx.stroke();
@@ -472,13 +476,13 @@ function renderObservatoryCanvas2D(
     const endpoint = route?.fromNodeId === s.nodeId || route?.toNodeId === s.nodeId;
     const effAlpha = s.isUngrouped && (isHot || endpoint)
       ? 1
-      : Math.max(0.05, Math.min(1, ps.alpha * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
+      : Math.max(0.05, Math.min(1, stageOpacity(ps, overview) * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
     const drawR = ps.r; // Strictly grade-determined radius — ZERO random size variance!
 
     // Reserve the brighter glow for the handoff and explicit selection.
     const focus = endpoint || isSelA || isSelB || isFocusedMember;
     const lead = s.gradeRank >= 3;
-    if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot)))) {
+    if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot || overview)))) {
       const spriteKey: GlowSpriteKind =
         s.visualStatus === 'working'
           ? 'working'
@@ -487,10 +491,10 @@ function renderObservatoryCanvas2D(
             : s.visualStatus === 'fault'
               ? 'fault'
               : tint;
-      const glowMult = focus ? 3.6 : 2.35;
+      const glowMult = overview ? (focus ? 6 : lead ? 4.4 : 3.0) : focus ? 3.6 : 2.35;
       const gr = drawR * glowMult;
       if (!day) ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = effAlpha * (focus ? day ? .25 : .58 : day ? .08 : .2);
+      ctx.globalAlpha = effAlpha * (overview ? (focus ? .85 : lead ? .36 : .18) : focus ? .58 : .2);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
       if (focus || s.gradeRank === 4) {
         ctx.globalAlpha = effAlpha * (day ? .35 : .52);
@@ -557,8 +561,8 @@ function renderObservatoryCanvas2D(
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = P.sky?.middle ?? (day ? '#FFFFFF' : '#0A1734');
-  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = onStage ? STAGE_SKY.middle : P.sky?.middle ?? (day ? '#FFFFFF' : '#0A1734');
+  ctx.lineWidth = onStage ? 2.6 : 3.5;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
   for (const d of frame.domains) {
@@ -584,13 +588,13 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = Math.max(0.08, alpha);
     ctx.font = nameFont;
-    ctx.fillStyle = P.sky ? P.text : day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.fillStyle = onStage ? '#F6FAFF' : P.sky ? P.text : day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     if (!opts.moving) ctx.strokeText(nameStr, startX, d.labelY);
     ctx.fillText(nameStr, startX, d.labelY);
 
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = P.sky ? P.textSecondary : day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
+    ctx.fillStyle = onStage ? '#C9DEFF' : P.sky ? P.textSecondary : day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
     if (!opts.moving) ctx.strokeText(countStr, startX + wName, d.labelY + 0.5);
     ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
   }
@@ -604,7 +608,7 @@ function renderObservatoryCanvas2D(
       || hoveredTeamId === tm.id
       || activeDrawerTeamId === tm.id
       || frame.focusedSubtreeTeamIds.has(tm.id);
-    let alpha = tm.orgLevel === 3 ? 0.84 : 0.90;
+    let alpha = onStage ? .98 : tm.orgLevel === 3 ? 0.84 : 0.90;
     if (hot) alpha = 1.0;
     else if (isHoverHighlight) alpha *= 0.92;
     else if (selActive || isFilterHighlight) alpha *= pairActive ? .91 : day ? .52 : .28;
@@ -623,12 +627,13 @@ function renderObservatoryCanvas2D(
     const sx = td.labelX - (wN + wC) * 0.5;
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
+    ctx.fillStyle = onStage ? (hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#B8D4F3' : '#F0F7FF')
+      : P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
       : day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
     if (!opts.moving) ctx.strokeText(namePart, sx, td.labelY);
     ctx.fillText(namePart, sx, td.labelY);
     if (day) ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = P.sky ? P.textSecondary : day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
+    ctx.fillStyle = onStage ? '#A6C7E8' : P.sky ? P.textSecondary : day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
     if (!opts.moving) ctx.strokeText(countPart, sx + wN, td.labelY);
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
@@ -844,10 +849,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   permissionState = { phase: 'idle' },
   onSwapPair,
   onSelectTeam,
-  onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false,
+  onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false, presenting = false,
 }: StudioPanoramaCanvasProps) {
   const P = useStudioPalette();
-  const sky = P.sky ?? (P.mode === 'light' ? PAPER_SKY : NIGHT_SKY);
+  const sky = presenting && P.mode === 'dark' ? STAGE_SKY : P.sky ?? (P.mode === 'light' ? PAPER_SKY : NIGHT_SKY);
   const W = P.workspace;
   const { t } = useTranslation();
   const win = useWindowDimensions();
@@ -1326,7 +1331,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (cv.width !== targetW) cv.width = targetW;
       if (cv.height !== targetH) cv.height = targetH;
       const { lights, traces, mask } = renderObservatoryCanvas2D(ctx, frame, {
-        palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
+        palette: P, presenting, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
         selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, reviewing: reviewing || paused, moving: travel,
       });
       // While dragging, paint the trails with the scene. Don't restart an
@@ -1340,7 +1345,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     const delay = Math.max(0, Math.ceil(settleAt - performance.now()));
     const restore = window.setTimeout(() => { dispose = paint(false); }, delay);
     return () => { window.clearTimeout(restore); dispose?.(); };
-  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing, paused]);
+  }, [P, presenting, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing, paused]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
@@ -1856,7 +1861,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   cy={ps.y}
                   r={ps.r}
                   fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint, P)}
-                  opacity={ps.alpha * dimMult}
+                  opacity={stageOpacity(ps, presenting && frame.zoomStage === 'out') * dimMult}
                 />
                 </G>
               );
