@@ -1576,7 +1576,7 @@ function AppRoot() {
                   ) : screen.name === 'scheduled' ? (
                     <ScheduledTasksScreen key={screen.open ? `scheduled:${screen.open.seq}` : 'scheduled'} cfg={cfg} open={screen.open} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} />
                   ) : androidStudio && screen.name === 'studio' ? (
-                    <StudioEntry cfg={cfg} mobileVisit={studioVisit} onToggleAppearance={toggleStudio} />
+                    <StudioEntry cfg={cfg} mobileVisit={studioVisit} onToggleAppearance={toggleStudio} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
                   ) : screen.name === 'org' ? (
                     <OrgWorkspace cfg={cfg} phone={layout === 'phone'}
                       onOpenStudio={androidStudio ? () => setScreen({ name: 'studio' }) : undefined}
@@ -1934,7 +1934,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
         });
       }}
       onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
-  : screen.name === 'studio' ? <StudioEntry cfg={cfg} externalAdapters={studioExternalAdapters} onToggleAppearance={toggleStudio} />
+  : screen.name === 'studio' ? <StudioEntry cfg={cfg} externalAdapters={studioExternalAdapters} onToggleAppearance={toggleStudio} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
   : hubSectionForScreen(screen.name) ? <HubScopeScreen key={screen.name} section={hubSectionForScreen(screen.name)!} />
   : emptyScope === agentQueryScope(cfg) ? <FirstMessageRoute /> : (
     <View style={desktopStyles.empty}>
