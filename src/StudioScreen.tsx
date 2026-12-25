@@ -103,10 +103,13 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const compactBar = size.width < 480;
+  // Unfolded foldables (~620–911 dp beside the rail) keep the single-row desktop bar
+  // with tighter spacing so inline tabs, execution count and search never wrap or clip.
+  const compactWide = wide && size.width < 912;
   // Keep the call button and search usable when the desktop rail is visible.
   const tightBar = wide && size.width < 1200;
   const inlineMapControls = wide && size.width >= 1400;
-  const barInset = compactBar ? spacing.sm : spacing.md;
+  const barInset = compactBar ? spacing.sm : compactWide ? 6 : spacing.md;
   const [pane, setPane] = useState<StudioPane>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | 'people' | null>(null);
   const [searchX, setSearchX] = useState(126);
@@ -518,7 +521,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     team={isAllOrg ? null : orgTitle} />;
   const allViewToggle = isAllOrg && !data.externalSnapshot && topology.allNodes.length > 0 && !data.loading ? (
     <View style={[{ flexDirection: 'row', alignItems: 'center' }, wide ? {
-      gap: tightBar ? 1 : 5,
+      gap: compactWide ? 0 : tightBar ? 1 : 5,
     } : { borderRadius: radius.control, padding: 3, backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }]}>
       {(['panorama', 'organization', 'classic'] as const).map(mode => {
         const active = allViewMode === mode;
@@ -533,14 +536,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             }}
             style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
               flexDirection: 'row', alignItems: 'center', height: wide ? 36 : 28, gap: 6,
-              paddingHorizontal: tightBar ? 6 : 9, borderRadius: radius.item,
+              paddingHorizontal: compactWide ? 4 : tightBar ? 6 : 9, borderRadius: radius.item,
               backgroundColor: pressed || hovered || focused || (active && !wide) ? P.cardHoverBg : 'transparent',
             })}>
-            {wide && active && <View style={{ position: 'absolute', bottom: -6, height: 2, left: 8, right: 8,
+            {wide && active && <View style={{ position: 'absolute', bottom: -6, height: 2, left: compactWide ? 4 : 8, right: compactWide ? 4 : 8,
               backgroundColor: P.cyan, borderRadius: radius.inline }} />}
             {(!tightBar || size.width >= 1040) && <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
               size={wide ? 16 : 14} color={active ? P.cyan : P.textSecondary} />}
-            <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: wide ? 13 : 12, fontWeight: active ? '600' : '500' }}>
+            <Text numberOfLines={1} style={{ color: active ? P.textBright : P.textSecondary, fontSize: compactWide ? 12 : wide ? 13 : 12, fontWeight: active ? '600' : '500' }}>
               {t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic')}
             </Text>
           </Pressable>
@@ -600,7 +603,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: compactBar ? 4 : spacing.sm,
+          gap: compactBar || compactWide ? 4 : spacing.sm,
           paddingHorizontal: barInset,
           paddingVertical: 6,
           borderBottomWidth: 1,
@@ -609,7 +612,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           zIndex: 20,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide && !tightBar ? 16 : compactBar ? 4 : 8, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide && !tightBar ? 16 : compactBar || compactWide ? 4 : 8, flex: 1, minWidth: 0 }}>
           {!isAllOrg && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar ? 0 : 5 }}>
               <Pressable testID="studio-back-panorama" accessibilityRole="button" accessibilityLabel={t('studio.backToPanorama')}
@@ -642,10 +645,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
-              gap: compactBar ? 4 : 7,
+              gap: compactWide ? 3 : compactBar ? 4 : 7,
               flexShrink: compactBar ? 1 : 0,
               minHeight: 32,
-              paddingHorizontal: compactBar ? 6 : 10,
+              paddingHorizontal: compactWide ? 4 : compactBar ? 6 : 10,
               paddingVertical: 5,
               borderRadius: radius.item,
               borderWidth: wide ? 0 : 1,
@@ -653,8 +656,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : wide ? 'transparent' : P.cardBg,
             })}
           >
-            {(!compactBar || orgIconOnly) && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
-            {!orgIconOnly && <Text style={{ color: P.textBright, fontSize: wide ? 16 : 13, fontWeight: '600', flexShrink: 1, maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
+            {(!compactBar || orgIconOnly) && <Ionicons name="git-network-outline" size={compactWide ? 14 : 16} color={P.cyan} />}
+            {!orgIconOnly && <Text style={{ color: P.textBright, fontSize: compactWide ? 13 : wide ? 16 : 13, fontWeight: '600', flexShrink: 1, maxWidth: Math.min(240, size.width * (compactBar ? .24 : compactWide ? .18 : .2)) }} numberOfLines={1}>
               {orgTitle}
             </Text>}
             {!orgIconOnly && <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />}
@@ -683,11 +686,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              gap: compactBar ? 4 : 6,
+              gap: compactBar || compactWide ? 4 : 6,
               height: 34,
-              flex: wide ? undefined : 1, flexShrink: 1, minWidth: canPresent ? 92 : wide ? 116 : compactBar ? 56 : 0,
-              width: wide ? Math.min(320, size.width * 0.235) : undefined,
-              paddingHorizontal: compactBar ? 6 : 10,
+              flex: wide ? undefined : 1, flexShrink: 1, minWidth: compactWide ? 48 : canPresent ? 92 : wide ? 116 : compactBar ? 56 : 0,
+              width: compactWide ? Math.min(180, size.width * 0.16) : wide ? Math.min(320, size.width * 0.235) : undefined,
+              paddingHorizontal: compactBar || compactWide ? 6 : 10,
               borderRadius: radius.item,
               borderWidth: 1,
               borderColor: queryText.trim() || showResults ? P.cyanBorder : wide ? 'transparent' : P.border,
@@ -727,7 +730,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             ) : null}
           </View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar ? 4 : 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar || compactWide ? 4 : 8 }}>
           {!data.externalSnapshot && panelScope === callScopeKey && (
             <StudioCallLauncher key={data.selectedOrgId} members={data.members} aliases={data.chatAliases}
               teams={teamNames} selectedId={selectedMemberId} loading={data.loading || awaitingFirstPoll}
@@ -763,7 +766,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               onPress={() => setStage(v => !v)}
               style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
                 alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6,
-                paddingHorizontal: 8, height: 32, borderRadius: radius.item,
+                paddingHorizontal: compactWide ? 6 : 8, height: 32, borderRadius: radius.item,
                 backgroundColor: pressed || hovered || focused ? P.cardHoverBg : presenting ? P.cyanSoft : P.inputBg,
               })}>
               <Ionicons name={presenting ? 'contract-outline' : 'expand-outline'} size={16} color={P.cyan} />
@@ -784,7 +787,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               {...(Platform.OS === 'web' ? { title: fullscreenLabel } : {})}
               onPress={() => { void toggleWindowFullscreen(Platform.OS); }}
               style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                width: 32, height: 32, borderRadius: radius.item,
+                width: compactWide ? 28 : 32, height: 32, borderRadius: radius.item,
                 alignItems: 'center', justifyContent: 'center',
                 backgroundColor: pressed || hovered || focused ? P.cardHoverBg : fullscreen ? P.cyanSoft : wide ? 'transparent' : P.insetBg,
               })}
@@ -803,7 +806,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               alignItems: 'center',
               gap: 5,
               minHeight: 32,
-              paddingHorizontal: compactBar ? 6 : 10,
+              paddingHorizontal: compactBar || compactWide ? 4 : 10,
               borderRadius: radius.item,
               backgroundColor: pressed ? P.cardHoverBg : 'transparent',
               opacity: data.refreshing ? 0.55 : 1,
@@ -1310,7 +1313,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   )}
                 </View>
               )}
-              {presenting && !team && !selectedMemberId && !data.error && size.height >= 640 && (
+              {presenting && !team && !selectedMemberId && !data.error && size.height >= 480 && (
                 <StudioOnStage members={data.members} online={data.metrics.onlineCount} total={data.metrics.totalMembers}
                   width={size.width} onLocate={chooseNode} />
               )}
