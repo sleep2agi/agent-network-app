@@ -113,6 +113,8 @@ export interface StudioRightHudProps {
   selectedMemberId: string | null;
   onSelectMember: (nodeId: string | null) => void;
   onChat?: () => void;
+  /** #6808: Switch directly to the full Agent chat workspace for this member. */
+  onOpenFullChat?: () => void;
   onCall?: () => void;
   activeCallNodeId?: string | null;
   onLocateMember?: (nodeId: string) => void;
@@ -297,6 +299,7 @@ export default function StudioRightHud({
   selectedMemberId,
   onSelectMember,
   onChat,
+  onOpenFullChat,
   onCall,
   activeCallNodeId,
   onLocateMember = onSelectMember,
@@ -490,43 +493,67 @@ export default function StudioRightHud({
               {current || t('studio.workNoTask')}
             </Text>
           )}
-          {(onChat || onCall) && !externalSnapshot && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {onChat && (
-                <Pressable testID="studio-inspector-chat" accessibilityRole="button"
-                  accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
-                  style={({ pressed, hovered, focused }: InspectorInteraction) => ({
-                    flex: 1, borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
-                    backgroundColor: P.textBright, opacity: pressed ? .72 : hovered || focused ? .9 : 1,
-                    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
-                  })}>
-                  <Ionicons name="chatbubble-outline" size={17} color={primaryInk} />
-                  <Text style={{ ...font, color: primaryInk, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
-                    {t('studio.dispatch')}
-                  </Text>
-                </Pressable>
-              )}
-              {onCall && (() => {
-                const isCalling = activeCallNodeId === node.nodeId;
-                return (
-                  <Pressable testID="studio-inspector-call" accessibilityRole="button"
-                    accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
-                    accessibilityState={{ selected: isCalling }}
-                    onPress={onCall}
+          {(onChat || onCall || onOpenFullChat) && !externalSnapshot && (() => {
+            const tightActions = wide && width < 270;
+            return (
+              <View testID="studio-inspector-actions" style={{ gap: 8 }}>
+                {(onChat || onCall) && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    {onChat && (
+                      <Pressable testID="studio-inspector-chat" accessibilityRole="button"
+                        accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
+                        style={({ pressed, hovered, focused }: InspectorInteraction) => ({
+                          flex: 1, minWidth: 0, borderRadius: radius.control, minHeight: 44, paddingHorizontal: tightActions ? 8 : 12,
+                          backgroundColor: P.textBright, opacity: pressed ? .72 : hovered || focused ? .9 : 1,
+                          flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: tightActions ? 5 : 7,
+                        })}>
+                        <Ionicons name="chatbubble-outline" size={16} color={primaryInk} />
+                        <Text style={{ ...font, color: primaryInk, fontWeight: '600', fontSize: tightActions ? 13 : 14 }} numberOfLines={1}>
+                          {t('studio.dispatch')}
+                        </Text>
+                      </Pressable>
+                    )}
+                    {onCall && (() => {
+                      const isCalling = activeCallNodeId === node.nodeId;
+                      return (
+                        <Pressable testID="studio-inspector-call" accessibilityRole="button"
+                          accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
+                          accessibilityState={{ selected: isCalling }}
+                          onPress={onCall}
+                          style={({ pressed, hovered, focused }: InspectorInteraction) => ({
+                            flex: 1, minWidth: 0, borderRadius: radius.control, minHeight: 44, paddingHorizontal: tightActions ? 8 : 12,
+                            backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cardElevatedBg,
+                            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: tightActions ? 5 : 7,
+                          })}>
+                          <Ionicons name={isCalling ? 'call' : 'call-outline'} size={16} color={isCalling ? W.success : P.text} />
+                          <Text style={{ ...font, color: isCalling ? W.success : P.text, fontWeight: '600', fontSize: tightActions ? 13 : 14 }} numberOfLines={1}>
+                            {t(isCalling ? 'studio.call.connected' : 'studio.call.voiceCall')}
+                          </Text>
+                        </Pressable>
+                      );
+                    })()}
+                  </View>
+                )}
+                {onOpenFullChat && (
+                  <Pressable testID="studio-inspector-open-full-chat" accessibilityRole="button"
+                    accessibilityLabel={t('studio.openFullChatTo', { name: node.member.alias })}
+                    {...(Platform.OS === 'web' ? { title: t('studio.openFullChat') } : {})}
+                    onPress={onOpenFullChat}
                     style={({ pressed, hovered, focused }: InspectorInteraction) => ({
-                      flex: 1, borderRadius: radius.control, minHeight: 44, paddingHorizontal: 12,
-                      backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cardElevatedBg,
+                      borderRadius: radius.control, minHeight: 40, paddingHorizontal: 12,
+                      borderWidth: 1, borderColor: P.border,
+                      backgroundColor: pressed || hovered || focused ? P.cardHoverBg : P.cardElevatedBg,
                       flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
                     })}>
-                    <Ionicons name={isCalling ? 'call' : 'call-outline'} size={16} color={isCalling ? W.success : P.text} />
-                    <Text style={{ ...font, color: isCalling ? W.success : P.text, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>
-                      {t(isCalling ? 'studio.call.connected' : 'studio.call.voiceCall')}
+                    <Ionicons name="open-outline" size={16} color={W.accent} />
+                    <Text style={{ ...font, color: P.text, fontWeight: '600', fontSize: 13 }} numberOfLines={1}>
+                      {t('studio.openFullChat')}
                     </Text>
                   </Pressable>
-                );
-              })()}
-            </View>
-          )}
+                )}
+              </View>
+            );
+          })()}
 
           {inspector.ownedTasks.length === 0 ? (
             <Text style={note}>{t('studio.inspectorTasksEmpty')}</Text>

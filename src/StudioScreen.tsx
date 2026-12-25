@@ -87,13 +87,15 @@ export interface StudioScreenProps {
   cfg: HubConfig;
   externalAdapters?: readonly StudioExternalAdapter[];
   onSelectMember?: (member: StudioMember | null) => void;
+  /** #6808: Switch from Studio inspector or docked chat rail to the full Agent chat workspace. */
+  onOpenAgentChat?: (target: { alias: string; networkId?: string }) => void;
 }
 
 // The board and the live rail should not render on every camera frame.
 const StudioProjectBoard = memo(ProjectBoard);
 const StudioRightHud = memo(RightHud);
 
-export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance, mobileVisit }: StudioScreenProps) {
+export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance, mobileVisit, onOpenAgentChat }: StudioScreenProps) {
   const P = useStudioPalette();
   // Publish before paint. Only leaving Studio clears the override, never a
   // palette change or opening/closing the nested screen preview.
@@ -462,6 +464,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     handleSelectMember(id);
     setChat({ id, networkId, alias, direct });
   }, [data.chatAliases, data.members, data.resolvedNetworkId, handleSelectMember]);
+
+  const openFullChat = useCallback((id: string) => {
+    if (!onOpenAgentChat) return;
+    const alias = data.chatAliases.get(id);
+    const networkId = data.resolvedNetworkId;
+    if (!alias || !networkId || !data.members.some(m => m.nodeId === id && m.alias === alias)) return;
+    onOpenAgentChat({ alias, networkId });
+  }, [onOpenAgentChat, data.chatAliases, data.members, data.resolvedNetworkId]);
 
   const handleCallOpenChat = useCallback((target: StudioCallTarget) => {
     openChat(target.nodeId, false);
@@ -1367,18 +1377,49 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 ...(wide ? { width: side } : { flex: 1 }), minHeight: 0,
                 backgroundColor: P.railBg, borderLeftWidth: wide ? 1 : 0, borderLeftColor: P.railBorder,
               }}>
-                <Pressable accessibilityRole="button" onPress={closeChat} testID="studio-chat-back"
-                  style={({ hovered, pressed }: any) => ({
-                    minHeight: wide ? 36 : 44, flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14,
-                    backgroundColor: pressed || hovered ? P.cardHoverBg : P.railBg,
-                  })}>
-                  <Ionicons name="arrow-back" size={15} color={P.workspace.accent} />
-                  <Text style={{ fontSize: 13, color: P.workspace.accent }}>{t(chat.direct ? 'studio.inspectorBack' : 'studio.dispatchBack')}</Text>
-                  <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', fontSize: 13, fontWeight: '600', color: P.text }}>
-                    {chatMember?.departmentId
-                      ? teamNames.get(chatMember.departmentId) || chat.alias : chat.alias}
-                  </Text>
-                </Pressable>
+                <View testID="studio-chat-rail-header" style={{
+                  minHeight: wide ? 36 : 44, flexDirection: 'row', alignItems: 'center', gap: 6,
+                  paddingLeft: 10, paddingRight: 8, backgroundColor: P.railBg,
+                  borderBottomWidth: 1, borderBottomColor: P.railBorder,
+                }}>
+                  <Pressable accessibilityRole="button" onPress={closeChat} testID="studio-chat-back"
+                    style={({ hovered, pressed }: any) => ({
+                      flex: 1, minWidth: 0, minHeight: wide ? 32 : 40, flexDirection: 'row', gap: 6,
+                      alignItems: 'center', paddingHorizontal: 6, borderRadius: radius.item,
+                      backgroundColor: pressed || hovered ? P.cardHoverBg : 'transparent',
+                    })}>
+                    <Ionicons name="arrow-back" size={15} color={P.workspace.accent} />
+                    <Text numberOfLines={1} style={{ fontSize: 13, color: P.workspace.accent, flexShrink: 0 }}>
+                      {t(chat.direct ? 'studio.inspectorBack' : 'studio.dispatchBack')}
+                    </Text>
+                    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, textAlign: 'right', fontSize: 13, fontWeight: '600', color: P.text }}>
+                      {chatMember?.departmentId
+                        ? teamNames.get(chatMember.departmentId) || chat.alias : chat.alias}
+                    </Text>
+                  </Pressable>
+                  {onOpenAgentChat ? (
+                    <Pressable
+                      testID="studio-chat-open-full"
+                      accessibilityRole="button"
+                      accessibilityLabel={t('studio.openFullChatTo', { name: chat.alias })}
+                      {...(Platform.OS === 'web' ? { title: t('studio.openFullChat') } : {})}
+                      onPress={() => onOpenAgentChat({ alias: chat.alias, networkId: chat.networkId })}
+                      style={({ hovered, pressed, focused }: any) => ({
+                        minHeight: wide ? 28 : 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+                        gap: 4, paddingHorizontal: wide && side < 290 ? 7 : 9, borderRadius: radius.item,
+                        borderWidth: 1, borderColor: P.border,
+                        backgroundColor: pressed || hovered || focused ? P.cardHoverBg : P.cardElevatedBg,
+                        flexShrink: 0,
+                      })}>
+                      <Ionicons name="open-outline" size={14} color={P.workspace.accent} />
+                      {(!wide || side >= 290) ? (
+                        <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text }}>
+                          {t('studio.openFullChatShort')}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  ) : null}
+                </View>
                 <ChatScreen key={JSON.stringify([chat.networkId, chat.id, chat.alias])}
                   cfg={cfg} networkId={chat.networkId} alias={chat.alias}
                   desktop={Platform.OS === 'web' && !mobileVisit} hideBack studioDocked
@@ -1418,6 +1459,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               selectedMemberId={selectedMemberId}
               onSelectMember={handleSelectMember}
               onChat={recipient && selectedMemberId ? () => openChat(selectedMemberId) : undefined}
+              onOpenFullChat={onOpenAgentChat && recipient && selectedMemberId ? () => openFullChat(selectedMemberId) : undefined}
               onCall={selectedMemberId && canCallNode(selectedMemberId) ? () => startNodeCall(selectedMemberId) : undefined}
               activeCallNodeId={activeCallNodeId}
               onLocateMember={chooseNode}
