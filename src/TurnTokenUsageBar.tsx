@@ -18,7 +18,8 @@ import {
   formatCompactTokenCount,
   formatOutputWithReasoning,
   formatTurnUsageParts,
-  formatUsdAmount,
+  formatCharge,
+  turnAmounts,
   resolveTurnCostDisplay,
   type SessionTurnTokenUsage,
   type TaskTurnTokenUsage,
@@ -81,15 +82,12 @@ function TurnTokenUsageDetailDialog({
 
       <View style={[styles.sectionCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
         <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('turnUsage.costSection')}</Text>
-        {usage.actual_cost_usd !== null ? (
-          <DetailRow label={t('turnUsage.row.actualCost')} value={formatUsdAmount(usage.actual_cost_usd)} />
-        ) : null}
-        {usage.pricing_status !== 'unknown' && usage.estimated_cost_usd !== null ? (
-          <DetailRow label={t('turnUsage.row.estimatedCost')} value={`≈ ${formatUsdAmount(usage.estimated_cost_usd)}`} />
-        ) : null}
-        {usage.pricing_status !== 'unknown' && usage.api_equivalent_usd !== null ? (
-          <DetailRow label={t('turnUsage.row.apiEquivalent')} value={`≈ ${formatUsdAmount(usage.api_equivalent_usd)}`} />
-        ) : null}
+        {turnAmounts(usage).map(({ kind, formatted, currency }) => (
+          <DetailRow key={kind + currency}
+            label={t(kind === 'actual' ? 'turnUsage.row.actualCost' : kind === 'estimated'
+              ? 'turnUsage.row.estimatedCost' : 'turnUsage.row.apiEquivalent')}
+            value={kind === 'actual' ? formatted : `≈ ${formatted}`} />
+        ))}
         <DetailRow
           label={t('turnUsage.row.pricingStatus')}
           value={pricingLabel}
@@ -101,14 +99,8 @@ function TurnTokenUsageDetailDialog({
         <View style={[styles.sectionCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('turnUsage.byModelTitle')}</Text>
           {usage.by_model.map((m, idx) => {
-            const mCost = resolveTurnCostDisplay(m);
-            const mCostText = mCost.kind === 'actual' && mCost.formattedUsd
-              ? t('turnUsage.cost.actual', { usd: mCost.formattedUsd })
-              : mCost.kind === 'estimated' && mCost.formattedUsd
-                ? t('turnUsage.cost.estimated', { usd: mCost.formattedUsd })
-                : mCost.kind === 'api_equivalent' && mCost.formattedUsd
-                  ? t('turnUsage.cost.apiEquivalent', { usd: mCost.formattedUsd })
-                  : t('turnUsage.cost.unknown');
+            const mCostText = turnAmounts(m).map(row => formatCharge(row.kind, row.formatted, t)).join(' · ')
+              || t('turnUsage.cost.unknown');
             return (
               <View key={`${m.model}-${m.billing_mode}-${idx}`} style={[styles.modelRow, idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing.xs }]}>
                 <Text style={[styles.modelName, { color: colors.text }]} numberOfLines={1}>

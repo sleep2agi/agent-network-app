@@ -21,6 +21,7 @@ import {
   peekSessionTurnTokenUsage,
   peekTaskTurnTokenUsage,
   resolveTurnCostDisplay,
+  turnAmounts,
   repliedUsageIds,
   schedulePostFirstPaint,
   type SessionTurnTokenUsage,
@@ -128,6 +129,23 @@ const baseSummary = (over: Partial<TurnTokenUsageSummary> = {}): TurnTokenUsageS
     && unknownLine.includes('价格未知') && !unknownLine.includes('$0')
     && resolveTurnCostDisplay(unknownZeroGuard).kind === 'unknown'
     && unknownZeroLine.includes('价格未知') && !unknownZeroLine.includes('$0'));
+}
+
+{
+  setLanguagePreference('zh');
+  const cny = normalizeTurnTokenUsageSummary({
+    ...baseSummary(), estimated_cost_cny: 0.03,
+    by_model: [{ ...baseSummary(), model: 'custom', api_equivalent_cny: 0 }],
+  })!;
+  const mixed = { ...cny, actual_cost_usd: 1.25, api_equivalent_cny: 0 };
+  ck('人民币任务按原币种显示，模型真零值与未定价不混淆',
+    formatTurnUsageCompactLine(cny, t).includes('估算 ≈ ¥0.03')
+    && resolveTurnCostDisplay(cny).formattedUsd === null
+    && turnAmounts(cny.by_model[0]!)[0]?.formatted === '¥0.00'
+    && turnAmounts({ ...cny, pricing_status: 'unknown' }).length === 0);
+  ck('跨币种会话不换汇，摘要以实付为先，明细保留估算与订阅等效',
+    formatTurnUsageCompactLine(mixed, t).includes('实付 $1.25 · 另 2 项')
+    && turnAmounts(mixed).map(r => r.formatted).join('/') === '$1.25/¥0.03/¥0.00');
 }
 
 // 3. REST contract (task & session), multi-turn/retry summary, historical has_turn_usage=false, legacy 404 circuit-breaker, cross-account/session cache isolation

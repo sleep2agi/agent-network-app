@@ -27,6 +27,8 @@ export interface ModelTurnTokenUsage {
   actual_cost_usd: number | null;
   estimated_cost_usd: number | null;
   api_equivalent_usd: number | null;
+  estimated_cost_cny?: number | null;
+  api_equivalent_cny?: number | null;
   pricing_status: PricingStatus;
 }
 
@@ -45,6 +47,8 @@ export interface TurnTokenUsageSummary {
   actual_cost_usd: number | null;
   estimated_cost_usd: number | null;
   api_equivalent_usd: number | null;
+  estimated_cost_cny?: number | null;
+  api_equivalent_cny?: number | null;
   pricing_status: PricingStatus;
   priced_turn_count: number;
   unpriced_turn_count: number;
@@ -70,6 +74,8 @@ export interface TurnCostDisplay {
   kind: TurnCostKind;
   amountUsd: number | null;
   formattedUsd: string | null;
+  formatted: string | null;
+  extra: number;
   partial: boolean;
 }
 
@@ -117,6 +123,8 @@ function normalizeModelRow(raw: unknown): ModelTurnTokenUsage | null {
     actual_cost_usd: nullableNonNegFloat(r.actual_cost_usd),
     estimated_cost_usd: nullableNonNegFloat(r.estimated_cost_usd),
     api_equivalent_usd: nullableNonNegFloat(r.api_equivalent_usd),
+    estimated_cost_cny: nullableNonNegFloat(r.estimated_cost_cny),
+    api_equivalent_cny: nullableNonNegFloat(r.api_equivalent_cny),
     pricing_status: parsePricingStatus(r.pricing_status),
   };
 }
@@ -161,6 +169,8 @@ export function normalizeTurnTokenUsageSummary(raw: unknown): TurnTokenUsageSumm
     actual_cost_usd: nullableNonNegFloat(r.actual_cost_usd),
     estimated_cost_usd: nullableNonNegFloat(r.estimated_cost_usd),
     api_equivalent_usd: nullableNonNegFloat(r.api_equivalent_usd),
+    estimated_cost_cny: nullableNonNegFloat(r.estimated_cost_cny),
+    api_equivalent_cny: nullableNonNegFloat(r.api_equivalent_cny),
     pricing_status: parsePricingStatus(r.pricing_status),
     priced_turn_count: nonNegInt(r.priced_turn_count),
     unpriced_turn_count: nonNegInt(r.unpriced_turn_count),
@@ -185,50 +195,47 @@ export function formatUsdAmount(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
-/**
- * 三态费用展示判定：
- * 1. 优先实付 actual_cost_usd；
- * 2. 若 pricing_status === 'unknown'（且无实付），绝不渲染 $0 / $0.00，返回 kind='unknown'；
- * 3. 次选 API 估算 estimated_cost_usd；
- * 4. 再选订阅 API 等效 api_equivalent_usd；
- * 5. 三者均为空时返回 kind='unknown'。
- */
-export function resolveTurnCostDisplay(summary: Pick<
-  TurnTokenUsageSummary,
-  'actual_cost_usd' | 'estimated_cost_usd' | 'api_equivalent_usd' | 'pricing_status'
->): TurnCostDisplay {
-  const partial = summary.pricing_status === 'partial';
-  if (summary.actual_cost_usd !== null) {
-    return {
-      kind: 'actual',
-      amountUsd: summary.actual_cost_usd,
-      formattedUsd: formatUsdAmount(summary.actual_cost_usd),
-      partial,
-    };
+type TurnCharges = Pick<TurnTokenUsageSummary, 'actual_cost_usd' | 'estimated_cost_usd' | 'api_equivalent_usd'
+  | 'estimated_cost_cny' | 'api_equivalent_cny' | 'pricing_status'>;
+
+/** The compact view leads with a bill, then an estimate or equivalent. Never add currencies. */
+export function turnAmounts(summary: TurnCharges) {
+  const amounts: { kind: Exclude<TurnCostKind, 'unknown'>; amount: number; currency: 'USD' | 'CNY'; formatted: string }[] = [];
+  const add = (kind: Exclude<TurnCostKind, 'unknown'>, amount: number | null | undefined, currency: 'USD' | 'CNY') => {
+    if (amount == null || !Number.isFinite(amount) || amount < 0) return;
+    const formatted = formatUsdAmount(amount).replace('$', currency === 'USD' ? '$' : '¥');
+    amounts.push({ kind, amount, currency, formatted });
+  };
+  add('actual', summary.actual_cost_usd, 'USD');
+  if (summary.pricing_status !== 'unknown') {
+    add('estimated', summary.estimated_cost_usd, 'USD');
+    add('estimated', summary.estimated_cost_cny, 'CNY');
+    add('api_equivalent', summary.api_equivalent_usd, 'USD');
+    add('api_equivalent', summary.api_equivalent_cny, 'CNY');
   }
-  if (summary.pricing_status === 'unknown') {
-    return { kind: 'unknown', amountUsd: null, formattedUsd: null, partial: false };
-  }
-  if (summary.estimated_cost_usd !== null) {
-    return {
-      kind: 'estimated',
-      amountUsd: summary.estimated_cost_usd,
-      formattedUsd: formatUsdAmount(summary.estimated_cost_usd),
-      partial,
-    };
-  }
-  if (summary.api_equivalent_usd !== null) {
-    return {
-      kind: 'api_equivalent',
-      amountUsd: summary.api_equivalent_usd,
-      formattedUsd: formatUsdAmount(summary.api_equivalent_usd),
-      partial,
-    };
-  }
-  return { kind: 'unknown', amountUsd: null, formattedUsd: null, partial: false };
+  return amounts;
+}
+
+export function resolveTurnCostDisplay(summary: TurnCharges): TurnCostDisplay {
+  const [first, ...rest] = turnAmounts(summary);
+  return {
+    kind: first?.kind ?? 'unknown',
+    formatted: first?.formatted ?? null,
+    amountUsd: first?.currency === 'USD' ? first.amount : null,
+    formattedUsd: first?.currency === 'USD' ? first.formatted : null,
+    extra: rest.length,
+    partial: summary.pricing_status === 'partial',
+  };
 }
 
 export type Translator = (key: string, params?: Record<string, string | number>) => string;
+
+export function formatCharge(kind: TurnCostKind, formatted: string | null, tr: Translator) {
+  if (!formatted || kind === 'unknown') return tr('turnUsage.cost.unknown');
+  const key = kind === 'actual' ? 'turnUsage.cost.actual' : kind === 'estimated'
+    ? 'turnUsage.cost.estimated' : 'turnUsage.cost.apiEquivalent';
+  return tr(key, { amount: formatted });
+}
 
 export function formatOutputWithReasoning(
   outputTokens: number,
@@ -259,17 +266,9 @@ export function formatTurnUsageParts(summary: TurnTokenUsageSummary, tr: Transla
   if (summary.cache_hit_ratio !== null && summary.cache_hit_ratio > 0) {
     parts.push(tr('turnUsage.cacheHit', { pct: Math.round(summary.cache_hit_ratio * 100) }));
   }
-  const fees: string[] = [];
   const cost = resolveTurnCostDisplay(summary);
-  if (cost.kind === 'actual' && cost.formattedUsd) {
-    fees.push(tr('turnUsage.cost.actual', { usd: cost.formattedUsd }));
-  } else if (cost.kind === 'estimated' && cost.formattedUsd) {
-    fees.push(tr('turnUsage.cost.estimated', { usd: cost.formattedUsd }));
-  } else if (cost.kind === 'api_equivalent' && cost.formattedUsd) {
-    fees.push(tr('turnUsage.cost.apiEquivalent', { usd: cost.formattedUsd }));
-  } else {
-    fees.push(tr('turnUsage.cost.unknown'));
-  }
+  const fees = [formatCharge(cost.kind, cost.formatted, tr)];
+  if (cost.extra) fees.push(tr('turnUsage.cost.more', { count: cost.extra }));
   if (cost.partial) {
     fees.push(tr('turnUsage.cost.partialShort'));
   }
