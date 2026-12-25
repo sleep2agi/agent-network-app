@@ -85,7 +85,8 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { withBasePadding } from './modal-safe-area';
 import { elevated, buttonStyle, buttonTextStyle } from './elevation';
 import UserManagementPanel from './UserManagementPanel';
-import AgentOrgScreen from './AgentOrgScreen';
+import AgentOrgScreen, { AgentOrgErrorActionsContext } from './AgentOrgScreen';
+import { resolveEffectiveOrgNetworkId } from './agent-org-api';
 import OrgAccessPage from './OrgAccessPage';
 import { tabForSettingsRow } from './org-access-model';
 import { ManageDepartmentPhone } from './ManageDepartment';
@@ -95,7 +96,7 @@ import { canManageUsers, type AuthMe } from './user-admin';
 import { useLoginSessions } from './useLoginSessions';
 import { groupSubtitle, groupTestKey, memberSubtitle, sessionSubtitle, visibleSessions, SESSIONS_VISIBLE_DEFAULT, type DeviceKind, type LoginSession } from './login-sessions';
 import { probeSavedSessions } from './saved-session-probe';
-import { fetchAuthMe, forgetAuthMeFor } from './user-admin-api';
+import { fetchAuthMe, forgetAuthMeFor, HubRequestError } from './user-admin-api';
 import { pooledHttpEnabled, setPooledHttpEnabled } from './app-fetch';
 import { showPooledHttpDiagnostics, tapVersion, VERSION_TAPS_INITIAL } from './diagnostics-reveal';
 import { ChangelogPage } from './ChangelogScreen';
@@ -155,6 +156,7 @@ export default function SettingsScreen({
   onPhoneSubPageChange,
   onOpenServer,
   onOpenHubTool,
+  onRefreshSession,
 }: {
   cfg: HubConfig;
   /** 桌面端:左上角关闭按钮。不传就不画(手机端设置是一个 tab,没有「关闭」)。 */
@@ -166,6 +168,8 @@ export default function SettingsScreen({
   onReauthProfile: (profile: Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'>) => void;
   /** 「编辑」改了当前账号的 Hub 地址:按新地址重新连接,留在设置里。不传就退回 onSwitchProfile(会回到列表)。 */
   onProfileEdited?: (profileId: string) => void | Promise<void>;
+  /** #6803: 桌面独立设置窗重读最新磁盘会话（点组织重试或遇 401 时）。 */
+  onRefreshSession?: () => void | Promise<void>;
   /** 只给 web 验收夹具用(NotifySettingsFixtureScreen):在浏览器里按手机平台渲染通知设置。 */
   notifyPreview?: NotifySettingsPreview;
   /** 手机:推入 / 退出子页时通知 App —— 子页是二级页,像微信一样不显示底部 tab 栏。 */
@@ -411,22 +415,45 @@ export default function SettingsScreen({
   }, [cfg.profileId, profiles]);
 
   useEffect(() => {
+    let live = true;
+    setAuthMe(null);
+    setMe({});
     (async () => {
       try {
         const d: any = await fetchAuthMe(cfg);
-        const net =
-          d?.networks?.find((n: any) => n.network_id === cfg.networkId) ?? d?.networks?.[0];
+        if (!live) return;
+        const resolvedNetId = resolveEffectiveOrgNetworkId(d, cfg.networkId);
+        const net = d?.networks?.find((n: any) => n.network_id === resolvedNetId) ?? d?.networks?.[0];
         setAuthMe(d ?? null);
         setMe({
           username: d?.user?.username,
           networkName: net?.network_name,
-          networkId: net?.network_id,
+          networkId: resolvedNetId ?? net?.network_id,
         });
-      } catch {
-        /* rows fall back to stored config */
+      } catch (err) {
+        if (!live) return;
+        setAuthMe(null);
+        setMe({});
+        // 独立设置窗持旧令牌遇到 401 时主动尝试从磁盘重读最新会话。
+        if (err instanceof HubRequestError && err.status === 401) {
+          void onRefreshSession?.();
+        }
       }
     })();
-  }, [cfg]);
+    return () => { live = false; };
+  }, [cfg.serverUrl, cfg.token, cfg.networkId]);
+
+  const orgErrorActions = useMemo(() => ({
+    onRetry: async () => {
+      forgetAuthMeFor(cfg);
+      await onRefreshSession?.();
+    },
+    onRelogin: () => {
+      openPage('account');
+      setDetail(null);
+      setQuery('');
+    },
+  }), [cfg, onRefreshSession]);
 
   const tauriDesktop = !!(globalThis as any).__TAURI_INTERNALS__;
   const aboutPlatform = aboutPlatformLabel(Platform.OS, tauriDesktop, (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? '', isHarmonyShell());
@@ -1131,7 +1158,9 @@ export default function SettingsScreen({
                         外框里再套「组织管理」标题 + 一整句说明 + 文件夹树 + 大行高的 Agent 列表。改成和左侧导航「组织」同一套
                         紧凑布局（树带折叠、48 高的 Agent 行、负责人一列、久未上线变灰），一份设计，不再两套。 */}
                     <View testID="settings-agent-org-frame" style={{ height: 640 }}>
-                      <AgentOrgScreen cfg={cfg} networkId={me.networkId || cfg.networkId} phone={false} canManageStructure={usersAvailable} fullWidth title={tr('agentOrg.settingsTitle')} />
+                      <AgentOrgErrorActionsContext.Provider value={orgErrorActions}>
+                        <AgentOrgScreen cfg={cfg} networkId={me.networkId || cfg.networkId} phone={false} canManageStructure={usersAvailable} fullWidth title={tr('agentOrg.settingsTitle')} />
+                      </AgentOrgErrorActionsContext.Provider>
                     </View>
                   </View>
                 )}

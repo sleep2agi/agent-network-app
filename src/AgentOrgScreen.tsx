@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type PressableStateCallbackType } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { colors, onThemeChange, spacing, type as typeScale, radius, weight } from './theme';
@@ -51,18 +51,31 @@ type Props = { cfg: HubConfig; networkId?: string; phone: boolean; canManageStru
   onScrollTop?: () => void;
   /** The native chart owns its navigation row. Directory and fallback views keep the parent header. */
   phoneHeader?: ReactNode;
+  /** #6803: 点击重试时先重读最新磁盘会话（如桌面独立设置窗同步最新 token/networkId）。 */
+  onRetry?: () => void | Promise<void>;
+  /** #6803: 读组织遇到 401 时提供直达「账号」重新登录入口。 */
+  onRelogin?: () => void;
 };
+
+export const AgentOrgErrorActionsContext = createContext<{ onRetry?: () => void | Promise<void>; onRelogin?: () => void }>({});
 
 export default function AgentOrgScreen(p: Props) {
   const [, refreshTheme] = useState(0);
+  const outerActions = useContext(AgentOrgErrorActionsContext);
   const scopedCfg = useMemo(() => !p.networkId || p.networkId === p.cfg.networkId ? p.cfg : { ...p.cfg, networkId: p.networkId }, [p.cfg, p.networkId]);
+  const errorActions = useMemo(
+    () => ({ onRetry: p.onRetry ?? outerActions.onRetry, onRelogin: p.onRelogin ?? outerActions.onRelogin }),
+    [p.onRetry, p.onRelogin, outerActions.onRetry, outerActions.onRelogin],
+  );
   useEffect(() => onThemeChange(() => refreshTheme(n => n + 1)), []);
   return (
-    <View testID="agent-org-page" style={[styles.page, p.fullWidth && styles.pageFill, p.phone && styles.pagePhone]}>
-      {p.networkId
-        ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
-        : <>{p.phoneHeader}<NoNetwork /></>}
-    </View>
+    <AgentOrgErrorActionsContext.Provider value={errorActions}>
+      <View testID="agent-org-page" style={[styles.page, p.fullWidth && styles.pageFill, p.phone && styles.pagePhone]}>
+        {p.networkId
+          ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
+          : <>{p.phoneHeader}<NoNetwork /></>}
+      </View>
+    </AgentOrgErrorActionsContext.Provider>
   );
 }
 
@@ -281,6 +294,18 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
     <Text style={styles.note}>{!data.directory ? t('agentOrg.directoryMissing') : !data.departmentsApi ? t('agentOrg.noTree') : t('agentOrg.readOnly')}</Text>
   </View> : null;
 
+  const errorActions = useContext(AgentOrgErrorActionsContext);
+  const retryLoad = () => {
+    void Promise.resolve(errorActions.onRetry?.()).catch(() => {}).finally(() => setAttempt(n => n + 1));
+  };
+  const formatErrorReason = (reason: string) => {
+    if (reason === 'timeout') return t('agentOrg.reason.timeout');
+    if (reason === 'network') return t('agentOrg.reason.network');
+    if (reason === 'unauthorized') return t('agentOrg.reason.unauthorized');
+    if (reason === 'forbidden') return t('agentOrg.reason.forbidden');
+    return reason;
+  };
+
   return (
     <View style={p.fill ? styles.fillRoot : undefined}>
       {view === 'chart' ? null : p.phoneHeader}
@@ -298,15 +323,26 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           <View testID="agent-org-error" style={p.fill ? styles.loadingFill : styles.loadingPhone}>
             <Ionicons name="cloud-offline-outline" size={36} color={colors.textMuted} />
             <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: '600' }}>{t('agentOrg.loadFailedTitle')}</Text>
-            <Text testID="agent-org-error-reason" style={[styles.note, { textAlign: 'center', paddingHorizontal: spacing.xl }]}>{t('agentOrg.loadFailedReason', { reason: phase.reason === 'timeout' ? t('agentOrg.reason.timeout') : phase.reason === 'network' ? t('agentOrg.reason.network') : phase.reason })}</Text>
-            <Pressable testID="agent-org-retry" accessibilityRole="button" onPress={() => setAttempt(n => n + 1)}
-              style={({ pressed }) => [{ marginTop: spacing.sm, minHeight: 40, paddingHorizontal: spacing.xl, borderRadius: radius.control, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.8 }]}>
-              <Text style={{ color: colors.onAccent, fontSize: typeScale.body, fontWeight: '600' }}>{t('agentOrg.retry')}</Text>
-            </Pressable>
+            <Text testID="agent-org-error-reason" style={[styles.note, { textAlign: 'center', paddingHorizontal: spacing.xl }]}>{t('agentOrg.loadFailedReason', { reason: formatErrorReason(phase.reason) })}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, flexWrap: 'wrap', justifyContent: 'center' }}>
+              {phase.reason === 'unauthorized' && errorActions.onRelogin ? (
+                <Pressable testID="agent-org-relogin" accessibilityRole="button" onPress={errorActions.onRelogin}
+                  style={({ pressed }) => [{ minHeight: 40, paddingHorizontal: spacing.xl, borderRadius: radius.control, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.8 }]}>
+                  <Text style={{ color: colors.onAccent, fontSize: typeScale.body, fontWeight: '600' }}>{t('agentOrg.relogin')}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable testID="agent-org-retry" accessibilityRole="button" onPress={retryLoad}
+                style={({ pressed }) => [{ minHeight: 40, paddingHorizontal: spacing.xl, borderRadius: radius.control, backgroundColor: phase.reason === 'unauthorized' && errorActions.onRelogin ? colors.subtleFill : colors.accent, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.8 }]}>
+                <Text style={{ color: phase.reason === 'unauthorized' && errorActions.onRelogin ? colors.text : colors.onAccent, fontSize: typeScale.body, fontWeight: '600' }}>{t('agentOrg.retry')}</Text>
+              </Pressable>
+            </View>
           </View>
         ) : (
         <SettingsGroup testID="agent-org-error">
-          <SettingsRow label={t('agentOrg.loadFailed')} value={t('agentOrg.retry')} onPress={() => setAttempt(n => n + 1)} testID="agent-org-retry" />
+          <SettingsRow label={t('agentOrg.loadFailed')} subtitle={formatErrorReason(phase.reason)} value={t('agentOrg.retry')} onPress={retryLoad} testID="agent-org-retry" />
+          {phase.reason === 'unauthorized' && errorActions.onRelogin ? (
+            <SettingsRow label={t('agentOrg.relogin')} onPress={errorActions.onRelogin} testID="agent-org-relogin" />
+          ) : null}
         </SettingsGroup>
         )
       ) : null}

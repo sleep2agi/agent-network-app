@@ -131,7 +131,7 @@ import { readTaskWindowRoute } from './src/task-window-model';
 import { readDaemonSettingsWindow } from './src/daemon-settings-window';
 import DaemonSettingsWindow from './src/DaemonSettingsWindow';
 import { otherProfilePins, loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, savePinnedChats } from './src/desktop-chat-menu';
-import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, settingsCategoryFromQuery } from './src/desktop-settings-window';
+import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, SETTINGS_WINDOW_LABEL, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, sameSessionSnapshot, settingsCategoryFromQuery, shouldApplySessionEvent, type SessionChangedPayload } from './src/desktop-settings-window';
 import { loadChatPins, saveChatPins, togglePinned } from './src/chat-pins';
 import { ROW_MENU_EMPTY_HINT } from './src/agent-row-menu';
 import { bindUnreadProfile, getUnreadSnapshot } from './src/unread-store';
@@ -510,7 +510,13 @@ function AppRoot() {
       stopScopeWork({ ...target, networkId: prevNetworkId });
     }
     target.networkId = networkId;
-    void persistProfileNetworkId(target, networkId).catch(() => { /* 下次启动的复核会再改一次 */ });
+    void persistProfileNetworkId(target, networkId)
+      .then(() => {
+        if (prevNetworkId !== networkId && tauriDesktop && !initialWorkspaceProfile && !initialChat) {
+          void notifySessionChanged(settingsWindow ? SETTINGS_WINDOW_LABEL : 'main');
+        }
+      })
+      .catch(() => { /* 下次启动的复核会再改一次 */ });
     setCfg(prev => {
       if (prev && prev.serverUrl === target.serverUrl && prev.token === target.token) {
         if (prev.networkId && prev.networkId !== networkId && prev.networkId !== prevNetworkId) {
@@ -773,35 +779,44 @@ function AppRoot() {
       (requirementId, networkId) => openTaskRef(requirementId, networkId, cfg, setScreen),
     );
   }, [cfg?.profileId, cfg?.serverUrl, trayWindow]);
-  const reloadMainSession = useRef<() => Promise<void>>(async () => {});
-  reloadMainSession.current = async () => {
+  const cfgRef = useRef<HubConfig | null>(cfg);
+  cfgRef.current = cfg;
+  const reloadMainSession = useRef<(resetScreen?: boolean) => Promise<void>>(async () => {});
+  reloadMainSession.current = async (resetScreen = true) => {
+    const next = await loadConfig();
+    if (sameSessionSnapshot(cfgRef.current, next)) return;
     clearConditionalReads();
     clearSwrMemoryCaches();
     clearWarmResumeState();
-    const next = await loadConfig();
     await hydrateProfileLocalState(next);
     setCfg(next);
     setShowRemoteLogin(false);
     setReauthProfile(null);
-    setScreen(next ? { name: 'agents' } : { name: 'login' });
+    if (resetScreen) setScreen(next ? { name: 'agents' } : { name: 'login' });
+    else if (!next) setScreen({ name: 'login' });
   };
   useEffect(() => {
-    if (!trayWindow) return;
+    if (!trayWindow && !settingsWindow) return;
+    const myLabel = settingsWindow ? SETTINGS_WINDOW_LABEL : 'main';
     let dead = false;
     let unlisten: (() => void) | undefined;
     void import('@tauri-apps/api/event').then(async ({ listen }) => {
-      const stop = await listen(SETTINGS_SESSION_EVENT, () => { void reloadMainSession.current(); });
+      const stop = await listen<SessionChangedPayload>(SETTINGS_SESSION_EVENT, (event) => {
+        if (!shouldApplySessionEvent(myLabel, event.payload)) return;
+        void reloadMainSession.current(trayWindow);
+      });
       if (dead) stop();
       else unlisten = stop;
     }).catch(() => {});
     return () => { dead = true; unlisten?.(); };
-  }, [trayWindow]);
+  }, [trayWindow, settingsWindow]);
   useEffect(() => {
     if (!settingsWindow) return;
     let dead = false;
     let unlisten: (() => void) | undefined;
     void import('@tauri-apps/api/event').then(async ({ listen }) => {
       const stop = await listen<{ category?: string; detail?: string }>(SETTINGS_CATEGORY_EVENT, (event) => {
+        void reloadMainSession.current(false);
         const category = settingsCategoryFromQuery(event.payload?.category ?? null);
         if (!category) return;
         rememberSettingsCategory(category);
@@ -812,7 +827,13 @@ function AppRoot() {
       if (dead) stop();
       else unlisten = stop;
     }).catch(() => {});
-    return () => { dead = true; unlisten?.(); };
+    const onFocus = () => { void reloadMainSession.current(false); };
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.addEventListener('focus', onFocus);
+    return () => {
+      dead = true;
+      unlisten?.();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.removeEventListener('focus', onFocus);
+    };
   }, [settingsWindow]);
   const tabBarInset = layoutOs() === 'android' ? insets.bottom : 0;
   // Bottom inset owner (rule 1): the tab bar when it shows; the chat composer pads itself
@@ -852,9 +873,9 @@ function AppRoot() {
     await hydrateProfileLocalState(next);
     setCfg(next);
     setScreen(next ? { name: 'agents' } : { name: 'login' });
-    if (settingsWindow) {
-      await notifySessionChanged();
-      if (!next) await closeSettingsWindow();
+    if (settingsWindow || trayWindow) {
+      await notifySessionChanged(settingsWindow ? SETTINGS_WINDOW_LABEL : 'main');
+      if (settingsWindow && !next) await closeSettingsWindow();
     }
   };
 
@@ -867,7 +888,7 @@ function AppRoot() {
     setCfg(next);
     setShowRemoteLogin(false);
     setScreen(next ? { name: 'agents' } : { name: 'login' });
-    if (settingsWindow) await notifySessionChanged();
+    if (settingsWindow || trayWindow) await notifySessionChanged(settingsWindow ? SETTINGS_WINDOW_LABEL : 'main');
   };
 
   const activateProfile = async (profileId: string, stay = false) => {
@@ -883,7 +904,9 @@ function AppRoot() {
     revalidateNetworkId(next);
     if (!stay) setScreen({ name: 'agents' });
     prefetchStatus(next);
-    if (settingsWindow) await notifySessionChanged();
+    if (settingsWindow || (trayWindow && !initialWorkspaceProfile)) {
+      await notifySessionChanged(settingsWindow ? SETTINGS_WINDOW_LABEL : 'main');
+    }
   };
   // 设置 →「编辑」改了当前账号的 Hub 地址:从存储重新读这个账号(新地址 + 原来的令牌)、按新地址重连,人留在设置里。
   const reloadEditedProfile = (profileId: string) => activateProfile(profileId, true);
@@ -1183,6 +1206,7 @@ function AppRoot() {
             onSwitchProfile={activateProfile}
             onReauthProfile={requestProfileReauth}
             onProfileEdited={reloadEditedProfile}
+            onRefreshSession={() => reloadMainSession.current(false)}
           />
         </GlassContent>
       </SafeAreaView>
@@ -1252,6 +1276,7 @@ function AppRoot() {
                 setCfg(local.session);
                 setScreen(daemonSetup.landing === 'picker' ? { name: 'picker' } : { name: 'agents' });
                 prefetchStatus(local.session);
+                if (trayWindow) void notifySessionChanged('main');
               } catch (error) {
                 setLocalHubError(error instanceof Error ? error.message : String(error));
               } finally {
@@ -1300,7 +1325,9 @@ function AppRoot() {
             await hydrateProfileLocalState(saved);
             setCfg(saved);
             setScreen(initialChat ? { name: 'chat', alias: initialChat } : { name: 'agents' });
-            if (requestedSettingsWindow()) void notifySessionChanged();
+            if (requestedSettingsWindow() || trayWindow) {
+              void notifySessionChanged(requestedSettingsWindow() ? SETTINGS_WINDOW_LABEL : 'main');
+            }
           }}
         />
         )

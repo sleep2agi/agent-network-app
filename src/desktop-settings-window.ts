@@ -7,6 +7,38 @@ export const SETTINGS_WINDOW_LABEL = 'settings';
 export const SETTINGS_SESSION_EVENT = 'anet-session-changed';
 export const SETTINGS_CATEGORY_EVENT = 'anet-settings-category';
 
+export type SessionSyncSnapshot = {
+  profileId?: string | null;
+  serverUrl?: string | null;
+  token?: string | null;
+  networkId?: string | null;
+} | null | undefined;
+
+export type SessionChangedPayload = {
+  source?: string;
+};
+
+/** 两个会话快照指向同一账号、Hub、令牌与网络时短路，避免窗口间双向同步死循环。 */
+export function sameSessionSnapshot(a: SessionSyncSnapshot, b: SessionSyncSnapshot): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (a.profileId ?? '') === (b.profileId ?? '')
+    && (a.serverUrl ?? '') === (b.serverUrl ?? '')
+    && (a.token ?? '') === (b.token ?? '')
+    && (a.networkId ?? '') === (b.networkId ?? '');
+}
+
+/** 仅当事件来自其他窗口（或无来源标识的旧事件）时才触发从磁盘重读会话。 */
+export function shouldApplySessionEvent(
+  currentWindowLabel: string | null | undefined,
+  payload: SessionChangedPayload | null | undefined,
+): boolean {
+  const source = payload?.source?.trim();
+  const current = currentWindowLabel?.trim();
+  if (source && current && source === current) return false;
+  return true;
+}
+
 const CATEGORY_KEYS = new Set(SETTINGS_CATEGORIES.map(category => category.key));
 
 export function settingsCategoryFromQuery(value: string | null): SettingsCategoryKey | null {
@@ -76,8 +108,10 @@ export async function openSettingsWindow(category?: string | null, detail?: Sett
   if (existing) {
     await existing.show();
     await existing.setFocus();
+    const { emit } = await import('@tauri-apps/api/event');
+    // #6803: 复用已有设置窗时触发一次会话核对，确保主窗口切换账号/重登/修正 networkId 后设置窗立即同步。
+    await emit(SETTINGS_SESSION_EVENT, { source: 'main' });
     if (known) {
-      const { emit } = await import('@tauri-apps/api/event');
       await emit(SETTINGS_CATEGORY_EVENT, { category: known, ...(detail ? { detail } : {}) });
     }
     return true;
@@ -110,9 +144,18 @@ export async function closeSettingsWindow(): Promise<void> {
   await getCurrentWebviewWindow().close();
 }
 
-/** 设置窗口改了账号之后，让主窗口从磁盘重新读会话。 */
-export async function notifySessionChanged(): Promise<void> {
+/** 主窗口或设置窗口改了账号/登录态/网络之后，通知另一侧窗口从磁盘重新读会话。 */
+export async function notifySessionChanged(sourceLabel?: string): Promise<void> {
   if (!tauri()) return;
   const { emit } = await import('@tauri-apps/api/event');
-  await emit(SETTINGS_SESSION_EVENT);
+  let source = sourceLabel;
+  if (!source) {
+    try {
+      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+      source = getCurrentWebviewWindow().label;
+    } catch {
+      source = requestedSettingsWindow() ? SETTINGS_WINDOW_LABEL : 'main';
+    }
+  }
+  await emit(SETTINGS_SESSION_EVENT, { source });
 }
