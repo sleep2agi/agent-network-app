@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.802:
+            - 演示全景：大屏演示模式突出真实数字员工总数、在线与当前工作人数，并让当前交接与未分组员工更醒目；保留分页与点击定位。 / Presentation panorama: large-screen presentation now highlights the real digital workforce total, online and working counts, and makes live handoffs and ungrouped teammates easier to follow; paging and click-to-locate stay intact.
+            - 桌面任务看板：顶部新增待办提示条，按当前账号汇总「等我处理」、已逾期和无人负责的任务；可翻页查看下一条未完成检查项并直接打开对应任务，收起列保留清晰标题与数量。 / Desktop task board: a new attention strip summarizes items tagged for you, overdue, and unassigned for the signed-in account; page through them, preview the next unfinished checklist step, and open the exact task, while collapsed columns keep their title and count.
+            - 桌面外观设置：在桌面窗口一屏内显示字体大小、界面密度、浅深模式和全部五款主题配色；预览只保留真实会话列表行，重置仅恢复字号和密度，桌面不再显示平板导航选项。 / Desktop appearance: font size, density, light/dark mode, and all five themes fit on one desktop screen; the preview keeps only a real conversation list row, Reset restores just font size and density, and tablet navigation options are hidden on desktop.
+
             What's new in 0.2.801:
             - 作战室通话入口与刷新耗时：语音通话按钮跟随作战室主题，通话中高亮听筒；在电脑上把鼠标悬停在刷新按钮上，或安卓端长按刷新按钮，可查看上次数据刷新耗时。 / Studio call entry and refresh timing: the Voice call button follows the Studio theme and highlights the handset during a call; hover the Refresh button on desktop or long-press it on Android to see how long the last data refresh took.
 
@@ -2678,45 +2683,6 @@ jobs:
 
             What's new in 0.2.336:
             - 改进：左栏的项目 / 标签过滤框支持 Esc 一键清空。
-
-            What's new in 0.2.335:
-            - 新增：手机（安卓）**应用更新**的下载也显示剩余时长（「正在下载 v0.2.335 62% · 剩余约 20 秒」）。
-
-            What's new in 0.2.334:
-            - 改进：军团搜索框的提示会写明「也可搜部门」（按部门分区生效时），不用猜能搜什么。
-
-            What's new in 0.2.333:
-            - 修复：节点文件的长路径 / 长文件名会把内容顶出边界（admin 2026-10-27 截图里路径只剩「AGENTS.m…」）；现在按容器截断并中间省略。
-
-            What's new in 0.2.332:
-            - 新增：标签超过 8 个时，左栏「标签」组头下也有过滤框（和「项目」一致）。
-
-            What's new in 0.2.331:
-            - 新增：看板列头可以**收起**（点列头右侧箭头），收起后只留一条竖排列名 + 数量，再点展开；列多时给内容让位。
-
-            What's new in 0.2.330:
-            - 新增：项目超过 8 个时，任务左栏「项目」组头下出现过滤框，输几个字就能定位（不用再逐个翻）。
-
-            What's new in 0.2.329:
-            - 改进：「未归属」分区固定排在军团列表最底部（它不是部门，是待整理的一堆）。
-
-            What's new in 0.2.328:
-            - 新增：节点详情页显示该 agent 所属**部门**（有部门归属时才显示），从军团点进来就能对上「它归谁」。
-
-            What's new in 0.2.327:
-            - 改进：按部门分区时，没有部门归属的 agent 统一进「未归属」一组（不再被名字前缀拆成好几组）。
-
-            What's new in 0.2.326:
-            - 新增：军团搜索也能搜**部门名**（例如输 TMWork 就列出该部门的 agent），不只是搜会话名。
-
-            What's new in 0.2.325:
-            - 改进：军团分区按 **Hub 部门归属** 分组（不再是名字前缀猜的）；没有部门的 agent 仍按原来的前缀归类，拉不到部门数据时完全退回旧行为。
-
-            What's new in 0.2.324:
-            - 改进：军团里整组都离线的分区，标题转灰、微光竖条熄灭 —— 一眼看出这一团现在没人，而不是没数据。
-
-            What's new in 0.2.323:
-            - 新增：桌面客户端**自身更新**的下载也显示剩余时长（「正在下载 · 62% · 剩余约 1 分 20 秒」）。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
