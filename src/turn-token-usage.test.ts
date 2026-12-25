@@ -12,6 +12,8 @@ import {
   clearTurnTokenUsageCache,
   fetchSessionTurnTokenUsage,
   fetchTaskTurnTokenUsage,
+  formatCharge,
+  chargeValue,
   formatCompactTokenCount,
   formatOutputWithReasoning,
   formatTurnUsageCompactLine,
@@ -138,6 +140,18 @@ const baseSummary = (over: Partial<TurnTokenUsageSummary> = {}): TurnTokenUsageS
     by_model: [{ ...baseSummary(), model: 'custom', api_equivalent_cny: 0 }],
   })!;
   const mixed = { ...cny, actual_cost_usd: 1.25, api_equivalent_cny: 0 };
+  const tiny = turnAmounts({ ...cny, actual_cost_usd: 3e-7, estimated_cost_usd: 3e-7,
+    estimated_cost_cny: 3e-7, api_equivalent_usd: 3e-7, api_equivalent_cny: 3e-7 });
+  for (const language of ['zh', 'en'] as const) {
+    setLanguagePreference(language);
+    ck(`微额提示不同时出现约等于与小于，零值和边界可区分（${language}）`,
+      tiny.length === 5 && tiny.every(({ kind, formatted, currency }) => {
+        const label = formatCharge(kind, formatted, t);
+        const bound = currency === 'USD' ? '<$0.000001' : '<¥0.000001';
+        return label.includes(bound) && !label.includes('≈') && chargeValue(kind, formatted) === bound;
+      }) && formatUsdAmount(0) === '$0.00' && formatUsdAmount(1e-6) === '$0.000001');
+  }
+  setLanguagePreference('zh');
   ck('人民币任务按原币种显示，模型真零值与未定价不混淆',
     formatTurnUsageCompactLine(cny, t).includes('估算 ≈ ¥0.03')
     && resolveTurnCostDisplay(cny).formattedUsd === null

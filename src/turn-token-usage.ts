@@ -188,9 +188,9 @@ export function formatCompactTokenCount(n: number): string {
 
 export function formatUsdAmount(amount: number): string {
   if (!Number.isFinite(amount) || amount < 0) return '—';
-  if (amount > 0 && amount < 0.0001) return '<$0.0001';
+  if (amount > 0 && amount < 0.000001) return '<$0.000001';
   if (amount > 0 && amount < 0.01) {
-    return `$${amount.toFixed(4).replace(/0+$/, '').replace(/\.$/, '.00')}`;
+    return `$${amount.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.00')}`;
   }
   return `$${amount.toFixed(2)}`;
 }
@@ -230,11 +230,16 @@ export function resolveTurnCostDisplay(summary: TurnCharges): TurnCostDisplay {
 
 export type Translator = (key: string, params?: Record<string, string | number>) => string;
 
+/** Bounds already describe the precision of a sub-micro amount. */
+export function chargeValue(kind: TurnCostKind, formatted: string): string {
+  return kind === 'actual' || formatted.startsWith('<') ? formatted : `≈ ${formatted}`;
+}
+
 export function formatCharge(kind: TurnCostKind, formatted: string | null, tr: Translator) {
   if (!formatted || kind === 'unknown') return tr('turnUsage.cost.unknown');
   const key = kind === 'actual' ? 'turnUsage.cost.actual' : kind === 'estimated'
     ? 'turnUsage.cost.estimated' : 'turnUsage.cost.apiEquivalent';
-  return tr(key, { amount: formatted });
+  return tr(key, { amount: chargeValue(kind, formatted) });
 }
 
 export function formatOutputWithReasoning(

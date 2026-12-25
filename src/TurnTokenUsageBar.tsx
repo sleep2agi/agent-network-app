@@ -18,6 +18,7 @@ import {
   formatCompactTokenCount,
   formatOutputWithReasoning,
   formatTurnUsageParts,
+  chargeValue,
   formatCharge,
   turnAmounts,
   resolveTurnCostDisplay,
@@ -86,7 +87,7 @@ function TurnTokenUsageDetailDialog({
           <DetailRow key={kind + currency}
             label={t(kind === 'actual' ? 'turnUsage.row.actualCost' : kind === 'estimated'
               ? 'turnUsage.row.estimatedCost' : 'turnUsage.row.apiEquivalent')}
-            value={kind === 'actual' ? formatted : `≈ ${formatted}`} />
+            value={chargeValue(kind, formatted)} />
         ))}
         <DetailRow
           label={t('turnUsage.row.pricingStatus')}
