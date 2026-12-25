@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.801:
+            - 作战室通话入口与刷新耗时：语音通话按钮跟随作战室主题，通话中高亮听筒；在电脑上把鼠标悬停在刷新按钮上，或安卓端长按刷新按钮，可查看上次数据刷新耗时。 / Studio call entry and refresh timing: the Voice call button follows the Studio theme and highlights the handset during a call; hover the Refresh button on desktop or long-press it on Android to see how long the last data refresh took.
+
             What's new in 0.2.800:
             - 折叠屏与平板作战室：展开状态或平板横屏时，作战室采用与桌面端一致的宽屏布局，包含单行顶栏、右侧动态栏与底部需求看板；手机竖屏和横屏保持原来的三标签布局。左侧导航栏也会随作战室的浅色或深色主题同步。 / Unfolded foldables and tablets: Studio now uses the desktop layout with a single-row top bar, right-hand HUD and bottom requirements board. Phones keep the original three-tab layout, and the left navigation rail now matches the Studio light or dark theme.
 
@@ -2714,18 +2717,6 @@ jobs:
 
             What's new in 0.2.323:
             - 新增：桌面客户端**自身更新**的下载也显示剩余时长（「正在下载 · 62% · 剩余约 1 分 20 秒」）。
-
-            What's new in 0.2.322:
-            - 新增：军团（Agent 列表）右键菜单也能「复制名称」，把会话名直接贴到聊天或任务里。
-
-            What's new in 0.2.321:
-            - 新增：标签筛选里也有「新建标签」（手机横向条和宽屏下拉面板都有），和「新建项目」成对。
-
-            What's new in 0.2.320:
-            - 修复：手机 / 平板没有左栏，项目筛选弹层里现在也有「新建项目」（原来只有「管理项目」）。
-
-            What's new in 0.2.319:
-            - 新增：左栏项目和标签的右键菜单都能「复制名称」，方便把名字贴到聊天里。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
