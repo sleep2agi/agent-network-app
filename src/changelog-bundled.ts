@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.801:",
+  "- 作战室通话入口与刷新耗时：语音通话按钮跟随作战室主题，通话中高亮听筒；在电脑上把鼠标悬停在刷新按钮上，或安卓端长按刷新按钮，可查看上次数据刷新耗时。 / Studio call entry and refresh timing: the Voice call button follows the Studio theme and highlights the handset during a call; hover the Refresh button on desktop or long-press it on Android to see how long the last data refresh took.",
+  "",
   "What's new in 0.2.800:",
   "- 折叠屏与平板作战室：展开状态或平板横屏时，作战室采用与桌面端一致的宽屏布局，包含单行顶栏、右侧动态栏与底部需求看板；手机竖屏和横屏保持原来的三标签布局。左侧导航栏也会随作战室的浅色或深色主题同步。 / Unfolded foldables and tablets: Studio now uses the desktop layout with a single-row top bar, right-hand HUD and bottom requirements board. Phones keep the original three-tab layout, and the left navigation rail now matches the Studio light or dark theme.",
   "",
