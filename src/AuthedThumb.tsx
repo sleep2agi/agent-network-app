@@ -18,7 +18,7 @@ import { runDownloadJob } from './download-jobs';
 import { useDownloadJob } from './use-download-job';
 import AttachmentFileCard from './AttachmentFileCard';
 import AttachmentTextPreview, { TextPreviewLink } from './AttachmentTextPreview';
-import { isTextPreviewable } from './attachment-file-model';
+import { isPdfFile, isPdfPreviewable, isTextPreviewable } from './attachment-file-model';
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { colors, onThemeChange, spacing, radius } from './theme';
@@ -115,6 +115,39 @@ export const prepareNativeShareUri = (
     { serverUrl, token, fileId, name, mime },
   );
 
+/**
+ * 手机端系统原生打开附件：
+ * - Android PDF 优先通过 expo-intent-launcher 发起 ACTION_VIEW 直接调起系统 PDF 阅读器（一步到位，不绕分享面板）；
+ *   若设备无 PDF 阅读器或拉起失败，自动回落 Sharing.shareAsync。
+ * - iOS PDF 显式传入 UTI='com.adobe.pdf' 以启用原生 QuickLook / 系统阅读器。
+ */
+export async function openNativeFileWithSystemViewer(
+  shareUri: string,
+  name: string,
+  resolvedMime?: string,
+): Promise<void> {
+  const isPdf = isPdfFile(name, resolvedMime);
+  if (isPdf && Platform.OS === 'android') {
+    try {
+      const IntentLauncher = await import('expo-intent-launcher');
+      const contentUri = await FileSystem.getContentUriAsync(shareUri);
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: contentUri,
+        type: 'application/pdf',
+        flags: 1, // Intent.FLAG_GRANT_READ_URI_PERMISSION
+      });
+      return;
+    } catch {
+      /* fallback to system share sheet when no PDF viewer handles ACTION_VIEW */
+    }
+  }
+  await Sharing.shareAsync(shareUri, {
+    mimeType: resolvedMime || (isPdf ? 'application/pdf' : 'application/octet-stream'),
+    ...(isPdf && Platform.OS === 'ios' ? { UTI: 'com.adobe.pdf' } : {}),
+    dialogTitle: name,
+  });
+}
+
 /** #6038 — Shared native download + system Open With trigger reused by ChatSearchPanel file cards. */
 export async function downloadAndShareNativeAttachment(opts: {
   serverUrl: string;
@@ -127,10 +160,7 @@ export async function downloadAndShareNativeAttachment(opts: {
   const resolvedMime = opts.mime || mimeFromName(opts.name);
   const local = await runNativeDownload(opts.serverUrl, opts.token, opts.fileId, opts.name, resolvedMime, opts.size, etaLabel);
   const shareUri = await prepareNativeShareUri(local, opts.serverUrl, opts.token, opts.fileId, opts.name, resolvedMime);
-  await Sharing.shareAsync(shareUri, {
-    mimeType: resolvedMime || 'application/octet-stream',
-    dialogTitle: opts.name,
-  });
+  await openNativeFileWithSystemViewer(shareUri, opts.name, resolvedMime);
 }
 
 
@@ -174,19 +204,19 @@ export function AttachmentFile({
       if (!mounted.current) return;
       const shareUri = await prepareNativeShareUri(local, serverUrl, token, fileId, name, resolvedMime);
       if (!mounted.current) return;
-      await Sharing.shareAsync(shareUri, {
-        mimeType: resolvedMime || 'application/octet-stream',
-        dialogTitle: name,
-      });
+      await openNativeFileWithSystemViewer(shareUri, name, resolvedMime);
     } catch { /* 失败原因已记在任务表里(describeAttachmentError 在渲染时套) */ }
   };
 
+  const pdfPreviewable = isPdfPreviewable(name, mime, size);
   if (!label) return (
     <View style={{ maxWidth: '100%' }}>
-      <AttachmentFileCard name={name} mime={mime} size={size} status={busy ? 'downloading' : error ? 'error' : 'ready'} progress={busy ? progress : undefined} detail={error ? error : downloaded ? t('chat.file.downloadedHint') : t('chat.file.nativeHint')} onPress={() => { void open(); }} />
-      {/* admin 2026-11-11：.md / 文本附件可以直接在应用里预览。 */}
+      <AttachmentFileCard name={name} mime={mime} size={size} status={busy ? 'downloading' : error ? 'error' : 'ready'} progress={busy ? progress : undefined} detail={error ? error : downloaded ? t('chat.file.downloadedHint') : t(pdfPreviewable ? 'chat.file.pdfNativeHint' : 'chat.file.nativeHint')} onPress={() => { void open(); }} />
+      {/* admin 2026-11-11：.md / 文本附件可以直接在应用里预览；PDF 附件点击预览直接调起系统原生 PDF 阅读器。 */}
       {isTextPreviewable(name, mime, size) ? (
         <View style={{ flexDirection: 'row', paddingVertical: 8 }}><TextPreviewLink name={name} onPress={() => setPreviewOpen(true)} /></View>
+      ) : pdfPreviewable ? (
+        <View style={{ flexDirection: 'row', paddingVertical: 8 }}><TextPreviewLink name={name} onPress={() => { void open(); }} /></View>
       ) : null}
       {previewOpen ? <AttachmentTextPreview url={`${serverUrl}/api/files/${fileId}`} token={token} name={name} mime={mime} onClose={() => setPreviewOpen(false)} /> : null}
     </View>
