@@ -31,9 +31,28 @@ function fixture({ language, theme, scenario }) {
   window.userReads = 0;
   window.configReads = 0;
   window.writes = 0;
+  window.limits = [];
+  let limit = 3;
   window.__routeOverride = (u, body, method) => {
     if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
+    if (scenario === 'resize' && u.pathname === '/api/nodes/n_sweep_a/config') {
+      const revision = window.limits.length;
+      return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime,
+        config_revision: revision, config_update_capable: true, flags: {},
+        last_update: revision ? { update_id: 'u' + revision, status: 'applied', terminal: true } : null,
+        multi_session: { version: 1, can_manage: true, supervised: true, enabled: true,
+          max_slots: limit, live_resize_max: 8, primary_slot: 1, waiting: revision ? 0 : 1,
+          slots: Array.from({ length: revision ? 4 : 3 }, (_, i) => ({ slot: i + 1, phase: 'running' })) } };
+    }
+    if (scenario === 'resize' && u.pathname === '/mcp' && body?.includes('update_node_config')) {
+      const args = JSON.parse(body).params.arguments;
+      window.limits.push(args);
+      limit = args.patch.flags.experimentalMultiSession.maxWriteWorkers;
+      return { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({
+        ok: true, apply_mode: 'hot', update_id: 'u' + window.limits.length,
+      }) }] } };
+    }
     if (['direct', 'member', 'fresh'].includes(scenario) && u.pathname === '/api/nodes/n_sweep_a/config') {
       window.configReads++;
       return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime,
@@ -75,6 +94,41 @@ async function check(scenario, width, height, theme, language = 'zh') {
     } else await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
     assert.equal(await id('chat-my-tasks').count(), 0);
     assert.equal(await page.evaluate(() => window.userReads), 0);
+    if (scenario === 'resize') {
+      await id('chat-header-more').or(id('chat-tool-more')).first().click();
+      const panel = id('chat-info-panel').getByTestId('parallel-sessions');
+      await panel.getByTestId('parallel-toggle').click();
+      const choice = n => panel.getByTestId('parallel-limit-' + n);
+      const save = panel.getByTestId('parallel-save');
+      await choice(8).waitFor();
+      assert.equal(await panel.getByTestId('parallel-switch').locator('input').isDisabled(), true);
+      assert.equal(await choice(9).count(), 0);
+      for (let i = 2; i <= 8; ++i) {
+        const size = await choice(i).boundingBox();
+        assert.ok(size.width >= 43.9 && size.height >= 43.9 && !await choice(i).isDisabled());
+      }
+      await choice(8).click();
+      assert.match(await save.innerText(), /应用上限|Apply limit/);
+      assert.deepEqual(await page.evaluate(() => window.limits), []);
+      await snap('before');
+      await save.click();
+      await panel.getByTestId('parallel-slot-8').waitFor();
+      assert.match(await panel.getByTestId('parallel-occupancy').innerText(), /4\/8/);
+      await snap('raised');
+      await choice(2).click();
+      await save.click();
+      await panel.getByTestId('parallel-slot-8').waitFor({ state: 'detached' });
+      assert.equal(await panel.getByTestId('parallel-slot-4').count(), 1);
+      assert.match(await panel.getByTestId('parallel-occupancy').innerText(), /执行中 4 · 新上限 2|4 running · new limit 2/);
+      assert.deepEqual(await page.evaluate(() => window.limits.map(a => [a.node_id, a.base_revision, a.patch])),
+        [8, 2].map((maxWriteWorkers, revision) => [ 'n_sweep_a', revision,
+          { flags: { experimentalMultiSession: { enabled: true, maxWriteWorkers } } } ]));
+      assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(errors, []);
+      await snap('lowered');
+      console.log('PASS', scenario, width, language);
+      return;
+    }
     if (scenario === 'direct' || scenario === 'member') {
       // No "only me" filter, no read of other senders' tasks, no implicit write.
       await id('chat-header-more').or(id('chat-tool-more')).first().click();
@@ -179,6 +233,9 @@ async function check(scenario, width, height, theme, language = 'zh') {
   } finally { await ctx.close(); }
 }
 try {
+  await check('resize',390,844,'light');
+  await check('resize',320,670,'dark','en');
+  await check('resize',1440,900,'light');
   await check('direct',390,844,'light');
   await check('direct',1440,900,'dark');
   await check('member',320,670,'dark','en');
