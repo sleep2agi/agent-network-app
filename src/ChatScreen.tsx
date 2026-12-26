@@ -360,7 +360,10 @@ import ChatSearchPanel from './ChatSearchPanel';
 import { useExecutionCounts } from './use-execution-counts';
 import { NodeExecutionCount } from './NodeExecutionCount';
 import { ChatMyTasks } from './ChatMyTasks';
+import { myTasks } from './chat-my-tasks';
+import { ChatParallelSessions } from './ChatParallelSessions';
 import { ParallelSettingsEntry } from './ParallelSessions';
+import { chatCapacity, parallelMessage, parallelTarget, primaryBody, sessionSlots } from './parallel-sessions';
 import { ChatQueueReturn } from './ChatQueueReturn';
 import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
@@ -1190,11 +1193,16 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const windowPin = useDesktopWindowPin();
   // Switching conversation (two-pane sidebar) never carries the panel over.
   useEffect(() => { setInfoOpen(false); }, [alias]);
-  const rootHeightRef = useRef(0);
+  const [parallelBarHeight, setParallelBarHeight] = useState(0);
+  // Leave the existing message-list reserve intact when the desktop composer
+  // was dragged to maximum height and the parallel task list opens above it.
+  const composerRoom = rootHeight ? Math.max(1, rootHeight - parallelBarHeight) : undefined;
+  const composerRoomRef = useRef(composerRoom);
+  composerRoomRef.current = composerRoom;
   const [composerHeightRaw, setComposerHeightRaw] = useState<number>(() => loadComposerHeight() ?? COMPOSER_HEIGHT_DEFAULT);
   // 卡片高度 = 拖出来的高度(下限)与内容高度(自动长高,到窗格 40% 为止)取大 —— composer-resize.ts。
   const [composerContentHeight, setComposerContentHeight] = useState(0);
-  const composerHeight = composerCardHeight(composerHeightRaw, composerContentHeight, rootHeight || undefined);
+  const composerHeight = composerCardHeight(composerHeightRaw, composerContentHeight, composerRoom);
   // 拖拽从**当前看到的**高度起算(自动长高后再拖,不能先跳回拖过的旧值)。
   const composerHeightRawRef = useRef(composerHeight);
   composerHeightRawRef.current = composerHeight;
@@ -1203,7 +1211,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 会变的值全部经 ref 现读。
   const composerPan = useMemo(() => PanResponder.create(composerDragHandlers({
     getHeight: () => composerHeightRawRef.current,
-    getRootHeight: () => rootHeightRef.current || undefined,
+    getRootHeight: () => composerRoomRef.current,
     setHeight: setComposerHeightRaw,
     save: saveComposerHeight,
     lockSelection: Platform.OS === 'web' ? lockDocumentSelection : undefined,
@@ -2320,7 +2328,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       const part = bubble?.getAttribute?.('data-message-part');
       if (!key || !part) return;
       const item = messages.find(message => msgKey(message) === key);
-      const text = part === 'reply' ? (item?.result ?? item?.reply ?? '') : (item?.content ?? '');
+      const text = part === 'reply' ? (item?.result ?? item?.reply ?? '')
+        : bubble.getAttribute('data-primary-requested') ? primaryBody(item?.content ?? '') : (item?.content ?? '');
       if (!item || !text) return;
       event.preventDefault?.();
       event.stopPropagation?.();
@@ -2529,11 +2538,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       .filter(item => chosen.has(msgKey(item)))
       .slice()
       .reverse() // messages 是 newest-first(inverted 列表)
-      .map(item => ({
-        item,
-        text: item.content ?? '',
-        author: resolveSender(item, currentUsername).alias,
-      }))
+      .map(item => {
+        const sender = resolveSender(item, currentUsername);
+        const text = item.content ?? '';
+        return { item, author: sender.alias,
+          text: capacity && sender.isCurrentUser && !isOutgoingRow(item, alias) ? primaryBody(text) : text };
+      })
       .filter(selection => selection.text);
   };
   const onSelectionAction = (key: MessageMenuKey) => {
@@ -3162,6 +3172,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setQuote(null);
         setAttached([]);
         setSendPriority('normal');
+        setPrimaryScope(null);
         setBtwLaunch(current => ({ id: (current?.id ?? 0) + 1, prompt: parsed.prompt, attachments }));
       } catch (error) {
         Alert.alert(t('chat.btwUpload'), error instanceof Error ? error.message : t('chat.draftKept'));
@@ -3226,6 +3237,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         if (outcome.phase === 'delivered') {
           setDraft('');
           setQuote(null);
+          setPrimaryScope(null);
           // 注入的内容不会产生聊天气泡（它并进了正在跑的那一轮），所以提示里带上用户原话，
           // 让「我刚才插了什么」在当下可回看。截断到 30 字，避免长文本把提示条撑爆。
           setComposerNotice(t('chat.inject.deliveredExcerpt', { text: injected.length > 30 ? `${injected.slice(0, 30)}…` : injected }));
@@ -3318,7 +3330,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
     }
     // 引用条在前、正文在后;agent 端看到的是「@作者: 被引用内容」+ 正文,客户端渲染时再拆开。
-    const content = quote ? buildQuote(quote.text, 40, quote.author) + body : body;
+    const content = parallelMessage(body, quote ? buildQuote(quote.text, 40, quote.author) : '', messageTarget ?? 'auto');
     const imgs = attached;
     const priority = sendPriority;
     const original = sendOriginal;
@@ -3328,6 +3340,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setAttached([]);
     setSendOriginal(false);
     setSendPriority('normal');
+    setPrimaryScope(null);
     // Optimistic echo: render the message instantly tagged with a
     // client-only _localId (NOT the server task id, which we don't have
     // yet). doSend drops this echo on success — the subsequent reload brings
@@ -5224,6 +5237,37 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // #5501 / #5841 —— 聊天顶栏职责摘要与「CLI 正在等选项」只读信号共用 /api/nodes；
   // 前台 15s 刷新并在回合状态变化 / 开关信息面板时重读，信号消失（null / 缺字段）立即清空旧态。
   const matchedControlNodeId = controlSession?.alias === alias ? controlSession.node_id : null;
+  const [primaryScope, setPrimaryScope] = useState<object | null>(null);
+  // Both panels contain the slot list. Keep room for the conversation and
+  // let only the visible panel refresh capacity.
+  const [taskPanel, setTaskPanel] = useState<'mine' | 'slots' | null>(null);
+  useEffect(() => { setTaskPanel(null); }, [conversationKeyFor, onlyMe, effectiveOnlyMeUsername, currentUserId, selectionMode, searchOpen]);
+  const knownCapacity = chatCapacity(effectiveEntry?.config, matchedControlNodeId, alias);
+  const capacity = knownCapacity?.enabled ? knownCapacity : undefined;
+  // Scope the next-send choice just like the composer. A different account,
+  // network, alias or node must never inherit a previous primary selection.
+  const parallelEnabled = !!capacity;
+  useEffect(() => { setPrimaryScope(null); }, [effectiveScope, parallelEnabled]);
+  const messageTarget = capacity && parseBtwFirstToken(draft).kind === 'ordinary'
+    ? parallelTarget(draft, attached.length > 0, primaryScope === effectiveScope) : null;
+  const readParallelConfig = useCallback(() => loadScopedNodeConfig({ force: true }), [loadScopedNodeConfig]);
+  const hasSlots = !!capacity?.slots.some(s => s.task_ref) && !effectiveEntry?.stale;
+  const parallelRows = useMemo(() => hasSlots ? myTasks(visibleMessages, [], {
+    alias, network: cfg.networkId, nodeId: matchedControlNodeId, currentUsername: effectiveOnlyMeUsername, currentUserId,
+  }, new Date()).filter(task => task.state === 'running' || task.state === 'waiting').map(task => task.row) : [],
+  [hasSlots, visibleMessages, alias, cfg.networkId, matchedControlNodeId, effectiveOnlyMeUsername, currentUserId]);
+  const slots = useMemo(() => capacity ? sessionSlots(capacity, parallelRows) : [], [capacity, parallelRows]);
+  const coveredHeight = desktop ? 0 : iosKeyboard.inset ||
+    (plusMenuOpen || keyboardVisible ? plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) : 0);
+  const parallelComposer = capacity && effectiveEntry && loaded && !selectionMode && !searchOpen ? (
+    <ChatParallelSessions key={conversationKeyFor} state={capacity} slots={slots} fetchedAt={effectiveEntry.fetchedAt}
+      roomHeight={(rootHeight || plusWindowHeight) - headerHeight - coveredHeight}
+      onHeightChange={desktop ? setParallelBarHeight : undefined}
+      open={taskPanel === 'slots'} setOpen={open => setTaskPanel(open ? 'slots' : null)}
+      stale={effectiveEntry.stale} active={foreground && !infoOpen && taskPanel !== 'mine'} busy={hasActiveTurnTask || sessionStatus === 'working'}
+      refresh={readParallelConfig} target={starterAccess === 'viewer' ? null : messageTarget}
+      onChoose={primary => setPrimaryScope(primary ? effectiveScope : null)} onLocate={goToMessage} />
+  ) : null;
   useEffect(() => {
     if (!foreground) return;
     let live = true;
@@ -6590,7 +6634,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       // under the composer after dismissing (Vincent, 0.2.102 foldable). Only
       // let it pad while the keyboard is actually up. See keyboard-visibility.ts.
       enabled={keyboardAvoidEnabled(Platform.OS, keyboardVisible)}
-      onLayout={(event) => { const { height: h, width: w } = event.nativeEvent.layout; rootHeightRef.current = h; setRootHeight(h); setRootWidth(w); }}
+      onLayout={(event) => { const { height: h, width: w } = event.nativeEvent.layout; setRootHeight(h); setRootWidth(w); }}
       keyboardVerticalOffset={Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0}
     >
       {iosKeyboard.probe}
@@ -6994,7 +7038,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
           cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
           currentUsername={effectiveOnlyMeUsername} currentUserId={currentUserId}
-          messages={visibleMessages} hasOlder={hasOlder} onLocate={goToMessage} />
+          messages={visibleMessages} hasOlder={hasOlder} onLocate={goToMessage}
+          readConfig={readParallelConfig} open={taskPanel === 'mine'} setOpen={open => setTaskPanel(open ? 'mine' : null)} />
       ) : null}
       {!loaded ? (
         // #745:首屏还没到 —— 画几条气泡轮廓,不留一整块空白。
@@ -7077,7 +7122,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 refresh={() => readRound(limitRef.current)} />
             ) : null;
             // 微信式引用条:开头的「@作者: 文本」不进气泡,渲染成气泡下方的灰条
-            const sentQuoted = parseQuoted(item.content);
+            const slot = item.task_id && slots.find(s => s.row?.taskId === item.task_id);
+            const sentText = capacity && sender.isCurrentUser && !outgoing && item.content ? primaryBody(item.content) : item.content;
+            const sentQuoted = parseQuoted(sentText);
+            const slotName = slot ? slot.number === 1 ? t('parallel.main') : t('parallel.extra', { n: slot.number })
+              : sentText !== item.content ? t('parallel.command') : null;
             const sentEnriched = enrichAttachments(sentAttachmentViews(item, cfg.serverUrl));
             const sentGridNames = sentEnriched.filter(gridRenderable).map(a => a.name);
             const sentRenderedNames = sentEnriched.map(a => a.name);
@@ -7140,10 +7189,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 {!folded && !item._proactive ? (sender.isCurrentUser || outgoing) ? (
                 <View style={[styles.messageRow, styles.sentRow]}>
                   <View style={[styles.messageContent, styles.sentContent, bubbleCap]}>
-                    <ChatMetaLine name={sentAuthor} time={item.created_at ? formatChatHeader(item.created_at) : ''} textStyle={styles.messageAuthor} style={styles.authorRow} testID="chat-author-sent" />
+                    <ChatMetaLine name={sentAuthor} time={item.created_at ? formatChatHeader(item.created_at) : ''} label={slotName} textStyle={styles.messageAuthor} style={styles.authorRow} testID="chat-author-sent" />
                     <Pressable
-                      {...(pointer ? ({ dataSet: { messageKey: msgKey(item), messagePart: 'sent' }, onMouseEnter: () => setHoverKey(`${msgKey(item)}:sent`), onMouseLeave: () => setHoverKey(null) } as any) : {})}
-                      onLongPress={pointer ? undefined : () => openSelect(`${msgKey(item)}:sent`, { item, text: item.content ?? '', author: sentAuthor }, 'sent')}
+                      {...(pointer ? ({ dataSet: { messageKey: msgKey(item), messagePart: 'sent', primaryRequested: sentText !== item.content ? '1' : undefined }, onMouseEnter: () => setHoverKey(`${msgKey(item)}:sent`), onMouseLeave: () => setHoverKey(null) } as any) : {})}
+                      onLongPress={pointer ? undefined : () => openSelect(`${msgKey(item)}:sent`, { item, text: sentText ?? '', author: sentAuthor }, 'sent')}
                       delayLongPress={300}
                       style={({ pressed }) => [styles.bubblePressable, pressed && { opacity: 0.7 }]}
                     >
@@ -7153,7 +7202,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       <View style={[styles.bubble, agentSent && styles.agentSentBubble]} ref={bubbleRef(`${msgKey(item)}:sent`)}>
                         <MineBubble value={!agentSent}>
                         {pointer && hoverKey === `${msgKey(item)}:sent` && item.content ? (
-                          <MessageHoverActions side="sent" styles={styles} onCopy={() => void copyMessage(item.content ?? '')} onMore={at => openMenuAt(at, { item, text: item.content ?? '', author: sender.alias, kind: 'sent' })} />
+                          <MessageHoverActions side="sent" styles={styles} onCopy={() => void copyMessage(sentText ?? '')} onMore={at => openMenuAt(at, { item, text: sentText ?? '', author: sender.alias, kind: 'sent' })} />
                         ) : null}
                         {sentBody ? (agentSent ? <MarkdownMessage foldLong>{sentBody}</MarkdownMessage> : <MarkdownMessage tone="mine">{sentBody}</MarkdownMessage>) : null}
                         {(() => { const att = renderAttachments(sentAttachmentViews(item, cfg.serverUrl), item, !agentSent); return !sentBody && sentRenderedNames.length > 0 ? <View style={styles.attachOnlyTop}>{att}</View> : att; })()}
@@ -7850,6 +7899,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </View>
         ) : null}
         <View style={styles.desktopComposerWrap} onLayout={event => setComposerFooterTop(event.nativeEvent.layout.y)}>
+        {parallelComposer}
         {suggestOpen ? (
           <View style={styles.composerSuggestAnchor} pointerEvents="box-none">
             <ComposerSuggest
@@ -8109,6 +8159,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         />
       ) : null}
       <View style={styles.composerFooterBlock} onLayout={event => setComposerFooterTop(event.nativeEvent.layout.y)}>
+      {parallelComposer}
       {suggestOpen ? (
         <View style={styles.composerSuggestAnchor} pointerEvents="box-none">
           <ComposerSuggest
@@ -8379,7 +8430,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         presentation={chatInfoPresentation({ desktop, hideBack })}
         groups={infoGroups}
         parallelSettings={infoOpen && foreground && matchedControlNodeId ? (
-          <ParallelSettingsEntry placement="chat" cfg={cfg} nodeId={matchedControlNodeId} alias={alias} runtime={targetRuntime} />
+          <ParallelSettingsEntry placement="chat" cfg={cfg} nodeId={matchedControlNodeId} alias={alias} runtime={targetRuntime}
+            preview={effectiveEntry?.stale ? undefined : knownCapacity}
+            readConfig={readParallelConfig} rows={parallelRows} onLocate={id => { setInfoOpen(false); goToMessage(id); }} />
         ) : null}
         alias={alias}
         subtitle={subtitle}

@@ -44,6 +44,7 @@ import './i18n-studio';
 import './i18n-git-worktree';
 import './i18n-theme-styles';
 import './i18n-chat-only-me';
+import './i18n-parallel-sessions';
 import './i18n-node-mcp';
 import './i18n-node-inbox';
 
@@ -100,6 +101,7 @@ migrated.push('src/CodexLoginCard.tsx');
 migrated.push('src/GitWorktreeWizardSection.tsx', 'src/NodeWorktreeCard.tsx');
 migrated.push('src/ThemeStylePicker.tsx');
 migrated.push('src/ChatOnlyMeControl.tsx');
+migrated.push('src/ChatParallelSessions.tsx', 'src/ParallelSessions.tsx');
 migrated.push('src/DraftVideoTile.tsx');
 migrated.push('src/ImageAnnotatorModal.tsx');
 migrated.push('src/ComposerVariantPicker.tsx');

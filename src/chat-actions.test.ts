@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as chatActions from './chat-actions';
+import { parallelMessage, primaryBody } from './parallel-sessions';
 import { buildQuote, applyQuote, confirmedOutboxIds, mergeMessagesNewestFirst, msgKey, removeMessage, shouldShowJumpPill, nextUnread, jumpPillLabel, canSend, isAgentOnline, agentStatusLabel, shouldSendOnEnter } from './chat-actions';
 let p = 0, t = 0; const ck = (n: string, c: boolean) => { t++; if (c) { p++; console.log('✅', n); } else console.log('❌', n); };
 // round-2 长按动作
@@ -121,7 +122,11 @@ ck('两处桌面输入框都按设置的发送键判定', (chatSource.match(/sho
   // 源码契约:ChatScreen 用引用条而不是往草稿塞文字;两种气泡都渲染引用条;发送前拼前缀
   const src = fs.readFileSync(path.join(__dirname, 'ChatScreen.tsx'), 'utf8');
   ck('引用动作 → setQuote 而不是 applyQuote', src.includes('setQuote({ author: selection.author, text: compactQuoteText(selection.text) })') && !src.includes('applyQuote('));
-  ck('发送时把引用拼在正文前', src.includes('const content = quote ? buildQuote(quote.text, 40, quote.author) + body : body;'));
+  ck('发送时把引用拼在正文前', src.includes("parallelMessage(body, quote ? buildQuote(quote.text, 40, quote.author) : '', messageTarget ?? 'auto')") &&
+    parallelMessage('正文', buildQuote('引用', 40, '甲'), 'auto') === '「@甲: 引用」\n正文');
+  const pinned = parallelMessage('正文', buildQuote('引用', 40, '甲'), 'primary');
+  ck('主会话指令先于引用，气泡仍能识别原作者', pinned === '/main 「@甲: 引用」\n正文' &&
+    parseQuoted(primaryBody(pinned)).quote?.author === '甲' && parseQuoted(primaryBody(pinned)).body === '正文');
   ck('发出/回复两种气泡都渲染引用条', src.includes('styles.quoteChipSent') && src.includes('styles.quoteChipReply') && src.includes('quoteLabel(sentQuoted.quote)') && src.includes('quoteLabel(replyQuoted.quote)'));
   ck('气泡正文用去掉引用后的 body', src.includes('cleanAttachmentDebugText(replyQuoted.body)') && src.includes("cleanAttachmentDebugText(sentQuoted.body || (sentQuoted.quote ? '' : '—'))"));
   ck('桌面和手机输入框上方都有引用条', src.split("accessibilityLabel={t('chat.quoting')}").length === 3);
