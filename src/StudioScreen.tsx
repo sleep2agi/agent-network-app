@@ -31,15 +31,18 @@ import { peekResumableCall, releaseUnclaimedCall } from './useAgentCall';
 import {
   INITIAL_STUDIO_CALL_STATE,
   canCallStudioNode,
+  confirmSwitchStudioCall,
   dialStudioNode,
   dismissStudioCall,
   enrichStudioCall,
   hangupStudioNode,
   redialStudioNode,
+  resolveStudioCallIntent,
   resumeStudioCall,
   type StudioCallControllerState,
   type StudioCallTarget,
 } from './studio-node-call';
+import DialogFrame from './DialogFrame';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import StudioTeamMap from './StudioTeamMap';
@@ -125,6 +128,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const [topSearch, setTopSearch] = useState('');
   const [chat, setChat] = useState<{ id: string; networkId: string; alias: string; direct: boolean } | null>(null);
   const [callState, setCallState] = useState<StudioCallControllerState>(INITIAL_STUDIO_CALL_STATE);
+  const callStateRef = useRef(callState);
+  callStateRef.current = callState;
+  const [pendingCallSwitch, setPendingCallSwitch] = useState<{ current: StudioCallTarget; next: StudioCallTarget } | null>(null);
+  const [callDockPulse, setCallDockPulse] = useState(false);
+  const callDockRef = useRef<View | null>(null);
+  const callDockPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   // Keep the selected item (or the first one on a new page) in view even
   // when a pane unmounts or a resize changes the column count.
@@ -326,6 +335,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       // Hide the old host in this commit so its cleanup precedes disposal.
       releaseUnclaimedCall();
       setPanelScope(callScopeKey);
+      setPendingCallSwitch(null);
       setCallState(prev => prev.target ? dismissStudioCall(prev) : prev);
       return;
     }
@@ -342,19 +352,56 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     return canCallStudioNode(member, data.chatAliases, data.externalSnapshot);
   }, [data.members, data.chatAliases, data.externalSnapshot]);
 
+  useEffect(() => () => {
+    if (callDockPulseTimerRef.current) clearTimeout(callDockPulseTimerRef.current);
+  }, []);
+
+  const focusActiveCallDock = useCallback(() => {
+    setShowResults(false);
+    setDropdownOpen(false);
+    setCallDockPulse(true);
+    if (callDockPulseTimerRef.current) clearTimeout(callDockPulseTimerRef.current);
+    callDockPulseTimerRef.current = setTimeout(() => setCallDockPulse(false), 900);
+    if (Platform.OS === 'web') {
+      const el = callDockRef.current as unknown as { scrollIntoView?: (arg?: unknown) => void } | null;
+      el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, []);
+
   const startNodeCall = useCallback((nodeId: string) => {
     const member = data.members.find(m => m.nodeId === nodeId);
     if (!member) return;
     const deptName = member.departmentId ? teamNames.get(member.departmentId) ?? null : null;
-    setCallState(prev => dialStudioNode(prev, {
+    const dialInput = {
       member,
       chatAliases: data.chatAliases,
       externalSnapshot: data.externalSnapshot,
       resolvedNetworkId: data.resolvedNetworkId,
       departmentName: deptName,
       cfgNetworkId: cfg.networkId,
-    }));
-  }, [data.members, data.chatAliases, data.externalSnapshot, data.resolvedNetworkId, teamNames, cfg.networkId]);
+    };
+    const intent = resolveStudioCallIntent(callStateRef.current, dialInput);
+    if (intent.kind === 'blocked') return;
+    if (intent.kind === 'focus') {
+      focusActiveCallDock();
+      return;
+    }
+    if (intent.kind === 'confirmSwitch') {
+      setShowResults(false);
+      setDropdownOpen(false);
+      setPendingCallSwitch({ current: intent.current, next: intent.next });
+      return;
+    }
+    setPendingCallSwitch(null);
+    setCallState(prev => dialStudioNode(prev, dialInput));
+  }, [data.members, data.chatAliases, data.externalSnapshot, data.resolvedNetworkId, teamNames, cfg.networkId, focusActiveCallDock]);
+
+  const confirmCallSwitch = useCallback(() => {
+    if (!pendingCallSwitch) return;
+    const { next } = pendingCallSwitch;
+    setPendingCallSwitch(null);
+    setCallState(prev => confirmSwitchStudioCall(prev, next));
+  }, [pendingCallSwitch]);
 
   const activeCallNodeId = callState.active && callState.target ? callState.target.nodeId : null;
 
@@ -1144,9 +1191,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
       ) : null}
 
       {callState.target && panelScope === callScopeKey && (
-        <View testID="studio-call-dock" style={{
-          paddingHorizontal: barInset, paddingVertical: 7, backgroundColor: P.topbarBg,
-          borderBottomWidth: 1, borderBottomColor: P.border, zIndex: 18,
+        <View ref={callDockRef} testID="studio-call-dock" style={{
+          paddingHorizontal: barInset, paddingVertical: 7, backgroundColor: callDockPulse ? P.cyanSoft : P.topbarBg,
+          borderBottomWidth: 1, borderBottomColor: callDockPulse ? P.cyan : P.border, zIndex: 18,
         }}>
           <StudioNodeCallPanel
             cfg={cfg}
@@ -1225,6 +1272,56 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
         onRetry={data.retryExternal}
         onClose={() => setPreviewPageId(null)}
       />
+      {pendingCallSwitch ? (
+        <DialogFrame
+          testID="studio-call-switch-dialog"
+          title={t('studio.call.switchTitle')}
+          closeLabel={t('studio.call.close')}
+          compact={!wide}
+          trapFocus
+          maxWidth={420}
+          palette={{
+            card: P.panelBg, floatingBg: P.panelBg, text: P.textBright, textMuted: P.textMuted,
+            textSecondary: P.textSecondary, accent: P.cyan, border: P.border,
+          }}
+          onClose={() => setPendingCallSwitch(null)}
+          footer={(
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: spacing.sm }}>
+              <Pressable
+                testID="studio-call-switch-cancel"
+                accessibilityRole="button"
+                onPress={() => setPendingCallSwitch(null)}
+                style={({ pressed }) => ({
+                  minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: radius.control,
+                  borderWidth: 1, borderColor: P.border, backgroundColor: P.inputBg,
+                  alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1,
+                })}
+              >
+                <Text style={{ color: P.text, fontSize: 13, fontWeight: '500' }}>{t('studio.call.keepCurrent')}</Text>
+              </Pressable>
+              <Pressable
+                testID="studio-call-switch-confirm"
+                accessibilityRole="button"
+                onPress={confirmCallSwitch}
+                style={({ pressed }) => ({
+                  minHeight: 44, minWidth: 44, paddingHorizontal: 16, borderRadius: radius.control,
+                  backgroundColor: P.mode === 'dark' ? '#C6424B' : '#C73640',
+                  alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.78 : 1,
+                })}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>{t('studio.call.switchConfirm')}</Text>
+              </Pressable>
+            </View>
+          )}
+        >
+          <Text testID="studio-call-switch-message" style={{ color: P.text, fontSize: 14, lineHeight: 21 }}>
+            {t('studio.call.switchMessage', {
+              current: pendingCallSwitch.current.displayName,
+              next: pendingCallSwitch.next.displayName,
+            })}
+          </Text>
+        </DialogFrame>
+      ) : null}
     </View>
   );
 

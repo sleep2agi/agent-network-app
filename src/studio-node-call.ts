@@ -149,33 +149,80 @@ export function resolveStudioCallVoiceActivity(live: LiveView): { activity: Stud
   return { activity: 'listening', summary };
 }
 
+export type StudioCallDialInput = {
+  member: StudioMember;
+  chatAliases?: ReadonlyMap<string, string> | null;
+  externalSnapshot?: StudioExternalSnapshot | null;
+  resolvedNetworkId?: string | null;
+  departmentName?: string | null;
+  cfgNetworkId?: string | null;
+};
+
+export type StudioCallIntent =
+  | { kind: 'blocked' }
+  | { kind: 'focus'; current: StudioCallTarget }
+  | { kind: 'confirmSwitch'; current: StudioCallTarget; next: StudioCallTarget }
+  | { kind: 'dial'; nextState: StudioCallControllerState };
+
+function buildStudioCallTarget(input: StudioCallDialInput, alias: string): StudioCallTarget {
+  return {
+    nodeId: input.member.nodeId,
+    alias,
+    displayName: input.member.displayName,
+    departmentName: input.departmentName ?? input.member.groupName ?? null,
+    code: input.member.code ?? null,
+    avatarUrl: input.member.avatarUrl ?? null,
+    networkId: input.resolvedNetworkId?.trim() || input.cfgNetworkId?.trim() || null,
+  };
+}
+
 export function dialStudioNode(
   prev: StudioCallControllerState,
-  input: {
-    member: StudioMember;
-    chatAliases?: ReadonlyMap<string, string> | null;
-    externalSnapshot?: StudioExternalSnapshot | null;
-    resolvedNetworkId?: string | null;
-    departmentName?: string | null;
-    cfgNetworkId?: string | null;
-  },
+  input: StudioCallDialInput,
 ): StudioCallControllerState {
   const alias = resolveStudioCallAlias(input.member, input.chatAliases, input.externalSnapshot);
   if (!alias) return prev;
+  // #6851: clicking the already-active call node must never increment callSeq or remount the live session.
+  if (prev.active && !prev.ended && prev.target?.nodeId === input.member.nodeId) return prev;
   return {
     active: true,
     callSeq: prev.callSeq + 1,
-    target: {
-      nodeId: input.member.nodeId,
-      alias,
-      displayName: input.member.displayName,
-      departmentName: input.departmentName ?? input.member.groupName ?? null,
-      code: input.member.code ?? null,
-      avatarUrl: input.member.avatarUrl ?? null,
-      networkId: input.resolvedNetworkId?.trim() || input.cfgNetworkId?.trim() || null,
-    },
+    target: buildStudioCallTarget(input, alias),
     ended: null,
   };
+}
+
+/**
+ * #6851 — Unified Studio call entry guard:
+ * - active same node -> focus existing call dock (never increment callSeq / never redial)
+ * - active different node -> request user confirmation before ending current call A and calling B
+ * - idle / ended -> dial immediately
+ */
+export function resolveStudioCallIntent(
+  prev: StudioCallControllerState,
+  input: StudioCallDialInput,
+): StudioCallIntent {
+  const alias = resolveStudioCallAlias(input.member, input.chatAliases, input.externalSnapshot);
+  if (!alias) return { kind: 'blocked' };
+  if (prev.active && !prev.ended && prev.target) {
+    if (prev.target.nodeId === input.member.nodeId) {
+      return { kind: 'focus', current: prev.target };
+    }
+    return {
+      kind: 'confirmSwitch',
+      current: prev.target,
+      next: buildStudioCallTarget(input, alias),
+    };
+  }
+  return { kind: 'dial', nextState: dialStudioNode(prev, input) };
+}
+
+export function confirmSwitchStudioCall(
+  prev: StudioCallControllerState,
+  next: StudioCallTarget,
+): StudioCallControllerState {
+  if (prev.active && !prev.ended && prev.target?.nodeId === next.nodeId) return prev;
+  return { active: true, callSeq: prev.callSeq + 1, target: next, ended: null };
 }
 
 export function hangupStudioNode(

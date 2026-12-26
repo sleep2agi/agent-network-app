@@ -15,10 +15,12 @@ import {
   INITIAL_STUDIO_CALL_STATE,
   buildStudioCallScopedConfig,
   canCallStudioNode,
+  confirmSwitchStudioCall,
   dialStudioNode,
   dismissStudioCall,
   hangupStudioNode,
   redialStudioNode,
+  resolveStudioCallIntent,
   resolveStudioCallPhase,
   resolveStudioCallVoiceActivity,
   shouldAutoStartStudioCall,
@@ -226,6 +228,87 @@ const baseCfg: HubConfig = {
     && s5.target === null
     && s5.ended === null
     && s5.callSeq === 3
+  ));
+
+  // #6851 — Same-node redial guard & cross-node switch confirmation guard
+  const sameDialDirect = dialStudioNode(s1, {
+    member: m1,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+    departmentName: '客户端团队',
+    cfgNetworkId: baseCfg.networkId,
+  });
+  ck('#6851 dialStudioNode on already-active same node keeps callSeq unchanged (no remount / no double start)', (
+    sameDialDirect === s1
+    && sameDialDirect.callSeq === 1
+    && shouldAutoStartStudioCall('ready', 1, sameDialDirect.callSeq) === false
+  ));
+
+  const sameIntent = resolveStudioCallIntent(s1, {
+    member: m1,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+    departmentName: '客户端团队',
+    cfgNetworkId: baseCfg.networkId,
+  });
+  ck('#6851 clicking active same node resolves to focus without incrementing callSeq', (
+    sameIntent.kind === 'focus'
+    && sameIntent.current.nodeId === 'n_1'
+  ));
+
+  const switchIntent = resolveStudioCallIntent(s1, {
+    member: m2,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+    departmentName: '测试团队',
+    cfgNetworkId: baseCfg.networkId,
+  });
+  ck('#6851 clicking different node while in call requests confirmSwitch without interrupting current call A', (
+    switchIntent.kind === 'confirmSwitch'
+    && switchIntent.current.nodeId === 'n_1'
+    && switchIntent.next.nodeId === 'n_2'
+    && switchIntent.next.displayName === '测试二号'
+    && s1.active === true
+    && s1.callSeq === 1
+  ));
+
+  const switched = switchIntent.kind === 'confirmSwitch'
+    ? confirmSwitchStudioCall(s1, switchIntent.next)
+    : s1;
+  ck('#6851 confirming switch transitions cleanly from A to B with incremented callSeq', (
+    switched.active === true
+    && switched.callSeq === 2
+    && switched.target?.nodeId === 'n_2'
+    && switched.ended === null
+  ));
+
+  const blockedIntent = resolveStudioCallIntent(s1, {
+    member: mOffline,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+  });
+  ck('#6851 clicking offline node while in call returns blocked without interrupting A', blockedIntent.kind === 'blocked');
+
+  const endedA = hangupStudioNode(s1, { since: 1000, now: 31_000 });
+  const redialSameAfterEnd = resolveStudioCallIntent(endedA, {
+    member: m1,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+  });
+  const dialOtherAfterEnd = resolveStudioCallIntent(endedA, {
+    member: m2,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+  });
+  ck('#6851 after hangup, clicking same or different node dials immediately without switch dialog', (
+    redialSameAfterEnd.kind === 'dial' && redialSameAfterEnd.nextState.callSeq === 2 && redialSameAfterEnd.nextState.target?.nodeId === 'n_1'
+    && dialOtherAfterEnd.kind === 'dial' && dialOtherAfterEnd.nextState.callSeq === 2 && dialOtherAfterEnd.nextState.target?.nodeId === 'n_2'
   ));
 }
 
@@ -453,6 +536,10 @@ for (const key of [
   'studio.call.close',
   'studio.call.retry',
   'studio.call.chat',
+  'studio.call.switchTitle',
+  'studio.call.switchMessage',
+  'studio.call.keepCurrent',
+  'studio.call.switchConfirm',
 ]) {
   setLanguagePreference('zh');
   const zh = t(key);
@@ -467,6 +554,15 @@ ck('StudioNodeCallPanel wires CallSession.mute() and uses useStudioPalette witho
   panelSrc.includes('call.session?.mute()')
   && panelSrc.includes('useStudioPalette(')
   && !/\bcolors\.(bg|card|text|border|subtleFill|floatingBg)\b/.test(panelSrc)
+));
+
+const screenSrc = readFileSync(new URL('./StudioScreen.tsx', import.meta.url), 'utf8');
+ck('#6851 StudioScreen wires resolveStudioCallIntent, confirmSwitchStudioCall & DialogFrame switch confirmation', (
+  screenSrc.includes('resolveStudioCallIntent')
+  && screenSrc.includes('confirmSwitchStudioCall')
+  && screenSrc.includes('testID="studio-call-switch-dialog"')
+  && screenSrc.includes('testID="studio-call-switch-cancel"')
+  && screenSrc.includes('testID="studio-call-switch-confirm"')
 ));
 
 console.log(`\nstudio-node-call: ${passed}/${total} passed`);
