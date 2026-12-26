@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.808:",
+  "- 并行任务（实验，默认关闭）：聊天右上角 ⋯ →「并行任务」可开启，无需先勾选「只看与我相关」；托管 Codex App Server / Codex SDK 等可选 2–4 个槽（含主会话），任务满了自动排队，保存会重启节点；可随时关回串行模式。 / Parallel tasks (experimental, off by default): open ⋯ → Parallel tasks from the top-right of chat, with no need to turn on \"only related to me\"; hosted Codex App Server / Codex SDK and similar runtimes can use 2–4 slots including the primary session, extra work queues when slots are full, and saving restarts the node; you can switch back to serial mode at any time.",
+  "- Token 用量与费用：聊天中可查看本轮及本会话的 Token 用量摘要和明细，并显示费用估算或订阅 API 等效；只有有上报且有匹配定价时才有数据，分列已知与未知、实付与估算，不把未知当作 0，也不代表实际扣费或省钱。 / Token usage and cost: chat now shows per-turn and session Token usage summaries and details with cost estimates or subscription API equivalents; figures appear only when usage is reported and matching pricing is available, keeping unknown distinct from zero and actual charges distinct from estimates, without representing actual billing or savings.",
+  "- 本机工作区更新：内置本机服务升级到正式 0.9.18，本机工作区安装与修复改用 CLI 2.3.9 和 agent-node 2.5.9，可为当前电脑准备并管理 Codex 安装环境；安装 Codex 与登录仍各自独立确认。 / Local workspace update: the bundled local service updates to official 0.9.18, and local workspace setup and repair use CLI 2.3.9 with agent-node 2.5.9 to prepare and manage Codex setup on this computer; installing Codex and signing in remain separate confirmations.",
+  "",
   "What's new in 0.2.807:",
   "- 聊天长协作回执收起为一行：已回复成功的数字员工长协作默认收成一行，显示双方名称与回复时间；点击可展开恢复原消息、任务详情与时间线，搜索命中时自动展开；普通对话、附件、失败、进行中与关联任务内容保持可见。 / Collapse long completed agent exchanges: long successful agent-to-agent replies now appear as a single expandable row showing both names and the reply time; tap to reveal the original messages, task details and timeline, and search matches reveal automatically, while direct conversations, attachments, failures, active work and related task content stay visible.",
   "",

@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.808:
+            - 并行任务（实验，默认关闭）：聊天右上角 ⋯ →「并行任务」可开启，无需先勾选「只看与我相关」；托管 Codex App Server / Codex SDK 等可选 2–4 个槽（含主会话），任务满了自动排队，保存会重启节点；可随时关回串行模式。 / Parallel tasks (experimental, off by default): open ⋯ → Parallel tasks from the top-right of chat, with no need to turn on "only related to me"; hosted Codex App Server / Codex SDK and similar runtimes can use 2–4 slots including the primary session, extra work queues when slots are full, and saving restarts the node; you can switch back to serial mode at any time.
+            - Token 用量与费用：聊天中可查看本轮及本会话的 Token 用量摘要和明细，并显示费用估算或订阅 API 等效；只有有上报且有匹配定价时才有数据，分列已知与未知、实付与估算，不把未知当作 0，也不代表实际扣费或省钱。 / Token usage and cost: chat now shows per-turn and session Token usage summaries and details with cost estimates or subscription API equivalents; figures appear only when usage is reported and matching pricing is available, keeping unknown distinct from zero and actual charges distinct from estimates, without representing actual billing or savings.
+            - 本机工作区更新：内置本机服务升级到正式 0.9.18，本机工作区安装与修复改用 CLI 2.3.9 和 agent-node 2.5.9，可为当前电脑准备并管理 Codex 安装环境；安装 Codex 与登录仍各自独立确认。 / Local workspace update: the bundled local service updates to official 0.9.18, and local workspace setup and repair use CLI 2.3.9 with agent-node 2.5.9 to prepare and manage Codex setup on this computer; installing Codex and signing in remain separate confirmations.
+
             What's new in 0.2.807:
             - 聊天长协作回执收起为一行：已回复成功的数字员工长协作默认收成一行，显示双方名称与回复时间；点击可展开恢复原消息、任务详情与时间线，搜索命中时自动展开；普通对话、附件、失败、进行中与关联任务内容保持可见。 / Collapse long completed agent exchanges: long successful agent-to-agent replies now appear as a single expandable row showing both names and the reply time; tap to reveal the original messages, task details and timeline, and search matches reveal automatically, while direct conversations, attachments, failures, active work and related task content stay visible.
 
@@ -2547,47 +2552,6 @@ jobs:
 
             What's new in 0.2.385:
             - 修复：模型区那句「同 runtime 其他节点报过的模型」提示原来会带出两个星号（0.384 的笔误），现在正常显示。
-
-            What's new in 0.2.384:
-            - 优化：这台机器还没上报模型清单时，「建议」不再只有「当前」一个 —— 会列出**同 runtime 其他节点**报过的模型，点一下就能选。
-
-            What's new in 0.2.383:
-            - 修复：模型列表没读出来时（机器还没上报清单），提示旁边多了「重新读取模型列表」，点一下就地重试，不用退出页面再进。
-
-            What's new in 0.2.382:
-            - 新增：模型列表每个 Provider 后面显示**有几个模型**，下面还有一行「共 N 个模型 · M 个 Provider」；开筛选后一眼能看出还剩多少。
-            - 修复：机器还没上报模型清单时，「建议」不再只剩「当前」一个 —— 会退回内置候选（并注明可能滞后），切换模型有得选。
-            - 修复：点建议里的模型后，输入框会显示所选模型（以前框里是空的，看着像没反应）。
-
-            What's new in 0.2.381:
-            - 新增：模型列表可以**筛选**了 —— 输入几个字（provider 或模型名，不分大小写）就只留匹配的，点「清除」还原。
-              模型多的机器（OpenCodeV2 常有几十个）不用再翻半天。
-            - 其他：发布流水线修复（GitHub releases 列表 per_page=100 返回空数组）。
-
-            What's new in 0.2.380:
-            - 优化：「复制节点诊断」现在也带上客户端版本与平台（如 client=0.2.380/ios），排查时能直接排除「旧版本」。
-            - 其他：发布流水线修复（macOS 构建机镜像、镜像同步的 iOS 派发）。
-
-            What's new in 0.2.379:
-            - 新增：节点详情可「复制节点诊断」（别名 / node_id / 状态 / runtime），反馈节点问题时贴一行就够；不含凭据。
-
-            What's new in 0.2.378:
-            - 修复：iOS 上点外部链接前先向系统确认能否打开（`canOpenURL`），把「点了直接崩」降级为「打不开/无反应」。
-
-            What's new in 0.2.377:
-            - 新增：节点「模型」区的「当前：provider / 模型」一行可点击复制，方便贴到别处。
-
-            What's new in 0.2.376:
-            - 汇总：迟到结果气泡左侧色条（0.375）+ 模型区按 Provider 分组（0.371）+ 「当前 provider / 模型」一行（0.372）+ 切模型不再被误挡（0.373）；并给发布流水线加了「卡死自愈」（构建腿超时 / 可绕开被占用的并发组）。
-
-            What's new in 0.2.375:
-            - 改进：迟到结果的气泡左侧加一道细色条，扫一眼就能和实时回复区分开。
-
-            What's new in 0.2.374:
-            - 修复：0.2.373 的 macOS 包没打出来（打包机偶发失败），这版补齐；功能与 0.2.373 相同（切模型不再被 config_update_capable 误挡）。
-
-            What's new in 0.2.373:
-            - 修复：OpenCode V2 共存节点上「切模型」不再被 `config_update_capable=false` 误挡（那个开关只该挡重启级变更；切模型是 hot 的）。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
