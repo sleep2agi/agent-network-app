@@ -213,7 +213,7 @@ export function HubVoiceSettingsCard() {
                       <Pressable
                         key={m}
                         accessibilityRole="radio"
-                        accessibilityState={{ checked: form.authMode === m }}
+                        accessibilityState={{ checked: form.authMode === m }} aria-checked={form.authMode === m}
                         onPress={() => setAuthMode(m)}
                         style={[styles.chip, form.authMode === m && styles.chipOn]}
                         testID={`hub-voice-mode-${m}`}
@@ -292,7 +292,7 @@ export function HubVoiceSettingsCard() {
                         <Pressable
                           key={id}
                           accessibilityRole="radio"
-                          accessibilityState={{ checked: on }}
+                          accessibilityState={{ checked: on }} aria-checked={on}
                           onPress={() => setForm(f => ({ ...f, streamResourceId: id }))}
                           style={[styles.chip, on && styles.chipOn]}
                           testID={`hub-voice-stream-resource-${id}`}

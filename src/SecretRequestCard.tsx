@@ -815,7 +815,7 @@ export default function SecretRequestCard({
                   <Pressable
                     testID={`${testID}-save-to-vault`}
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked: !!vaultOptions?.saveToVaultChecked, disabled: saving }}
+                    accessibilityState={{ checked: !!vaultOptions?.saveToVaultChecked, disabled: saving }} aria-checked={!!vaultOptions?.saveToVaultChecked}
                     accessibilityLabel="同时存入 Hub 保险库"
                     disabled={saving}
                     onPress={() => {
@@ -919,7 +919,7 @@ export default function SecretRequestCard({
                 <Pressable
                   testID={`${testID}-save-to-vault`}
                   accessibilityRole="checkbox"
-                  accessibilityState={{ checked: !!vaultOptions?.saveToVaultChecked, disabled: saving }}
+                  accessibilityState={{ checked: !!vaultOptions?.saveToVaultChecked, disabled: saving }} aria-checked={!!vaultOptions?.saveToVaultChecked}
                   accessibilityLabel="同时存入 Hub 保险库"
                   disabled={saving}
                   onPress={() => {

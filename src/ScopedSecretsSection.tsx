@@ -1240,7 +1240,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                                 key={lt.id}
                                 testID={`scoped-secret-legacy-confirm-${lt.id}`}
                                 accessibilityRole="checkbox"
-                                accessibilityState={{ checked }}
+                                accessibilityState={{ checked }} aria-checked={checked}
                                 disabled={writing || vaultBatchBusy}
                                 onPress={() => setConfirmedLegacyTargetIds(prev => prev.includes(lt.id) ? prev.filter(x => x !== lt.id) : [...prev, lt.id])}
                                 style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}

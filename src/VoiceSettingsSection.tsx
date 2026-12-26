@@ -286,7 +286,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
               <Text style={styles.fieldLabel}>{tr('settings.copy.144')}</Text>
               <View style={styles.chips}>
                 {(['new', 'old'] as const).map(c => (
-                  <Pressable key={c} accessibilityRole="radio" accessibilityState={{ checked: form.console === c }} onPress={() => setConsole(c)} style={[styles.chip, form.console === c && styles.chipOn]} testID={`voice-console-${c}`}>
+                  <Pressable key={c} accessibilityRole="radio" accessibilityState={{ checked: form.console === c }} aria-checked={form.console === c} onPress={() => setConsole(c)} style={[styles.chip, form.console === c && styles.chipOn]} testID={`voice-console-${c}`}>
                     <Text style={[styles.chipText, form.console === c && styles.chipTextOn]}>{settingsText(CONSOLE_LABELS[c])}</Text>
                   </Pressable>
                 ))}
@@ -352,7 +352,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
                     {STREAM_RESOURCE_IDS.map(id => {
                       const on = (form.streamResourceId || STREAM_DEFAULT_RESOURCE_ID) === id;
                       return (
-                        <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => setForm(f => ({ ...f, streamResourceId: id }))} style={[styles.chip, on && styles.chipOn]} testID={`voice-stream-resource-${id}`}>
+                        <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => setForm(f => ({ ...f, streamResourceId: id }))} style={[styles.chip, on && styles.chipOn]} testID={`voice-stream-resource-${id}`}>
                           <Text style={[styles.chipText, on && styles.chipTextOn]}>{id}</Text>
                         </Pressable>
                       );

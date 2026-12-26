@@ -1140,7 +1140,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                         key={lt.id}
                         testID={`hub-secret-legacy-confirm-${lt.id}`}
                         accessibilityRole="checkbox"
-                        accessibilityState={{ checked }}
+                        accessibilityState={{ checked }} aria-checked={checked}
                         disabled={distributing}
                         onPress={() => setSingleConfirmedLegacyIds(prev => prev.includes(lt.id) ? prev.filter(x => x !== lt.id) : [...prev, lt.id])}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}
@@ -1176,7 +1176,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                       key={target.id}
                       testID={`hub-secret-target-${target.id}`}
                       accessibilityRole="checkbox"
-                      accessibilityState={{ checked }}
+                      accessibilityState={{ checked }} aria-checked={checked}
                       disabled={distributing}
                       onPress={() => toggleTarget(target.id)}
                       style={[styles.targetRow, { height: 'auto', paddingVertical: 8, marginBottom: 0 }, checked ? styles.targetRowSelected : null]}
@@ -1254,7 +1254,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                             key={bt.id}
                             testID={`hub-secret-broker-target-${bt.nodeId}`}
                             accessibilityRole="checkbox"
-                            accessibilityState={{ checked }}
+                            accessibilityState={{ checked }} aria-checked={checked}
                             disabled={brokerGranting || distributing}
                             onPress={() => toggleBrokerTarget(bt.nodeId)}
                             style={[styles.targetRow, { height: 'auto', paddingVertical: 8, marginBottom: 0 }, checked ? styles.targetRowSelected : null]}

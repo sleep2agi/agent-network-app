@@ -185,7 +185,7 @@ function DeptPickList({ org, networkName, value, disabled, rootDisabled, onPick,
     const off = id ? !!disabled?.has(id) : !!rootDisabled;
     const on = value === id;
     return (
-      <Pressable key={id ?? '__root'} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: off }} disabled={off} onPress={() => onPick(id)}
+      <Pressable key={id ?? '__root'} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: off }} aria-checked={on} disabled={off} onPress={() => onPick(id)}
         testID={`${testID}-opt-${id ?? 'root'}`}
         style={state => [{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingLeft: spacing.lg + depth * 18, paddingRight: spacing.lg, opacity: off ? 0.4 : 1 }, ((state as { hovered?: boolean }).hovered || state.pressed) ? { backgroundColor: colors.rowHover } : null]}>
         <Ionicons name={id ? 'git-network-outline' : 'business-outline'} size={16} color={colors.textMuted} />
@@ -211,7 +211,7 @@ function PersonPickList({ org, people, networkName, multi, selected, onToggle, t
         const on = selected.has(p.user_id);
         const where = departmentOf(org, p.user_id);
         return (
-          <Pressable key={p.user_id} accessibilityRole={multi ? 'checkbox' : 'radio'} accessibilityState={{ checked: on }} onPress={() => onToggle(p.user_id)} testID={`${testID}-person-${p.username}`}
+          <Pressable key={p.user_id} accessibilityRole={multi ? 'checkbox' : 'radio'} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onToggle(p.user_id)} testID={`${testID}-person-${p.username}`}
             style={state => [{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg }, ((state as { hovered?: boolean }).hovered || state.pressed) ? { backgroundColor: colors.rowHover } : null]}>
             <PersonLine person={p} subtitle={where ? pathTo(org, where).map(d => d.name).join(' / ') : `${networkName} · 未分配部门`} />
             <Ionicons name={on ? (multi ? 'checkbox' : 'radio-button-on') : (multi ? 'square-outline' : 'radio-button-off')} size={20} color={on ? colors.accent : colors.textMuted} />

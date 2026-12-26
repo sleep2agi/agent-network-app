@@ -329,7 +329,7 @@ export default function ProjectDocPanel({
                   <Pressable
                     key={node.nodeId}
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked: picked }}
+                    accessibilityState={{ checked: picked }} aria-checked={picked}
                     onPress={() => toggleNode(node.nodeId)}
                     style={[styles.nodeChip, picked && styles.nodeChipOn]}
                     testID={`project-doc-sync-node-${node.nodeId}`}

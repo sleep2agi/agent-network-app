@@ -416,7 +416,7 @@ function NewUserDialog({ cfg, me, networkId, networks, onClose, onCreated }: {
         <Text style={styles.fieldLabel}>{tr('users.role')}</Text>
         <View style={styles.segmented} accessibilityRole="radiogroup">
           {roles.map(r => (
-            <Pressable key={r} accessibilityRole="radio" accessibilityState={{ selected: role === r, checked: role === r }} onPress={() => setRole(r)} style={[styles.segment, role === r && styles.segmentOn]} testID={`new-user-role-${r}`}>
+            <Pressable key={r} accessibilityRole="radio" accessibilityState={{ selected: role === r, checked: role === r }} aria-checked={role === r} onPress={() => setRole(r)} style={[styles.segment, role === r && styles.segmentOn]} testID={`new-user-role-${r}`}>
               <Text style={[styles.segmentText, role === r && styles.segmentTextOn]} numberOfLines={1}>{roleLabel(r)}</Text>
             </Pressable>
           ))}

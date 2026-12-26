@@ -65,7 +65,7 @@ export default function CodexProviderFields({
               testID={`codex-provider-choice-${choice}`}
               accessibilityRole="radio"
               accessibilityLabel={t('provider.presetA11y', { name: labelFor(choice) })}
-              accessibilityState={{ checked: selected }}
+              accessibilityState={{ checked: selected }} aria-checked={selected}
               onPress={() => onChange(formAfterChoice(value, choice, runtimeId))}
               style={{
                 borderWidth: 1,
@@ -106,7 +106,7 @@ export default function CodexProviderFields({
                     key={model}
                     accessibilityRole="radio"
                     accessibilityLabel={model}
-                    accessibilityState={{ checked: selected }}
+                    accessibilityState={{ checked: selected }} aria-checked={selected}
                     onPress={() => onChange({ ...value, model })}
                     style={{
                       borderWidth: 1,

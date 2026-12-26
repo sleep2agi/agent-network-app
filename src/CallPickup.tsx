@@ -11,7 +11,7 @@ export function PickupSwitch({ enabled, toggle, disabled }: {
 }) {
   const { t } = useTranslation();
   return (
-    <Pressable testID="call-hold-mode" accessibilityRole="switch" accessibilityState={{ checked: enabled, disabled }}
+    <Pressable testID="call-hold-mode" accessibilityRole="switch" accessibilityState={{ checked: enabled, disabled }} aria-checked={enabled}
       accessibilityLabel={t('call.noisy')} accessibilityHint={t('call.holdHint')} disabled={disabled}
       onPress={toggle} style={[s.toggle, { opacity: disabled ? 0.55 : 1 }]}>
       <Ionicons name={enabled ? 'mic' : 'mic-outline'} size={17} color={enabled ? colors.accent : colors.textSecondary} />

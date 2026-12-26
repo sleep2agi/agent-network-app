@@ -77,7 +77,7 @@ export const MemoBatchKeyRow = React.memo(function MemoBatchKeyRow({
       <Pressable
         testID={`hub-secret-select-${row.key}`}
         accessibilityRole="checkbox"
-        accessibilityState={{ checked, disabled }}
+        accessibilityState={{ checked, disabled }} aria-checked={checked}
         disabled={disabled}
         onPress={() => onToggle(row.key)}
         style={styles.row}
@@ -129,7 +129,7 @@ const MemoTargetRow = React.memo(function MemoTargetRow({
     <Pressable
       testID={`hub-batch-target-${target.id}`}
       accessibilityRole="checkbox"
-      accessibilityState={{ checked, disabled }}
+      accessibilityState={{ checked, disabled }} aria-checked={checked}
       disabled={disabled}
       onPress={() => onToggle(target.id)}
       style={[styles.targetRow, checked ? styles.targetRowSelected : null]}
@@ -815,7 +815,7 @@ export default function HubBatchGrantPane({
                         key={lt.id}
                         testID={`hub-batch-legacy-confirm-${lt.id}`}
                         accessibilityRole="checkbox"
-                        accessibilityState={{ checked }}
+                        accessibilityState={{ checked }} aria-checked={checked}
                         onPress={() => onChangeBatchConfirmedLegacyIds(prev => prev.includes(lt.id) ? prev.filter(x => x !== lt.id) : [...prev, lt.id])}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}
                       >

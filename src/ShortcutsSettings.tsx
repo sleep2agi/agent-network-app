@@ -126,7 +126,7 @@ export default function ShortcutsSettings({ s, showNav = true, showChat = true, 
                   <Pressable
                     key={k}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected, checked: selected }}
+                    accessibilityState={{ selected, checked: selected }} aria-checked={selected}
                     accessibilityLabel={comboChips(sendCombo(k), mac).join('+')}
                     onPress={() => { if (!selected) setSendKey(k); }}
                     style={({ pressed }) => [s.segment, selected && s.segmentSelected, pressed && !selected && { opacity: 0.6 }]}
