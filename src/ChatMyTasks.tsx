@@ -1,7 +1,7 @@
 import { ParallelSessions } from './ParallelSessions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
-import { fetchTasks, type HubConfig, type HubTask } from './api';
+import { fetchTasks, type HubConfig, type HubTask, type NodeConfigRead } from './api';
 import { IDENTITY_PENDING_LABEL } from './chat-sender';
 import { myTasks, type MyMessage, type MyTask, type MyTaskScope } from './chat-my-tasks';
 import { nodeTaskTimeline, taskCaption } from './node-task-progress';
@@ -16,6 +16,8 @@ import './i18n-chat-only-me';
 
 type Props = MyTaskScope & {
   cfg: HubConfig; messages: readonly MyMessage[]; hasOlder: boolean;
+  readConfig: () => Promise<NodeConfigRead | null>;
+  open: boolean; setOpen: (open: boolean) => void;
   onLocate: (id: string) => void;
 };
 
@@ -31,10 +33,9 @@ function tone(state: MyTask['state']) {
   return colors.textSecondary;
 }
 
-export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, currentUsername, currentUserId, onLocate }: Props) {
+export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, currentUsername, currentUserId, onLocate, readConfig, open, setOpen }: Props) {
   const { t, language } = useTranslation();
   const { height } = useWindowDimensions();
-  const [open, setOpen] = useState(false);
   const [details, setDetails] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const lastRead = useRef(0);
@@ -77,7 +78,7 @@ export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, c
       <Pressable testID="chat-my-tasks-toggle" accessibilityRole="button" accessibilityState={{ expanded: open }}
         accessibilityLabel={[label, brief, detail].filter(Boolean).join(' · ')} onPress={() => {
           if (!open && hasOlder && !read && Date.now() - lastRead.current > 30_000) setAttempt(a => a + 1);
-          setOpen(v => !v);
+          setOpen(!open);
         }}
         style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center',
           gap: spacing.sm, backgroundColor: pressed ? colors.rowHover : colors.card })}>
@@ -91,7 +92,7 @@ export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, c
       </Pressable>
       {open ? <ScrollView testID="chat-my-tasks-list" keyboardShouldPersistTaps="handled" nestedScrollEnabled
         style={{ maxHeight: Math.min(402, height * 0.42) }} contentContainerStyle={{ paddingHorizontal: spacing.lg }}>
-        <ParallelSessions cfg={cfg} nodeId={nodeId} alias={alias} onLocate={taskId => { setOpen(false); onLocate(taskId); }}
+        <ParallelSessions cfg={cfg} nodeId={nodeId} alias={alias} readConfig={readConfig} onLocate={taskId => { setOpen(false); onLocate(taskId); }}
           rows={tasks.filter(item => item.state === 'running' || item.state === 'waiting').map(item => item.row)} />
         {tasks.map(item => {
           const { row, state } = item;

@@ -93,6 +93,10 @@ async function check(scenario, width, height, theme, language = 'zh') {
       await page.waitForFunction(() => window.configReads > 0);
     } else await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
     assert.equal(await id('chat-my-tasks').count(), 0);
+    if (scenario === 'resize') {
+      await id('composer-parallel').waitFor();
+      assert.match(await id('composer-parallel-summary').innerText(), /3\/3/);
+    } else assert.equal(await id('composer-parallel').count(), 0);
     assert.equal(await page.evaluate(() => window.userReads), 0);
     if (scenario === 'resize') {
       await id('chat-header-more').or(id('chat-tool-more')).first().click();
@@ -119,6 +123,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
       await save.click();
       await panel.getByTestId('parallel-slot-8').waitFor({ state: 'detached' });
       assert.equal(await panel.getByTestId('parallel-slot-4').count(), 1);
+      assert.match(await panel.getByTestId('parallel-slot-4').innerText(), /完成后释放|Ends after this task/);
       assert.match(await panel.getByTestId('parallel-occupancy').innerText(), /执行中 4 · 新上限 2|4 running · new limit 2/);
       assert.deepEqual(await page.evaluate(() => window.limits.map(a => [a.node_id, a.base_revision, a.patch])),
         [8, 2].map((maxWriteWorkers, revision) => [ 'n_sweep_a', revision,
@@ -172,6 +177,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
     await page.evaluate(() => document.fonts.ready);
     if (scenario === 'fresh') {
       assert.equal(await id('parallel-sessions').count(), 0);
+      assert.equal(await id('composer-parallel').count(), 0);
       assert.equal(await page.evaluate(() => window.configReads), 1);
     }
     if (scenario !== 'fresh' && scenario !== 'empty' && language === 'zh') await id('chat-my-tasks-toggle').getByText(/进行中 1/).waitFor();

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { NodeConfigRead } from './api';
-import { sessionBusy, sessionLimits, visibleSlots, sessionOccupancy, confirmationStillCurrent, currentSetting, readCapacity, sessionBlock, sessionResult, taskRef, type SessionRequest } from './parallel-sessions';
+import { chatCapacity, sessionBusy, sessionLimits, visibleSlots, parallelMessage, parallelTarget, primaryBody, sessionOccupancy, confirmationStillCurrent, currentSetting,
+  readCapacity, sessionBlock, sessionResult, sessionSlots, taskRef, type SessionRequest } from './parallel-sessions';
 
 const off = { version: 1, primary_slot: 1, enabled: false, max_slots: 1, waiting: 0, slots: [], can_manage: true, supervised: true };
 const three = { ...off, enabled: true, max_slots: 3, slots: [{ slot: 1, phase: 'running' }, { slot: 3, phase: 'repairing' }] };
@@ -52,6 +53,8 @@ assert.equal(readCapacity({ ...live, slots: [live.slots[0], live.slots[0]] }), u
 const down = readCapacity({ ...live, max_slots: 2, slots: [...live.slots, { slot: 8, phase: 'running' }] })!;
 assert.equal(sessionOccupancy(down), 'parallel.draining');
 assert.deepEqual(visibleSlots(down), [1, 2, 3, 8]);
+assert.deepEqual(sessionSlots(down, []).map(s => [s.number, !!s.retiring]),
+  [[1, false], [2, false], [3, true], [8, true]]);
 assert.equal(sessionResult({ ...confirmed, multi_session: down },
   { ...request, draft: { enabled: true, maxWriteWorkers: 2 } }, 800), 'applied');
 assert.deepEqual(currentSetting({ ...node, flags: { experimentalMultiSession: { maxWriteWorkers: 8 } } }),
@@ -71,4 +74,41 @@ for (const id of ['task-123', '任务-甲']) assert.equal(taskRef(id), createHas
 const untrusted = readCapacity({ ...three, slots: [{ slot: 1, phase: 'verifying', task_ref: 'not a task', prompt: 'private' }] });
 assert.ok(untrusted && !JSON.stringify(untrusted).includes('private'));
 assert.equal(untrusted.slots[0].task_ref, undefined);
-console.log('PASS parallel task controls, capacity, role, task lookup, config receipt and legacy fallback');
+
+assert.equal(chatCapacity(confirmed, 'agent-a', 'Alice'), confirmed.multi_session);
+assert.equal(chatCapacity(confirmed, 'agent-b', 'Alice'), undefined);
+assert.equal(chatCapacity({ ...confirmed, alias: 'Bob' }, 'agent-a', 'Alice'), undefined);
+assert.equal(chatCapacity(node, 'agent-a', 'Alice')?.enabled, false);
+assert.equal(chatCapacity(confirmed, null, 'Alice'), undefined);
+assert.equal(chatCapacity(undefined, 'agent-a', 'Alice'), undefined);
+
+const visible = { taskId: 'mine', status: 'running', from: 'tester', summary: 'summary', content: 'body' };
+const occupied = readCapacity({ ...three, waiting: 3, slots: [
+  { slot: 3, phase: 'verifying', task_ref: taskRef('mine') }, { slot: 1, phase: 'repairing', task_ref: taskRef('other') },
+] })!;
+assert.deepEqual(sessionSlots(occupied, [visible, { ...visible, taskId: 'unrelated' }]), [
+  { number: 1, phase: 'repairing', row: undefined }, { number: 2, phase: 'idle', row: undefined },
+  { number: 3, phase: 'verifying', row: visible },
+]);
+assert.ok(sessionSlots(occupied, []).every(s => !s.row));
+assert.equal(sessionSlots(untrusted, [visible])[0].row, undefined);
+assert.equal(sessionSlots(readCapacity({ ...three, slots: [] })!, [visible]).filter(s => s.phase === 'idle').length, 3);
+
+assert.equal(parallelTarget('continue', false, false), 'auto');
+assert.equal(parallelTarget('continue', false, true), 'primary');
+assert.equal(parallelTarget('continue', true, false), 'attachment');
+assert.equal(parallelTarget('continue', true, true), 'attachment');
+assert.equal(parallelMessage('continue', '', 'auto'), 'continue');
+assert.equal(parallelMessage('continue', '', 'primary'), '/main continue');
+assert.equal(parallelMessage('file', '', 'attachment'), 'file');
+for (const body of ['/MAIN continue', '/主会话  继续', '  /main\nnext', '/main $&']) {
+  const target = parallelTarget(body, false, true);
+  assert.equal(target, 'command');
+  assert.equal(parallelMessage(body, '', target), body);
+  assert.equal(primaryBody(parallelMessage(body, '「$&」\n', target)), '「$&」\n' + primaryBody(body));
+}
+for (const body of ['/main', '/main   ', 'text /main foo', '/mainland road', '/主会话说明', '\\/main hi']) {
+  assert.equal(parallelTarget(body, false, false), 'auto');
+  assert.equal(primaryBody(body), body);
+}
+console.log('PASS parallel task controls, scoped slot lookup, message routing, receipts and legacy fallback');

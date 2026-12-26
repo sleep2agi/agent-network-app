@@ -1,5 +1,6 @@
 import { Sha256 } from './sha256';
 import type { NodeConfigRead } from './api';
+import type { NodeTaskRow } from './node-tasks';
 
 const legacyLimits = [2, 3, 4] as const;
 const liveLimits = [...legacyLimits, 5, 6, 7, 8] as const;
@@ -82,6 +83,31 @@ export function sessionOccupancy(state: SessionCapacity) {
   return state.slots.length === state.max_slots ? 'parallel.full' : 'parallel.on';
 }
 
+/** Never borrow slot state from a different node, even if the alias was reused. */
+export function chatCapacity(node: NodeConfigRead | undefined, nodeId: string | null | undefined, alias: string) {
+  if (!nodeId || node?.node_id !== nodeId || (node.alias && node.alias !== alias)) return;
+  return node.multi_session;
+}
+
+/** The runtime accepts a first-token directive followed by a non-empty message. */
+const primaryCommand = /^\s*\/(?:main|主会话)\s+(?=\S)/i;
+export type ParallelTarget = 'auto' | 'primary' | 'attachment' | 'command';
+export function parallelTarget(draft: string, attached: boolean, primary: boolean): ParallelTarget {
+  if (primaryCommand.test(draft)) return 'command';
+  if (attached) return 'attachment';
+  return primary ? 'primary' : 'auto';
+}
+
+export function primaryBody(text: string) {
+  return text.replace(primaryCommand, '');
+}
+
+/** Prefix the whole task, including any quote. Keep the wire text in the outbox for retries. */
+export function parallelMessage(body: string, quote: string, target: ParallelTarget) {
+  if (target === 'command') return body.replace(primaryCommand, prefix => prefix + quote);
+  return (target === 'primary' ? '/main ' : '') + quote + body;
+}
+
 export function confirmationStillCurrent(node: NodeConfigRead, revision: number | null) {
   return node.config_revision === revision && sessionBlock(node) === null;
 }
@@ -105,4 +131,22 @@ export function sessionResult(node: NodeConfigRead, request: SessionRequest, now
 /** Join only to already visible rows. An unrelated task must remain anonymous. */
 export function taskRef(taskId: string) {
   return new Sha256().update(new TextEncoder().encode(taskId)).hex().slice(0, 16);
+}
+
+export type SessionSlot = { number: number; phase: Phase | 'idle'; retiring?: true; row?: NodeTaskRow };
+
+/** Runtime reports omit idle slots and may arrive out of order. Never guess by task order. */
+export function sessionSlots(state: SessionCapacity, rows: readonly NodeTaskRow[]): SessionSlot[] {
+  const visible = new Map<string, NodeTaskRow>();
+  if (state.slots.some(s => s.task_ref)) {
+    for (const row of rows) {
+      const ref = taskRef(row.taskId);
+      if (state.slots.some(s => s.task_ref === ref)) visible.set(ref, row);
+    }
+  }
+  return visibleSlots(state).map(number => {
+    const slot = state.slots.find(s => s.slot === number);
+    return { number, ...(number > state.max_slots ? { retiring: true as const } : {}), phase: slot?.phase ?? 'idle',
+      row: slot?.task_ref ? visible.get(slot.task_ref) : undefined };
+  });
 }

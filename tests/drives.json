@@ -218,6 +218,10 @@
       "kind": "stub",
       "secs": 6
     },
+    "parallel-sessions/drive.mjs": {
+      "kind": "stub",
+      "secs": 42
+    },
     "test-chat-first-paint/drive.mjs": {
       "kind": "stub",
       "secs": 71

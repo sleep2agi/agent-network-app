@@ -8,24 +8,29 @@ import { Ionicons } from './icons';
 import { taskCaption } from './node-task-progress';
 import { taskPreview } from './node-task-view';
 import type { NodeTaskRow } from './node-tasks';
-import { sessionBusy, sessionLimits, visibleSlots, sessionOccupancy, confirmationStillCurrent, currentSetting, sessionBlock, sessionResult, taskRef, type ParallelDraft, type SessionRequest } from './parallel-sessions';
+import { sessionBusy, sessionLimits, sessionOccupancy, confirmationStillCurrent, currentSetting, primaryBody, sessionBlock, sessionResult, sessionSlots,
+  type ParallelDraft, type SessionCapacity, type SessionRequest, type SessionSlot } from './parallel-sessions';
 import { colors, radius, spacing, type as size, weight } from './theme';
+import { uiScale } from './ui-scale';
 import { Text } from './ui-text';
 import { usePoll } from './usePoll';
 
 type Props = {
   cfg: HubConfig; nodeId?: string | null; alias: string; active?: boolean; readOnly?: boolean;
   settingsOnly?: 'chat' | 'overview';
-  rows: NodeTaskRow[]; onLocate?: (taskId: string) => void;
+  rows: readonly NodeTaskRow[]; onLocate?: (taskId: string) => void;
+  readConfig?: () => Promise<NodeConfigRead | null>;
+  preview?: SessionCapacity;
 };
 
 // The settings shortcut never fetches a task list. The runtime name only
 // controls discoverability. The Hub capability response authorizes edits.
-export function ParallelSettingsEntry({ runtime, placement, ...props }: Pick<Props, 'cfg' | 'nodeId' | 'alias' | 'readOnly'> & {
+export function ParallelSettingsEntry({ runtime, placement, rows = [], ...props }: Omit<Props, 'rows' | 'settingsOnly'> & {
+  rows?: readonly NodeTaskRow[];
   runtime?: string | null; placement: 'chat' | 'overview';
 }) {
   if (!/^(?:codex(?:-app-server)?(?:-sdk)?|antigravity(?:-acp|-sdk|-cli)?|agy|grok(?:-build-acp|-acp)?)$/i.test(runtime?.trim() ?? '')) return null;
-  return <ParallelSessions {...props} settingsOnly={placement} rows={[]} />;
+  return <ParallelSessions {...props} settingsOnly={placement} rows={rows} />;
 }
 
 export function ParallelSessions(props: Props) {
@@ -49,9 +54,86 @@ function SwitchRow({ children, disabled }: { children: React.ReactNode; disabled
   return <View style={row}>{children}</View>;
 }
 
-function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsOnly }: Props & { nodeId: string }) {
+// Pressable renders a role rather than an HTML radio. Give the group a single
+// tab stop and let the arrow keys move focus and selection together.
+export function parallelRadioKeys(selected: boolean, disabled = false) {
+  if (Platform.OS !== 'web' || disabled) return {};
+  return {
+    tabIndex: selected ? 0 as const : -1 as const,
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      const radios = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
+      if (!radios.length) return;
+      event.preventDefault();
+      const next = radios[(radios.indexOf(event.currentTarget) + step + radios.length) % radios.length];
+      next.focus();
+      next.click();
+    },
+  };
+}
+
+export function ParallelSlots({ slots, onLocate, width, prefix = 'parallel' }: Pick<Props, 'onLocate'> & {
+  slots: readonly SessionSlot[]; width: number; prefix?: string;
+}) {
   const { t } = useTranslation();
-  const [wide, setWide] = useState(false);
+  const tones = { running: colors.running, verifying: colors.broadcast, repairing: colors.blocked, idle: colors.textSecondary };
+  const icons = { running: 'play-circle-outline', verifying: 'shield-checkmark-outline', repairing: 'build-outline', idle: 'ellipse-outline' } as const;
+  const small = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
+  // Only place slots side by side when all of them fit at the user's text size.
+  const tiles = width >= slots.length * 222 * Math.max(1, uiScale().fontMultiplier);
+  const inline = !tiles && width >= 560;
+  return <View style={{ flexDirection: tiles ? 'row' : 'column', gap: tiles ? spacing.sm : 0 }}>
+    {slots.map(({ number, phase, row, retiring }) => {
+      const active = phase !== 'idle';
+      const primary = number === 1;
+      const name = primary ? t('parallel.main') : t('parallel.extra', { n: number });
+      const status = t('parallel.' + phase) + (retiring ? ' · ' + t('parallel.retiring') : '');
+      const caption = row && taskCaption(primaryBody(row.content || row.summary));
+      const subject = caption?.text.trim() || caption?.names[0];
+      const title = row && subject ? taskPreview(subject, row.from, 90) : '';
+      const jump = row && onLocate ? () => onLocate(row.taskId) : undefined;
+      const detail = title || (active && onLocate ? t('parallel.unmatched') : tiles ?
+        t(primary ? 'parallel.context' : 'parallel.independent') : '');
+      const preview = !!detail && <Text numberOfLines={inline ? 1 : 2} style={[small, {
+        flex: inline ? 1 : undefined, color: title ? colors.text : colors.textSecondary,
+      }]}>{detail}</Text>;
+      return <Pressable key={number} testID={prefix + '-slot-' + number} disabled={!jump}
+        accessibilityRole={jump ? 'button' : 'text'} accessibilityLabel={[name, status, detail].filter(Boolean).join(' · ')}
+        accessibilityHint={jump ? t('parallel.locate') : undefined}
+        onPress={jump} style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+          minHeight: jump ? 44 : 36, justifyContent: 'center', paddingVertical: spacing.xs, borderRadius: radius.item,
+          ...(tiles && { flex: 1, minWidth: 0, gap: spacing.xs, paddingHorizontal: spacing.md,
+            paddingVertical: spacing.sm, justifyContent: 'flex-start', borderWidth: 1, borderColor: colors.border }),
+          backgroundColor: pressed ? colors.rowActive : jump && hovered ? colors.rowHover : tiles ? colors.bg : 'transparent',
+        })}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <View style={{ minWidth: 24, minHeight: 24, paddingHorizontal: spacing.xs, alignItems: 'center', justifyContent: 'center',
+            borderRadius: radius.item, backgroundColor: primary ? colors.tonalBg : colors.subtleFill }}>
+            <Text style={{ color: primary ? colors.accent : active ? colors.text : colors.textSecondary,
+              fontSize: size.small, fontWeight: weight.strong, fontVariant: ['tabular-nums'] }}>{number}</Text>
+          </View>
+          <Text style={[small, { fontWeight: weight.strong, color: active || primary ? colors.text : colors.textSecondary,
+            flexShrink: 1 }]}>{t(primary ? 'parallel.primary' : 'parallel.worker')}</Text>
+          {inline && preview}
+          <View style={{ flexDirection: 'row', marginLeft: 'auto', alignItems: 'center', gap: spacing.xs }}>
+            <Ionicons name={icons[phase]} size={14} color={tones[phase]} />
+            <Text style={[small, { color: tones[phase], fontWeight: weight.medium }]}>{status}</Text>
+          </View>
+          {onLocate && <View style={{ width: 15 }}>{jump && <Ionicons name="chevron-forward" size={15} color={colors.textSecondary} />}</View>}
+        </View>
+        {!inline && !!detail && <View style={{ paddingLeft: tiles ? 0 : 24 + spacing.sm }}>{preview}</View>}
+      </Pressable>;
+    })}
+  </View>;
+}
+
+function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsOnly, readConfig, preview }: Props & { nodeId: string }) {
+  const { t } = useTranslation();
+  const [width, setWidth] = useState(0);
+  const wide = width >= 600;
   const [wrapLimits, setWrapLimits] = useState(false);
   const [node, setNode] = useState<NodeConfigRead | null>(null);
   const [draft, setDraft] = useState<ParallelDraft | null>(null);
@@ -83,7 +165,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
     if (writing.current) return;
     const seq = ++generation.current;
     try {
-      const next = await fetchNodeConfig(cfg, nodeId);
+      const next = await (readConfig ? readConfig() : fetchNodeConfig(cfg, nodeId));
       if (seq !== generation.current || !mounted.current || writing.current) return;
       if (!next || next.node_id !== nodeId || (next.alias && next.alias !== alias)) throw new Error('unavailable');
       lastRead.current = Date.now();
@@ -108,26 +190,18 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
       setNode(null);
       setNotice(request.current ? 'unconfirmed' : 'unavailable');
     }
-  }, [cfg, nodeId, alias]);
+  }, [cfg, nodeId, alias, readConfig]);
   const state = node?.multi_session;
+  const slots = useMemo(() => state?.enabled ? sessionSlots(state, rows) : [], [state, rows]);
   const waiting = saving || notice === 'pending';
   const interval = waiting ? 2_000 : state?.enabled ? 5_000 : 30_000;
   // Changing the interval runs the poll immediately, even right after a receipt.
   // Don't poll when visiting the overview. Keep a pending save observable even if folded.
   const folded = settingsOnly && !open && !waiting;
+  // The shortcut may show the last known limit. Always re-read before edits.
+  const summary = folded ? preview : state;
   usePoll(() => { if (Date.now() - lastRead.current >= 1000) return refresh(); },
     interval, [refresh, interval], folded ? false : undefined);
-  const captions = useMemo(() => {
-    const out = new Map<string, { id: string; text: string }>();
-    if (state?.enabled && state.slots.length) for (const r of rows) {
-      const ref = taskRef(r.taskId);
-      if (!state.slots.some(s => s.task_ref === ref)) continue;
-      const { text, names } = taskCaption(r.content || r.summary);
-      out.set(ref, { id: r.taskId, text: taskPreview(text || names[0], r.from, 58) });
-    }
-    return out;
-  }, [state, rows]);
-
   const loading = !node && !notice && !saving;
   if (loading && !settingsOnly) return null;
   const block = node ? sessionBlock(node) ?? (readOnly ? 'readOnly' : null) : 'unavailable';
@@ -177,11 +251,11 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
   const show = open || (!settingsOnly && !!state?.enabled);
   const freshAfterRestart = /^(?:antigravity(?:-acp|-sdk|-cli)?|agy)$/i.test(node?.runtime ?? '');
   const codex = ['codex', 'codex-sdk', 'codex-app-server', 'codex-app-server-sdk'].includes(node?.runtime ?? '');
-  return <View testID="parallel-sessions" onLayout={e => setWide(e.nativeEvent.layout.width >= 600)} style={{
+  return <View testID="parallel-sessions" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{
     marginBottom: settingsOnly ? 0 : spacing.sm, paddingHorizontal: spacing.md,
     ...(settingsOnly === 'chat' ? { marginHorizontal: spacing.lg, marginTop: spacing.md } : {}),
     borderWidth: 1, borderColor: colors.border, borderRadius: settingsOnly ? radius.surface : radius.control, backgroundColor: colors.card }}>
-    <Pressable accessibilityRole="button" testID="parallel-toggle" accessibilityState={{ expanded: open }}
+    <Pressable accessibilityRole="button" testID="parallel-toggle" accessibilityState={{ expanded: open }} aria-expanded={open}
       onPress={() => {
         setOpen(!open);
         edit(null);
@@ -193,18 +267,20 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
         } else if (!open && !node && !settingsOnly) void refresh();
       }}
       style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', minHeight: 46 }}>
-      <Ionicons name="git-branch-outline" size={17} color={state?.enabled ? colors.accent : colors.textSecondary} />
+      <Ionicons name="layers-outline" size={17} color={summary?.enabled ? colors.accent : colors.textSecondary} />
       <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.md : 1,
         alignItems: wide ? 'center' : 'flex-start', paddingVertical: spacing.sm }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <Text style={label}>{t('parallel.title')}</Text>
           <Text style={hint}>{t('parallel.experimental')}</Text>
         </View>
-        {!folded && <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: wide ? 'auto' : 0 }]}>
-          {state?.enabled ?
-            t(sessionOccupancy(state), { count: state.slots.length, max: state.max_slots }) +
-              (state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '') :
-            dirty ? t('parallel.unsaved') : state && !block ? t('parallel.off') : t('parallel.settings')}
+        {(!folded || summary) && <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: wide ? 'auto' : 0,
+          color: !folded && summary?.enabled && (summary.waiting || summary.slots.length >= summary.max_slots) ? colors.blocked : colors.textSecondary }]}>
+          {summary?.enabled ?
+            folded ? t('parallel.enabled', { n: summary.max_slots }) :
+              t(sessionOccupancy(summary), { count: summary.slots.length, max: summary.max_slots }) +
+                (summary.waiting ? ' · ' + t('parallel.waiting', { n: summary.waiting }) : '') :
+            dirty ? t('parallel.unsaved') : summary && !summary.blocked ? t('parallel.off') : t('parallel.settings')}
         </Text>}
       </View>
       <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
@@ -216,6 +292,11 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
         style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
     </View>}
     {open && <View style={{ paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm }}>
+      {!loading && block && notice !== block && <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
+        <Ionicons name={block === 'busy' || block === 'pending' ? 'time-outline' : 'information-circle-outline'}
+          size={16} color={colors.textSecondary} />
+        <Text testID="parallel-reason" style={[hint, { flex: 1 }]}>{t('parallel.' + block)}</Text>
+      </View>}
       {proposed && state && !state.blocked && <View style={{ gap: spacing.sm }}>
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.xl : spacing.sm }}>
           <View style={{ flex: wide ? 1 : undefined, gap: spacing.xs }}>
@@ -234,7 +315,8 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
               style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
               {sessionLimits(state).map(n => {
                 const selected = n === proposed.maxWriteWorkers;
-                return <Pressable key={n} accessibilityRole="radio" accessibilityState={{ selected, disabled: !canEdit }}
+                return <Pressable key={n} accessibilityRole="radio" aria-checked={selected} accessibilityState={{ selected, checked: selected, disabled: !canEdit }}
+                  {...parallelRadioKeys(selected, !canEdit)}
                   testID={'parallel-limit-' + n} accessibilityLabel={t('parallel.count', { n })} disabled={!canEdit}
                   onPress={() => edit({ ...proposed, maxWriteWorkers: n })}
                   style={{ flexGrow: 1, flexBasis: wrapLimits && state.live_resize_max ? '22%' : 0,
@@ -244,13 +326,17 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
                 </Pressable>;
               })}
             </View>
+            <Text testID="parallel-composition" style={hint}>{t(proposed.maxWriteWorkers === 2 ? 'parallel.pair' : 'parallel.composition',
+              { n: proposed.maxWriteWorkers - 1 })}</Text>
           </View>}
         </View>
         {proposed.enabled && !state.live_resize_max && !block && <Text style={hint}>{t('parallel.legacy')}</Text>}
         {liveResize && busy && <Text style={hint}>{t('parallel.live')}</Text>}
+        {proposed.enabled && <Text style={hint}>
+          {[canEdit && t('parallel.cost'), codex && t('parallel.codexPin'), t('parallel.pin')].filter(Boolean).join(' ')}
+        </Text>}
       </View>}
       {loading && <ActivityIndicator color={colors.textSecondary} />}
-      {!loading && block && notice !== block && <Text testID="parallel-reason" style={hint}>{t('parallel.' + block)}</Text>}
       {dirty && <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: wide ? 'flex-end' : 'stretch' }}>
         <Pressable accessibilityRole="button" testID="parallel-cancel" onPress={() => edit(null)}
           style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md }}>
@@ -261,24 +347,9 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
           <Text style={[label, { color: colors.onAccent }]}>{t(liveResize ? 'parallel.resize' : 'parallel.apply')}</Text>
         </Pressable>
       </View>}
-      {proposed?.enabled && <Text style={hint}>{t('parallel.cost')} {t(codex ? 'parallel.codexPin' : 'parallel.pin')}</Text>}
     </View>}
-    {show && state?.enabled && <View style={{ paddingVertical: spacing.sm, borderTopColor: colors.border, borderTopWidth: 1 }}>
-      {visibleSlots(state).map(id => {
-        const slot = state.slots.find(s => s.slot === id);
-        const caption = slot?.task_ref ? captions.get(slot.task_ref) : undefined;
-        const jump = caption && onLocate ? () => onLocate(caption.id) : undefined;
-        return <Pressable key={id} testID={'parallel-slot-' + id} disabled={!jump} accessibilityRole={jump ? 'button' : undefined}
-          onPress={jump} style={({ pressed }) => ({ minHeight: jump ? 44 : 33, flexDirection: 'row', alignItems: 'center',
-            gap: spacing.sm, opacity: pressed ? 0.65 : 1 })}>
-          <View style={{ width: 7, height: 7, borderRadius: radius.mark, backgroundColor: slot ? colors.running : colors.border }} />
-          <Text style={[hint, { fontWeight: weight.strong, color: colors.text }]}>{id !== 1 ? t('parallel.extra', { n: id }) : t('parallel.main')}</Text>
-          <Text style={[hint, { flex: 1 }]} numberOfLines={1}>{caption?.text}</Text>
-          {id > state.max_slots && <Text style={hint}>{t('parallel.retiring')}</Text>}
-          <Text style={[hint, { color: slot ? colors.running : colors.textSecondary }]}>{t('parallel.' + (slot?.phase || 'idle'))}</Text>
-          {jump && <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />}
-        </Pressable>;
-      })}
+    {show && state?.enabled && <View style={{ paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
+      <ParallelSlots slots={slots} onLocate={onLocate} width={width - 2 * spacing.md} />
     </View>}
   </View>;
 }

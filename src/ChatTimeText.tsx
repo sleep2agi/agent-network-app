@@ -42,9 +42,10 @@ function timeStyle(minWidth: number, align: 'left' | 'center'): TextStyle {
  * always sits at the line's outer end (time left-aligned in its box): a gap inside 「name · time」
  * reads as a bug, a few points at the end of the line does not.
  */
-export const ChatMetaLine = memo(function ChatMetaLine({ name, time, textStyle, style, testID }: {
+export const ChatMetaLine = memo(function ChatMetaLine({ name, time, label, textStyle, style, testID }: {
   name: string;
   time?: string;
+  label?: string | null;
   textStyle: StyleProp<TextStyle>;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -53,6 +54,7 @@ export const ChatMetaLine = memo(function ChatMetaLine({ name, time, textStyle, 
   return (
     <View style={[L.metaRow, style]} testID={testID}>
       <Text style={[textStyle, L.metaName]} numberOfLines={1} ellipsizeMode="tail" testID={testID ? `${testID}-name` : undefined}>{name}</Text>
+      {label ? <Text style={[textStyle, L.metaName]} numberOfLines={1}>{META_SEPARATOR}{label}</Text> : null}
       {timeText ? (
         <Text style={[textStyle, L.metaTime, timeStyle(floorFor(timeText, textStyle), 'left')]} numberOfLines={1} testID={testID ? `${testID}-time` : undefined}>{timeText}</Text>
       ) : null}
