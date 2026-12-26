@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.808:",
+  "- 并行任务（实验，默认关闭）：在聊天右上角 ⋯ 打开「并行任务」，无需先选「只看与我相关」。托管 Codex App Server / SDK 等可设 2–4 个会话（含主会话），满员排队。没有执行中或排队任务时，管理员可以开启或关回串行，保存会重启节点。 / Parallel tasks (experimental, off by default): open ⋯ → Parallel tasks at the top-right of chat; no need to select \"only related to me\" first. Hosted Codex App Server / SDK and similar runtimes can use 2–4 sessions including the primary session, and extra work queues when full. With no active or queued tasks, administrators can turn it on or switch back to serial mode; saving restarts the node.",
+  "- Token 用量：聊天中可看本轮及本会话已上报的用量。有匹配价格时显示 API 估算或订阅等效金额，缺少价格时标明未知。估算和等效金额不代表实际扣费。 / Token usage: chat shows reported usage for the current turn and session. When matching pricing is available, it shows API estimates or subscription-equivalent amounts; when pricing is missing, it is marked unknown. Estimates and equivalent amounts do not represent actual billing.",
+  "- 本机工作区更新：内置本机服务升级到正式 0.9.18，本机工作区安装与修复改用 CLI 2.3.9 和 agent-node 2.5.9，可为当前电脑准备并管理 Codex 安装环境；安装 Codex 与登录仍各自独立确认。 / Local workspace update: the bundled local service updates to official 0.9.18, and local workspace setup and repair use CLI 2.3.9 with agent-node 2.5.9 to prepare and manage Codex setup on this computer; installing Codex and signing in remain separate confirmations.",
+  "",
   "What's new in 0.2.807:",
   "- 聊天长协作回执收起为一行：已回复成功的数字员工长协作默认收成一行，显示双方名称与回复时间；点击可展开恢复原消息、任务详情与时间线，搜索命中时自动展开；普通对话、附件、失败、进行中与关联任务内容保持可见。 / Collapse long completed agent exchanges: long successful agent-to-agent replies now appear as a single expandable row showing both names and the reply time; tap to reveal the original messages, task details and timeline, and search matches reveal automatically, while direct conversations, attachments, failures, active work and related task content stay visible.",
   "",
