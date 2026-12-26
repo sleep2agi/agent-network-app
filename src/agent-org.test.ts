@@ -245,7 +245,7 @@ const json = (status: number, body: unknown) => new Response(body == null ? '' :
   // 没有任何可改部门的人仍看到原来那句「部门结构由管理员维护」。
   ck('department tree opens a context menu (right-click capture + long-press)', screen.includes("dataSet: { orgDeptTree: '1' }") && screen.includes('dataSet: { orgDept: p.deptId }')
     && screen.includes("addEventListener('contextmenu', onContextMenu, true)") && screen.includes('onLongPress={pointer ? undefined') && screen.includes('testID="agent-org-dept-menu"'));
-  ck('menu items come from Hub viewer_can via deptMenuActions', screen.includes('deptMenuActions(deptMenu.dept, p.canManageStructure, treeApi)'));
+  ck('menu items come from Hub viewer_can via deptMenuActions', screen.includes('deptMenuActions(deptMenu.dept, p.canManageStructure, treeApi, orgGoalsSupported)'));
   ck('read-only viewers keep the maintained-by-admins note', screen.includes('testID="agent-org-departments-elsewhere"') && screen.includes('testID="agent-org-departments-edit-hint"'));
   ck('settings passes canManageStructure on desktop and phone', (settings.match(/canManageStructure=\{usersAvailable\}/g) ?? []).length === 2);
   ck('editor uses bounded keyboard-safe frame with pinned save and shared-tree warning', screen.includes('testID="agent-org-department-editor"') && screen.includes('footer={<SettingsButton') && screen.includes('testID="agent-org-shared-tree-note"'));
