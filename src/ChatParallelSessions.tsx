@@ -69,8 +69,12 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
   // A shrinking limit can leave more running jobs than slots. Never show a
   // misleading full meter (or stale capacity) in place of that explanation.
   const draining = counts.count > counts.max;
-  const meter = mobile && !stale && !draining && scaledWidth >= 320 + counts.max * 5;
-  const mobileStatus = stale || full ? summary
+  // Drop the decoration before wrapping the count or squeezing the routing
+  // buttons. Each bar uses 4pt plus a 3pt gap.
+  const meter = mobile && !stale && !draining && scaledWidth >= 330 + counts.max * 7;
+  const mobileStatus = !stale && draining && scaledWidth < 390
+    ? t('parallel.mobileDraining', counts) + queued
+    : stale || full ? summary
     : t(scaledWidth < 310 ? 'parallel.compact' : 'parallel.mobileCount', counts) + queued;
   // In dark themes the card and track are almost the same shade, and there
   // is no raised shadow. Use the lighter surface edge for the selected tab.

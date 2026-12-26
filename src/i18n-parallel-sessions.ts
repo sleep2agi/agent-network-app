@@ -10,6 +10,7 @@ registerTranslations({
   'parallel.on': ['{count}/{max} 使用中', '{count}/{max} in use'],
   'parallel.compact': ['已用 {count}/{max}', '{count}/{max}'],
   'parallel.mobileCount': ['并行 {count}/{max}', 'Parallel {count}/{max}'],
+  'parallel.mobileDraining': ['执行中 {count}\n新上限 {max}', '{count} active\nLimit {max}'],
   'parallel.full': ['已满 {count}/{max}', 'Full {count}/{max}'],
   'parallel.draining': ['执行中 {count} · 新上限 {max}', '{count} running · new limit {max}'],
   'parallel.live': ['无需重启。调高可接排队任务，调低不中断当前任务。', 'No restart. Raising the limit lets queued tasks start. Lowering it lets running tasks finish.'],

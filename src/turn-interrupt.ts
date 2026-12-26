@@ -392,11 +392,13 @@ export function composerTurnBarLayout(input: {
   hasInterruptSend: boolean;
   hasInject: boolean;
   paneWidth: number;
+  longLabels?: boolean;
 }): ComposerTurnBarMode {
   if (!input.hasStop && !input.hasInterruptSend && !input.hasInject) return 'none';
   const count = (input.hasStop ? 1 : 0) + (input.hasInterruptSend ? 1 : 0) + (input.hasInject ? 1 : 0);
   const inlineMin = count === 3 ? 430 : count === 2 ? 350 : 0;
-  if (input.paneWidth > 0 && input.paneWidth < inlineMin) return 'stacked';
+  const extra = input.longLabels && input.hasInterruptSend ? 60 : 0;
+  if (count > 1 && input.paneWidth > 0 && input.paneWidth < inlineMin + extra) return 'stacked';
   return 'inline';
 }
 

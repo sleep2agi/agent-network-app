@@ -5681,6 +5681,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     hasInterruptSend: showInterruptSend,
     hasInject: showInject,
     paneWidth: toolbarWidth,
+    longLabels: currentLanguage() === 'en',
   });
   const mobileTurnActions = (
     <>

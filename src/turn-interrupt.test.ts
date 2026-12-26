@@ -125,6 +125,8 @@ ck('empty status is not a flip', !statusFlipProvesInterrupted('working', ''));
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: false, paneWidth: 390 }) === 'inline'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: false, hasInject: false, paneWidth: 280 }) === 'inline'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: false, paneWidth: 320 }) === 'stacked'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 432, longLabels: true }) === 'stacked'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 432 }) === 'inline'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 390 }) === 'stacked'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 680 }) === 'inline');
   ck('#6049 hides disabled interrupt-and-send button when draft is empty (both desktop & mobile)',
