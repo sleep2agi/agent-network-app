@@ -63,7 +63,7 @@ import {
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
-import { NIGHT_SKY, PAPER_SKY, PAPER_DOMAINS, paintBackdrop, paperTeams } from './studio-panorama-atlas';
+import { NIGHT_SKY, PAPER_SKY, STAGE_SKY, stageOpacity, PAPER_DOMAINS, paintBackdrop, paperTeams } from './studio-panorama-atlas';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -75,6 +75,7 @@ export interface StudioPanoramaNavigation {
 export interface StudioPanoramaCanvasProps {
   members: readonly StudioMember[];
   paused?: boolean;
+  presenting?: boolean;
   orgData?: OrgData | null;
   liveFlowEvents?: readonly OrgLiveFlowEvent[];
   liveFlowEdges?: readonly OrgLiveFlowEdge[];
@@ -174,6 +175,77 @@ function statusDotColor(status: PanoramaStarStatus, P: StudioPalette) {
   return P.blue;
 }
 
+// A constant image size keeps the image subtree intact through wheel
+// and pinch gestures. Only the anchor transform moves on each frame.
+const PHOTO_SIZE = 32;
+const MapPhoto = memo(function MapPhoto({ alias, avatarUrl, status, highlight }: {
+  alias: string; avatarUrl?: string | null; status: PanoramaStarStatus; highlight?: boolean;
+}) {
+  const P = useStudioPalette();
+  const active = status === 'working' || status === 'fault';
+  const ink = statusDotColor(status, P);
+  return <>
+    <StudioPortrait alias={alias} avatarUrl={avatarUrl} size={PHOTO_SIZE} />
+    <View style={{ position: 'absolute', inset: highlight || active ? -1 : 0,
+      borderRadius: radius.pill, borderWidth: highlight || active ? 2 : 1,
+      borderColor: highlight ? P.amber : active ? ink : P.borderSubtle }} />
+    {active && <View style={{ position: 'absolute', right: -1, bottom: -1, width: 9, height: 9,
+      borderRadius: radius.pill, backgroundColor: ink, borderColor: P.cardBg, borderWidth: 1.5 }} />}
+  </>;
+});
+
+function PanoramaPortraits({ portraits, selected, related, filtered }: {
+  portraits: NonNullable<ProjectedPanorama3DFrame['portraits']>;
+  selected?: ReadonlySet<string>;
+  related?: ReadonlySet<string>;
+  filtered?: ReadonlySet<string>;
+}) {
+  // Don't launch image work mid-gesture. Keep existing photos attached to
+  // their live points and mount new ones in small groups once the map rests.
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
+  const shown = useRef(visible);
+  useEffect(() => {
+    const ids = [...portraits.keys()].map(point => point.star.nodeId);
+    const fresh = ids.filter(id => !shown.current.has(id));
+    if (!fresh.length) return;
+    const next = new Set(ids.filter(id => shown.current.has(id)));
+    let raf: number | undefined;
+    const reveal = () => {
+      for (const id of fresh.splice(0, 6)) next.add(id);
+      shown.current = new Set(next);
+      setVisible(shown.current);
+      if (fresh.length) raf = requestAnimationFrame(reveal);
+    };
+    const timer = setTimeout(reveal, 145);
+    return () => {
+      clearTimeout(timer);
+      if (raf !== undefined) cancelAnimationFrame(raf);
+    };
+  }, [portraits]);
+
+  return <>{Array.from(portraits, ([point, r]) => {
+    const { star } = point;
+    if (!visible.has(star.nodeId)) return null;
+    const highlight = selected?.has(star.nodeId);
+    const dim = !highlight && (related ? !related.has(star.nodeId) : filtered && !filtered.has(star.nodeId));
+    const photo = <MapPhoto alias={star.alias} avatarUrl={star.avatarUrl} status={star.visualStatus} highlight={highlight} />;
+    const x = point.x - PHOTO_SIZE / 2;
+    const y = point.y - PHOTO_SIZE / 2;
+    const scale = 2 * r / PHOTO_SIZE;
+    const opacity = dim ? .2 : star.visualStatus === 'offline' ? .58 : 1;
+    return Platform.OS === 'web' ? (
+      <div key={star.nodeId} data-testid="panorama-portrait" aria-hidden="true" style={{
+        position: 'absolute', pointerEvents: 'none', left: 0, top: 0, opacity,
+        transform: `translate(${x}px,${y}px) scale(${scale})`,
+      }}>{photo}</div>
+    ) : (
+      <View key={star.nodeId} testID="panorama-portrait" pointerEvents="none" aria-hidden style={{
+        position: 'absolute', left: x, top: y, opacity, transform: [{ scale }],
+      }}>{photo}</View>
+    );
+  })}</>;
+}
+
 function easeOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return 1 - Math.pow(1 - c, 3);
@@ -222,6 +294,7 @@ function renderObservatoryCanvas2D(
   frame: ProjectedPanorama3DFrame,
   opts: {
     palette: StudioPalette;
+    presenting: boolean;
     dpr: number;
     hoveredTeamId: string | null;
     activeDrawerTeamId: string | null;
@@ -256,7 +329,9 @@ function renderObservatoryCanvas2D(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  paintBackdrop(ctx, frame, day, opts.moving, P.sky);
+  const onStage = opts.presenting && !day;
+  const overview = opts.presenting && frame.zoomStage === 'out';
+  paintBackdrop(ctx, frame, day, opts.moving, onStage ? STAGE_SKY : P.sky);
 
   // Subpixel grains are deliberately fainter and smaller than the
   // dimmest node. They share the perspective of the distant dust.
@@ -314,7 +389,7 @@ function renderObservatoryCanvas2D(
     const inFocusSubtree =
       frame.focusedSubtreeTeamIds.size > 0
       && (frame.focusedSubtreeTeamIds.has(he.toTeamId) || frame.focusedSubtreeTeamIds.has(he.fromTeamId));
-    let alpha = he.alpha;
+    let alpha = overview ? Math.min(.46, he.alpha * 1.72) : he.alpha;
     if (selActive || isFilterHighlight) alpha *= pairActive ? .74 : .25;
     else if (inFocusSubtree && frame.lodT > 0.2) alpha = Math.max(alpha, 0.32);
 
@@ -389,7 +464,7 @@ function renderObservatoryCanvas2D(
     const secondary = opts.featuredEdgeId && !featured;
     if (secondary) mult *= pairActive ? .38 : day ? .58 : .76;
     const hot = featured || involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? (day ? '185, 92, 29' : '255, 170, 82') : (day ? '23, 108, 160' : '93, 161, 255');
+    const rgb = arc.kind === 'delivery' ? (day ? '185, 92, 29' : '255, 170, 82') : (day ? '23, 108, 160' : onStage ? '74, 221, 255' : '93, 161, 255');
 
     if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
@@ -407,7 +482,7 @@ function renderObservatoryCanvas2D(
     if (featured && !stopped && !opts.moving && !day) {
       ctx.save();
       ctx.lineCap = 'round';
-      for (const [width, opacity] of [[9, .08], [4, .24]]) {
+      for (const [width, opacity] of onStage ? [[28, .06], [13, .16], [5, .4]] : [[9, .08], [4, .24]]) {
         ctx.lineWidth = width;
         ctx.strokeStyle = `rgba(${rgb},${opacity * mult})`;
         ctx.stroke();
@@ -454,6 +529,10 @@ function renderObservatoryCanvas2D(
   const sprites = day ? undefined : getGlowSprites();
   const route = opts.featuredEdgeId ? frame.arcs.find(a => a.id === opts.featuredEdgeId && !opts.stopped.has(a.id)) : null;
   for (const ps of frame.stars) {
+    // Include the largest halo. Keep off-screen points in the projection
+    // for hit tests and incoming paths, but skip their canvas work.
+    const margin = Math.max(16, ps.r * 6);
+    if (ps.x < -margin || ps.x > width + margin || ps.y < -margin || ps.y > height + margin) continue;
     const s = ps.star;
     const tint = s.isUngrouped ? 'ice' : s.domainTint;
     const ink = starCoreColor(s.visualStatus, tint, P);
@@ -472,13 +551,13 @@ function renderObservatoryCanvas2D(
     const endpoint = route?.fromNodeId === s.nodeId || route?.toNodeId === s.nodeId;
     const effAlpha = s.isUngrouped && (isHot || endpoint)
       ? 1
-      : Math.max(0.05, Math.min(1, ps.alpha * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
+      : Math.max(0.05, Math.min(1, stageOpacity(ps, overview) * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
     const drawR = ps.r; // Strictly grade-determined radius — ZERO random size variance!
 
     // Reserve the brighter glow for the handoff and explicit selection.
     const focus = endpoint || isSelA || isSelB || isFocusedMember;
     const lead = s.gradeRank >= 3;
-    if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot)))) {
+    if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot || overview)))) {
       const spriteKey: GlowSpriteKind =
         s.visualStatus === 'working'
           ? 'working'
@@ -487,10 +566,10 @@ function renderObservatoryCanvas2D(
             : s.visualStatus === 'fault'
               ? 'fault'
               : tint;
-      const glowMult = focus ? 3.6 : 2.35;
+      const glowMult = overview ? (focus ? 6 : lead ? 4.4 : 3.0) : focus ? 3.6 : 2.35;
       const gr = drawR * glowMult;
       if (!day) ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = effAlpha * (focus ? day ? .25 : .58 : day ? .08 : .2);
+      ctx.globalAlpha = effAlpha * (overview ? (focus ? .85 : lead ? .36 : .18) : focus ? .58 : .2);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
       if (focus || s.gradeRank === 4) {
         ctx.globalAlpha = effAlpha * (day ? .35 : .52);
@@ -557,8 +636,8 @@ function renderObservatoryCanvas2D(
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = P.sky?.middle ?? (day ? '#FFFFFF' : '#0A1734');
-  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = onStage ? STAGE_SKY.middle : P.sky?.middle ?? (day ? '#FFFFFF' : '#0A1734');
+  ctx.lineWidth = onStage ? 2.6 : 3.5;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
   for (const d of frame.domains) {
@@ -584,13 +663,13 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = Math.max(0.08, alpha);
     ctx.font = nameFont;
-    ctx.fillStyle = P.sky ? P.text : day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.fillStyle = onStage ? '#F6FAFF' : P.sky ? P.text : day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     if (!opts.moving) ctx.strokeText(nameStr, startX, d.labelY);
     ctx.fillText(nameStr, startX, d.labelY);
 
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = P.sky ? P.textSecondary : day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
+    ctx.fillStyle = onStage ? '#C9DEFF' : P.sky ? P.textSecondary : day ? '#52667C' : domHot ? '#C4DCE6' : '#96AECB';
     if (!opts.moving) ctx.strokeText(countStr, startX + wName, d.labelY + 0.5);
     ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
   }
@@ -604,7 +683,7 @@ function renderObservatoryCanvas2D(
       || hoveredTeamId === tm.id
       || activeDrawerTeamId === tm.id
       || frame.focusedSubtreeTeamIds.has(tm.id);
-    let alpha = tm.orgLevel === 3 ? 0.84 : 0.90;
+    let alpha = onStage ? .98 : tm.orgLevel === 3 ? 0.84 : 0.90;
     if (hot) alpha = 1.0;
     else if (isHoverHighlight) alpha *= 0.92;
     else if (selActive || isFilterHighlight) alpha *= pairActive ? .91 : day ? .52 : .28;
@@ -618,18 +697,25 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = alpha;
     ctx.font = `${weight} ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillStyle = onStage ? (hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#B8D4F3' : '#F0F7FF')
+      : P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
+      : day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+    // Avoid measuring and laying out two separate fonts per visible
+    // team on every wheel tick. Restore the styled count at rest.
+    if (opts.moving) {
+      ctx.textAlign = 'center';
+      ctx.fillText(tm.displayLabel, td.labelX, td.labelY);
+      continue;
+    }
     const wN = ctx.measureText(namePart).width;
     const wC = ctx.measureText(countPart).width;
     const sx = td.labelX - (wN + wC) * 0.5;
-
     ctx.textAlign = 'left';
-    ctx.fillStyle = P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
-      : day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
-    if (!opts.moving) ctx.strokeText(namePart, sx, td.labelY);
+    ctx.strokeText(namePart, sx, td.labelY);
     ctx.fillText(namePart, sx, td.labelY);
     if (day) ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = P.sky ? P.textSecondary : day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
-    if (!opts.moving) ctx.strokeText(countPart, sx + wN, td.labelY);
+    ctx.fillStyle = onStage ? '#A6C7E8' : P.sky ? P.textSecondary : day ? '#576C81' : hot ? '#B0D3DE' : '#7D95B6';
+    ctx.strokeText(countPart, sx + wN, td.labelY);
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
 
@@ -649,6 +735,14 @@ function renderObservatoryCanvas2D(
   // 8. Semantic Zoom Stage 'mid' & 'in': Collision-Free Member Names + Grade Badges + Active Task Chips
   for (const ml of frame.memberLabels) {
     if (ml.alpha <= 0.04) continue;
+    if (opts.moving && !ml.taskChip) {
+      ctx.globalAlpha = ml.alpha;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = day ? '#1E3F56' : P.textBright;
+      ctx.fillText(ml.nameText, ml.x, ml.y);
+      continue;
+    }
     if (day) {
       const y = ml.y - (ml.taskChip ? 7 : 0);
       ctx.globalAlpha = ml.alpha;
@@ -844,10 +938,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   permissionState = { phase: 'idle' },
   onSwapPair,
   onSelectTeam,
-  onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false,
+  onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false, presenting = false,
 }: StudioPanoramaCanvasProps) {
   const P = useStudioPalette();
-  const sky = P.sky ?? (P.mode === 'light' ? PAPER_SKY : NIGHT_SKY);
+  const sky = presenting && P.mode === 'dark' ? STAGE_SKY : P.sky ?? (P.mode === 'light' ? PAPER_SKY : NIGHT_SKY);
   const W = P.workspace;
   const { t } = useTranslation();
   const win = useWindowDimensions();
@@ -954,6 +1048,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [members, orgData, mapEvents, reviewing, liveFlowEdges, ungroupedLabel],
   );
 
+  const baseFocus = useMemo(
+    () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
+    [scene, hoveredTeamId, statusFilter, searchQuery],
+  );
+
+  const portraitPriority = useMemo(() => {
+    if (selection.nodeAId || focusedMemberId) {
+      return new Set([selection.nodeAId, selection.nodeBId, focusedMemberId].filter((id): id is string => !!id));
+    }
+    return baseFocus.active && !baseFocus.isHoverOnly ? baseFocus.highlightedNodeIds : undefined;
+  }, [selection, focusedMemberId, baseFocus]);
+
   const projected = useMemo(
     () =>
       projectPanorama3DFrame({
@@ -965,8 +1071,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         docked,
         requirements,
         paper: P.mode === 'light',
+        portraitPriority,
       }),
-    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode],
+    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode, portraitPriority],
   );
 
   const frame = useMemo(() => pairFrame(projected, selection), [projected, selection]);
@@ -1023,11 +1130,6 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     onDismissInspector?.();
     setSelection(pairSelected ? EMPTY_PANORAMA_SELECTION : { nodeAId, nodeBId });
   }, [setSelection, onDismissInspector, pairSelected, reviewing, preview]);
-
-  const baseFocus = useMemo(
-    () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
-    [scene, hoveredTeamId, statusFilter, searchQuery],
-  );
 
   // Hover Summary Float-Card payload (hidden if hovering the exact cluster already open in the drawer)
   const hoverSummary: PanoramaClusterSummary | null = useMemo(() => {
@@ -1326,7 +1428,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (cv.width !== targetW) cv.width = targetW;
       if (cv.height !== targetH) cv.height = targetH;
       const { lights, traces, mask } = renderObservatoryCanvas2D(ctx, frame, {
-        palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
+        palette: P, presenting, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
         selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, stopped, reviewing: reviewing || paused, moving: travel,
       });
       // While dragging, paint the trails with the scene. Don't restart an
@@ -1340,7 +1442,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     const delay = Math.max(0, Math.ceil(settleAt - performance.now()));
     const restore = window.setTimeout(() => { dispose = paint(false); }, delay);
     return () => { window.clearTimeout(restore); dispose?.(); };
-  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing, paused]);
+  }, [P, presenting, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing, paused]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
@@ -1856,7 +1958,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   cy={ps.y}
                   r={ps.r}
                   fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint, P)}
-                  opacity={ps.alpha * dimMult}
+                  opacity={stageOpacity(ps, presenting && frame.zoomStage === 'out') * dimMult}
                 />
                 </G>
               );
@@ -1903,6 +2005,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
       {/* Zero-footprint non-interactive anchor markers for accessibility & E2E coordinate resolution */}
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height }}>
+        {frame.portraits?.size ? (
+          <PanoramaPortraits portraits={frame.portraits}
+            selected={selection.nodeAId || focusedMemberId ? portraitPriority : undefined}
+            related={selOverlay.active ? selOverlay.relatedNodeIds : undefined}
+            filtered={hasSearchOrFilter ? baseFocus.highlightedNodeIds : undefined} />
+        ) : null}
         {frame.teams.map(td => Platform.OS === 'web' ? (
           <div
             key={td.team.id}

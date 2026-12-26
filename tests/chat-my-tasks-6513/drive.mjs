@@ -25,14 +25,23 @@ function fixture({ language, theme, scenario }) {
     version: 1, phase: 'delayed', queued_at: ago(5), reported_at: ago(2), deadline_at: ago(-25), next_update_at: ago(-5), waiting_ahead: 1,
   } };
   const many = Array.from({ length: 32 }, (_, i) => ({ ...peer, task_id: 'peer-' + i, content: '本周资料 ' + i, status: 'replied', result: '已完成', created_at: ago(i / 10) }));
-  window.__chatTasksFixture = scenario === 'older' ? [...many, mine, done] : scenario === 'empty' ? [peer] : [peer, queue, mine, done];
+  window.__chatTasksFixture = scenario === 'fresh' ? []
+    : scenario === 'older' ? [...many, mine, done] : scenario === 'empty' ? [peer] : [peer, queue, mine, done];
   window.__chatTasksPaged = true;
   window.userReads = 0;
+  window.configReads = 0;
   window.writes = 0;
   window.__routeOverride = (u, body, method) => {
     if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
-    if (method === 'POST' && u.pathname.startsWith('/api/task')) window.writes++;
+    if (['direct', 'member', 'fresh'].includes(scenario) && u.pathname === '/api/nodes/n_sweep_a/config') {
+      window.configReads++;
+      return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime,
+        config_revision: 0, config_update_capable: true, flags: {},
+        multi_session: { version: 1, can_manage: scenario !== 'member', supervised: true, enabled: false,
+          max_slots: 1, primary_slot: 1, waiting: 0, slots: [] } };
+    }
+    if (method === 'POST' && (u.pathname.startsWith('/api/task') || body?.includes('update_node_config'))) window.writes++;
     if (u.pathname === '/api/tasks' && u.searchParams.get('from_name') === 'tester' && u.searchParams.get('to_name') === node.alias) {
       window.userReads++;
       if (u.searchParams.get('network_id') !== 'net-sweep') throw Error('unscoped read');
@@ -59,18 +68,74 @@ async function check(scenario, width, height, theme, language = 'zh') {
     await page.goto(web.url + (phone ? '?safeAreaSim=27,0,17,0' : ''), { waitUntil: 'domcontentloaded' });
     await page.locator('[data-agent-alias="示例-A"]').first().click();
     const id = s => page.getByTestId(s);
-    await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
+    if (scenario === 'fresh') {
+      await id('chat-starter-empty').waitFor();
+      // The Codex model picker already reads node config once on first paint.
+      await page.waitForFunction(() => window.configReads > 0);
+    } else await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
     assert.equal(await id('chat-my-tasks').count(), 0);
     assert.equal(await page.evaluate(() => window.userReads), 0);
+    if (scenario === 'direct' || scenario === 'member') {
+      // No "only me" filter, no read of other senders' tasks, no implicit write.
+      await id('chat-header-more').or(id('chat-tool-more')).first().click();
+      const info = id('chat-info-panel');
+      const toggle = info.getByTestId('parallel-toggle');
+      await toggle.waitFor();
+      const reads = await page.evaluate(() => window.configReads);
+      assert.equal(await info.getByTestId('parallel-switch').count(), 0);
+      await snap('shortcut');
+      await toggle.click();
+      const control = info.getByTestId('parallel-switch').locator('input');
+      await control.waitFor({ state: 'attached' });
+      assert.equal(await page.evaluate(() => window.configReads), reads + 1);
+      assert.equal(await control.isChecked(), false);
+      if (scenario === 'member') {
+        assert.ok(await control.isDisabled());
+        await info.getByTestId('parallel-reason').waitFor();
+      } else {
+        await control.press('Space');
+        await info.getByTestId('parallel-limit-4').click();
+        await snap('settings');
+        await info.getByTestId('parallel-cancel').click();
+        assert.equal(await control.isChecked(), false);
+      }
+      await toggle.click();
+      await id('chat-info-row-node').click();
+      await info.waitFor({ state: 'hidden' });
+      await id('parallel-toggle').click();
+      await id('parallel-reason').waitFor();
+      if (scenario === 'direct') assert.match(await id('parallel-reason').innerText(), /聊天右上角/);
+      assert.ok(await id('parallel-switch').locator('input').isDisabled());
+      await snap('overview');
+      assert.deepEqual(await page.evaluate(() => [window.userReads, window.writes]), [0, 0]);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(errors, []);
+      console.log('PASS', scenario, width, language);
+      return;
+    }
     await id('chat-only-me-toggle').click();
     await id('chat-my-tasks-toggle').waitFor();
     await page.evaluate(() => document.fonts.ready);
-    if (scenario !== 'empty' && language === 'zh') await id('chat-my-tasks-toggle').getByText(/进行中 1/).waitFor();
+    if (scenario === 'fresh') {
+      assert.equal(await id('parallel-sessions').count(), 0);
+      assert.equal(await page.evaluate(() => window.configReads), 1);
+    }
+    if (scenario !== 'fresh' && scenario !== 'empty' && language === 'zh') await id('chat-my-tasks-toggle').getByText(/进行中 1/).waitFor();
     await snap('bar');
     await id('chat-my-tasks-toggle').click();
     const box = id('chat-my-tasks-list');
     await box.waitFor();
-    if (scenario === 'empty') {
+    if (scenario === 'fresh') {
+      await id('parallel-toggle').click();
+      assert.equal(await page.evaluate(() => window.configReads), 2);
+      const control = id('parallel-switch').locator('input');
+      assert.equal(await control.isChecked(), false);
+      await control.press('Space');
+      await id('parallel-limit-3').click();
+      await id('parallel-cancel').click();
+      assert.equal(await control.isChecked(), false);
+      await id('chat-starter-empty').waitFor();
+    } else if (scenario === 'empty') {
       assert.match(await box.innerText(), /这里会显示/);
     } else {
       await id('chat-my-task-mine').waitFor();
@@ -114,9 +179,13 @@ async function check(scenario, width, height, theme, language = 'zh') {
   } finally { await ctx.close(); }
 }
 try {
+  await check('direct',390,844,'light');
+  await check('direct',1440,900,'dark');
+  await check('member',320,670,'dark','en');
   await check('normal',390,844,'light');
   await check('normal',320,670,'dark','en');
   await check('normal',1440,900,'dark');
+  await check('fresh',390,844,'light');
   await check('empty',390,844,'light');
   await check('older',390,844,'light');
 } finally { await browser.close(); await web.close(); }

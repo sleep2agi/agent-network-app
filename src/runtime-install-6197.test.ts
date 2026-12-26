@@ -107,6 +107,20 @@ const stdDaemon: HostSupervisorDaemon = {
   });
   ck('codex-app-server with full capability + owner + online + missing_cli unlocks install', okElig.canInstall === true);
 
+  const projected: HostSupervisorDaemon = {
+    ...stdDaemon, daemon_capabilities: undefined, runtime_install_capable: true, installable_runtimes: ['codex'],
+  };
+  const permits = (daemon: HostSupervisorDaemon, auth = ownerAuth) => evaluateCodexInstallEligibility({
+    runtimeId: 'codex-app-server', daemon, supported: true, readinessState: 'missing_cli', auth,
+  }).canInstall;
+  ck('Hub REST host projection enables install and recheck', permits(projected) && daemonCanRecheckRoute(projected, adminAuth));
+  ck('REST host still requires role and connectivity', !permits(projected, memberAuth) && !permits({ ...projected, online: false }));
+  ck('explicit top-level denial overrides older nested permissions',
+    !permits({ ...stdDaemon, runtime_install_capable: false, installable_runtimes: ['codex'] })
+    && !permits({ ...stdDaemon, runtime_install_capable: true, installable_runtimes: [] }));
+  ck('never combine a partial REST projection with stale nested fields',
+    !permits({ ...stdDaemon, runtime_install_capable: true }) && !permits({ ...stdDaemon, installable_runtimes: ['codex'] }));
+
   const sdkElig = evaluateCodexInstallEligibility({
     runtimeId: 'codex-sdk',
     daemon: stdDaemon,

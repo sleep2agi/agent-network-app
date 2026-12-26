@@ -33,12 +33,21 @@ export function orgErrorText(code: string, detail?: Record<string, unknown>): st
   }
 }
 
+/** 读接口（GET）失败时的诚实提示，绝不复用写接口的「没有保存成功,请重试」。 */
+export function orgReadErrorText(status: number, code: string): string {
+  if (status === 401) return '登录已失效，请重新登录';
+  if (status === 403) return '当前账号不在所选网络或无权查看';
+  if (status >= 500) return `HTTP ${status}`;
+  return code && code !== `HTTP ${status}` ? `HTTP ${status} (${code})` : `HTTP ${status}`;
+}
+
 async function call<T>(cfg: HubConfig, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
+    const method = (init.method ?? 'GET').toUpperCase();
     const res = await appFetch(`${cfg.serverUrl}${path}`, {
-      method: init.method ?? 'GET',
+      method,
       // 需求接口(本部门任务)声明认识「废弃」(#724),否则 Hub 把它投影成「完成」。
       headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json', ...(path.startsWith('/api/requirements') ? ACCEPT_COLUMNS_HEADERS : {}) },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
@@ -49,7 +58,8 @@ async function call<T>(cfg: HubConfig, path: string, init: { method?: string; bo
     try { data = text ? JSON.parse(text) : null; } catch { /* 按状态码说 */ }
     if (!res.ok || data?.ok === false) {
       const code = String(data?.error ?? `HTTP ${res.status}`);
-      throw new OrgRequestError(orgErrorText(code, data ?? undefined), res.status, code, data ?? undefined);
+      const msg = method === 'GET' ? orgReadErrorText(res.status, code) : orgErrorText(code, data ?? undefined);
+      throw new OrgRequestError(msg, res.status, code, data ?? undefined);
     }
     return data as T;
   } finally {

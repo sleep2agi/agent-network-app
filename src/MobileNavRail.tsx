@@ -24,6 +24,7 @@ import { agentUnreadCounts } from './agent-unread-counts';
 import { useTranslation } from './i18n-react';
 import { useTaskUnreadCount } from './task-unread-store';
 import { mobileGlowActive } from './glow-mode';
+import { useStudioPalette } from './studio-appearance';
 
 export interface MobileNavTab {
   key: string;
@@ -46,6 +47,8 @@ interface Props {
    * long press, the way the desktop shows it on hover. Vincent 2026-10-24 「跟桌面端不太一样」.
    */
   iconsOnly?: boolean;
+  /** Sync the rail surface, icons and brand mark with the active Studio appearance (#6791). */
+  studio?: boolean;
 }
 
 /**
@@ -71,8 +74,9 @@ function showRailName(name: string) {
   return useMemo(() => railUnreadTotal(agentUnreadCounts(snap)), [snap, roles]);
 }
 
-export default function MobileNavRail({ tabs, active, onSelect, insetLeft, insetBottom, showBrand, iconsOnly = false }: Props) {
+export default function MobileNavRail({ tabs, active, onSelect, insetLeft, insetBottom, showBrand, iconsOnly = false, studio = false }: Props) {
   const { t } = useTranslation();
+  const studioPalette = useStudioPalette();
   // AppRoot is keyed by theme + 界面密度 (uiScaleKey), so this remounts on either change and rebuilds its styles.
   const s = useMemo(makeStyles, []);
   const unread = useAgentsUnreadTotal();
@@ -117,20 +121,22 @@ export default function MobileNavRail({ tabs, active, onSelect, insetLeft, inset
         // The platform predicate comes first: a mouse press held down is text selection, not a gesture
         // (src/phone-only-registry.ts), so only real touch platforms bind it.
         onLongPress={Platform.OS !== 'web' ? (iconsOnly ? () => showRailName(t(tab.label)) : undefined) : undefined}
-        android_ripple={{ color: colors.railHover, borderless: true, radius: 30 }}
-        style={({ pressed }) => [s.item, iconsOnly && s.itemIconsOnly, align && { height: align.itemHeight }, pressed && !selected && s.itemPressed]}
+        android_ripple={{ color: studio ? studioPalette.cardHoverBg : colors.railHover, borderless: true, radius: 30 }}
+        style={({ pressed }) => [s.item, iconsOnly && s.itemIconsOnly, align && { height: align.itemHeight }, pressed && !selected && (studio ? { backgroundColor: studioPalette.cardHoverBg } : s.itemPressed)]}
       >
-        <View style={[s.indicator, iconsOnly && s.indicatorIconsOnly, selected && s.indicatorActive]} onLayout={tab.key === main[0]?.key ? e => setIndicatorTop(e.nativeEvent.layout.y) : undefined}>
+        <View style={[s.indicator, iconsOnly && s.indicatorIconsOnly, selected && (studio ? { backgroundColor: studioPalette.cyanSoft } : s.indicatorActive)]} onLayout={tab.key === main[0]?.key ? e => setIndicatorTop(e.nativeEvent.layout.y) : undefined}>
           <Ionicons
             name={railIconFor(tab, active) as keyof typeof Ionicons.glyphMap}
             size={24 /* density-scaled by ./icons */}
-            color={selected ? colors.accent : colors.textSecondary}
+            color={studio ? (selected ? studioPalette.cyan : studioPalette.textSecondary) : (selected ? colors.accent : colors.textSecondary)}
           />
           {badge ? (
-            <View style={[s.badge, badgeBox(badge).box]} testID={`nav-rail-badge-${tab.key}`}><Text dense style={[s.badgeText, badgeBox(badge).text]}>{badge}</Text></View>
+            <View style={[s.badge, badgeBox(badge).box, studio && { borderColor: studioPalette.railBg }]} testID={`nav-rail-badge-${tab.key}`}><Text dense style={[s.badgeText, badgeBox(badge).text]}>{badge}</Text></View>
           ) : null}
         </View>
-        {iconsOnly ? null : <Text dense style={[s.label, selected && s.labelActive]} numberOfLines={1}>{t(tab.label)}</Text>}
+        {studio
+          ? (iconsOnly ? null : <Text dense style={[s.label, selected && s.labelActive, { color: selected ? studioPalette.cyan : studioPalette.textSecondary }]} numberOfLines={1}>{t(tab.label)}</Text>)
+          : <>{iconsOnly ? null : <Text dense style={[s.label, selected && s.labelActive]} numberOfLines={1}>{t(tab.label)}</Text>}</>}
       </Pressable>
     );
   };
@@ -140,14 +146,16 @@ export default function MobileNavRail({ tabs, active, onSelect, insetLeft, inset
       style={[s.rail, { width: mobileRailWidth(uiScale().densityFactor) + insetLeft, paddingLeft: insetLeft, paddingBottom: 8 + insetBottom }, iconsOnly && { width: railWidth + insetLeft },
         // admin 2026-11-20 折叠屏：整窗渐变生效时左侧 rail 不该是一条实色带（桌面 rail 本来就是透明的），
         // 右边线也降到 40%，否则光在 x=64 处被硬切一刀。
-        mobileGlowActive() && { backgroundColor: 'transparent', borderRightColor: colors.border + '66' }]}
+        mobileGlowActive() && { backgroundColor: 'transparent', borderRightColor: colors.border + '66' },
+        // #6791: align unfolded foldable / tablet Studio rail with desktop-rail appearance.
+        studio && { backgroundColor: studioPalette.railBg, borderRightColor: studioPalette.railBorder }]}
       testID="mobile-nav-rail"
       accessibilityRole="tablist"
     >
       {showBrand ? (
         <View style={s.brand}>
           {/* Same theme mark as the desktop rail (not the plated app icon). */}
-          <BrandMark size={58} style={s.brandMark} />
+          <BrandMark size={58} mode={studio ? studioPalette.mode : undefined} style={s.brandMark} />
         </View>
       ) : null}
       <ScrollView
@@ -165,7 +173,7 @@ export default function MobileNavRail({ tabs, active, onSelect, insetLeft, inset
       {iconsOnly
         ? <ConnectivityIndicator placement="rail" style={s.railDot} />
         : showBrand
-        ? <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={s.versionText} style={s.version} />
+        ? <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={studio ? [s.versionText, { color: studioPalette.textSecondary }] : s.versionText} style={s.version} />
         : <ConnectivityIndicator placement="rail" style={s.dotOnly} />}
     </View>
   );

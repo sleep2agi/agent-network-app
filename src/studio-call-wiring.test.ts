@@ -37,6 +37,8 @@ mock.module('react-native', () => ({
   Platform: { OS: 'web' },
   View: host,
   Pressable: host,
+  Modal: host,
+  FlatList: host,
   ScrollView: host,
   ActivityIndicator: host,
   Image: host,
@@ -45,8 +47,10 @@ mock.module('react-native', () => ({
   StyleSheet: { create: (x: any) => x, absoluteFillObject: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 } },
 }));
 mock.module('./StudioTransferLights', () => ({ StudioTransferLights: () => null }));
+mock.module('./safe-area-runtime', () => ({ useModalSafePadding: () => ({}) }));
+mock.module('./ModalKeyboardAvoider', () => ({ default: host }));
 mock.module('./use-studio-zoom', () => ({ useStudioZoom: () => ({ scale: 1, zoomIn: () => {}, zoomOut: () => {}, reset: () => {}, scrollRef: { current: null }, contentRef: { current: null }, onWheel: () => {} }) }));
-mock.module('./ui-text', () => ({ Text: host }));
+mock.module('./ui-text', () => ({ Text: host, TextInput: host }));
 mock.module('./icons', () => ({ Ionicons: ({ name }: any) => h('span', { 'data-icon': name }) }));
 mock.module('react-native-svg', () => ({
   default: host,
@@ -71,6 +75,7 @@ mock.module('./use-studio-frame', () => ({ useStudioFrame: () => ({ frameState: 
 
 const { default: StudioRightHud } = await import('./StudioRightHud');
 const { default: StudioTopologyCanvas } = await import('./StudioTopologyCanvas');
+const { StudioCallLauncher } = await import('./StudioCallLauncher');
 
 const members: StudioMember[] = [
   {
@@ -307,6 +312,29 @@ ck('StudioScreen mounts StudioNodeCallPanel above view switch (keeps call live a
   screenSrc.indexOf('<StudioNodeCallPanel') > 0
   && screenSrc.indexOf('<StudioNodeCallPanel') < screenSrc.indexOf('<StudioPanoramaCanvas')
 ));
+
+// The toolbar keeps an explicit call entry without taking over the polling status.
+{
+  setLanguagePreference('zh');
+  let opens = 0;
+  let dials = 0;
+  const renderLauncher = (compact: boolean, active: boolean) => renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette(compact ? 'light' : 'dark') },
+      h(StudioCallLauncher, {
+        members, aliases: new Map(), teams: new Map(), selectedId: null, loading: false, compact,
+        activeTarget: active ? { nodeId: 'n_online', alias: 'dev-alpha', displayName: '研发一号', networkId: 'net' } : null,
+        onOpen: () => { opens++; }, onCall: () => { dials++; },
+      }),
+    ),
+  );
+  const idle = renderLauncher(false, false);
+  ck('Idle launcher has an outlined handset and full label', idle.includes('data-icon="call-outline"') && idle.includes('语音通话'));
+  pressHandlers.get('studio-call-launcher')?.();
+  ck('The launcher opens the picker without dialing', opens === 1 && dials === 0);
+  const compact = renderLauncher(true, true);
+  ck('Compact active launcher keeps its accessible name', compact.includes('data-icon="call"')
+    && compact.includes('aria-label="语音通话"') && compact.includes('>通话<'));
+}
 
 // ── 4. Bilingual call trigger copy ──────────────────────────────────────────
 setLanguagePreference('zh');

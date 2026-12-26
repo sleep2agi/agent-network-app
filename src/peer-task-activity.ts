@@ -41,6 +41,23 @@ export function isPeerDispatch(row: PeerRow, outgoing: boolean): boolean {
     && (row.to_name || row.to_node_id));
 }
 
+// A completed, lengthy text exchange between two known agents can replace
+// both bubbles. Neither an alias nor text that looks like a log proves origin.
+export function canFoldPeerExchange(
+  row: PeerRow & { _taskNotice?: unknown; _severity?: string; _localId?: string; parent_task_id?: string | null },
+  hasAttachments: boolean,
+): boolean {
+  if (!row.from_node_id?.trim() || !row.to_node_id?.trim() || row.from_node_id === row.to_node_id
+    || !row.from_name?.trim() || !row.to_name?.trim() || !isPeerDispatch(row, false)
+    || row.status !== 'replied' || row.late || row._localId || row._taskNotice || row._severity
+    || row.parent_task_id || hasAttachments) return false;
+
+  const request = row.content ?? '';
+  const reply = row.result || row.reply || '';
+  if (!reply.trim()) return false;
+  return request.length + reply.length >= 180 || (request + '\n' + reply).split('\n', 6).length === 6;
+}
+
 export type PeerActivityState =
   | 'replied' | 'completed' | 'failed' | 'queueExpired' | 'timeout' | 'canceled' | 'stale'
   | 'queued' | 'received' | 'delivered' | 'starting' | 'processing' | 'responding' | 'tool' | 'unknown';

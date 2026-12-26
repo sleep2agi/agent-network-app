@@ -2,8 +2,20 @@ import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-mod
 
 /** Measure the workspace after the navigation rail, window controls and split panes. */
 export function studioLayout(width: number, height: number) {
-  const wide = width >= 912 && height >= 636;
-  const side = !wide ? 0 : width >= 1536 ? 448 : Math.max(308, Math.round(width * 0.29));
+  // Unfolded foldables (~760–1040 × 535–685 dp window, leaving ~620–960 × 470–630 dp
+  // beside the left rail and system insets) share the desktop wide workspace. Portrait
+  // phones / folded cover screens (< 620 dp wide) and landscape phones (< 460 dp tall)
+  // keep the compact three-tab mobile layout.
+  const wide = width >= 620 && height >= 460;
+  const side = !wide
+    ? 0
+    : width >= 1536
+      ? 448
+      : width >= 912
+        ? Math.max(308, Math.round(width * 0.29))
+        : width >= 720
+          ? Math.max(256, Math.round(width * 0.30))
+          : Math.max(224, Math.round(width * 0.34));
   const boardRows = height >= 744 ? 2 : 1;
   return { wide, side, boardRows };
 }

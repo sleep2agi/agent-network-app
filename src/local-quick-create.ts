@@ -17,6 +17,7 @@ import { readinessFor, type ReadinessState } from './runtime-readiness';
 import { INSTALLABLE_CODEX_RUNTIME_ID } from './runtime-install-api';
 import {
   evaluateCodexInstallEligibility,
+  isCodexInstallUnconfirmedGate,
   type OperatorInstallAuth,
   type RuntimeInstallEntry,
 } from './runtime-install-model';
@@ -232,6 +233,7 @@ export function codexPermissionScopeDescription(mode: QuickCreateCodexPermission
 export function classifyRuntimesForDaemon(
   daemon: HostSupervisorDaemon | null | undefined,
   catalog: readonly QuickCreateRuntimeDef[] = QUICK_CREATE_RUNTIMES,
+  install?: Pick<RuntimeInstallEntry, 'phase'>,
 ): ClassifiedQuickRuntime[] {
   if (!daemon) {
     return catalog.map(def => ({
@@ -278,6 +280,13 @@ export function classifyRuntimesForDaemon(
       };
     }
     const r = readinessFor(daemon, def.id);
+    // A stale host list must not turn an unconfirmed install into a selectable radio.
+    if (def.id === INSTALLABLE_CODEX_RUNTIME_ID && isCodexInstallUnconfirmedGate(install)) {
+      return {
+        def, status: 'unavailable', selectable: false, badgeText: '确认中',
+        supported: true, reason: '安装结果待确认', readinessState: r.state,
+      };
+    }
     if (!r.selectable) {
       return {
         def,
@@ -518,6 +527,21 @@ export const QUICK_CREATE_FORBIDDEN_NOISE_PHRASES: readonly string[] = [
   '默认自动创建此目录',
   '本机优先',
 ];
+
+/** Only a supported primary Codex row opens setup. The form may already be ready for a different AI. */
+export function quickCodexSetupAction(
+  item: ClassifiedQuickRuntime,
+  install: Pick<RuntimeInstallEntry, 'phase'>,
+  setup: Pick<QuickCreatePrimaryAction, 'canOneClickCodexInstall' | 'canInAppCodexLogin'>,
+) {
+  if (item.def.id !== INSTALLABLE_CODEX_RUNTIME_ID || !item.supported || item.selectable) return null;
+  if (install.phase === 'unconfirmed') return 'setup.cli.refresh';
+  if (isCodexInstallUnconfirmedGate(install)) return 'setup.cli.installing';
+  if (item.readinessState === 'not_logged_in') return setup.canInAppCodexLogin ? 'setup.cli.loginAction' : 'setup.cli.loginGuide';
+  if (item.readinessState !== 'missing_cli') return null;
+  if (!setup.canOneClickCodexInstall) return 'setup.cli.installGuide';
+  return install.phase === 'failed' ? 'setup.cli.retryInstall' : 'setup.cli.installAction';
+}
 
 /** Concise 13/18 short reason shown for unavailable runtime rows (no green ready pills). */
 export function shortUnavailableRuntimeReason(item: ClassifiedQuickRuntime): string {

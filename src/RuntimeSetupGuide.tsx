@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import type { HostSupervisorDaemon } from './api';
+import type { HostSupervisorDaemon, HubConfig } from './api';
+import { useLocalCodexService, type LocalServiceAction } from './use-local-codex-service';
 import type { LoginView } from './daemon-provider-login';
 import DialogFrame from './DialogFrame';
 import { Ionicons } from './icons';
@@ -38,7 +39,10 @@ type Props = {
   allowed: (id: Choice) => boolean;
   onChoose: (id: Choice) => void;
   install: RuntimeInstallEntry;
+  openCodexRef?: Ref<() => void>;
+  canManageInstall?: boolean;
   onInstall?: () => void;
+  localWorkspace?: HubConfig;
   onRefreshInstall: () => void;
   login?: {
     busy: boolean;
@@ -49,7 +53,7 @@ type Props = {
   };
   checking: boolean;
   feedback?: string | null;
-  onRecheck: () => Promise<void>;
+  onRecheck: (opts?: { afterLocalRestart: AbortSignal }) => Promise<void>;
   disabled: boolean;
   children: ReactNode;
 };
@@ -58,9 +62,21 @@ type Props = {
 // underlying runtime/model, start a login or send a create request.
 export default function RuntimeSetupGuide(props: Props) {
   const { t } = useTranslation();
-  const [target, setTarget] = useState<Target | null>(null);
+  const [page, setPage] = useState<Target | 'codex-only' | null>(null);
+  const direct = page === 'codex-only';
+  const target = page === 'codex-only' ? 'codex-app-server' : page;
   const [checked, setChecked] = useState<Target | null>(null);
+  const service = useLocalCodexService(
+    target === 'codex-app-server' && props.canManageInstall && !props.onInstall && !props.disabled
+      ? props.localWorkspace : undefined, props.host, props.onRecheck);
   const choices: Target[] = guideTargets(props.host, props.supported);
+  // The unavailable row opens the same host-scoped guide. Installation
+  // still requires its explicit, permission-checked confirmation button.
+  useImperativeHandle(props.openCodexRef, () => () => {
+    if (props.disabled || !choices.includes('codex-app-server')) return;
+    setChecked(null);
+    setPage('codex-only');
+  });
   if (props.supported(claude) && props.host.runtime_readiness?.[claude]?.state !== 'unsupported_version'
     && (choices.length || readinessFor(props.host, claude).state !== 'ready')) choices.push(claude);
   if (!choices.length) return <>{props.children}</>;
@@ -77,36 +93,36 @@ export default function RuntimeSetupGuide(props: Props) {
         accessibilityLabel={label + ' · ' + choices.map(id => tool(id).name).join(', ')}
         onPress={() => {
           setChecked(null);
-          setTarget(choices.find(id => id === props.selected) ?? choices[0]);
+          setPage(choices.find(id => id === props.selected) ?? choices[0]);
         }}
         style={({ pressed }) => [s.trigger, pressed && s.pressed]}>
         <Ionicons name="help-circle-outline" size={17} color={colors.accent} />
         <Text style={[s.link, { color: colors.accent }]}>{label}</Text>
       </Pressable>
       {target && choices.includes(target) && (
-        <DialogFrame title={t('setup.cli.title')} subtitle={props.host.hostname || props.host.alias}
+        <DialogFrame title={direct ? 'Codex' : t('setup.cli.title')} subtitle={props.host.hostname || props.host.alias}
           subtitleLayout="stacked" testID="runtime-guide" closeLabel={t('setup.close')}
-          onClose={() => setTarget(null)} trapFocus maxWidth={478}
-          footer={<GuideActions {...props} target={target} onRecheck={async () => {
+          onClose={() => setPage(null)} trapFocus maxWidth={478}
+          footer={<GuideActions {...props} service={service} target={target} onRecheck={async () => {
             setChecked(target);
             await props.onRecheck();
           }} onChoose={id => {
             props.onChoose(id);
-            setTarget(null);
+            setPage(null);
           }} />}>
-          {preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button"
+          {!direct && preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button"
             accessibilityState={{ selected: openCodeSelected, disabled: props.disabled || openCodeSelected }}
-            disabled={props.disabled || openCodeSelected} onPress={() => { props.onChoose('opencode-cli'); setTarget(null); }}
+            disabled={props.disabled || openCodeSelected} onPress={() => { props.onChoose('opencode-cli'); setPage(null); }}
             style={({ pressed }) => [s.copy, { marginBottom: 12, paddingVertical: 8, gap: 8, backgroundColor: colors.tonalBg }, pressed && s.pressed]}>
             <RuntimeLogo brand="opencode" size={19} />
             <Text style={[s.link, { flex: 1, color: colors.accent }]}>{t(openCodeSelected ? 'setup.cli.selected' : 'setup.cli.preset')}</Text>
             <Ionicons name={openCodeSelected ? 'checkmark-circle' : 'arrow-forward'} size={17} color={colors.accent} />
           </Pressable>}
-          <View accessibilityRole="tablist" style={s.tabs}>
+          {!direct && <View accessibilityRole="tablist" style={s.tabs}>
             {choices.map(id => {
               const status = preparation(props, id).status;
               return <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: target === id }}
-                testID={'runtime-guide-tab-' + id} onPress={() => setTarget(id)}
+                testID={'runtime-guide-tab-' + id} onPress={() => setPage(id)}
                 style={({ pressed }) => [s.tab, { borderWidth: 1, borderColor: target === id ? colors.accent : colors.border,
                   backgroundColor: target === id ? colors.tonalBg : colors.card },
                   pressed && s.pressed]}>
@@ -117,20 +133,21 @@ export default function RuntimeSetupGuide(props: Props) {
                 </Text>
               </Pressable>;
             })}
-          </View>
-          <GuideBody key={target} {...props} target={target} checked={checked === target} />
+          </View>}
+          <GuideBody key={target} service={service} {...props} target={target} checked={checked === target} />
         </DialogFrame>
       )}
     </View>
   );
 }
 
-function GuideActions(p: Props & { target: Target }) {
+function GuideActions(p: Props & { target: Target; service: LocalServiceAction }) {
   const { language, t } = useTranslation();
   const { target, install, checking, login } = p;
   const plan = preparation(p, target);
   const codex = target === 'codex-app-server';
-  const disabled = p.disabled || checking || (codex && (isInstallBusyPhase(install.phase) || login?.busy));
+  const service = codex && plan.status === 'missing_cli' ? p.service : undefined;
+  const disabled = service?.busy || p.disabled || checking || (codex && (isInstallBusyPhase(install.phase) || login?.busy));
   const canChoose = plan.canSelect && p.allowed(target);
   const primary = canChoose ? { label: t('setup.cli.choose', { name: plan.name }), action: () => p.onChoose(target) }
     : plan.status === 'pending' ? { label: install.phase === 'unconfirmed' ? t('setup.cli.refresh')
@@ -140,10 +157,15 @@ function GuideActions(p: Props & { target: Target }) {
     : null;
   return (
     <View style={s.footer}>
-      {plan.status !== 'pending' && (
-        <Action primary={!primary} label={t(checking ? 'setup.cli.checking' : 'setup.cli.retry')} disabled={!!disabled}
+      {service?.cancel ? (
+        <Action primary={false} label={t('setup.service.cancel')} testID="local-service-cancel"
+          disabled={!!disabled} onPress={service.cancel} />
+      ) : plan.status !== 'pending' && (
+        <Action primary={!primary && !service?.action && !service?.busy} label={t(checking ? 'setup.cli.checking' : 'setup.cli.retry')} disabled={!!disabled}
           testID="runtime-guide-recheck" onPress={() => { void p.onRecheck(); }} />
       )}
+      {service?.action && <Action primary label={t('setup.service.' + service.action)}
+        disabled={!!disabled} testID={'local-service-' + service.action} onPress={service.run} />}
       {primary && <Action primary label={codex && login?.busy ? t('setup.cli.checking') : primary.label}
         disabled={!!disabled} testID="runtime-guide-primary" onPress={primary.action} />}
     </View>
@@ -162,7 +184,7 @@ function Action({ label, primary, onPress, disabled, testID }: {
   );
 }
 
-function GuideBody(p: Props & { target: Target; checked: boolean }) {
+function GuideBody(p: Props & { target: Target; checked: boolean; service: LocalServiceAction }) {
   const { language, t } = useTranslation();
   const { target, host, install } = p;
   const plan = preparation(p, target);
@@ -173,18 +195,23 @@ function GuideBody(p: Props & { target: Target; checked: boolean }) {
   const codex = target === 'codex-app-server';
   const login = status === 'not_logged_in' && codex ? p.login : undefined;
   const challenge = login?.view?.status === 'awaiting_user' ? login.view.challenge : undefined;
-  const hasDirectAction = (status === 'missing_cli' && codex && p.onInstall) || login;
+  const service = codex && status === 'missing_cli' ? p.service : undefined;
+  const hasDirectAction = service || (status === 'missing_cli' && codex && p.onInstall) || login;
   const en = language === 'en';
   const values = { cli, name, account };
-  const hint = hasDirectAction ? status + '.direct' : status;
+  const hint = hasDirectAction ? status + '.direct'
+    : codex && status === 'missing_cli' && p.canManageInstall !== undefined
+      ? (p.canManageInstall ? 'missing_cli.host' : 'missing_cli.permission')
+      : status;
   const prompt = en && agentPrompt
     ? `Check ${cli} on this computer for the ANet service user. Ask before installing. ${status === 'not_logged_in' ? 'Start sign-in with ' + command + '. ' : ''}Let me sign in to ${account} myself. Do not access secrets, codes or change existing agents. Remind me to recheck in ANet.`
     : agentPrompt;
   return (
     <View style={s.body}>
       <View accessibilityLiveRegion="polite" testID="runtime-guide-status" style={s.status}>
-        <Text style={[s.heading, { color: colors.text }]}>{t('setup.cli.title.' + (status === 'unknown' && plan.detected ? 'detected' : status), values)}</Text>
-        <Text style={s.bodyText}>{t('setup.cli.hint.' + hint, values)}</Text>
+        <Text style={[s.heading, { color: colors.text }]}>{service ? t('setup.service.title')
+          : t('setup.cli.title.' + (status === 'unknown' && plan.detected ? 'detected' : status), values)}</Text>
+        <Text style={s.bodyText}>{service ? t('setup.service.' + service.stage) : t('setup.cli.hint.' + hint, values)}</Text>
       </View>
       {p.checked && !p.checking && (p.feedback || !ready) && (
         <Text accessibilityLiveRegion="polite" style={s.bodyText}>

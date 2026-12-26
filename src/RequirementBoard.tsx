@@ -1,3 +1,4 @@
+import { TaskAttention } from './TaskAttention';
 import { readCollapsedColumns, writeCollapsedColumns } from './task-sidebar-prefs';
 import { ownerCounts, ownerLabel } from './i18n-task-presentation';
 import { t as tr } from './i18n';
@@ -67,6 +68,7 @@ import TaskSideItemMenu from './TaskSideItemMenu';
 import { canEditProject } from './task-side-menu';
 import { setDraggingCursor, useTaskCardDom } from './task-board-dom';
 import { boardLayout, pageAt } from './task-board-layout';
+import { BoardCardWindow } from './BoardCardWindow';
 import { ParentLine, ProjectSelect, projectOptions } from './TaskFieldPickers';
 import { SelectMenu } from './TaskSelectMenu';
 import { changeConcernsMe, parseTaskChanged } from './task-window-model';
@@ -699,10 +701,15 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     if (step.commit) void move(step.commit.id, step.commit.to);
   };
   useEffect(() => () => setDraggingCursor(false), []);
-  const focusCard = (id: string) => setTimeout(() => {
-    const el = (globalThis as { document?: any }).document?.querySelector?.(`[data-task-card="${id}"]`);
-    el?.focus?.();
-  }, 30);
+  // A keyboard move can land far below the visible section of a long column.
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  const focusCard = (id: string) => {
+    setFocusTarget(id);
+    setTimeout(() => {
+      const el = (globalThis as { document?: any }).document?.querySelector?.(`[data-task-card="${id}"]`);
+      el?.focus?.();
+    }, 30);
+  };
   useTaskCardDom(pointer && phase === 'ready' && section !== 'dispatch' && !selectedId && !draft && !menu, {
     onDrag,
     dragging: () => drag.current.phase === 'dragging',
@@ -1204,15 +1211,14 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     const renderColumn = (col: (typeof columns)[number]) => {
       if (!narrow && collapsedCols.has(col.column)) {
         return (
-          <Pressable key={col.column} accessibilityRole="button" accessibilityLabel={`${col.column} ${col.items.length}`}
+          <Pressable key={col.column} accessibilityRole="button"
+            accessibilityLabel={tr('tasks.expandColumn', { name: taskText(REQ_COLUMN_LABEL[col.column]), n: col.items.length })}
             onPress={() => toggleColumn(col.column)} testID={`req-col-collapsed-${col.column}`}
-            style={[s.columnHead, { flex: -1, flexBasis: 44, width: 44, height: undefined, minHeight: 120, paddingVertical: spacing.md,
-              alignItems: 'center', justifyContent: 'flex-start', gap: spacing.sm, borderRadius: BOARD_RADIUS.card, borderWidth: 2, borderColor: colors.border }]}>
+            style={state => [s.abandonedRail, ((state as { hovered?: boolean }).hovered || state.pressed) && { backgroundColor: colors.rowHover }]}>
+            <Ionicons name="chevron-back" size={14} color={colors.textMuted} />
             <View style={[s.columnDot, { backgroundColor: STATUS_TONE[col.column]() }]} />
-            <Text style={{ color: colors.textMuted, fontSize: 12, transform: [{ rotate: '90deg' }], width: 90, textAlign: 'center' }} numberOfLines={1}>
-              {taskText(REQ_COLUMN_LABEL[col.column] ?? col.column)}
-            </Text>
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>{col.items.length}</Text>
+            <View style={[s.countPill, { paddingHorizontal: 3 }]}><Text style={s.countText}>{col.items.length}</Text></View>
+            <Text style={s.abandonedRailText}>{taskText(REQ_COLUMN_LABEL[col.column])}</Text>
           </Pressable>
         );
       }
@@ -1254,6 +1260,12 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         )}</>
       );
       const quickAddControl = col.column === 'abandoned' ? null : quickAddNode;
+      const renderCard = (item: Requirement, i: number) => (
+        <View key={item.id}>
+          {i === at ? <View style={[s.dropLine, { marginBottom: spacing.sm }]} testID="req-drop-indicator" /> : null}
+          {card(item)}
+        </View>
+      );
       return (
         <View
           key={col.column}
@@ -1266,8 +1278,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
               <View style={[s.columnDot, { backgroundColor: STATUS_TONE[col.column]() }]} />
               <Text style={[s.columnName, statusCapsuleText(col.column, col.column === 'abandoned' ? colors.textMuted : colors.text)]}>{taskText(REQ_COLUMN_LABEL[col.column])}</Text>
               <View style={s.countPill} testID={`req-count-${col.column}`}><Text style={s.countText}>{col.items.length}</Text></View>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${col.column} collapse`} hitSlop={6}
-                onPress={() => toggleColumn(col.column)} testID={`req-col-collapse-${col.column}`} style={{ marginLeft: 'auto', paddingHorizontal: 4 }}>
+              <Pressable accessibilityRole="button" accessibilityLabel={tr('tasks.collapseColumn', { name: taskText(REQ_COLUMN_LABEL[col.column]) })} hitSlop={6}
+                onPress={() => toggleColumn(col.column)} testID={`req-col-collapse-${col.column}`} style={{ marginLeft: 'auto', paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                {pointer && !narrow && width >= 900 && col.column === 'done' &&
+                  <Text style={{ fontSize: 12, color: colors.textSecondary }}>{tr('tasks.collapseDone')}</Text>}
                 <Ionicons name="chevron-back" size={13} color={colors.textMuted} />
               </Pressable>
               {col.column === 'abandoned' && filter.showAbandoned && !statuses.includes('abandoned') ? (
@@ -1304,18 +1318,20 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
               renderItem={({ item }) => <View>{card(item)}</View>}
             />
           ) : (
-            <ScrollView style={s.columnBody} contentContainerStyle={layout.mode === 'paged' ? s.columnBodyContentPaged : s.columnBodyContent}>
+            <ScrollView {...({ dataSet: { taskScroll: col.column } } as object)} style={s.columnBody} contentContainerStyle={layout.mode === 'paged' ? s.columnBodyContentPaged : s.columnBodyContent}>
               {col.items.length === 0 && at < 0 ? (
                 <View style={s.columnEmpty} testID={`req-empty-${col.column}`}>
                   <Text style={s.columnEmptyText}>{pointer ? tr('tasks.copy.45') : filterActive(filter) ? tr('tasks.copy.46') : tr('tasks.copy.8')}</Text>
                 </View>
               ) : null}
-              {col.items.map((item, i) => (
-                <View key={item.id}>
-                  {i === at ? <View style={[s.dropLine, { marginBottom: spacing.sm }]} testID="req-drop-indicator" /> : null}
-                  {card(item)}
-                </View>
-              ))}
+              {Platform.OS === 'web' && !narrow && col.items.length > 24 && typeof IntersectionObserver === 'function' ? (
+                <BoardCardWindow
+                  items={col.items}
+                  gap={spacing.sm}
+                  renderCard={renderCard}
+                  pinnedIndex={at >= 0 ? at : col.items.findIndex(row => row.id === (draggingItem?.id ?? focusTarget))}
+                />
+              ) : col.items.map(renderCard)}
               {at >= 0 && at >= col.items.length ? <View style={s.dropLine} testID="req-drop-indicator" /> : null}
               {layout.mode === 'paged' ? quickAddControl : null}
             </ScrollView>
@@ -1392,6 +1408,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       );
     }
     return (
+      <>
+      {pointer && width >= 720 && !terms.length && <TaskAttention rows={visible} cfg={cfg}
+        meId={meId} people={people} today={today} partial={truncated} eventsCapable={eventsCapable} onOpen={openDetail}
+        onAssign={id => { void openAssign(id, 'owner'); }} />}
       <View style={s.board} testID="req-board">
         {columns.map(renderColumn)}
         {abandonedOk && abandonedHidden > 0 ? (
@@ -1411,6 +1431,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
           </Pressable>
         ) : null}
       </View>
+      </>
     );
   };
 

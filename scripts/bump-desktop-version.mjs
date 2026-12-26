@@ -8,14 +8,14 @@
 //   node scripts/bump-desktop-version.mjs --to 0.2.567 --notes-file /tmp/notes.md            # 只打印
 //   node scripts/bump-desktop-version.mjs --to 0.2.567 --notes-file /tmp/notes.md --apply    # 落盘
 //
-// --apply 做的事：写 9 个文件 → 跑 scripts/changelog-bundle.mjs → 跑 version-consistency / changelog-bundled 两个测试；
+// --apply 更新版本文件并按需归档旧说明，再生成更新日志并运行版本与日志自检。
 // 任一步失败 ⇒ 用内存里的原文回滚全部文件并退出 1（不自动 commit/push/开 PR）。
 //
 // 约束：
 //   · --notes-file 必填（拒绝生成空的 What's new 段）；
 //   · Cargo.toml / Cargo.lock 按 **根包名**（从 Cargo.toml 的 [package].name 读出）锚定，不用「第一个匹配」；
 //   · 新段与其后段落之间保留**一个空行**（与历史格式一致）。
-import { trimReleaseBody } from './release-body-budget.mjs';
+import { prependReleaseArchive, trimReleaseBody } from './release-body-budget.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -155,8 +155,13 @@ const rootName = (() => {
   const insertion = `\n${indent}What's new in ${args.to}:\n${body}${NOTES_BLANK_AFTER ? '\n' : ''}`;
   const withNotes = raw.replace(anchor[0], `${insertion}${anchor[0]}`);
   // GitHub rejects a release body over 125k chars; the block is the user-facing note and
-  // grows every release, so drop the oldest versions once it passes the budget.
-  const { text: trimmed, dropped } = trimReleaseBody(withNotes);
+  // grows every release. Keep any overflow in the offline changelog.
+  const { text: trimmed, dropped, archived } = trimReleaseBody(withNotes);
+  if (archived.length) {
+    const path = 'docs/changelog-archive.md';
+    const archive = read(path);
+    edit(path, archive, prependReleaseArchive(archive, archived), `保留 ${archived.length} 段离线更新说明`);
+  }
   edit(
     '.github/workflows/release-desktop-auto-update.yml',
     raw,
@@ -205,12 +210,18 @@ const run = (cmd, argv) => {
   return r.status === 0;
 };
 
+// Match the release metadata check before fetching dates or regenerating the bundle.
+const bun = process.env.BUN || 'bun';
+if (!run(bun, ['src/release-notes-hygiene.test.ts'])) {
+  restore();
+  fail('自检失败：src/release-notes-hygiene.test.ts');
+}
+
 if (!run('node', ['scripts/changelog-bundle.mjs'])) {
   restore();
   fail('changelog-bundle.mjs 失败（生成物没有更新）');
 }
 
-const bun = process.env.BUN || 'bun';
 for (const test of ['src/version-consistency.test.ts', 'src/changelog-bundled.test.ts']) {
   if (!run(bun, [test])) {
     restore();

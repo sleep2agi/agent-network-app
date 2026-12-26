@@ -8,6 +8,7 @@ import {
   advancedQuickCreateRuntimes,
   auditQuickCreateThemeContrast,
   classifyRuntimesForDaemon,
+  quickCodexSetupAction,
   codexAutoExecuteForMode,
   codexPermissionScopeDescription,
   DEFAULT_QUICK_CREATE_CODEX_PERMISSION,
@@ -494,6 +495,29 @@ const makeDaemon = (over: Partial<HostSupervisorDaemon>): HostSupervisorDaemon =
     && actInstallManual.canOneClickCodexInstall === false
     && actInstallManual.steps[0]?.command === 'npm i -g @openai/codex',
     { actInstallOneClick, actInstallManual });
+
+  const mixed = makeDaemon({
+    ...dAllMissingOneClick,
+    runtime_readiness: { ...dAllMissingOneClick.runtime_readiness, 'claude-code-cli': { state: 'ready' } },
+  });
+  const mixedRows = classifyRuntimesForDaemon(mixed);
+  const missing = mixedRows.find(row => row.def.id === 'codex-app-server')!;
+  const codexOnly = resolveQuickCreatePrimaryAction({ classified: [missing], daemon: mixed, auth: adminAuth });
+  ck('#6777 Claude 可创建时，未安装的 Codex 保留独立安装入口，不能直接选用',
+    resolveQuickCreatePrimaryAction({ classified: mixedRows, daemon: mixed, auth: adminAuth }).kind === 'create'
+    && !missing.selectable && quickCodexSetupAction(missing, { phase: 'idle' }, codexOnly) === 'setup.cli.installAction'
+    && quickCodexSetupAction(missing, { phase: 'failed' }, codexOnly) === 'setup.cli.retryInstall'
+    && mixedRows.filter(r => quickCodexSetupAction(r, { phase: 'idle' }, codexOnly)).length === 1);
+  ck('#6777 无权安装仅给指引，不向不支持的主机开放安装',
+    quickCodexSetupAction(missing, { phase: 'idle' }, actInstallManual) === 'setup.cli.installGuide'
+    && !quickCodexSetupAction({ ...missing, supported: false }, { phase: 'idle' }, codexOnly));
+  const pending = classifyRuntimesForDaemon(makeDaemon({ ...mixed, runtime_readiness: {} }), undefined, { phase: 'unconfirmed' });
+  const waiting = pending.find(r => r.def.id === 'codex-app-server')!;
+  ck('#6777 暂缺检测结果不解锁，查看进度或刷新而不重复安装',
+    !waiting.selectable && quickCodexSetupAction(waiting, { phase: 'unconfirmed' }, codexOnly) === 'setup.cli.refresh'
+    && quickCodexSetupAction(missing, { phase: 'installing' }, codexOnly) === 'setup.cli.installing');
+  ck('#6777 安装后需要登录的 Codex 引向登录',
+    quickCodexSetupAction(actLogin.targetRuntime!, { phase: 'idle' }, actLogin) === 'setup.cli.loginAction');
 
   const dNoNetwork = makeDaemon({
     runtimes_supported: ['claude-code-cli', 'codex-app-server'],

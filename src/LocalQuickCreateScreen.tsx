@@ -21,6 +21,9 @@ import { Text, TextInput } from './ui-text';
 import RuntimeLogo from './RuntimeLogo';
 import { resolveRuntimeBrand } from './runtime-brand';
 import RuntimeSetupGuide from './RuntimeSetupGuide';
+import { LOCAL_HUB_PROFILE_ID } from './local-hub';
+import { canCheckLocalCodexService, readRestartedCodexHost } from './local-codex-service';
+import { useTranslation } from './i18n-react';
 import { GuideEntry } from './GuidedSetupControls';
 import { Ionicons } from './icons';
 import {
@@ -117,6 +120,7 @@ import {
   pickDefaultDaemon,
   pickNativeDirectory,
   pickRecommendedRuntime,
+  quickCodexSetupAction,
   QUICK_CREATE_CODEX_PERMISSION_OPTIONS,
   rememberRecentWorkdir,
   resolveQuickCreateContrastPalette,
@@ -182,6 +186,8 @@ export default function LocalQuickCreateScreen({
 }: LocalQuickCreateScreenProps) {
   const scopeKey = `${cfg.serverUrl}|${cfg.networkId ?? ''}|${cfg.profileId ?? cfg.username ?? ''}`;
   const isDesktopApp = isTauriDesktop();
+  const { t } = useTranslation();
+  const openCodexRef = useRef<(() => void) | null>(null);
   const { width: windowWidth } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState(0);
   const effectiveWidth = containerWidth > 0 ? containerWidth : windowWidth;
@@ -470,8 +476,8 @@ export default function LocalQuickCreateScreen({
     [selectedDaemon],
   );
   const classifiedRuntimes = useMemo(
-    () => classifyRuntimesForDaemon(selectedDaemon),
-    [selectedDaemon],
+    () => classifyRuntimesForDaemon(selectedDaemon, undefined, { phase: installEntry.phase }),
+    [selectedDaemon, installEntry.phase],
   );
   const unavailableOnWindows = windowsQuickCreateAlternatives(
     selectedDaemon, classifiedRuntimes, localScan, isWindowsTauriShell(Platform.OS),
@@ -680,7 +686,7 @@ export default function LocalQuickCreateScreen({
   };
 
   // #6237 原地重检：不切 loading 卸载表单，完整保留已填写的节点名称与工作目录。
-  const recheckReadiness = useCallback(async (opts?: { forInstallGen?: number }) => {
+  const recheckReadiness = useCallback(async (opts?: { forInstallGen?: number; afterLocalRestart?: AbortSignal }) => {
     if (!selectedDaemon || recheckingRef.current) return;
     recheckingRef.current = true;
     const epoch = ++recheckEpochRef.current;
@@ -691,14 +697,21 @@ export default function LocalQuickCreateScreen({
     setRechecking(true);
     setRecheckFeedback({ tone: 'info', text: '正在重新检测可用 AI…' });
     try {
-      const canRoute = daemonCanRecheckRoute(selectedDaemon, operatorAuth);
+      const restart = opts?.afterLocalRestart;
+      const canRoute = !restart && daemonCanRecheckRoute(selectedDaemon, operatorAuth);
       const recheckRes = canRoute
         ? await triggerRuntimeRecheck(cfg, targetDaemonId).catch(() => ({ kind: 'unconfirmed' as const, status: 0 }))
         : null;
       if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
 
-      const supRes = await fetchHostSupervisors(cfg);
+      const supRes = restart
+        ? await readRestartedCodexHost(targetDaemonId, restart, timeoutMs => fetchHostSupervisors(cfg, { timeoutMs }))
+        : await fetchHostSupervisors(cfg);
       if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
+      if (!supRes || restart?.aborted) {
+        setRecheckFeedback(null);
+        return;
+      }
       if (!supRes.ok) {
         setRecheckFeedback({
           tone: 'error',
@@ -1072,12 +1085,14 @@ export default function LocalQuickCreateScreen({
     const brand = resolveRuntimeBrand(item.def.id);
     const focusKey = `rt:${item.def.id}`;
     const isFocused = focusedKey === focusKey;
+    const setupKey = quickCodexSetupAction(item, installEntry, codexSetup);
+    const actionable = item.selectable || !!setupKey;
     const reasonText = item.selectable ? null : shortUnavailableRuntimeReason(item);
-    const a11yLabel = item.selectable
+    const a11yLabel = setupKey ? `${item.def.label}，${t(setupKey)}` : item.selectable
       ? item.def.label
       : `${item.def.label}，不可用，${reasonText}`;
     const firstSelectableId = groupItems.find(r => r.selectable)?.def.id;
-    const tabIndex = item.selectable ? (selected || (!activeRuntime && item.def.id === firstSelectableId) ? 0 : -1) : -1;
+    const tabIndex = setupKey || selected || (!activeRuntime && item.def.id === firstSelectableId) ? 0 : -1;
 
     return (
       <View key={item.def.id}>
@@ -1085,14 +1100,16 @@ export default function LocalQuickCreateScreen({
         <Pressable
           ref={(node: any) => { radioRefs.current[item.def.id] = node; }}
           testID={`quick-create-runtime-${item.def.id}`}
-          accessibilityRole="radio"
+          accessibilityRole={setupKey ? 'button' : 'radio'}
           accessibilityLabel={a11yLabel}
-          accessibilityState={{ checked: selected, disabled: !item.selectable }}
-          aria-checked={selected}
-          aria-disabled={!item.selectable}
-          disabled={!item.selectable || busy}
+          accessibilityState={{ checked: setupKey ? undefined : selected, disabled: !actionable || busy }}
+          aria-checked={setupKey ? undefined : selected}
+          aria-disabled={!actionable || busy}
+          disabled={!actionable || busy}
           onPress={() => {
-            if (!item.selectable || busy) return;
+            if (busy) return;
+            if (setupKey) return openCodexRef.current?.();
+            if (!item.selectable) return;
             setRuntimeId(item.def.id);
             setModel(item.def.models[0] ?? '');
           }}
@@ -1100,16 +1117,17 @@ export default function LocalQuickCreateScreen({
           onBlur={() => handleControlBlur(focusKey)}
           {...(Platform.OS === 'web' ? {
             tabIndex,
-            onKeyDown: (e: any) => handleRadioKeyDown(groupItems, item.def.id, e),
+            onKeyDown: setupKey ? undefined : (e: any) => handleRadioKeyDown(groupItems, item.def.id, e),
             dataSet: { focusRing: isFocused ? '1' : '0' },
           } as any : {})}
           style={(state: any) => [
             styles.runtimeRow,
-            isNarrow && !item.selectable && styles.runtimeRowNarrow,
+            isNarrow && !actionable && styles.runtimeRowNarrow,
+            setupKey && styles.runtimeSetupRow,
             WEB_NO_OUTLINE,
             selected && styles.runtimeRowSelected,
-            !selected && item.selectable && state.hovered && styles.runtimeRowHover,
-            state.pressed && item.selectable && styles.runtimeRowHover,
+            !selected && actionable && state.hovered && styles.runtimeRowHover,
+            state.pressed && actionable && styles.runtimeRowHover,
             isFocused && insetFocusRingStyle(palette.focusRing),
           ]}
         >
@@ -1118,17 +1136,23 @@ export default function LocalQuickCreateScreen({
               <RuntimeLogo brand={brand} size={20} />
             </View>
           )}
-          <View style={[styles.runtimeRowMain, isNarrow && !item.selectable && styles.runtimeRowMainNarrow]}>
+          <View style={[styles.runtimeRowMain, isNarrow && !actionable && styles.runtimeRowMainNarrow]}>
             <Text
               style={[
                 styles.runtimeName,
-                { color: item.selectable ? palette.text : palette.textSecondary },
+                { color: actionable ? palette.text : palette.textSecondary },
               ]}
               numberOfLines={1}
             >
               {item.def.label}
             </Text>
-            {reasonText ? (
+            {setupKey ? (
+              <View testID="quick-create-codex-setup" style={styles.runtimeSetupAction}>
+                <Ionicons name={codexInstallBusy ? 'time-outline' : item.readinessState === 'not_logged_in' ? 'log-in-outline' : 'download-outline'}
+                  size={16} color={colors.accent} />
+                <Text style={styles.runtimeSetupLabel}>{t(setupKey)}</Text>
+              </View>
+            ) : reasonText ? (
               <Text
                 testID={`quick-create-runtime-reason-${item.def.id}`}
                 style={[styles.runtimeReason, { color: palette.textSecondary }]}
@@ -1595,6 +1619,8 @@ export default function LocalQuickCreateScreen({
                   {!inCodexSetup && primaryItems.length > 0 ? (
                     <View style={styles.section}>
                       <RuntimeSetupGuide
+                        openCodexRef={openCodexRef}
+                        canManageInstall={operatorAuth.reason === 'loading' ? undefined : operatorAuth.allowed}
                         key={JSON.stringify([scopeKey, selectedDaemon.daemon_node_id])}
                         host={selectedDaemon} selected={activeRuntime?.def.id} disabled={busy}
                         supported={id => primaryItems.some(item => item.def.id === id)}
@@ -1607,6 +1633,8 @@ export default function LocalQuickCreateScreen({
                         }}
                         install={installEntry}
                         onInstall={codexSetup.canOneClickCodexInstall ? handleStartCodexInstall : undefined}
+                        localWorkspace={isDesktopApp && cfg.profileId === LOCAL_HUB_PROFILE_ID && operatorAuth.allowed
+                          && !startingLocalDaemon && canCheckLocalCodexService(selectedDaemon, localScan) ? cfg : undefined}
                         onRefreshInstall={handleRefreshCodexInstall}
                         login={codexSetup.canInAppCodexLogin ? {
                           busy: codexLoginBusy, started: !!codexLoginSession, view: codexLoginView, note: codexLoginNote,
@@ -2764,6 +2792,17 @@ const makeStyles = () => StyleSheet.create({
   },
   runtimeRowNarrow: {
     alignItems: 'flex-start',
+  },
+  runtimeSetupRow: {
+    paddingVertical: 8,
+  },
+  runtimeSetupAction: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    borderRadius: radius.control, paddingHorizontal: 10, minHeight: 32,
+    backgroundColor: colors.tonalBg,
+  },
+  runtimeSetupLabel: {
+    fontSize: 13, fontWeight: '600', color: colors.accent,
   },
   runtimeRowSelected: {
     backgroundColor: colors.railActiveBg,

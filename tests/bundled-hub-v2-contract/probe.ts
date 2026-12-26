@@ -7,18 +7,18 @@ function check(name: string, ok: boolean) {
   if (!ok) process.exit(1);
 }
 const manifest = JSON.parse(readFileSync('/candidate/package.json', 'utf8'));
-check('exact candidate version', manifest.version === '0.9.0-preview.128');
+check('exact candidate version', manifest.version === '0.9.17');
 check('product pin agrees', JSON.parse(readFileSync('/fixture/package.json', 'utf8')).dependencies['@sleep2agi/commhub-server'] === manifest.version);
 const locked = JSON.parse(readFileSync('/fixture/package-lock.json', 'utf8')).packages['node_modules/@sleep2agi/commhub-server'];
-check('product lock agrees', locked.version === manifest.version && locked.integrity === 'sha512-jMyViaJbo0AjEDea+ts5J8/VG3EO0CNaITEveB2uqpn+9ZVMU7e4zJaxymrkQ3HB8bKJq9wX1NbbeTnaunqwuw==');
+check('product lock agrees', locked.version === manifest.version && locked.integrity === 'sha512-Hx6XEs0ntmv0SSAA6bVTvxxfkpsneFlFsZlGGXs+rpzG8wEauXGly6KPlbjrAC7mIwA0JdGhktwTwwdus800Kg==');
 check('Rust expected Hub agrees', readFileSync('/fixture/local_hub.rs', 'utf8').includes(`const EXPECTED_HUB_VERSION: &str = "${manifest.version}";`));
-// All four files independently matched this main ancestor via GitHub contents:
-//e83cfc7d3b949a8751c43ee2f1c0614a2315dcf4 (not a full-tarball provenance claim).
+// These files match the exact main ancestor 472b16b682596c252fb43a37ecd9696522df8064.
 const sourceHashes = {
-  'create-node-validate.ts': 'efff311f1a441c1d14f25d672a8dae5b03a06a4ac43b4b5a91252970e8b75bce',
-  'db.ts': '9f5394fb0772df0c4f52bd5555984a4128f27770056667560aec237f4f81e272',
-  'tools.ts': 'a65b822f32178c283cff2dc5bf6b9687b6358f4694d6ca8299f91ff785ffcfed',
-  'server.ts': '1d40b89041075ebeace2d53f98f2887da3d34551443e995177987c71b1ae226e',
+  'runtime-install.ts': 'f5dc1616bb7e0a0b6721aa42e30cdb5e9e74d8fd6f09b3d239ba3eb52657431d',
+  'create-node-validate.ts': '3da5d29c679b34022b369eb172a946a872f5fe8aba9bd9a97fa6cdb1ea999088',
+  'db.ts': '8885bd90da64cc62fa8547127ab613cbd71ba7934ad5212aa24c488d44dc8107',
+  'tools.ts': 'a1944d752b5e168dc82d3b1e9d316d8bd0a8a080db943fda01dbdaab53732ad7',
+  'server.ts': '0096b068818aea6a88a7fc3838009d48f75a3aea5155f6c7925a34e946a59f64',
 };
 for (const [file, digest] of Object.entries(sourceHashes)) {
   check(`main-ancestor contract source ${file}`, createHash('sha256').update(readFileSync(`/candidate/src/${file}`)).digest('hex') === digest);

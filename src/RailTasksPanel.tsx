@@ -115,7 +115,7 @@ export default function RailTasksPanel({ cfg, alias, nodeId, isActive, onJumpToT
         {tabBtn('sent', '派给它的')}
         {tabBtn('board', '项管', mine ? boardCount : undefined)}
       </View>
-      {current === 'sent' ? <NodeTasksSection cfg={cfg} alias={alias} embedded isActive={isActive === false ? false : isActive} onJumpToTask={onJumpToTask} /> : (
+      {current === 'sent' ? <NodeTasksSection cfg={cfg} alias={alias} embedded nodeId={nodeId} isActive={isActive === false ? false : isActive} onJumpToTask={onJumpToTask} /> : (
         <View style={{ gap: spacing.lg }} testID="rail-tasks-board">
           {!rows && !error ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>

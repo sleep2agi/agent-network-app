@@ -4,7 +4,7 @@
 //   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
 //   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
 import assert from 'node:assert/strict';
-import { coastlines, paintBackdrop, paperTeams } from './studio-panorama-atlas';
+import { coastlines, paintBackdrop, paperTeams, stageOpacity, STAGE_SKY } from './studio-panorama-atlas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import type { StudioMember, StudioRequirementItem } from './studio-model';
@@ -21,6 +21,7 @@ import {
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
 import { compactHeadlineScale, exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
+import { placePortraits } from './studio-panorama-portraits';
 import { lightPhase, tracePhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -677,6 +678,34 @@ await test('hover reuses only the same stationary terrain, never a travel pass o
   assert.equal(painted.length, 8, 'reuse the matching sky but repaint when returning to classic blue');
 });
 
+await test('presentation shows the existing roster and caches light without adding work on hover', () => {
+  const { members, orgData } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData });
+  const frame = projectPanorama3DFrame({ scene, width: 1920, height: 1000, camera: PANORAMA_3D_HOME_CAMERA });
+  const before = frame.stars.map(p => [p.star.nodeId, p.x, p.y, p.r, p.alpha]);
+  const fills: number[] = [];
+  const scratch = Object.assign(new EventTarget(), { width: 0, height: 0 });
+  const ctx = {
+    canvas: scratch, setTransform() {}, createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect: () => fills.push(scratch.width),
+  };
+  const target = { canvas: { ownerDocument: { createElement: () => ({ getContext: () => ctx }) } }, drawImage() {} } as unknown as CanvasRenderingContext2D;
+  paintBackdrop(target, frame, false, false, STAGE_SKY);
+  const first = fills.length;
+  assert.ok(first > 1);
+  paintBackdrop(target, frame, false, false, STAGE_SKY);
+  assert.equal(fills.length, first);
+  paintBackdrop(target, frame, false, true, STAGE_SKY);
+  assert.ok(fills.length - first < first);
+  assert.equal(fills.at(-1), 160);
+  assert.ok(frame.stars.some(p => stageOpacity(p, true) > p.alpha));
+  for (const p of frame.stars) {
+    assert.equal(stageOpacity(p, false), p.alpha);
+    if (!p.star.isUngrouped || p.star.visualStatus === 'offline') assert.equal(stageOpacity(p, true), p.alpha);
+  }
+  assert.deepEqual(frame.stars.map(p => [p.star.nodeId, p.x, p.y, p.r, p.alpha]), before);
+});
+
 await test('team relief closes each footprint and its holes, including the edge of the viewport', () => {
   const field = new Float32Array(10 * 7);
   assert.deepEqual(coastlines(field, 10, .5, 4), []);
@@ -850,6 +879,58 @@ await test('light team footprints follow only their own members and survive zoom
   const zoomed = projectPanorama3DFrame({ scene, paper: true, width: 1240, height: 790, camera: { ...frame.camera, zoom: 1.63 } });
   assert(paperTeams(zoomed).some(a => areas.some(b => a.id === b.id && a.path !== b.path)));
   assert.deepEqual(paperTeams({ ...frame, stars: [frame.stars[0]] }), []);
+});
+
+await test('588 employees start as points, then bounded photos share the map hit test on both themes', () => {
+  const { members, orgData, events, requirements } = build583Fixture();
+  for (let i = 0; i < 5; i++) members.push({ ...members[i], nodeId: 'extra-' + i, alias: 'extra-' + i });
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const project = (paper: boolean, zoom: number) => projectPanorama3DFrame({
+    scene, width: 1476, height: 960, camera: { ...PANORAMA_3D_HOME_CAMERA, zoom }, requirements, paper,
+  });
+  for (const paper of [true, false]) {
+    for (const zoom of [1, 1.31, 1.35, 2.65, 3.2, 1]) {
+      const frame = project(paper, zoom);
+      assert.equal(frame.stars.length, 588);
+      if (zoom < 1.32) {
+        assert.equal(frame.portraits, undefined, 'no photo plan at overview or after reset');
+        continue;
+      }
+      const photos = frame.portraits;
+      assert(photos && photos.size > 0 && photos.size <= (zoom >= 2.15 ? 36 : 20));
+      for (const [point, r] of photos) {
+        assert(frame.stars.includes(point));
+        assert(r >= 9 && r <= 18);
+        const hit = hitTestPanorama3D(frame, point.x + r - .5, point.y);
+        assert(hit?.kind === 'star' && hit.star === point);
+        for (const label of frame.memberLabels) {
+          assert(Math.abs(point.x - label.x) >= r + label.w / 2 || Math.abs(point.y - label.y) >= r + label.h / 2);
+        }
+        for (const other of frame.stars) {
+          if (point === other) continue;
+          assert(Math.hypot(point.x - other.x, point.y - other.y) >= r + (photos.get(other) ?? other.r));
+        }
+      }
+    }
+  }
+});
+
+await test('selected and busy employees get priority, with no off-screen or cross-team portraits', () => {
+  const scene = buildPanorama3DScene(build583Fixture());
+  const ref = projectPanorama3DFrame({ scene, width: 900, height: 600, camera: PANORAMA_3D_HOME_CAMERA }).stars[0];
+  const employee = (id: string, x: number, working = false) => ({
+    ...ref, x, y: 164, r: 3, star: { ...ref.star, nodeId: id, teamId: 'one', isUngrouped: false,
+      isInteracting: false, visualStatus: working ? 'working' as const : 'online' as const },
+  });
+  const a = employee('a', 100);
+  const b = employee('b', 121, true);
+  const adjacent = employee('c', 304);
+  adjacent.star.teamId = 'two';
+  const group = [a, b, adjacent, employee('cropped', 510), employee('covered', 209)];
+  const arrange = (priority?: Set<string>) => placePortraits(group, 500, 350, 1.35, new Set(['one']),
+    [{ x: 205, y: 160, w: 100, h: 24 }], priority);
+  assert.deepEqual([...arrange().keys()], [b]);
+  assert.deepEqual([...arrange(new Set(['a'])).keys()], [a]);
 });
 
 console.log(`ALL ${passed}/${passed} checks passed (studio-panorama-3d v4)`);

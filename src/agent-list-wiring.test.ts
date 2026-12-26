@@ -142,4 +142,5 @@ ck('unknown / missing value falls back to icons', prefs.includes("v === 'labels'
 ck('App gates icons-only on the preference', app.includes("railShown && railIconsOnly(width) && railLabels !== 'labels'"));
 const scale = readFileSync(new URL('./UiScaleSettings.tsx', import.meta.url), 'utf8');
 ck('设置 → 外观 has the rail row', scale.includes('testID="settings-rail-labels-row"') && scale.includes("onPick={setRailLabels}"));
-ck('the rail row only shows where a rail exists (>=900 dp), not on desktop/phone', scale.includes('const railRowApplies = railIconsOnly(winWidth);') && scale.includes('{railRowApplies ?') && !/rnil/.test(scale));
+ck('desktop keeps a compact preview and the font/density reset', scale.includes('<UiScalePreview compact={desktop} action={desktop ? reset : undefined} />') && scale.includes('testID="settings-ui-scale-reset"'));
+ck('the rail row only shows where a rail exists (>=900 dp), not on desktop/phone', scale.includes('const desktop = isTauriShell();') && scale.includes('const railRowApplies = !desktop && railIconsOnly(winWidth);') && scale.includes('{railRowApplies ?') && !/rnil/.test(scale));

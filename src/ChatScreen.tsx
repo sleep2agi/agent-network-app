@@ -50,8 +50,8 @@ import {
 } from './local-node-attachments';
 import { ensureLocalNodesForScope, localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 import ChatProcessPanel from './ChatProcessPanel';
-import PeerTaskActivity from './PeerTaskActivity';
-import { isPeerDispatch } from './peer-task-activity';
+import PeerTaskActivity, { PeerExchangeToggle } from './PeerTaskActivity';
+import { canFoldPeerExchange, isPeerDispatch } from './peer-task-activity';
 import {
   activateChatProcessScope,
   buildRemoteProcessTurn,
@@ -360,6 +360,7 @@ import ChatSearchPanel from './ChatSearchPanel';
 import { useExecutionCounts } from './use-execution-counts';
 import { NodeExecutionCount } from './NodeExecutionCount';
 import { ChatMyTasks } from './ChatMyTasks';
+import { ParallelSettingsEntry } from './ParallelSessions';
 import { ChatQueueReturn } from './ChatQueueReturn';
 import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
@@ -1231,6 +1232,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [searchFailed, setSearchFailed] = useState(false);
   const searchPagesRef = useRef(0);
   const searchInputRef = useRef<TextInput>(null);
+  const [openExchanges, setOpenExchanges] = useState<ReadonlySet<string>>(() => new Set());
   const [highlight, setHighlight] = useState<{ key: string; at: number } | null>(null);
   const [highlightTick, setHighlightTick] = useState(0);
   const lastOffsetRef = useRef(0);
@@ -2086,6 +2088,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // app#166 —— 快速切换会话时,上一个 Agent 的搜索结果一条都不能留下。
     setSearchOpen(false); setSearchQuery(''); setSearchHits([]); setSearchCurrent(-1); setSearchLoading(false); setSearchFailed(false);
     searchPagesRef.current = 0; savedOffsetRef.current = null; setHighlight(null);
+    setOpenExchanges(new Set());
   }, [conversationKeyFor]);
 
   // app#166 —— 搜索:先在已加载历史里找;没命中就向 hub 要更早的页(有上限),结果只认当前会话。
@@ -5560,7 +5563,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         : null;
   const splitHeader = !desktop && !!onToggleListPane;
   const splitStatus = splitHeader ? splitHeaderStatus(sessionStatus, processing) : null;
-  const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
+  const countOnly = execution?.target && execution.executing > 0 && subtitleWaitingState?.stage === 'thinking'
+    && subtitleWaitingState.remoteStage === 'starting' && !subtitleWaitingState.detail;
+  const subtitle = countOnly ? '' : openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
       ? formatProcessSubtitle(subtitleWaitingState.detail, t('chat.waiting.thinking'))
       : t('chat.waiting.thinking'))
@@ -6985,7 +6990,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           currentUsername={currentUsername} currentUserId={currentUserId} messages={visibleMessages}
           node={idle} page={queuePage} counts={execution} onLocate={goToMessage} />
       ) : null}
-      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder) ? (
+      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder || !!matchedControlNodeId) ? (
         <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
           cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
           currentUsername={effectiveOnlyMeUsername} currentUserId={currentUserId}
@@ -7093,6 +7098,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             // 2026-09-17 Vincent:「Agent 节点回复人类也要这个引用啊」—— 回复没自带引用行时,
             // 挂一条指向它所回的那条请求的引用条,点击定位原文。
             const replyQuote = replyQuoted.quote ? null : replyQuoteFor(item, currentUsername, byTaskId);
+            const peer = !sender.isCurrentUser && !secretCard && isPeerDispatch(item, outgoing);
+            const exchange = peer && !onlyMe && !selectionMode && !providerDiag && !isRecalledTask(item)
+              && canFoldPeerExchange(item, !!(sentEnriched.length || replyViews.length));
+            const key = msgKey(item);
+            const folded = exchange && !openExchanges.has(key) && highlight?.key !== key;
             return (
               <View ref={replyKey === msgKey(item) ? onReplyMount : undefined}
                 style={[styles.bubbleWrap, isHighlighted(msgKey(item), highlight, Date.now()) && styles.bubbleHighlight]} testID={`chat-item-${msgKey(item)}`}>
@@ -7127,7 +7137,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 </View>
                 ) : (
                 <>
-                {!item._proactive ? (sender.isCurrentUser || outgoing) ? (
+                {!folded && !item._proactive ? (sender.isCurrentUser || outgoing) ? (
                 <View style={[styles.messageRow, styles.sentRow]}>
                   <View style={[styles.messageContent, styles.sentContent, bubbleCap]}>
                     <ChatMetaLine name={sentAuthor} time={item.created_at ? formatChatHeader(item.created_at) : ''} textStyle={styles.messageAuthor} style={styles.authorRow} testID="chat-author-sent" />
@@ -7200,8 +7210,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   </View>
                 </View>
                 ) : null}
-                {!sender.isCurrentUser && !secretCard && isPeerDispatch(item, outgoing) ? (
+                {peer ? (
                   <PeerTaskActivity
+                    folded={folded}
                     key={item.task_id}
                     task={item}
                     outgoing={outgoing}
@@ -7211,7 +7222,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 ) : null}
                 </>
                 )}
-                {item.result || item.reply ? (
+                {!folded && (item.result || item.reply) ? (
                   <View style={[styles.messageRow, styles.replyRow]}>
                     <Pressable accessibilityRole="button" accessibilityLabel={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} testID="chat-sender-avatar-reply" onPress={e => openSenderProfile(e, replyOutgoing ? outgoingReplyAuthor(item, alias) : alias, messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }))}>
                       <AliasAvatar alias={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} size={36} />
@@ -7319,6 +7330,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     </View>
                   </View>
                 ) : null}
+                {exchange && (
+                  <PeerExchangeToggle from={item.from_name!} to={item.to_name!}
+                    time={item.completed_at ? formatChatHeader(item.completed_at) : ''}
+                    expanded={!folded} onPress={() => {
+                      if (highlight?.key === key) setHighlight(null);
+                      setOpenExchanges(prev => {
+                        const next = new Set(prev);
+                        if (folded) next.add(key); else next.delete(key);
+                        return next;
+                      });
+                    }} />
+                )}
                 </View>
                 </View>
                 {item._restoredNoImage ? (
@@ -8355,6 +8378,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         visible={infoOpen}
         presentation={chatInfoPresentation({ desktop, hideBack })}
         groups={infoGroups}
+        parallelSettings={infoOpen && foreground && matchedControlNodeId ? (
+          <ParallelSettingsEntry placement="chat" cfg={cfg} nodeId={matchedControlNodeId} alias={alias} runtime={targetRuntime} />
+        ) : null}
         alias={alias}
         subtitle={subtitle}
         statusTone={chatInfoStatusTone}

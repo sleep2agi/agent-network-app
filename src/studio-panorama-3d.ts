@@ -1,6 +1,7 @@
 // Studio panorama. Each point corresponds to one employee.
 // Grade sets point size. Live handoffs are distinct from reporting lines.
 // Projection and hit testing share the positions used by both renderers.
+import { maxPortraitRadius, placePortraits } from './studio-panorama-portraits';
 import { studioGatewayPair } from './studio-team-presentation';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
@@ -307,6 +308,7 @@ type LabelBox = { x: number; y: number; w: number; h: number };
 export interface ProjectedPanorama3DFrame {
   /** Visible light-map labels, in CSS pixels. Paths pass behind these areas. */
   labelBoxes?: LabelBox[];
+  portraits?: ReadonlyMap<ProjectedStar3D, number>;
   width: number;
   height: number;
   camera: Panorama3DCamera;
@@ -1560,6 +1562,7 @@ export function projectPanorama3DFrame(input: {
   height: number;
   pulsePhase?: number;
   paper?: boolean;
+  portraitPriority?: ReadonlySet<string>;
   docked?: boolean;
   requirements?: readonly StudioRequirementItem[];
 }): ProjectedPanorama3DFrame {
@@ -1961,6 +1964,7 @@ export function projectPanorama3DFrame(input: {
 
   // 6. Progressive Semantic Zoom Member & Active-Task Labels (Stage 'mid' & 'in'!)
   const memberLabels: ProjectedMemberLabel3D[] = [];
+  let portraits: ProjectedPanorama3DFrame['portraits'];
   if (zoomStage !== 'out') {
     const taskByOwner = new Map<string, string>();
     for (const req of input.requirements ?? []) {
@@ -1991,7 +1995,7 @@ export function projectPanorama3DFrame(input: {
       });
 
     // Build clean interior collision boxes for member labels (without the outer-title cluster-interior guard!)
-    const memberOccupied: LabelBox[] = labelBoxes ? [...paperObstacles, ...labelBoxes] : [
+    const memberOccupied: LabelBox[] = labelBoxes ? [...labelBoxes] : [
       { x: width - 210, y: 26, w: 420, h: 44 },
       { x: 255, y: height - 24, w: 500, h: 40 },
       { x: width - 110, y: height - 24, w: 220, h: 40 },
@@ -2019,6 +2023,12 @@ export function projectPanorama3DFrame(input: {
           h: 17,
         });
       }
+    }
+    // Team titles and active-task labels take precedence over photos.
+    const portraitObstacles = [...memberOccupied];
+    if (paper) {
+      memberOccupied.push(...paperObstacles);
+    } else {
       for (const ps of candidateStars) {
         memberOccupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 4, h: ps.r * 2 + 4 });
       }
@@ -2035,6 +2045,7 @@ export function projectPanorama3DFrame(input: {
       return false;
     };
 
+    const maxExtent = maxPortraitRadius(camera.zoom);
     const maxMemberLabels = zoomStage === 'in' ? 38 : 20;
     const labelAlpha = smoothstep((camera.zoom - 1.30) / 0.35);
 
@@ -2050,21 +2061,21 @@ export function projectPanorama3DFrame(input: {
       const chipW = taskChip ? Math.ceil(estimateLabelWidth(taskChip, paper ? 10.2 : 9.2) + 12) : 0;
       // A short name is more useful than dropping a busy employee just
       // because their second line would overlap a neighbour.
-      const tryPlace = (chip: string | null) => {
+      const tryPlace = (chip: string | null, extent: number) => {
         const w = Math.max(mainW, chip ? chipW : 0) + (paper ? 9 : 0);
         const h = paper ? (chip ? 36 : 18) : (chip ? 25 : 14);
 
         const cands = [
-          { x: ps.x, y: ps.y + ps.r + h * 0.5 + 5 },
-          { x: ps.x, y: ps.y - ps.r - h * 0.5 - 5 },
-          { x: ps.x + ps.r + w * 0.5 + 7, y: ps.y },
-          { x: ps.x - ps.r - w * 0.5 - 7, y: ps.y },
-          { x: ps.x + ps.r + w * 0.44 + 6, y: ps.y + ps.r + h * 0.5 + 6 },
-          { x: ps.x - ps.r - w * 0.44 - 6, y: ps.y + ps.r + h * 0.5 + 6 },
-          { x: ps.x + ps.r + w * 0.44 + 6, y: ps.y - ps.r - h * 0.5 - 6 },
-          { x: ps.x - ps.r - w * 0.44 - 6, y: ps.y - ps.r - h * 0.5 - 6 },
-          { x: ps.x, y: ps.y + ps.r + h * 0.5 + 15 },
-          { x: ps.x, y: ps.y - ps.r - h * 0.5 - 15 },
+          { x: ps.x, y: ps.y + extent + h * 0.5 + 5 },
+          { x: ps.x, y: ps.y - extent - h * 0.5 - 5 },
+          { x: ps.x + extent + w * 0.5 + 7, y: ps.y },
+          { x: ps.x - extent - w * 0.5 - 7, y: ps.y },
+          { x: ps.x + extent + w * 0.44 + 6, y: ps.y + extent + h * 0.5 + 6 },
+          { x: ps.x - extent - w * 0.44 - 6, y: ps.y + extent + h * 0.5 + 6 },
+          { x: ps.x + extent + w * 0.44 + 6, y: ps.y - extent - h * 0.5 - 6 },
+          { x: ps.x - extent - w * 0.44 - 6, y: ps.y - extent - h * 0.5 - 6 },
+          { x: ps.x, y: ps.y + extent + h * 0.5 + 15 },
+          { x: ps.x, y: ps.y - extent - h * 0.5 - 15 },
         ];
         // For a busy person in a dense group, a nearby gap with a short
         // pointer is preferable to losing their name. Search only the rim.
@@ -2073,10 +2084,10 @@ export function projectPanorama3DFrame(input: {
           for (const gap of [12, 24, 36, 48, 60]) {
             for (const side of [-1, 1]) {
               for (const dx of [0, -0.25, 0.25, -0.5, 0.5]) {
-                cands.push({ x: ps.x + w * dx, y: ps.y + (ps.r + h / 2 + gap) * side });
+                cands.push({ x: ps.x + w * dx, y: ps.y + (extent + h / 2 + gap) * side });
               }
               for (const dy of [0, -0.5, 0.5]) {
-                cands.push({ x: ps.x + (ps.r + w / 2 + gap) * side, y: ps.y + h * dy });
+                cands.push({ x: ps.x + (extent + w / 2 + gap) * side, y: ps.y + h * dy });
               }
             }
           }
@@ -2113,8 +2124,10 @@ export function projectPanorama3DFrame(input: {
         }
         return false;
       };
-      if (!tryPlace(taskChip) && paper && taskChip) tryPlace(null);
+      if (!tryPlace(taskChip, maxExtent) && !tryPlace(taskChip, ps.r) && paper && taskChip) tryPlace(null, ps.r);
     }
+    for (const label of memberLabels) portraitObstacles.push(label);
+    portraits = placePortraits(stars, width, height, camera.zoom, focusedSubtreeTeamIds, portraitObstacles, input.portraitPriority);
   }
 
   // 7. Project actual handoffs, including a reply to the next seat.
@@ -2208,6 +2221,7 @@ export function projectPanorama3DFrame(input: {
     sunPlanetLinks,
     arcs,
     memberLabels,
+    ...(portraits ? { portraits } : {}),
     ...(labelBoxes ? { labelBoxes } : {}),
     ungroupedCaption,
     stageCenter,
@@ -2222,6 +2236,11 @@ export function projectPanorama3DFrame(input: {
  * - At macro Zoom Out, hovering or clicking anywhere inside a star-system hits that star-system cleanly!
  */
 export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y: number): Panorama3DHitResult {
+  if (frame.portraits) {
+    for (const [star, r] of frame.portraits) {
+      if ((star.x - x) ** 2 + (star.y - y) ** 2 <= r * r) return { kind: 'star', star };
+    }
+  }
   // A visible name opens the same drawer as its team. At closer zoom,
   // preserve employee-level taps and avoid picking an invisible label.
   if (frame.zoomStage === 'out' || frame.labelBoxes) {

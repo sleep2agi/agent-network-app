@@ -30,7 +30,7 @@ check('elapsedLabel 天', elapsedLabel('2026-09-05 05:10:00', now) === '2 天 1 
 // 接线契约:节点详情页挂了任务区,按 alias 取 to_name 的任务。
 import { readFileSync } from 'node:fs';
 const screen = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
-check('NodeDetailScreen 渲染 NodeTasksSection(cfg, alias)', /<NodeTasksSection cfg=\{cfg\} alias=\{alias\}/.test(screen));
+check('NodeDetailScreen 渲染 NodeTasksSection(effectiveCfg, alias, effectiveNodeId)', /<NodeTasksSection cfg=\{effectiveCfg\} alias=\{alias\} embedded nodeId=\{effectiveNodeId\}/.test(screen));
 const section = readFileSync(new URL('./NodeTasksSection.tsx', import.meta.url), 'utf8');
 check('NodeTasksSection 按 to_name=alias 拉任务并分组', section.includes('fetchTasks(cfg, { to_name: alias') && (section.includes('partitionNodeTasks(') || section.includes('groupNodeTasks(')));
 // 2026-11-19 admin「任务的界面也很丑」：优先级只给「紧急」挂标（quietPriorityPill），相同定时派活合并（collapseRepeats）。

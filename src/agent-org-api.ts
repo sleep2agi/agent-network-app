@@ -3,7 +3,7 @@
 import { appFetch } from './app-fetch';
 import type { HubConfig } from './api';
 import type { AgentOrgData, OrgAgent, OrgOwner } from './agent-org-model';
-import { fetchOrg } from './org-api';
+import { fetchOrg, OrgRequestError } from './org-api';
 import { notifyNodeDepartmentChanged } from './node-department-edit';
 import type { Department } from './org-model';
 
@@ -222,13 +222,34 @@ export async function moveAgentDepartment(
   }
 }
 
-/** 读失败时给人看的原因:超时 / HTTP 码 / 其它。页面上小字显示,方便下次截图就能看出是哪一步坏了。 */
+/** 选出组织与权限页的有效网络：若 authMe 已返回所属网络且存储的 networkId 不在其中，自动改用有效网络。 */
+export function resolveEffectiveOrgNetworkId(
+  authMe: { networks?: ReadonlyArray<{ network_id?: string | null }> } | null | undefined,
+  storedNetworkId?: string | null,
+): string | undefined {
+  const stored = storedNetworkId?.trim() || undefined;
+  const nets = Array.isArray(authMe?.networks)
+    ? authMe.networks.map(n => n?.network_id?.trim()).filter((id): id is string => Boolean(id))
+    : [];
+  if (nets.length > 0) {
+    if (stored && nets.includes(stored)) return stored;
+    return nets[0];
+  }
+  return stored;
+}
+
+/** 读失败时给人看的原因:超时 / 401 / 403 / HTTP 码 / 网络 / 其它。严禁复用写接口兜底文案「没有保存成功」。 */
 export function orgLoadErrorReason(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e ?? '');
   if ((e as { name?: string } | null)?.name === 'AbortError' || /abort/i.test(msg)) return 'timeout';
-  const http = /HTTP (\d{3})/.exec(msg);
-  if (http) return `HTTP ${http[1]}`;
+  const status = e instanceof OrgRequestError
+    ? e.status
+    : Number(/HTTP (\d{3})/.exec(msg)?.[1] ?? 0);
+  if (status === 401) return 'unauthorized';
+  if (status === 403) return 'forbidden';
+  if (status >= 400) return `HTTP ${status}`;
   if (/network request failed|failed to fetch|load failed|unreachable|ECONN|ENOTFOUND/i.test(msg)) return 'network';
+  if (/没有保存成功/.test(msg)) return 'unknown';
   return msg.slice(0, 80) || 'unknown';
 }
 

@@ -406,7 +406,9 @@ export function resolveChatWaitingState(input: {
     elapsedMs,
     queueAhead,
     remoteStage,
-    detail: runtimeName === 'OpenCode' && remoteStage === 'starting' && stage !== 'starting' ? null : detail,
+    // A consumed turn has outgrown its startup message, even before the next SSE update.
+    detail: remoteStage === 'starting' && (stamped(task.consumed_at) || (runtimeName === 'OpenCode' && stage !== 'starting'))
+      ? null : detail,
     stepCount,
     stageUpdatedAt,
   };

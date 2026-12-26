@@ -351,7 +351,7 @@ for (const mode of ['dark', 'light'] as const) {
       }),
     ),
   );
-  ck(`${mode} connected renders in-call badge, MM:SS timer, level meter, transcript, mute, chat, hangup`, (
+  ck(`${mode} connected renders accessible call status, MM:SS timer, level meter, transcript, mute, chat, hangup`, (
     liveHtml.includes('通话中')
     && liveHtml.includes('studio-call-timer')
     && liveHtml.includes('01:15')
@@ -376,10 +376,42 @@ for (const compact of [true, false]) {
     html.includes(`data-direction="${compact ? 'column' : 'row'}"><div data-testid="studio-call-identity"`)
     && html.indexOf('研发一号') > 0
     && html.indexOf('studio-call-timer') > html.indexOf('研发一号')
-    && html.indexOf('studio-call-actions') > html.indexOf('studio-call-timer')
+    && html.indexOf('studio-call-activity') > html.indexOf('studio-call-timer')
+    && html.indexOf('studio-call-actions') > html.indexOf('studio-call-activity')
     && html.indexOf('studio-call-hangup') > html.indexOf('studio-call-actions')
   ));
 }
+
+for (const language of ['zh', 'en'] as const) {
+  setLanguagePreference(language);
+  const display = (live: Partial<LiveView>) => renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioNodeCallPanel, {
+        cfg: baseCfg, state: activeState, onHangup: () => {}, onRedial: () => {}, onClose: () => {},
+        useCallHook: makeMockCallHook('live', { since: Date.now(), ...live }).hook as any,
+      }),
+    ),
+  );
+  const caption = t('call.thinkingCaption');
+  const thinking = display({ thinking: true, caption, lastHeard: 'A17' });
+  ck(`${language} one thinking status alongside the actual last instruction`, (
+    thinking.includes(t('studio.call.stateThinking')) && !thinking.includes(caption) && thinking.includes('A17')
+  ));
+  ck(`${language} keep actual speech or pending text even if it matches a status hint`, (
+    display({ thinking: true, caption, heard: caption }).includes(caption)
+    && display({ thinking: true, caption, pending: caption }).includes(caption)
+  ));
+  const warning = t('call.asrBadAudio');
+  const muted = display({ muted: true, caption: t('call.welcome') });
+  ck(`${language} don't tell a muted caller that speech will be sent`, (
+    muted.includes(t('studio.call.resumeHint')) && !muted.includes(t('call.welcome'))
+  ));
+  ck(`${language} retain substantive session feedback`, (
+    display({ thinking: true, caption: warning }).includes(warning)
+    && display({ muted: true, caption: warning }).includes(warning)
+  ));
+}
+setLanguagePreference('zh');
 
 // Ended phase does NOT mount useCallHook (mic & lock guaranteed released)
 const endedState = hangupStudioNode(activeState, {

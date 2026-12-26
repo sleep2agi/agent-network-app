@@ -109,6 +109,9 @@ const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').r
   ck('SettingsScreen 用记忆初始化分类(不是写死 account)', src.includes('useState<SettingsCategoryKey>(() => rememberedSettingsView().category)') && !src.includes("useState<SettingsCategoryKey>('account')"));
   ck('切分类写入记忆', /const setCategory = \(key: SettingsCategoryKey\) => \{ rememberSettingsCategory\(key\);/.test(src));
   ck('右栏滚动写入记忆并在挂载时恢复', src.includes('onScroll={e => rememberSettingsScroll(e.nativeEvent.contentOffset.y)}') && src.includes('paneScrollRef.current?.scrollTo({ y: scrollY, animated: false })'));
+  ck('桌面换主题时在绘制前恢复原滚动位置', /useLayoutEffect\(\(\) => \{\s*const \{ scrollY \} = rememberedSettingsView\(\);/.test(src)
+    && /if \(Platform.OS === 'web'\) \{\s*restore\(\);\s*return;\s*\}/.test(src));
+  ck('原生端离开设置页后清理待执行的滚动恢复', src.includes('return () => cancelAnimationFrame(frame)'));
 }
 
 console.log(`${p}/${t} passed`);

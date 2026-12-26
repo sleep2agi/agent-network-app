@@ -1,3 +1,4 @@
+import { readCapacity, type SessionCapacity } from './parallel-sessions';
 import type { RuntimeReadinessMap } from './runtime-readiness';
 import {
   normalizeHostSupervisorWindowsFields,
@@ -2383,6 +2384,9 @@ export interface HostSupervisorDaemon {
   host_platform?: string | null;
   /** #6238 —— 原生 Windows Daemon 各 runtime 创建边界投影（老 Hub / 非 Windows 缺席时安全降级）。 */
   windows_runtime_boundaries?: WindowsRuntimeBoundariesMap | null;
+  /** /api/host-supervisors projects the install capability and allowlist onto each host. */
+  runtime_install_capable?: boolean;
+  installable_runtimes?: string[];
   /** #6197 / #6238 —— daemon 上报的能力投影（老 Hub / 老 Daemon 缺席时安全降级，绝不盲发不支持请求）。 */
   daemon_capabilities?: {
     runtime_install_capable?: boolean;
@@ -2693,6 +2697,7 @@ export const runNodeLifecycleAction = async (
 // 启动器原地拉起),所以调用方拿到 ok 只表示「已下发」,是否生效要轮询 config。
 
 export interface NodeConfigRead {
+  multi_session?: SessionCapacity;
   node_id: string;
   alias?: string;
   config_revision: number;
@@ -2772,8 +2777,10 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
     node_id: typeof d.node_id === 'string' ? d.node_id : nodeId,
     alias: typeof d.alias === 'string' ? d.alias : undefined,
     config_revision: d.config_revision,
+    runtime: typeof d.runtime === 'string' ? d.runtime : undefined,
     model: typeof d.model === 'string' ? d.model : null,
     flags: d.flags && typeof d.flags === 'object' ? d.flags : undefined,
+    multi_session: readCapacity(d.multi_session),
     config_update_capable: d.config_update_capable === true,
     opencode_agent_config_capable: d.opencode_agent_config_capable === true,
     agent: typeof d.agent === 'string' ? d.agent : undefined,
