@@ -17,6 +17,7 @@ import { CallQueuePanel, CallSpotlightCard } from './CallTaskQueueViews';
 import { CallVoicePickerPanel, type CallVoicePickerState } from './CallVoicePicker';
 import type { CallSession, LiveView } from './call-session';
 import { resolveCallQueueLayout, type CallQueueItem } from './call-task-queue';
+import { computeCallStagePortraitSize } from './call-fullscreen-layout';
 import type { CallVisionController, VisionState } from './call-vision';
 import { useChatForeground } from './chat-foreground';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
@@ -199,6 +200,23 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [visionMenuOpen, setVisionMenuOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'queue' | 'vision'>('queue');
+  const [confirmingSend, setConfirmingSend] = useState(false);
+  const confirmingSendRef = useRef(false);
+
+  useEffect(() => {
+    confirmingSendRef.current = false;
+    setConfirmingSend(false);
+  }, [p.pending, p.live.pending, p.stage]);
+
+  const handleConfirmSend = () => {
+    if (confirmingSendRef.current || p.live.input !== 'listening' || !p.session) return;
+    confirmingSendRef.current = true;
+    setConfirmingSend(true);
+    void Promise.resolve(p.session.confirm()).catch(() => {
+      confirmingSendRef.current = false;
+      setConfirmingSend(false);
+    });
+  };
 
   useEffect(() => {
     if (Platform.OS === 'web' && isHarmonyShell()) return registerHarmonyBackHandler(() => { p.onMinimize(); return true; });
@@ -267,15 +285,25 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
     !hasConfirmOverlay && !!p.live.taskQueue?.items.length;
   const tightSummary = showSummary && availableHeight < 715;
   const summaryPill = showSummary && availableHeight < 542;
-  const stagePortraitSize = queueLayout === 'split_board' ? Math.min(portraitSize, 200)
-    : sideActions && hasConfirmOverlay ? 86
-    : ready ? Math.max(74, Math.min(wantsVideo ? 176 : portraitSize, availableHeight - (wantsVideo ? 450 : 398)))
-    : p.hold && isLive && !landscape ? Math.min(portraitSize, Math.max(74, availableHeight - (hasConfirmOverlay ? 500 : 412)))
-    : tightSummary ? Math.min(portraitSize, Math.max(82, availableHeight - (detail ? 506 : 480))) : portraitSize;
+  const compactConfirm = hasConfirmOverlay && availableHeight < 760;
+  const stagePortraitSize = computeCallStagePortraitSize({
+    portraitSize,
+    availableHeight,
+    queueLayout,
+    sideActions,
+    hasConfirmOverlay,
+    ready,
+    wantsVideo: Boolean(wantsVideo),
+    hold: p.hold,
+    isLive,
+    landscape,
+    tightSummary,
+    hasDetail: Boolean(detail),
+  });
 
   const identity = (
     <View style={st.identity}>
-      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary || compactSetup || (ready && wantsVideo)) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
+      <Text testID="call-fs-name" style={[st.name, { color: colors.text }, (p.desktop || landscape || tightSummary || compactSetup || compactConfirm || (ready && wantsVideo)) && st.smallName]} numberOfLines={1}>{p.alias}</Text>
       {!!detail && <Text testID="call-fs-detail" style={[st.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text>}
     </View>
   );
@@ -417,12 +445,12 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           </View>
         ) : (
           <View testID={queueLayout === 'split_board' ? 'call-fs-split-board' : 'call-fs-main'} style={[st.mainWrap, queueLayout === 'split_board' && st.splitWrap]}>
-            <ScrollView style={st.scroll} contentContainerStyle={[st.stage, compactSetup && st.tightStage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <ScrollView style={st.scroll} contentContainerStyle={[st.stage, (compactSetup || compactConfirm) && st.tightStage, landscape && queueLayout !== 'split_board' && st.landscape]} showsVerticalScrollIndicator={hasConfirmOverlay} keyboardShouldPersistTaps="handled">
               {(!landscape || queueLayout === 'split_board') && identity}
               {!withVideo && <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
                 {landscape && queueLayout !== 'split_board' && identity}
-                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || compactSetup || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>
+                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || compactSetup || compactConfirm || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>
                   {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
                 </Text>
                 {isLive && !withVideo && p.live.androidBackground && (
@@ -478,50 +506,6 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
                       <Ionicons name={videoReady ? 'videocam' : ready ? 'call' : setup && p.hasSettings ? 'options-outline' : 'refresh'} size={16} color={colors.onSolid} />
                       <Text style={[st.pillText, { color: colors.onSolid }]}>{t(videoReady ? 'call.video.start' : wantsVideo && ready ? 'call.video.voiceOnly' : p.primaryKey)}</Text>
                     </Pressable>
-                  </View>
-                </View>
-              )}
-
-              {/* Live manual confirmation / retake / stop confirmation inline bar */}
-              {hasConfirmOverlay && (
-                <View testID="call-fs-confirm-bar" style={[st.actionCard, sideActions && st.sideCard, (compactSetup || sideActions) && st.tightCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <View style={st.inlineRow}>
-                    {p.stopping ? <>
-                      <Pressable testID="call-fs-stop-cancel" accessibilityRole="button" onPress={() => p.session?.cancelStop()}
-                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.stopCancel')}</Text>
-                      </Pressable>
-                      <Pressable testID="call-fs-stop-confirm" accessibilityRole="button" disabled={p.busy} onPress={() => void p.session?.confirmStop()}
-                        style={[st.pill, { borderColor: colors.failed, borderWidth: 1 }]}>
-                        <Text style={[st.pillText, { color: colors.failed }]}>{t('call.stopTask')}</Text>
-                      </Pressable>
-                    </> : p.retaking ? (
-                      <Pressable testID="call-fs-retake-cancel" accessibilityRole="button" onPress={() => p.session?.cancelRetake()}
-                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.retakeCancel')}</Text>
-                      </Pressable>
-                    ) : <>
-                      <Pressable testID="call-fs-discard" accessibilityRole="button" onPress={() => p.session?.dismiss()}
-                        style={[st.pill, { backgroundColor: colors.subtleFill }]}>
-                        <Text style={[st.pillText, { color: colors.text }]}>{t('call.discard')}</Text>
-                      </Pressable>
-                      <Pressable testID="call-fs-retake" accessibilityRole="button" disabled={p.busy || p.live.muted} onPress={() => p.session?.retake()}
-                        style={[st.pill, { backgroundColor: colors.tonalBg }]}>
-                        <Text style={[st.pillText, { color: colors.accent }]}>{t(width < 360 ? 'call.retakeShort' : 'call.retake')}</Text>
-                      </Pressable>
-                      {p.draftOnly ? (
-                        <Pressable testID="call-fs-edit" accessibilityRole="button" onPress={p.onEditDraft}
-                          style={[st.pill, { backgroundColor: colors.solidBrand }]}>
-                          <Text style={[st.pillText, { color: colors.onSolid }]}>{t('call.toDraftShort')}</Text>
-                        </Pressable>
-                      ) : (
-                        <Pressable testID="call-fs-send" accessibilityRole="button" disabled={p.live.input !== 'listening'} onPress={() => void p.session?.confirm()}
-                          style={[st.pill, { backgroundColor: colors.solidBrand }]}>
-                          <Ionicons name="arrow-up" size={16} color={colors.onSolid} />
-                          <Text style={[st.pillText, { color: colors.onSolid }]}>{p.actionLabel}</Text>
-                        </Pressable>
-                      )}
-                    </>}
                   </View>
                 </View>
               )}
@@ -585,6 +569,50 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
           </View>
         )}
 
+        {/* #6850: Pin manual confirmation / retake / stop action bar directly above the bottom hangup dock */}
+        {hasConfirmOverlay && (
+          <View testID="call-fs-confirm-bar" style={[st.actionCard, st.pinnedConfirmBar, compactConfirm && st.tightCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={st.inlineRow}>
+              {p.stopping ? <>
+                <Pressable testID="call-fs-stop-cancel" accessibilityRole="button" onPress={() => p.session?.cancelStop()}
+                  style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                  <Text style={[st.pillText, { color: colors.text }]}>{t('call.stopCancel')}</Text>
+                </Pressable>
+                <Pressable testID="call-fs-stop-confirm" accessibilityRole="button" disabled={p.busy} onPress={() => void p.session?.confirmStop()}
+                  style={[st.pill, { borderColor: colors.failed, borderWidth: 1 }]}>
+                  <Text style={[st.pillText, { color: colors.failed }]}>{t('call.stopTask')}</Text>
+                </Pressable>
+              </> : p.retaking ? (
+                <Pressable testID="call-fs-retake-cancel" accessibilityRole="button" onPress={() => p.session?.cancelRetake()}
+                  style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                  <Text style={[st.pillText, { color: colors.text }]}>{t('call.retakeCancel')}</Text>
+                </Pressable>
+              ) : <>
+                <Pressable testID="call-fs-discard" accessibilityRole="button" onPress={() => p.session?.dismiss()}
+                  style={[st.pill, { backgroundColor: colors.subtleFill }]}>
+                  <Text style={[st.pillText, { color: colors.text }]}>{t('call.discard')}</Text>
+                </Pressable>
+                <Pressable testID="call-fs-retake" accessibilityRole="button" disabled={p.busy || p.live.muted} onPress={() => p.session?.retake()}
+                  style={[st.pill, { backgroundColor: colors.tonalBg }]}>
+                  <Text style={[st.pillText, { color: colors.accent }]}>{t(width < 360 ? 'call.retakeShort' : 'call.retake')}</Text>
+                </Pressable>
+                {p.draftOnly ? (
+                  <Pressable testID="call-fs-edit" accessibilityRole="button" onPress={p.onEditDraft}
+                    style={[st.pill, { backgroundColor: colors.solidBrand }]}>
+                    <Text style={[st.pillText, { color: colors.onSolid }]}>{t('call.toDraftShort')}</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable testID="call-fs-send" accessibilityRole="button" disabled={p.live.input !== 'listening' || confirmingSend} onPress={handleConfirmSend}
+                    style={[st.pill, { backgroundColor: colors.solidBrand, opacity: p.live.input !== 'listening' || confirmingSend ? 0.55 : 1 }]}>
+                    <Ionicons name="arrow-up" size={16} color={colors.onSolid} />
+                    <Text style={[st.pillText, { color: colors.onSolid }]}>{p.actionLabel}</Text>
+                  </Pressable>
+                )}
+              </>}
+            </View>
+          </View>
+        )}
+
         {isLive && p.hold && <HeldMic live={p.live} session={p.session} />}
         {/* Bottom 64pt dock: Phone = 4 buttons; Desktop = 5 buttons (adds Vision 2-in-1). Single row 320-1920px. */}
         <View testID="call-fs-dock" style={[st.dock, p.desktop && st.dockDesktop]}>
@@ -613,7 +641,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
 
 const makeStyles = () => StyleSheet.create({
   screen: { flex: 1 },
-  scroll: { flex: 1 },
+  scroll: { flex: 1, minHeight: 0 },
   center: { justifyContent: 'center', alignItems: 'center' },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 8 },
   topBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 38, paddingHorizontal: 11, borderRadius: radius.pill },
@@ -649,11 +677,12 @@ const makeStyles = () => StyleSheet.create({
   smallWords: { fontSize: 16, lineHeight: 22 },
   alert: { fontSize: 13, fontWeight: '500', textAlign: 'center' },
   actionCard: { width: '100%', maxWidth: 420, borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 10, alignItems: 'center' },
+  pinnedConfirmBar: { alignSelf: 'center', flexShrink: 0, marginTop: 6 },
   meta: { fontSize: 12 },
   sideCard: { width: '50%' },
   tightCard: { padding: 8, gap: 4 },
   inlineRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill },
+  pill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: radius.pill },
   pillText: { fontSize: 14, fontWeight: '600' },
   dock: { flexDirection: 'row', flexWrap: 'nowrap', width: '100%', maxWidth: 380, alignSelf: 'center', justifyContent: 'space-between', paddingTop: 8, paddingBottom: 4 },
   dockDesktop: { maxWidth: 460 },
