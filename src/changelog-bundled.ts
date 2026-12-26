@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.813:",
+  "- 作战室触屏体验升级：节点画布在触屏和紧凑视口下优先选中成员，通过信息栏不小于 44px 的通话入口操作，组织、全景、搜索与通话面板等按钮热区统一不小于 44px；2D/3D 军团缩放、筛选与更多操作在窄屏下更好点按。 / Better Studio touch controls: on touch and compact viewports, tapping canvas cards selects the member first and calls from the ≥44px info-panel action; organization, panorama, search and call buttons use at least 44px targets, and 2D/3D legion zoom, filters and secondary actions are easier to tap on smaller screens.",
+  "- 手机聊天输入区更整洁：输入行与工具统一到一张连续卡片，聚焦时整行高亮；并行任务状态在手机上以「并行 N/M」直接展示占用与排队，执行中超过新上限时明确提示；发送、停止、打断并发送、插话按钮保持不小于 44px 并按可用宽度自动整理。 / Cleaner phone chat composer: input and tools share one continuous card with a full-row focus border; parallel task status shows occupancy and queue compactly, including a clear notice when running tasks exceed a reduced limit; send, stop, interrupt-and-send and inject controls keep ≥44px touch targets and wrap cleanly to available width.",
+  "- 手机聊天更清爽：顶栏移除常驻人形筛选按钮，「只看与我相关」移到聊天信息中开关，开启时仍在顶栏显示「只看我 ×」一键清空；节点任务详情优先展示交接双方、当前状态、耗时与步骤，请求摘要可展开全文并可点按底部面板查看。 / Simpler phone chat: the header's permanent person filter button moves into Chat Info as an Only Me switch, and when enabled a clear-filter pill remains in the header; task details now lead with the handoff pair, current status, duration and steps, with expandable request summaries in a bottom sheet on phones.",
+  "- 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.",
+  "",
   "What's new in 0.2.812:",
   "- 作战室通话更稳：同一节点通话中再次点击只聚焦当前通话，不再重拨；切换到其他节点会先二次确认，取消时保留原通话与计时；通话状态按真实阶段显示：呼叫中为中性提示、接通后才亮绿并计时、失败非绿可重试，过期回调不会影响新通话。 / Sturdier Studio calls: clicking the node already in a call focuses the current call instead of redialing; switching to another node asks for confirmation, and cancel keeps the current call and timer; call status now reflects the real stage—neutral while dialing, green with timer only once connected, non-green retry on failure—and late callbacks cannot affect a newer call.",
   "- 全屏通话确认操作更顺手：舍弃/重说/发送固定在挂断栏上方，字幕独立滚动；按钮触摸区不小于 44px，短屏自动收紧头像区，长句首屏也可直接确认；发送键增加防连点保护，避免重复派单。 / Easier fullscreen confirmation: Discard/Retake/Send stay pinned above the hangup dock while captions scroll independently; touch targets stay at least 44px, shorter viewports compact the portrait area so long pending text can still be confirmed on the first screen, and the send button guards against rapid double taps to prevent duplicate tasks.",
@@ -3490,6 +3496,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.812": "2026-12-26T12:11:53Z",
   "0.2.811": "2026-12-26T10:01:47Z",
   "0.2.810": "2026-12-26T08:23:00Z",
   "0.2.809": "2026-12-26T04:05:02Z",
