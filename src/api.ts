@@ -1909,6 +1909,8 @@ const fetchAuthIdentity = async (cfg: HubConfig): Promise<{ networkId?: string; 
 export const fetchNetworkId = async (cfg: HubConfig): Promise<string | undefined> =>
   (await fetchAuthIdentity(cfg)).networkId;
 
+export type ParallelImageRequest = { node_id: string; count: number };
+
 export interface TaskAttachment {
   type: 'file';
   /** 仅已上传 Hub 的附件存在真实 `file_id`；`local_only` 纯本机附件必须省略 `file_id`。 */
@@ -2104,7 +2106,7 @@ export const sendTask = async (
   attachments?: TaskAttachment[],
   priority: TaskPriority = 'normal',
   clientRequestId = createDashboardRequestId(),
-  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[]; currentNetworkOnly?: boolean },
+  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[]; currentNetworkOnly?: boolean; parallelImages?: ParallelImageRequest },
 ): Promise<SendTaskResponse> => {
   // #1968 私信发不出去(admin 2026-10-21 截图:tang → tang02 404 alias_not_found):
   // 列表是跨网络的(cfg.networkId 落在用户自己的个人网络),发送却钉死这一个网络。
@@ -2199,7 +2201,7 @@ const sendTaskOnce = async (
   clientRequestId: string,
   /** 这一次发送用的网络(目标 alias 所在网络)。给了就用它,不动 cfg.networkId。 */
   networkOverride?: string,
-  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[]; voiceTargetId?: string },
+  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[]; voiceTargetId?: string; parallelImages?: ParallelImageRequest },
 ): Promise<SendTaskResponse> => {
   const started = Date.now();
   const dreqAt = dreqCreatedAt(clientRequestId);
@@ -2270,6 +2272,7 @@ const sendTaskOnce = async (
             meta: {
               source: 'dashboard-chat',
               client_request_id: clientRequestId,
+              ...(extraMeta?.parallelImages ? { parallel_images: extraMeta.parallelImages } : {}),
               ...(extraMeta?.voiceTargetId ? { voice_target_id: extraMeta.voiceTargetId } : {}),
               ...(metaLocalAttachments.length ? { local_attachments: metaLocalAttachments } : {}),
             },

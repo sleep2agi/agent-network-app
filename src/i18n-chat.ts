@@ -8,7 +8,7 @@ export const chatTranslations = {
   'chat.queue.waiting': ['已排队', 'Queued'],
   'chat.queue.filePrimary': ['主会话忙，附件排队中', 'File queued for primary'],
   'chat.queue.primary': ['等待主会话', 'Queued for primary'],
-  'chat.queue.filePrimaryHelp': ['副会话无法接手附件。「自动」用于下一条消息。', 'Idle workers cannot take attachments. Auto applies to the next message.'],
+  'chat.queue.filePrimaryHelp': ['这条附件消息需要主会话。「自动」用于下一条消息。', 'This attachment needs the primary session. Auto applies to the next message.'],
   'chat.queue.primaryHelp': ['这条指定了主会话。「自动」用于下一条消息。', 'This message is pinned to the primary session. Auto applies to the next message.'],
   'chat.queue.busy': ['节点仍在忙', 'Node still busy'],
   'chat.queue.elapsed': ['已等 {n} 分钟', 'Waiting {n} min'],

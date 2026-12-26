@@ -12,7 +12,7 @@ const web = await serveExport(WEB_DIR);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || findChromium(), args: ['--no-sandbox'] });
 const ref = id => createHash('sha256').update(id).digest('hex').slice(0, 16);
 
-function fixture({ language, theme, refs, large }) {
+function fixture({ language, theme, refs, large, photos }) {
   localStorage.setItem('anet.language.v1', language);
   localStorage.setItem('theme_mode_v1', theme);
   localStorage.setItem('theme_style_v1', 'warm-glow');
@@ -30,6 +30,7 @@ function fixture({ language, theme, refs, large }) {
   window.__chatTasksPaged = true;
   window.capacity = {
     version: 1, enabled: true, primary_slot: 1, max_slots: 4, waiting: 1, supervised: true, can_manage: true,
+    ...(photos ? { live_resize_max: 8, image_workers: true, max_slots: 8, waiting: 0 } : {}),
     slots: [
       { slot: 4, task_ref: refs.worker, phase: 'verifying' },
       { slot: 1, task_ref: refs.main, phase: 'running' },
@@ -38,6 +39,8 @@ function fixture({ language, theme, refs, large }) {
   };
   window.reads = 0;
   window.sent = [];
+  window.sends = [];
+  let uploads = 0;
   window.writes = [];
   window.revision = 5;
   window.__routeOverride = (u, body, method) => {
@@ -53,7 +56,11 @@ function fixture({ language, theme, refs, large }) {
       return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime, model: 'model-x',
         config_revision: window.revision, last_update: window.lastUpdate, config_update_capable: true, multi_session: window.capacity };
     }
+    if (method === 'POST' && u.pathname === '/api/upload') {
+      return { ok: true, file_id: 'photo_test_' + ++uploads, size: 68, mime: 'image/png' };
+    }
     if (method === 'POST' && u.pathname === '/api/task') {
+      window.sends.push(JSON.parse(body));
       window.sent.push(JSON.parse(body).task);
       return { ok: true, task_id: 'msg-' + window.sent.length };
     }
@@ -66,7 +73,7 @@ function fixture({ language, theme, refs, large }) {
   };
 }
 
-async function check(width, height, theme, language = 'zh', large = false) {
+async function check(width, height, theme, language = 'zh', large = false, photos = false) {
   const phone = width < 700;
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: language === 'en' ? 'en-US' : TEST_LOCALE,
     ...(phone ? { userAgent: ANDROID_UA, hasTouch: true } : {}) });
@@ -75,7 +82,7 @@ async function check(width, height, theme, language = 'zh', large = false) {
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(8000);
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixture, { language, theme, large, refs: { main: ref('main'), worker: ref('worker'), peer: ref('peer') } });
+  await page.addInitScript(fixture, { language, theme, large, photos, refs: { main: ref('main'), worker: ref('worker'), peer: ref('peer') } });
   const id = key => page.getByTestId(key);
   const snap = async name => {
     if (OUT) await page.screenshot({ path: OUT + '/' + [width, language, name].join('-') + '.png', animations: 'disabled' });
@@ -90,6 +97,41 @@ async function check(width, height, theme, language = 'zh', large = false) {
     const send = id(phone ? 'composer-send' : 'desktop-composer-send');
     await toggle.waitFor();
     await page.evaluate(() => document.fonts.ready);
+    if (photos) {
+      for (const primary of [false, true]) {
+        await input.fill(primary ? '接着看上一张图' : '看看这张图里的排班');
+        if (phone) {
+          await id('composer-plus').click();
+          const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByText('相册', { exact: true }).first().click()]);
+          const buffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+          await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer });
+        } else {
+          await input.focus();
+          await page.evaluate(async () => {
+            const png = await new Promise(resolve => document.createElement('canvas').toBlob(resolve));
+            const data = new DataTransfer();
+            data.items.add(new File([png], 'photo.png', { type: 'image/png' }));
+            window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+          });
+        }
+        await id('composer-parallel-hint').getByText(/图片可交给空闲会话/).waitFor();
+        if (primary) {
+          await id('composer-target-primary').click();
+          await id('composer-parallel-hint').getByText(/主会话忙/).waitFor();
+        }
+        await snap(primary ? 'photo-main' : 'photo-auto');
+        await send.click();
+        await page.waitForFunction(n => window.sends.length === n, primary ? 2 : 1);
+        const sent = await page.evaluate(() => window.sends.at(-1));
+        assert.equal(sent.attachments.length, 1);
+        assert.equal(sent.task.startsWith('/main '), primary);
+        assert.deepEqual(sent.meta.parallel_images, primary ? undefined : { node_id: 'n_sweep_a', count: 1 });
+        assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
+      }
+      assert.deepEqual(errors, []);
+      console.log('PASS image routing', width, theme);
+      return;
+    }
     assert.equal(await page.evaluate(() => window.reads), 1);
     assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
     assert.match(await id('composer-parallel-summary').innerText(), /3\/4.*1/);
@@ -312,6 +354,8 @@ async function check(width, height, theme, language = 'zh', large = false) {
   } finally { await ctx.close(); }
 }
 try {
+  await check(390, 844, 'light', 'zh', false, true);
+  await check(1440, 900, 'dark', 'zh', false, true);
   await check(390, 844, 'light');
   await check(320, 670, 'dark', 'en');
   await check(360, 760, 'light', 'en', true);

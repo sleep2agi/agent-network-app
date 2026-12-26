@@ -141,7 +141,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
       const detail = await id('task-queue-notice').innerText();
       if (scenario === 'route-text') assert.doesNotMatch(detail, /主会话|副会话/);
       else assert.match(detail, /下一条消息|next message/);
-      if (scenario === 'route-file') assert.match(detail, /副会话无法接手|Idle workers/);
+      if (scenario === 'route-file') assert.match(detail, /这条附件消息需要主会话|This attachment needs the primary/);
       await snap('open');
     } else if (scenario === 'old' || scenario === 'claimed') {
       assert.equal(await id('task-queue-notice').count(), 0);

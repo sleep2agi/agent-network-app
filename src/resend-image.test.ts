@@ -205,7 +205,8 @@ const realUpload = upload;
 id = await (async () => {
   const localId = 'dreq_' + 'b'.repeat(32);
   const imgs = [blobImg('h1.png'), blobImg('h2.png'), blobImg('h3.png')];
-  outboxAdd({ id: localId, alias: ALIAS, content: '三张', createdAt: Date.now(), state: 'pending', hadImage: true }, imgs);
+  outboxAdd({ id: localId, alias: ALIAS, content: '三张', createdAt: Date.now(), state: 'pending', hadImage: true,
+    parallelImages: { node_id: 'photo-node', count: 3 } }, imgs);
   messages = [{ content: '三张', _localId: localId, _pending: true, _imgs: imgs }];
   const run = await uploadForSend<Img>({ localId, imgs, upload: async img => { calls++; if (img.fileName === 'h2.png') throw new Error('超时'); return realUpload(img); }, fallbackError: 'x' });
   ck('H: one failed upload blocks the whole message', !run.ok);
@@ -216,6 +217,8 @@ id = await (async () => {
 outboxRemoveAttachment(id, 1);
 patch(id, { _imgs: item(id)._imgs!.filter((_, i) => i !== 1) });
 reopen();
+ck('H: routing survives restart with the original node and remaining image count',
+  outboxEntry(id)?.parallelImages?.node_id === 'photo-node' && outboxEntry(id)?.parallelImages?.count === 2);
 ck('H: outbox and bubble agree after removal', JSON.stringify(item(id)._imgs?.map(i => i.fileName)) === '["h1.png","h3.png"]' && JSON.stringify(outboxEntry(id)?.attachments?.map(a => a.uploaded?.up.file_id)) === '["f_1","f_2"]');
 await retry(item(id));
 imageDelivered('H', id, ['f_1', 'f_2']);
@@ -229,7 +232,7 @@ ck('planResend: images lost → refuse', planResend({ _localId: 'x', content: 'a
 // ── anchors: ChatScreen composes these exactly as above ───────────────────────
 const src = fs.readFileSync(path.join(import.meta.dir ?? path.dirname(new URL(import.meta.url).pathname), 'ChatScreen.tsx'), 'utf8');
 ck('anchor: restore rebuilds images from the outbox', /imagesForResend\(e, outboxLiveImages\(e\.id\), cfg\.serverUrl\)/.test(src));
-ck('anchor: submit hands the images to the outbox', /outboxAdd\(\{[^}]*original \}, imgs\)/.test(src));
+ck('anchor: submit hands the images and route to the outbox', /outboxAdd\(\{[^}]*original, parallelImages \}, imgs\)/.test(src));
 ck('anchor: upload phase goes through uploadForSend', /await uploadForSend</.test(src));
 ck('anchor: retry asks planResend and sends plan.imgs', /const plan = planResend\(item\)/.test(src) && /doSend\(plan\.content, item\._localId, plan\.imgs/.test(src));
 ck('anchor: removing a failed attachment updates the outbox', /outboxRemoveAttachment\(item\._localId, index\)/.test(src));

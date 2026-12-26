@@ -2,10 +2,22 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { NodeConfigRead } from './api';
 import { chatCapacity, sessionBusy, sessionLimits, visibleSlots, parallelMessage, parallelTarget, primaryBody, sessionOccupancy, confirmationStillCurrent, currentSetting,
-  readCapacity, sessionBlock, sessionResult, sessionSlots, settingsSlots, taskRef, type SessionRequest } from './parallel-sessions';
+  canParallelImages, readCapacity, sessionBlock, sessionResult, sessionSlots, settingsSlots, taskRef, type SessionRequest } from './parallel-sessions';
 
 const off = { version: 1, primary_slot: 1, enabled: false, max_slots: 1, waiting: 0, slots: [], can_manage: true, supervised: true };
 const three = { ...off, enabled: true, max_slots: 3, slots: [{ slot: 1, phase: 'running' }, { slot: 3, phase: 'repairing' }] };
+const photoCapacity = readCapacity({ ...three, live_resize_max: 8, image_workers: true });
+const files = ['image/jpeg', 'image/png', 'image/webp'].map(mimeType => ({ mimeType }));
+assert.ok(canParallelImages(photoCapacity, files, false, false));
+for (const unsupported of [three, { ...three, image_workers: true }, { ...off, live_resize_max: 8, image_workers: true },
+  { ...three, live_resize_max: 8, image_workers: 'true' }]) {
+  assert.equal(canParallelImages(readCapacity(unsupported), files, false, false), false);
+}
+for (const batch of [[], [...files, { mimeType: 'application/pdf' }], [{ mimeType: 'image/svg+xml' }], Array(21).fill(files[0])]) {
+  assert.equal(canParallelImages(photoCapacity, batch, false, false), false);
+}
+assert.equal(canParallelImages(photoCapacity, files, true, false), false);
+assert.equal(canParallelImages(photoCapacity, files, false, true), false);
 const node: NodeConfigRead = {
   node_id: 'agent-a', model: null, config_revision: 7, config_update_capable: true, multi_session: readCapacity(off),
 };

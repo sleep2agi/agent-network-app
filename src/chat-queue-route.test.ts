@@ -13,6 +13,12 @@ const task: HubTask = {
   content: 'Review the report', meta_json: JSON.stringify({ attachments }),
 };
 assert.equal(queuedPrimaryRoute(task, busy, scope), 'attachment');
+const capable = { ...busy, image_workers: true as const };
+const auto = { ...task, meta_json: JSON.stringify({ attachments, parallel_images: { node_id: 'a', count: 1 } }) };
+assert.equal(queuedPrimaryRoute(auto, capable, scope), undefined);
+assert.equal(queuedPrimaryRoute(auto, busy, scope), 'attachment');
+assert.equal(queuedPrimaryRoute(task, capable, scope), 'attachment');
+assert.equal(queuedPrimaryRoute({ ...auto, content: '/main keep context' }, capable, scope), 'command');
 for (const command of ['/main', '/主会话']) {
   assert.equal(queuedPrimaryRoute({ ...task, content: command + ' review', meta_json: undefined }, busy, scope), 'command');
 }

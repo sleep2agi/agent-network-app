@@ -12,6 +12,7 @@ type RunningSlot = { slot: number; phase: Phase; task_ref?: string };
 export type SessionCapacity = {
   enabled: boolean; max_slots: 1 | SlotCount; slots: RunningSlot[]; waiting: number;
   live_resize_max?: 8; can_manage: boolean; supervised: boolean; blocked?: 'runtime' | 'workspace';
+  image_workers?: true;
 };
 
 export function validLimit(n: unknown): n is SlotCount {
@@ -53,6 +54,7 @@ export function readCapacity(value: unknown): SessionCapacity | undefined {
   return {
     enabled: v.enabled, max_slots: limit, slots, waiting: v.waiting,
     ...(live ? { live_resize_max: 8 as const } : {}),
+    ...(live && v.enabled && v.image_workers === true ? { image_workers: true as const } : {}),
     can_manage: v.can_manage === true, supervised: v.supervised === true, blocked: v.blocked,
   };
 }
@@ -93,6 +95,13 @@ export function chatCapacity(node: NodeConfigRead | undefined, nodeId: string | 
 /** The runtime accepts a first-token directive followed by a non-empty message. */
 const primaryCommand = /^\s*\/(?:main|主会话)\s+(?=\S)/i;
 export type ParallelTarget = 'auto' | 'primary' | 'attachment' | 'command';
+export function canParallelImages(state: SessionCapacity | undefined, files: readonly { mimeType: string }[],
+  quoted: boolean, stale: boolean): boolean {
+  return !!state?.enabled && !!state.image_workers && !state.blocked && !quoted && !stale
+    && files.length > 0 && files.length <= 20
+    && files.every(f => /^image\/(?:jpeg|png|webp)$/i.test(f.mimeType));
+}
+
 export function parallelTarget(draft: string, attached: boolean, primary: boolean): ParallelTarget {
   if (primaryCommand.test(draft)) return 'command';
   if (attached) return 'attachment';
@@ -118,8 +127,16 @@ export function queuedPrimaryRoute(task: HubTask, capacity: SessionCapacity | un
   if (!task.task_id || !scope.username || task.from_node_id || task.from_name !== scope.username ||
       !scope.nodeId || task.to_node_id !== scope.nodeId || task.to_name !== scope.alias ||
       !scope.network || task.network_id !== scope.network) return;
-  const target = parallelTarget(task.content ?? '', parseMetaAttachmentRefs(task.meta_json).length > 0, false);
+  const files = parseMetaAttachmentRefs(task.meta_json);
+  const target = parallelTarget(task.content ?? '', files.length > 0, false);
   if (target !== 'attachment' && target !== 'command') return;
+  if (target === 'attachment' && capacity.image_workers && task.meta_json) {
+    // Don't infer a primary-only wait from an attachment when this send opted into Auto.
+    try {
+      const hint = JSON.parse(task.meta_json)?.parallel_images;
+      if (hint?.node_id === scope.nodeId && hint.count === files.length) return;
+    } catch { /* Older receipts can omit metadata. */ }
+  }
   // A fresher slot snapshot can arrive before the task history catches up.
   const ref = taskRef(task.task_id);
   if (!capacity.slots.some(s => s.task_ref === ref)) return target;
