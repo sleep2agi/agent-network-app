@@ -6387,6 +6387,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     showModelInfo,
     alias,
     canOpenNode: !!onOpenNodeSettings,
+    onlyMe: headerLayout.onlyMeMode === 'info' ? onlyMe : undefined,
     pin: onTogglePin ? { value: pinned } : null,
     mute: onToggleMute ? { value: muted } : null,
     windowPin: desktop && windowPin.available ? { value: windowPin.pinned } : null,
@@ -6437,6 +6438,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   });
   const onInfoRow = (row: ChatInfoRow) => {
     switch (row.key) {
+      case 'onlyMe': setInfoOpen(false); toggleOnlyMe(!onlyMe); return;
       case 'pin': onTogglePin?.(); return;
       case 'mute': onToggleMute?.(); return;
       case 'windowPin': windowPin.toggle(); return;
@@ -6648,7 +6650,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         style={[
           styles.header,
           headerLayout.isPhone && styles.headerMobile,
-          headerLayout.isPhone && !hideBack && phoneCallInsets(paneWidth || windowWidth, Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN))),
+          headerLayout.isPhone && !hideBack && phoneCallInsets(paneWidth || windowWidth,
+            Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN)), 2 + Number(onlyMe) + Number(showHeaderCall)),
           (desktop || glass || mobileGlowActive()) && styles.headerOverGlow,
           mobileGlowActive() && styles.headerBorderOverGlow,
           headerChrome.style,
@@ -6798,9 +6801,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onRefreshQuota={refreshGrokQuota}
           testID="chat-header-grok-quota"
         />
-        {!windowChrome ? (
+        {!windowChrome && (headerLayout.onlyMeMode !== 'info' || onlyMe) ? (
           <ChatOnlyMeToggle
             enabled={onlyMe}
+            dismissOnly={headerLayout.onlyMeMode === 'info'}
             iconOnly={headerLayout.onlyMeMode === 'icon'}
             compact={headerLayout.onlyMeMode === 'compact'}
             onToggle={() => toggleOnlyMe(!onlyMe)}

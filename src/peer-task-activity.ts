@@ -10,11 +10,32 @@ type PeerRow = HubTask & { _proactive?: boolean; _pending?: boolean; _failed?: b
 // Work only on the existing bounded, redacted preview. Keep link labels as
 // inert text. Stripping formatting must not join pieces into a visible token.
 export function peerPreview(source: string): string {
-  const safe = normalizeRemoteStageDetail(source);
+  // A Chinese field separator may abut a path. Give it the same redaction
+  // boundary as an ASCII colon before applying the existing preview limit.
+  const safe = normalizeRemoteStageDetail(source.replace(/([：，、；（])(?=\/|[A-Za-z]:\\)/g, '$1 '));
   if (!safe) return '';
   // Redaction or truncation can also consume the closing parenthesis of a URL.
   const text = safe.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]*$/i, '$1');
   return normalizeRemoteStageDetail(inlinePlainText(parseInline(text))) ?? '';
+}
+
+// Work on the bounded preview, never on the raw dispatch. Only an explicit
+// bracketed subject is a title. Leave ordinary requests and links intact.
+export function peerRequestParts(preview: string) {
+  const match = /^【([^【】]{1,32})】\s*(.+)$/u.exec(preview);
+  const subject = match?.[1].trim() || '';
+  const body = subject && match ? match[2] : preview;
+  const chars = Array.from(body);
+  let short = body;
+  if (chars.length > 60) {
+    const head = chars.slice(0, 56);
+    let stop = head.length - 1;
+    while (stop >= 22 && !/[。！？!?]/u.test(head[stop])) stop--;
+    const space = head.lastIndexOf(' ');
+    if (stop >= 22) short = head.slice(0, stop + 1).join('');
+    else short = head.slice(0, space >= 38 ? space : head.length).join('').trimEnd() + '…';
+  }
+  return { subject, body, short };
 }
 
 const eventFields = [

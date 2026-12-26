@@ -1,8 +1,8 @@
 // @ts-nocheck -- repository test scripts run directly under Bun.
 // #6149 — 手机端聊天顶栏瘦身去拥挤 + 消灭空态虚线环 + 移除常驻白色原会话通栏（收入 ChatInfoPanel）
 // 覆盖 通信设计师 规格 87842 + 87843 的全部 5 条 DoD：
-//   1. 390px 顶栏单行几何预算（高 56 / 左右 8 / 44×44 热区不重叠 / ~190px 标题宽度容得下 8 字「主微软审核机器人」）
-//   2. 只看我手机极简图标化（关=线框人像、开=带勾人像+tonalBg、非纯色区分、读屏报「只看与我相关，开/关」）
+//   1. 390px 顶栏单行几何预算（高 56 / 左右 8 / 44×44 热区不重叠 / 238px 标题宽度）
+//   2. 手机上从聊天信息开启筛选，窄桌面保留图标开关。
 //   3. 上下文环（真实 0% 读作 0%、缺失/无效分母/不支持不绘环零虚线圈、7d/AGY 不冒充、ChatInfoPanel 两步可达详情）
 //   4. 原会话控制从 ChatScreen 移除并迁入 ChatInfoPanel 内缩卡（状态与并发/未知结果锁跨开关面板隔离）
 //   5. 5 套主题 × 浅深色 WCAG 对比度（正文/状态 ≥ 4.5:1、功能图标 ≥ 3:1）、暖光无实底白条、顶栏底边过渡与焦点回原入口
@@ -104,21 +104,23 @@ function contrast(a: string, b: string): number {
     && PHONE_HEADER_SUBTITLE_SIZE === 12
     && PHONE_HEADER_SUBTITLE_LINE_HEIGHT === 16);
 
-  ck(`390px 默认字号标题列宽 ≈ 190px（实算 ${titleBudget390}px），8 字「主微软审核机器人」（${eightCjkAt17}px）完整展示不截断`,
-    titleBudget390 === 190 && titleBudget390 >= eightCjkAt17 + 40, titleBudget390);
+  ck(`390px 默认字号标题列宽 238px（实算 ${titleBudget390}px），8 字「主微软审核机器人」（${eightCjkAt17}px）完整展示不截断`,
+    titleBudget390 === 238 && titleBudget390 >= eightCjkAt17 + 40, titleBudget390);
+  ck('移除一枚图标后保留更多 44px 触控区，释放 48px 给姓名与状态',
+    titleBudget390 - estimatePhoneHeaderTitleWidth(390, { showOnlyMe: true }) === 48);
 
-  const withCall = (width: number) => estimatePhoneHeaderTitleWidth(width, { showCall: true });
+  const withCall = (width: number) => estimatePhoneHeaderTitleWidth(width, { showCall: true, showOnlyMe: true });
   ck('手机保留四个 44px 热区后，390px 的姓名仍有 170px，320px 的状态仍有 104px',
     withCall(390) >= 170 && withCall(320) >= 104);
   ck('窄屏到宽屏渐进恢复边距，不挤掉已有标题空间',
     Array.from({ length: 160 }, (_, i) => 320 + i).every(width =>
       withCall(width) >= Math.min(170, width - 4 * PHONE_HEADER_TOUCH_MIN - PHONE_HEADER_AVATAR - PHONE_HEADER_IDENTITY_GAP)));
   const phone = resolveChatHeaderLayout({ desktop: false, paneWidth: 390, windowWidth: 390 });
-  ck('手机端顶栏禁用额度/用量胶囊、禁用顶栏上下文环（不因遥测增减按钮）、去独立箭头、第二行仅状态、只看我走图标态',
+  ck('手机端顶栏禁用额度/用量胶囊、上下文环和独立箭头，第二行仅状态，只看我从聊天信息开启',
     phone.isPhone === true
     && phone.showTelemetryBadges === false
     && phone.showContextRing === false
-    && phone.onlyMeMode === 'icon'
+    && phone.onlyMeMode === 'info'
     && phone.showIdentityChevron === false
     && phone.showSubtitleDescription === false);
 

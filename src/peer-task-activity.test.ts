@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { HubTask } from './api';
-import { canFoldPeerExchange, isPeerDispatch, peerActivity, peerHistory, peerPreview, peerTimeline, recentPeerActions, recordPeerReport } from './peer-task-activity';
+import { canFoldPeerExchange, isPeerDispatch, peerActivity, peerHistory, peerPreview, peerRequestParts, peerTimeline, recentPeerActions, recordPeerReport } from './peer-task-activity';
 
 const now = Date.parse('2026-12-14T15:00:00Z');
 const peer: HubTask = {
@@ -21,6 +21,18 @@ assert.equal(peerPreview('见[进展](https://example.test/log?token=hidden_test
 assert(!peerPreview('token=TEST_PRIVATE_1234').includes('TEST_PRIVATE'));
 assert(!peerPreview('/home/sample/private/notes.md').includes('/home'));
 assert.equal(peerPreview('x'.repeat(500)), 'x'.repeat(119) + '…');
+assert.equal(peerPreview('源稿路径：/Users/editor/private/story.md'), '源稿路径： story.md');
+assert.equal(peerPreview('源稿路径：C:\\Users\\editor\\private\\story.md'), '源稿路径： story.md');
+for (const plain of ['【只有标题】', '请查阅本周排班表。', '[题目] 正文', '【' + '长'.repeat(33) + '】内容']) {
+  assert.deepEqual(peerRequestParts(plain), { subject: '', short: plain, body: plain });
+}
+const opening = '请把公众号里的排产案例剪成一条 27 秒竖屏短片。';
+const parts = peerRequestParts(peerPreview('【排班表】 ' + opening + '甲'.repeat(43) + ' token=TEST_PRIVATE_1234'));
+assert.equal(parts.subject, '排班表');
+assert.equal(parts.short, opening);
+assert(parts.body.length > parts.short.length && !parts.body.includes('TEST_PRIVATE'));
+assert.equal(peerRequestParts('📣'.repeat(66)).short, '📣'.repeat(56) + '…');
+assert.equal(peerRequestParts('word '.repeat(15)).short, 'word '.repeat(11).trim() + '…');
 assert.equal(peerPreview('  \n  '), '');
 assert.equal(peerTimeline(peer).durationMs, null);
 assert.equal(peerTimeline({ ...peer, completed_at: '2026-12-14 14:58:59' }).durationMs, null);

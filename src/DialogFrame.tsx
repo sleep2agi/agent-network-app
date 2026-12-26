@@ -67,6 +67,8 @@ export const useDialogReveal = () => useContext(RevealContext);
 
 export default function DialogFrame({
   title,
+  heading,
+  bottomSheet = false,
   subtitle,
   subtitleLayout = 'inline',
   titleLines = 1,
@@ -85,6 +87,9 @@ export default function DialogFrame({
   testID,
 }: {
   title: string;
+  /** Optional identity and status in the fixed heading. The frame still owns close and focus. */
+  heading?: ReactNode;
+  bottomSheet?: boolean;
   /** 标题后面的小灰字(成员弹窗:用户名)或换行次级标题(stacked 模式:节点名)。 */
   subtitle?: string;
   /** 局部可选：inline（默认全局行为）或 stacked（标题 17/22 与次行 13/18 分行，长名中截）。 */
@@ -217,7 +222,12 @@ export default function DialogFrame({
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <ModalKeyboardAvoider scrim={SCRIM}>
-        <View style={[styles.backdrop, withBasePadding(safe, spacing.lg)]} testID={`${testID}-backdrop`}>
+        <View style={[styles.backdrop, bottomSheet ? { ...safe, paddingBottom: 0, justifyContent: 'flex-end' } : withBasePadding(safe, spacing.lg)]}
+          testID={`${testID}-backdrop`}>
+          {bottomSheet ? (
+            <Pressable accessible={false} focusable={false} style={StyleSheet.absoluteFill} onPress={onClose}
+              testID={`${testID}-scrim`} />
+          ) : null}
           <View
             ref={cardRef}
             style={[
@@ -228,17 +238,21 @@ export default function DialogFrame({
                 ? { padding: cardPadding, paddingBottom: cardPadding >= 20 ? cardPadding - 1 : cardPadding }
                 : null,
               sectioned && styles.cardSectioned,
+              bottomSheet
+                ? { maxHeight: '90%', borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet,
+                    paddingBottom: safe.paddingBottom + spacing.sm }
+                : { borderRadius: radius.surface },
               height ? { height: '100%', maxHeight: height } : null,
               Platform.OS === 'web' && (compact || trapFocus) ? ({ outlineStyle: 'none' } as object) : null,
             ]}
             accessibilityViewIsModal
             {...(Platform.OS === 'web' && (compact || trapFocus)
-              ? ({ role: 'dialog', 'aria-modal': true, tabIndex: -1 } as object)
+              ? ({ role: 'dialog', 'aria-modal': true, ...(heading ? { 'aria-label': title } : {}), tabIndex: -1 } as object)
               : null)}
             testID={testID}
           >
             <View style={[styles.header, stackedHeader && styles.headerStacked, sectioned && styles.headerSectioned]}>
-              {stackedHeader ? (
+              {heading ?? (stackedHeader ? (
                 <View style={styles.titleStack}>
                   <Text style={styles.titleStacked} numberOfLines={2} testID={`${testID}-title`}>
                     {title}
@@ -261,7 +275,7 @@ export default function DialogFrame({
                   {title}
                   {subtitle ? <Text style={styles.subtitle}>{`  ${subtitle}`}</Text> : null}
                 </Text>
-              )}
+              ))}
               <Pressable
                 ref={closeBtnRef}
                 accessibilityRole="button"
@@ -312,7 +326,7 @@ type FramePalette = Pick<typeof colors, 'card' | 'floatingBg' | 'text' | 'textMu
 
 const makeStyles = (colors: FramePalette) => StyleSheet.create({
   backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  card: { width: '100%', maxHeight: '100%', flexShrink: 1, backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md, ...elevated('floating') },
+  card: { width: '100%', maxHeight: '100%', flexShrink: 1, backgroundColor: colors.card, padding: spacing.lg, gap: spacing.md, ...elevated('floating') },
   cardCompact: { backgroundColor: colors.floatingBg, maxHeight: '75%', gap: spacing.md },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   headerStacked: { alignItems: 'flex-start', gap: spacing.sm },

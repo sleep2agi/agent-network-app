@@ -24,6 +24,16 @@ const base: ChatInfoInput = { alias: '示例-A', canOpenNode: true, hasRulesTarg
 const keys = (i: ChatInfoInput) => chatInfoGroups(i).map(g => g.map(r => r.key));
 const flat = (i: ChatInfoInput) => chatInfoGroups(i).flat();
 {
+  for (const canOpenNode of [false, true]) {
+    for (const onlyMe of [false, true]) {
+      const rows = flat({ ...base, canOpenNode, onlyMe }).filter(row => row.key === 'onlyMe');
+      check(rows.length === 1 && rows[0].kind === 'toggle' && rows[0].value === onlyMe,
+        'phone exposes the saved filter even without node settings (' + canOpenNode + ', ' + onlyMe + ')');
+    }
+  }
+  check(!flat(base).some(row => row.key === 'onlyMe'), 'desktop keeps one filter control in the header');
+}
+{
   const withModel = { ...base, modelSummary: 'private-model', codexModelSource: { detail: 'private-source' } };
   check(flat(withModel).find(r => r.key === 'section:model')?.detail === 'private-model', 'model summary is visible by default');
   for (const canOpenNode of [true, false]) {

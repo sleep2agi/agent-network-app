@@ -1,7 +1,7 @@
 // #6149 — 390px phone chat header cleanup + warm-glow scroll edge + return-focus handoff verification:
 //   - No standalone `>` chevron or quota/usage pills crowding the title line
 //   - Title column keeps at least 170px at 390px with a call shortcut — 8-char 「主微软审核机器人」 fits unclipped
-//   - Back, Only-Me icon switch, Call and More touch targets are each >= 44x44 and non-overlapping
+//   - Only Back and More remain on the phone by default, each >= 44x44 and non-overlapping
 //   - warm-glow theme (?glowSim=native) keeps transparent header over continuous warm glow + 10px edge scroll fade
 //   - Keyboard two-step handoff (identity / more → ChatInfoPanel → ChatContextPopover → Esc) restores exact trigger
 //   - Desktop direct click/activation on valid ChatContextRingButton → ChatContextPopover → Esc restores ring focus
@@ -95,13 +95,13 @@ try {
     assert.equal(result.hasScrollFade, true, 'header bottom scroll fade is present');
     assert.ok(result.titleCol && result.titleCol.w >= 170, `title column has generous width (${result.titleCol?.w})`);
     assert.equal(result.call, null, 'top-right chat-header-call entry is hidden (#6660)');
-    for (const key of ['back', 'onlyMe', 'more']) {
+    assert.equal(result.onlyMe, null, 'no redundant person button on mobile');
+    for (const key of ['back', 'more']) {
       const b = result[key];
       assert.ok(b && b.w >= 43.5 && b.h >= 43.5, `${key} touch target >= 44x44 (${b?.w}x${b?.h})`);
     }
     assert.ok(result.back.r <= result.identity.x + 0.5, 'back and identity do not overlap');
-    assert.ok(result.identity.r <= result.onlyMe.x + 0.5, 'identity and onlyMe do not overlap');
-    assert.ok(result.onlyMe.r <= result.more.x + 0.5, 'onlyMe and more do not overlap');
+    assert.ok(result.identity.r <= result.more.x + 0.5, 'identity and more do not overlap');
     await page.screenshot({ path: `${OUT}/phone-${theme}.png` });
 
     if (theme === 'light') {
@@ -202,6 +202,7 @@ try {
     });
     console.log(`phone-warm-glow-${theme}-scrolled`, warmMetrics);
     assert.equal(warmMetrics.titleText, '主微软审核机器人', '8-char alias rendered');
+    assert.equal(warmMetrics.onlyMe, null);
     assert.equal(warmMetrics.titleClipped, false, `8-char alias 「主微软审核机器人」 must NOT clip (scrollWidth=${warmMetrics.titleScrollWidth}, clientWidth=${warmMetrics.titleClientWidth})`);
     assert.ok(warmMetrics.titleCol && warmMetrics.titleCol.w >= 170, `title column >= 170px (${warmMetrics.titleCol?.w})`);
     assert.equal(warmMetrics.hasMobileWindowGlow, true, 'warm-glow MobileWindowGlow layer is active');

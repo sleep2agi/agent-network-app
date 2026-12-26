@@ -1,11 +1,12 @@
 import { type ComponentProps, memo, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { HubTask } from './api';
+import AliasAvatar from './AliasAvatar';
 import DialogFrame, { useDialogReveal } from './DialogFrame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
-import { peerActivity, peerPreview, peerTimeline, recentPeerActions, recordPeerReport, type PeerToolReport } from './peer-task-activity';
+import { peerActivity, peerPreview, peerRequestParts, peerTimeline, recentPeerActions, recordPeerReport, type PeerToolReport } from './peer-task-activity';
 import { compactId } from './server-stats';
 import { colors, radius, weight } from './theme';
 import { Text } from './ui-text';
@@ -79,7 +80,33 @@ function TaskReference({ id, expanded }: { id: string; expanded: boolean }) {
 // node-to-node message in a long conversation.
 function PeerDialog(props: ComponentProps<typeof DialogFrame>) {
   const { width } = useWindowDimensions();
-  return <DialogFrame {...props} maxWidth={552} cardPadding={width >= 600 ? 22 : 16} trapFocus />;
+  const phone = width < 600;
+  return <DialogFrame {...props} bottomSheet={phone} maxWidth={phone ? width : 520}
+    cardPadding={width < 360 ? 16 : phone ? 20 : 24} trapFocus />;
+}
+
+function RequestPreview({ text, secondary }: { text: string; secondary: boolean }) {
+  const { t } = useTranslation();
+  const s = useMemo(makeStyles, []);
+  const [expanded, setExpanded] = useState(false);
+  const { subject, body, short } = peerRequestParts(text);
+  const toggle = t(expanded ? 'chat.peer.lessReports' : 'chat.peer.showRequest');
+  return (
+    <View style={s.section} testID="chat-peer-request">
+      <View style={s.sectionTitle}>
+        <Text style={subject && !secondary ? s.subject : s.heading}>{subject || t('chat.peer.request')}</Text>
+        {short !== body ? (
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded }} accessibilityLabel={toggle}
+            testID="chat-peer-request-toggle" onPress={() => setExpanded(value => !value)}
+            style={({ pressed }) => [s.toggle, pressed && { opacity: 0.7 }]}>
+            <Text dense style={s.toggleText}>{toggle}</Text>
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} />
+          </Pressable>
+        ) : null}
+      </View>
+      <Text selectable style={[s.text, secondary && s.secondary]}>{expanded ? body : short}</Text>
+    </View>
+  );
 }
 
 function reportIcon(action: string): ComponentProps<typeof Ionicons>['name'] {
@@ -105,11 +132,13 @@ function RecentActions({ reports }: { reports: PeerToolReport[] }) {
   const toggleLabel = expanded ? t('chat.peer.lessReports') : t('chat.peer.showReports', { n: reports.length });
   const multipleDays = new Set(reports.flatMap(row =>
     row.at === null ? [] : [new Date(row.at).toDateString()])).size > 1;
+  const single = rows.length === 1;
+  const canExpand = reports.length > rows.length;
   return (
     <View testID="chat-peer-reports" style={s.reports}>
-      <View style={s.reportsTitle}>
+      {!single ? <View style={s.reportsTitle}>
         <Text style={s.heading}>{t('chat.peer.reported')}</Text>
-        {expanded || rows.length < reports.length ? (
+        {expanded || canExpand ? (
           <Pressable testID="chat-peer-reports-toggle" accessibilityRole="button" accessibilityState={{ expanded }}
             accessibilityLabel={t('chat.peer.reported') + ' · ' + toggleLabel}
             onPress={() => setExpanded(value => !value)}
@@ -118,12 +147,12 @@ function RecentActions({ reports }: { reports: PeerToolReport[] }) {
             <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} />
           </Pressable>
         ) : null}
-      </View>
+      </View> : null}
       {rows.map(({ report, count }, i) => {
         const failed = report.phase === 'error';
         const label = [failed && t('chat.peer.error'), t('chat.peer.' + report.action)].filter(Boolean).join(' · ');
-        return (
-          <View key={i} style={s.reportRow} testID="chat-peer-report-row">
+        const row = (
+          <View key={i} style={[s.reportRow, single && s.singleReport]} testID="chat-peer-report-row">
             <Ionicons name={failed ? 'alert-circle-outline' : reportIcon(report.action)}
               size={16} color={failed ? colors.failed : colors.textSecondary} />
             <Text style={[s.reportText, failed && { color: colors.failed }]}>
@@ -133,7 +162,17 @@ function RecentActions({ reports }: { reports: PeerToolReport[] }) {
             {report.at !== null ? (
               <Text dense style={s.time}>{multipleDays ? localTimestamp(report.at) : localTimestamp(report.at).slice(-8)}</Text>
             ) : null}
+            {single && canExpand ? <Ionicons name="chevron-down" size={16} color={colors.textSecondary} /> : null}
           </View>
+        );
+        if (!single || !canExpand) return row;
+        return (
+          <Pressable key={i} testID="chat-peer-reports-toggle" onPress={() => setExpanded(true)}
+            accessibilityRole="button" accessibilityState={{ expanded: false }}
+            accessibilityLabel={[label, report.target, toggleLabel].filter(Boolean).join(' · ')}
+            style={({ pressed }) => pressed && { opacity: 0.7 }}>
+            {row}
+          </Pressable>
         );
       })}
     </View>
@@ -193,14 +232,15 @@ function PeerTaskActivity({ task, outgoing, request, result, folded }: {
   const s = useMemo(makeStyles, []);
   const [open, setOpen] = useState(false);
   const { state, count, action } = peerActivity(task);
-  const error = state === 'failed' || state === 'timeout';
+  const error = state === 'failed' || state === 'timeout' || state === 'queueExpired';
   const done = state === 'completed' || state === 'replied';
   const status = t('chat.peer.' + state);
   const accent = error ? colors.failed : done || state === 'canceled' ? colors.textSecondary : colors.accent;
   const label = (item: NonNullable<typeof action>) =>
     [t('chat.peer.' + item.action), item.target].filter(Boolean).join(' ');
-  const latest = action?.phase === 'done' ? t('chat.peer.done')
-    : action?.phase === 'error' ? t('chat.peer.error') : action ? label(action) : status;
+  const step = action?.phase === 'done' ? t('chat.peer.lastDone')
+    : action?.phase === 'error' ? t('chat.peer.lastError') : '';
+  const latest = step || (action ? label(action) : status);
   const from = task.from_name?.trim() || task.from_node_id;
   const to = task.to_name?.trim() || task.to_node_id;
   const summary = [to, latest, count ? t('chat.peer.count', { n: count }) : null].filter(Boolean).join(' · ');
@@ -216,11 +256,9 @@ function PeerTaskActivity({ task, outgoing, request, result, folded }: {
   const timeline = open ? peerTimeline(task) : null;
   const replyText = open ? peerPreview(result) : '';
   const requestText = open ? peerPreview(request) : '';
-  const active = action && action.phase !== 'done' && action.phase !== 'error';
-  const updated = timeline?.stamps.find(row => row.key === 'latest');
-  const title = action ? label(action) : status;
-  const phase = action ? (active ? t('chat.peer.running') : latest) : '';
-  const activityTone = action?.phase === 'error' ? colors.failed : tone;
+  const route = open ? [from, to].filter(Boolean).join(' → ') : '';
+  const taskStatus = open && state === 'tool' ? t('chat.peer.running') : status;
+  const metadata = open ? [count ? t('chat.peer.count', { n: count }) : '', step].filter(Boolean).join(' · ') : '';
   return (
     <View style={[s.anchor, outgoing ? { alignItems: 'flex-end', marginRight: 44 } : { marginLeft: 44 }]}>
       <Pressable accessibilityRole="button" onPress={() => setOpen(true)} testID="chat-peer-task-open"
@@ -232,61 +270,49 @@ function PeerTaskActivity({ task, outgoing, request, result, folded }: {
         <Ionicons name="chevron-forward" size={13} color={colors.accent} />
       </Pressable>
       {timeline ? (
-        <PeerDialog title={t('chat.peer.title')} subtitle={[from, to].filter(Boolean).join(' → ')}
-          subtitleLayout="stacked" closeLabel={t('chat.peer.close')} onClose={() => setOpen(false)}
-          testID="chat-peer-task">
-          <View key={task.task_id} style={s.body}>
-            <View style={[s.overview, action && s.activeOverview]}>
-              {action ? (
-                <View style={s.activityIcon}>
-                  <Ionicons name={reportIcon(action.action)} size={20} color={activityTone} />
-                </View>
-              ) : (
-                <Ionicons name={done ? 'checkmark-circle' : error ? 'alert-circle' : state === 'canceled' ? 'close-circle' : 'time-outline'}
-                  size={17} color={tone} />
-              )}
-              <View style={s.activityCopy} testID="chat-peer-phase" accessibilityLiveRegion="polite">
-                <Text style={s.status}>{title}</Text>
-                {action ? (
-                  <View style={s.activityMeta}>
-                    <View style={[s.indicator, { backgroundColor: activityTone }]} />
-                    <Text dense style={[s.muted, { flexShrink: 1 }]}>
-                      {phase}{updated ? ' · ' + t('chat.peer.updated', { time: localTimestamp(updated.ms).slice(-8) }) : ''}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              {count ? <Text dense style={s.stepCount}>{t('chat.peer.count', { n: count })}</Text> : null}
-              {timeline.durationMs !== null ? (
-                <View style={s.elapsed} testID="chat-peer-duration">
-                  <Ionicons name="timer-outline" size={15} color={colors.textSecondary} />
-                  <Text dense style={s.muted}>{t('chat.peer.elapsed', { duration: elapsed(timeline.durationMs, t) })}</Text>
+        <PeerDialog title={t('chat.peer.title')} subtitleLayout="stacked" closeLabel={t('chat.peer.close')}
+          onClose={() => setOpen(false)} testID="chat-peer-task"
+          heading={(
+            <View style={s.handoff}>
+              {from && to ? (
+                <View style={s.pair} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
+                  <AliasAvatar alias={from} size={32} borderless />
+                  <View style={s.recipient}><AliasAvatar alias={to} size={32} borderless /></View>
                 </View>
               ) : null}
+              <View style={s.identity}>
+                <Text numberOfLines={2} accessibilityLabel={route || t('chat.peer.title')} style={s.route}>
+                  {route || t('chat.peer.title')}
+                </Text>
+                <View style={s.overview} testID="chat-peer-phase" accessibilityLiveRegion="polite">
+                  <View style={s.state}>
+                    <View style={[s.indicator, { backgroundColor: tone }]} />
+                    <Text dense style={s.status}>{taskStatus}</Text>
+                  </View>
+                  {metadata ? <Text dense style={[s.muted, step && action?.phase === 'error' && { color: colors.failed }]}>{metadata}</Text> : null}
+                  {timeline.durationMs !== null ? (
+                    <Text dense style={s.muted} testID="chat-peer-duration">{t('chat.peer.elapsed', { duration: elapsed(timeline.durationMs, t) })}</Text>
+                  ) : null}
+                </View>
+              </View>
             </View>
+          )}>
+          <View key={task.task_id} style={s.body}>
             {state === 'queued' && typeof task.queue_ahead === 'number' && task.queue_ahead > 0 ? (
               <Text style={s.text}>{t('chat.peer.ahead', { n: task.queue_ahead })}</Text>
             ) : null}
             {replyText ? (
-              <View style={[s.section, s.reply]} testID="chat-peer-result">
-                <View style={s.sectionTitle}>
-                  <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.accent} />
-                  <Text style={[s.heading, { color: colors.accent }]}>{t('chat.peer.result')}</Text>
-                </View>
+              <View style={s.section} testID="chat-peer-result">
+                <Text style={s.heading}>{t('chat.peer.result')}</Text>
                 <Text selectable style={s.text}>{replyText}</Text>
               </View>
             ) : null}
-            {requestText ? (
-              <View style={s.section} testID="chat-peer-request">
-                <View style={s.sectionTitle}>
-                  <Text style={s.heading}>{t('chat.peer.request')}</Text>
-                </View>
-                <Text selectable style={s.text}>{requestText}</Text>
-              </View>
-            ) : null}
-            {observed.length ? <RecentActions reports={observed} />
-              : !action && !replyText ? <Text style={s.muted}>{t('chat.peer.noSteps')}</Text> : null}
-            <ExecutionLog stamps={timeline.stamps} tone={tone} id={task.task_id} />
+            {requestText ? <RequestPreview text={requestText} secondary={!!replyText} /> : null}
+            {!observed.length && !action && !replyText ? <Text style={s.muted}>{t('chat.peer.noSteps')}</Text> : null}
+            <View>
+              {observed.length ? <RecentActions reports={observed} /> : null}
+              <ExecutionLog stamps={timeline.stamps} tone={tone} id={task.task_id} />
+            </View>
           </View>
         </PeerDialog>
       ) : null}
@@ -298,29 +324,31 @@ const makeStyles = () => StyleSheet.create({
   anchor: { alignItems: 'flex-start', minWidth: 0, marginVertical: -3 },
   link: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, borderRadius: radius.control },
   small: { fontSize: 12, lineHeight: 18 },
-  body: { gap: 12, paddingRight: Platform.OS === 'web' ? 4 : 0 },
-  overview: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, rowGap: 4 },
-  activeOverview: { backgroundColor: colors.tonalBg, borderRadius: radius.control, padding: 12, columnGap: 11 },
-  activityIcon: { alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: radius.item, backgroundColor: colors.card },
-  activityCopy: { minWidth: 0, flex: 1, gap: 2 },
-  activityMeta: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  indicator: { width: 6, height: 6, borderRadius: radius.mark },
-  status: { color: colors.text, fontWeight: weight.strong, fontSize: 15, lineHeight: 21, ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
-  stepCount: { color: colors.text, fontSize: 13, lineHeight: 20, fontWeight: weight.medium, fontVariant: ['tabular-nums'] },
-  elapsed: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 'auto' },
+  body: { gap: 14, paddingRight: Platform.OS === 'web' ? 2 : 0 },
+  handoff: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 12 },
+  pair: { flexDirection: 'row', alignItems: 'center' },
+  recipient: { marginLeft: -10, padding: 2, borderRadius: radius.pill, backgroundColor: colors.card },
+  identity: { flex: 1, minWidth: 0, gap: 3 },
+  route: { color: colors.text, fontSize: 15, lineHeight: 21, fontWeight: weight.strong, ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
+  overview: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 9, rowGap: 2 },
+  state: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
+  indicator: { width: 7, height: 7, borderRadius: radius.mark },
+  status: { color: colors.text, fontWeight: weight.medium, fontSize: 12, lineHeight: 18, flexShrink: 1 },
   reports: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   reportsTitle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 8 },
-  toggle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 4 },
+  toggle: { minWidth: 44, justifyContent: 'flex-end', flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 4 },
   toggleText: { fontSize: 12, fontWeight: weight.medium, color: colors.accent },
   reportRow: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 32, paddingVertical: 4 },
+  singleReport: { minHeight: 46, gap: 7 },
   reportText: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, lineHeight: 20, ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
   times: { color: colors.textSecondary, fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'], marginRight: 4 },
-  muted: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
-  section: { gap: 6 },
-  sectionTitle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  heading: { color: colors.textSecondary, fontSize: 13, lineHeight: 19, fontWeight: weight.strong, flexShrink: 1 },
-  reply: { padding: 12, backgroundColor: colors.tonalBg, borderRadius: radius.control },
-  text: { color: colors.text, fontSize: 14, lineHeight: 22, flexShrink: 1 },
+  muted: { color: colors.textSecondary, fontSize: 12, lineHeight: 18, flexShrink: 1 },
+  section: { gap: 4 },
+  sectionTitle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  heading: { color: colors.textSecondary, fontSize: 13, lineHeight: 19, fontWeight: weight.medium, flexShrink: 1 },
+  subject: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: weight.strong, flexShrink: 1 },
+  text: { color: colors.text, fontSize: 15, lineHeight: 23, ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
+  secondary: { fontSize: 14, lineHeight: 21, color: colors.textSecondary },
   log: { borderColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
   logHeader: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 46 },
   counter: { fontSize: 12, color: colors.textSecondary, paddingHorizontal: 6, borderRadius: radius.pill, backgroundColor: colors.subtleFill, lineHeight: 18 },

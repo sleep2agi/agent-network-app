@@ -2,10 +2,11 @@
  * #6143 / #6149 — 聊天顶栏「只看与我相关（Only Me）」极简切换开关与防误解空态组件。
  *
  * 形态：
- *   - iconOnly（手机 390px 及窄桌面）：44×44 热区，关＝线框人像（person-outline），
+ *   - dismissOnly（手机）：从聊天信息开启，仅筛选时显示「只看我 ×」。
+ *   - iconOnly（窄桌面）：44×44 热区，关＝线框人像（person-outline），
  *     开＝实心带勾人像（person + checkmark 角标）+ tonalBg（绝不仅靠颜色区分）。
  *   - 默认/compact（桌面宽屏）：保留图标 + 文本胶囊，开启态同样带勾 + tonalBg + 加粗。
- * 读屏统一报「只看与我相关，开/关」（role="switch"）。
+ * 桌面读屏报开关状态，手机已启用时读作「显示全部消息」。
  */
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -50,11 +51,13 @@ export function ChatOnlyMeToggle({
   enabled,
   compact = false,
   iconOnly = false,
+  dismissOnly = false,
   onToggle,
 }: {
   enabled: boolean;
   compact?: boolean;
   iconOnly?: boolean;
+  dismissOnly?: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
@@ -64,6 +67,21 @@ export function ChatOnlyMeToggle({
   const label = t(compact ? 'chat.onlyMe.short' : 'chat.onlyMe.label');
   const a11yLabel = t(enabled ? 'chat.onlyMe.a11yOn' : 'chat.onlyMe.a11yOff');
   const hint = t(enabled ? 'chat.onlyMe.hintOn' : 'chat.onlyMe.hintOff');
+
+  if (dismissOnly) {
+    return (
+      <Pressable onPress={onToggle} testID="chat-only-me-toggle" accessibilityRole="button"
+        accessibilityLabel={t('chat.onlyMe.showAll')} accessibilityHint={hint}
+        style={({ pressed }) => [styles.clearFilter, pressed && { opacity: 0.72 }]}>
+        <View style={styles.filterLabel}>
+          <Text dense numberOfLines={1} style={{ color: colors.accent, fontSize: 12, fontWeight: weight.medium }}>
+            {t('chat.onlyMe.short')}
+          </Text>
+          <Ionicons name="close" size={14} color={colors.accent} />
+        </View>
+      </Pressable>
+    );
+  }
 
   if (iconOnly) {
     return (
@@ -175,6 +193,11 @@ export function ChatOnlyMeEmptyState({
 }
 
 const makeStyles = () => StyleSheet.create({
+  clearFilter: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
+  filterLabel: {
+    flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, minHeight: 28,
+    backgroundColor: colors.tonalBg, borderRadius: radius.pill,
+  },
   iconBtn: {
     width: Math.max(44, ds(44)),
     height: Math.max(44, ds(44)),
