@@ -25,14 +25,23 @@ function fixture({ language, theme, scenario }) {
     version: 1, phase: 'delayed', queued_at: ago(5), reported_at: ago(2), deadline_at: ago(-25), next_update_at: ago(-5), waiting_ahead: 1,
   } };
   const many = Array.from({ length: 32 }, (_, i) => ({ ...peer, task_id: 'peer-' + i, content: '本周资料 ' + i, status: 'replied', result: '已完成', created_at: ago(i / 10) }));
-  window.__chatTasksFixture = scenario === 'older' ? [...many, mine, done] : scenario === 'empty' ? [peer] : [peer, queue, mine, done];
+  window.__chatTasksFixture = scenario === 'fresh' ? []
+    : scenario === 'older' ? [...many, mine, done] : scenario === 'empty' ? [peer] : [peer, queue, mine, done];
   window.__chatTasksPaged = true;
   window.userReads = 0;
+  window.configReads = 0;
   window.writes = 0;
   window.__routeOverride = (u, body, method) => {
     if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
-    if (method === 'POST' && u.pathname.startsWith('/api/task')) window.writes++;
+    if (scenario === 'fresh' && u.pathname === '/api/nodes/n_sweep_a/config') {
+      window.configReads++;
+      return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime,
+        config_revision: 0, config_update_capable: true, flags: {},
+        multi_session: { version: 1, can_manage: true, supervised: true, enabled: false,
+          max_slots: 1, primary_slot: 1, waiting: 0, slots: [] } };
+    }
+    if (method === 'POST' && (u.pathname.startsWith('/api/task') || body?.includes('update_node_config'))) window.writes++;
     if (u.pathname === '/api/tasks' && u.searchParams.get('from_name') === 'tester' && u.searchParams.get('to_name') === node.alias) {
       window.userReads++;
       if (u.searchParams.get('network_id') !== 'net-sweep') throw Error('unscoped read');
@@ -59,18 +68,36 @@ async function check(scenario, width, height, theme, language = 'zh') {
     await page.goto(web.url + (phone ? '?safeAreaSim=27,0,17,0' : ''), { waitUntil: 'domcontentloaded' });
     await page.locator('[data-agent-alias="示例-A"]').first().click();
     const id = s => page.getByTestId(s);
-    await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
+    if (scenario === 'fresh') {
+      await id('chat-starter-empty').waitFor();
+      // The Codex model picker already reads node config once on first paint.
+      await page.waitForFunction(() => window.configReads > 0);
+    } else await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
     assert.equal(await id('chat-my-tasks').count(), 0);
     assert.equal(await page.evaluate(() => window.userReads), 0);
     await id('chat-only-me-toggle').click();
     await id('chat-my-tasks-toggle').waitFor();
     await page.evaluate(() => document.fonts.ready);
-    if (scenario !== 'empty' && language === 'zh') await id('chat-my-tasks-toggle').getByText(/进行中 1/).waitFor();
+    if (scenario === 'fresh') {
+      assert.equal(await id('parallel-sessions').count(), 0);
+      assert.equal(await page.evaluate(() => window.configReads), 1);
+    }
+    if (scenario !== 'fresh' && scenario !== 'empty' && language === 'zh') await id('chat-my-tasks-toggle').getByText(/进行中 1/).waitFor();
     await snap('bar');
     await id('chat-my-tasks-toggle').click();
     const box = id('chat-my-tasks-list');
     await box.waitFor();
-    if (scenario === 'empty') {
+    if (scenario === 'fresh') {
+      await id('parallel-toggle').click();
+      assert.equal(await page.evaluate(() => window.configReads), 2);
+      const control = id('parallel-switch').locator('input');
+      assert.equal(await control.isChecked(), false);
+      await control.press('Space');
+      await id('parallel-limit-3').click();
+      await id('parallel-cancel').click();
+      assert.equal(await control.isChecked(), false);
+      await id('chat-starter-empty').waitFor();
+    } else if (scenario === 'empty') {
       assert.match(await box.innerText(), /这里会显示/);
     } else {
       await id('chat-my-task-mine').waitFor();
@@ -117,6 +144,7 @@ try {
   await check('normal',390,844,'light');
   await check('normal',320,670,'dark','en');
   await check('normal',1440,900,'dark');
+  await check('fresh',390,844,'light');
   await check('empty',390,844,'light');
   await check('older',390,844,'light');
 } finally { await browser.close(); await web.close(); }

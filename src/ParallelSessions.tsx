@@ -179,6 +179,12 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
       </View>
       <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
     </Pressable>
+    {notice && (show || notice !== 'unavailable') && <View style={{ paddingBottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+      <Text accessibilityLiveRegion="polite" testID="parallel-notice" style={[hint, { flex: 1,
+        color: notice === 'applied' ? colors.running : notice === 'rejected' ? colors.failed : colors.textSecondary }]}>{t('parallel.' + notice)}</Text>
+      {notice !== 'pending' && notice !== 'applied' && <Pressable accessibilityRole="button" onPress={() => void refresh()}
+        style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
+    </View>}
     {state?.enabled && <View style={{ paddingBottom: spacing.sm }}>
       {Array.from({ length: state.max_slots }, (_, i) => {
         const slot = state.slots.find(s => s.slot === i + 1);
@@ -235,12 +241,6 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
           <Text style={[label, { color: colors.onAccent }]}>{t('parallel.apply')}</Text>
         </Pressable>
       </View>}
-    </View>}
-    {notice && (show || notice !== 'unavailable') && <View style={{ paddingBottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-      <Text accessibilityLiveRegion="polite" testID="parallel-notice" style={[hint, { flex: 1,
-        color: notice === 'applied' ? colors.running : notice === 'rejected' ? colors.failed : colors.textSecondary }]}>{t('parallel.' + notice)}</Text>
-      {notice !== 'pending' && notice !== 'applied' && <Pressable accessibilityRole="button" onPress={() => void refresh()}
-        style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
     </View>}
   </View>;
 }

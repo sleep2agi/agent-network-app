@@ -6904,7 +6904,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           currentUsername={currentUsername} currentUserId={currentUserId} messages={visibleMessages}
           node={idle} page={queuePage} counts={execution} onLocate={goToMessage} />
       ) : null}
-      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder) ? (
+      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder || !!matchedControlNodeId) ? (
         <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
           cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
           currentUsername={effectiveOnlyMeUsername} currentUserId={currentUserId}
