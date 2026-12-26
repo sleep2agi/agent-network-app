@@ -8,7 +8,7 @@ import { Ionicons } from './icons';
 import { taskCaption } from './node-task-progress';
 import { taskPreview } from './node-task-view';
 import type { NodeTaskRow } from './node-tasks';
-import { sessionBusy, sessionLimits, sessionOccupancy, confirmationStillCurrent, currentSetting, primaryBody, sessionBlock, sessionResult, sessionSlots,
+import { sessionBusy, sessionLimits, sessionOccupancy, confirmationStillCurrent, currentSetting, primaryBody, sessionBlock, sessionResult, sessionSlots, settingsSlots,
   type ParallelDraft, type SessionCapacity, type SessionRequest, type SessionSlot } from './parallel-sessions';
 import { colors, radius, spacing, type as size, weight } from './theme';
 import { uiScale } from './ui-scale';
@@ -83,7 +83,7 @@ export function ParallelSlots({ slots, onLocate, width, prefix = 'parallel' }: P
   const icons = { running: 'play-circle-outline', verifying: 'shield-checkmark-outline', repairing: 'build-outline', idle: 'ellipse-outline' } as const;
   const small = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
   // Only place slots side by side when all of them fit at the user's text size.
-  const tiles = width >= slots.length * 222 * Math.max(1, uiScale().fontMultiplier);
+  const tiles = slots.length > 1 && width >= slots.length * 222 * Math.max(1, uiScale().fontMultiplier);
   const inline = !tiles && width >= 560;
   return <View style={{ flexDirection: tiles ? 'row' : 'column', gap: tiles ? spacing.sm : 0 }}>
     {slots.map(({ number, phase, row, retiring }) => {
@@ -128,6 +128,39 @@ export function ParallelSlots({ slots, onLocate, width, prefix = 'parallel' }: P
       </Pressable>;
     })}
   </View>;
+}
+
+function SessionDetails({ slots, onLocate, width, live, codex }: Pick<Props, 'onLocate'> & {
+  slots: readonly SessionSlot[]; width: number; live: boolean; codex: boolean;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [help, setHelp] = useState(false);
+  const { visible, idle } = settingsSlots(slots, expanded);
+  const hint = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
+  const action = { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44, maxWidth: '100%' } as const;
+  return <>
+    <ParallelSlots slots={visible} onLocate={onLocate} width={width} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}>
+      {idle > 1 && <Pressable testID="parallel-idle-toggle" accessibilityRole="button" accessibilityState={{ expanded }}
+        aria-expanded={expanded} onPress={() => setExpanded(!expanded)} style={action}>
+        <Text style={[hint, { flexShrink: 1 }]}>{t('parallel.idleWorkers', { n: idle })}</Text>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
+      </Pressable>}
+      <Pressable testID="parallel-help-toggle" accessibilityRole="button" accessibilityState={{ expanded: help }}
+        aria-expanded={help} onPress={() => setHelp(!help)} style={[action, { marginLeft: 'auto' }]}>
+        <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
+        <Text style={[hint, { flexShrink: 1 }]}>{t('parallel.guide')}</Text>
+      </Pressable>
+    </View>
+    {help && <View testID="parallel-help" style={{ gap: spacing.xs, paddingBottom: spacing.sm }}>
+      <Text style={hint}>{t('parallel.help')}</Text>
+      {live && <Text style={hint}>{t('parallel.live')}</Text>}
+      <Text style={hint}>{t('parallel.cost')}</Text>
+      {codex && <Text style={hint}>{t('parallel.codexPin')}</Text>}
+      <Text style={hint}>{t('parallel.pin')}</Text>
+    </View>}
+  </>;
 }
 
 function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsOnly, readConfig, preview }: Props & { nodeId: string }) {
@@ -251,6 +284,8 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
   const show = open || (!settingsOnly && !!state?.enabled);
   const freshAfterRestart = /^(?:antigravity(?:-acp|-sdk|-cli)?|agy)$/i.test(node?.runtime ?? '');
   const codex = ['codex', 'codex-sdk', 'codex-app-server', 'codex-app-server-sdk'].includes(node?.runtime ?? '');
+  const impact = liveResize && dirty && draft && state
+    ? t(draft.maxWriteWorkers < state.max_slots ? 'parallel.lower' : 'parallel.raise') : null;
   return <View testID="parallel-sessions" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{
     marginBottom: settingsOnly ? 0 : spacing.sm, paddingHorizontal: spacing.md,
     ...(settingsOnly === 'chat' ? { marginHorizontal: spacing.lg, marginTop: spacing.md } : {}),
@@ -268,13 +303,13 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
       }}
       style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', minHeight: 46 }}>
       <Ionicons name="layers-outline" size={17} color={summary?.enabled ? colors.accent : colors.textSecondary} />
-      <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.md : 1,
-        alignItems: wide ? 'center' : 'flex-start', paddingVertical: spacing.sm }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+      <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm,
+        alignItems: 'center', paddingVertical: spacing.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}>
           <Text style={label}>{t('parallel.title')}</Text>
           <Text style={hint}>{t('parallel.experimental')}</Text>
         </View>
-        {(!folded || summary) && <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: wide ? 'auto' : 0,
+        {(!folded || summary) && <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: 'auto', fontVariant: ['tabular-nums'],
           color: !folded && summary?.enabled && (summary.waiting || summary.slots.length >= summary.max_slots) ? colors.blocked : colors.textSecondary }]}>
           {summary?.enabled ?
             folded ? t('parallel.enabled', { n: summary.max_slots }) :
@@ -291,7 +326,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
       {notice !== 'pending' && notice !== 'applied' && <Pressable accessibilityRole="button" onPress={() => void refresh()}
         style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
     </View>}
-    {open && <View style={{ paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm }}>
+    {open && <View style={{ paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm }}>
       {!loading && block && notice !== block && <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
         <Ionicons name={block === 'busy' || block === 'pending' ? 'time-outline' : 'information-circle-outline'}
           size={16} color={colors.textSecondary} />
@@ -301,18 +336,25 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.xl : spacing.sm }}>
           <View style={{ flex: wide ? 1 : undefined, gap: spacing.xs }}>
             <SwitchRow disabled={!canToggle}>
-              <Text style={[label, { flex: 1 }]}>{t('parallel.enable')}</Text>
+              <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>
+                <Text style={label}>{t('parallel.enable')}</Text>
+                {liveResize && busy && canEdit && <Text style={hint}>{t('parallel.liveBusy')}</Text>}
+              </View>
               <AppSwitch hitSlop={12} testID="parallel-switch" accessibilityLabel={t('parallel.enable')} value={proposed.enabled} disabled={!canToggle}
                 onValueChange={enabled => edit({ ...proposed, enabled })} />
             </SwitchRow>
-            <Text style={hint}>{t(liveResize ? busy ? 'parallel.liveBusy' : 'parallel.live'
-              : freshAfterRestart ? 'parallel.renew' : dirty && !proposed.enabled ? 'parallel.disable' : 'parallel.help')}</Text>
+            {!liveResize && <Text style={hint}>{t(freshAfterRestart ? 'parallel.renew'
+              : dirty && !proposed.enabled ? 'parallel.disable' : 'parallel.help')}</Text>}
           </View>
           {proposed.enabled && <View style={{ width: wide ? state.live_resize_max ? 344 : 260 : '100%', gap: spacing.sm }}>
-            <Text style={label}>{t('parallel.limit')}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.sm }}>
+              <Text style={label}>{t('parallel.limitTitle')}</Text>
+              <Text testID="parallel-composition" style={hint}>{t(proposed.maxWriteWorkers === 2 ? 'parallel.pair' : 'parallel.composition',
+                { n: proposed.maxWriteWorkers - 1 })}</Text>
+            </View>
             <View accessibilityRole="radiogroup" accessibilityLabel={t('parallel.limit')}
-              onLayout={e => setWrapLimits(e.nativeEvent.layout.width < 332)}
-              style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
+              onLayout={e => setWrapLimits(e.nativeEvent.layout.width < 7 * 44)}
+              style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -spacing.xs, backgroundColor: colors.bg, borderRadius: radius.control }}>
               {sessionLimits(state).map(n => {
                 const selected = n === proposed.maxWriteWorkers;
                 return <Pressable key={n} accessibilityRole="radio" aria-checked={selected} accessibilityState={{ selected, checked: selected, disabled: !canEdit }}
@@ -320,36 +362,47 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
                   testID={'parallel-limit-' + n} accessibilityLabel={t('parallel.count', { n })} disabled={!canEdit}
                   onPress={() => edit({ ...proposed, maxWriteWorkers: n })}
                   style={{ flexGrow: 1, flexBasis: wrapLimits && state.live_resize_max ? '22%' : 0,
-                    minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item,
-                    backgroundColor: selected ? colors.tonalBg : colors.bg, borderWidth: 1, borderColor: selected ? colors.accent : colors.border }}>
-                  <Text style={[label, { color: selected ? colors.accent : colors.text }]}>{n}</Text>
+                    minWidth: 44, minHeight: 44, justifyContent: 'center', padding: spacing.xs }}>
+                  <View style={{ minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item,
+                    backgroundColor: selected ? colors.card : 'transparent', borderWidth: 1, borderColor: selected ? colors.accent : 'transparent' }}>
+                    <Text style={[label, { fontVariant: ['tabular-nums'], color: selected ? colors.accent : colors.textSecondary }]}>{n}</Text>
+                  </View>
                 </Pressable>;
               })}
             </View>
-            <Text testID="parallel-composition" style={hint}>{t(proposed.maxWriteWorkers === 2 ? 'parallel.pair' : 'parallel.composition',
-              { n: proposed.maxWriteWorkers - 1 })}</Text>
           </View>}
         </View>
         {proposed.enabled && !state.live_resize_max && !block && <Text style={hint}>{t('parallel.legacy')}</Text>}
-        {liveResize && busy && <Text style={hint}>{t('parallel.live')}</Text>}
-        {proposed.enabled && <Text style={hint}>
-          {[canEdit && t('parallel.cost'), codex && t('parallel.codexPin'), t('parallel.pin')].filter(Boolean).join(' ')}
+        {proposed.enabled && !liveResize && canEdit && <Text style={hint}>
+          {[t('parallel.cost'), !state.enabled && codex && t('parallel.codexPin')].filter(Boolean).join(' ')}
         </Text>}
       </View>}
       {loading && <ActivityIndicator color={colors.textSecondary} />}
-      {dirty && <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: wide ? 'flex-end' : 'stretch' }}>
-        <Pressable accessibilityRole="button" testID="parallel-cancel" onPress={() => edit(null)}
-          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md }}>
-          <Text style={label}>{t('parallel.cancel')}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" testID="parallel-save" disabled={!canApply} accessibilityState={{ disabled: !canApply }} onPress={() => void submit()}
-          style={{ flex: wide ? undefined : 1, paddingHorizontal: spacing.lg, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.item, opacity: canApply ? 1 : 0.5, backgroundColor: colors.accent }}>
-          <Text style={[label, { color: colors.onAccent }]}>{t(liveResize ? 'parallel.resize' : 'parallel.apply')}</Text>
-        </Pressable>
+      {dirty && <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>
+        {impact && state && draft && <View testID="parallel-change" accessible accessibilityLiveRegion="polite"
+          accessibilityLabel={[t('parallel.change', { from: state.max_slots, to: draft.maxWriteWorkers }), impact].join(' · ')}
+          style={{ flexGrow: 1, flexBasis: 100, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>
+          <Text style={[label, { fontVariant: ['tabular-nums'] }]}>{state.max_slots} → {draft.maxWriteWorkers}</Text>
+          <Text style={hint}>{impact}</Text>
+        </View>}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, justifyContent: 'flex-end', marginLeft: 'auto', maxWidth: '100%' }}>
+          <Pressable accessibilityRole="button" testID="parallel-cancel" onPress={() => edit(null)}
+            style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: spacing.sm }}>
+            <Text style={[label, { color: colors.textSecondary, fontWeight: weight.medium }]}>{t('parallel.cancel')}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" testID="parallel-save" disabled={!canApply} accessibilityState={{ disabled: !canApply }} onPress={() => void submit()}
+            style={{ minHeight: 44, maxWidth: '100%', justifyContent: 'center', opacity: canApply ? 1 : 0.5 }}>
+            <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, minHeight: 36,
+              justifyContent: 'center', borderRadius: radius.control, backgroundColor: colors.accent }}>
+              <Text style={[label, { color: colors.onAccent, textAlign: 'center' }]}>{t(liveResize ? 'parallel.resize' : 'parallel.apply')}</Text>
+            </View>
+          </Pressable>
+        </View>
       </View>}
     </View>}
-    {show && state?.enabled && <View style={{ paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
-      <ParallelSlots slots={slots} onLocate={onLocate} width={width - 2 * spacing.md} />
+    {show && state?.enabled && <View style={{ paddingTop: spacing.sm, paddingBottom: open ? 0 : spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
+      {open ? <SessionDetails slots={slots} onLocate={onLocate} width={width - 2 * spacing.md} live={!!state.live_resize_max} codex={codex} />
+        : <ParallelSlots slots={slots} onLocate={onLocate} width={width - 2 * spacing.md} />}
     </View>}
   </View>;
 }

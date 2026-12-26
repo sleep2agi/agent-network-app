@@ -135,6 +135,14 @@ export function taskRef(taskId: string) {
 
 export type SessionSlot = { number: number; phase: Phase | 'idle'; retiring?: true; row?: NodeTaskRow };
 
+// Only condense repeated empty rows. Never renumber the runtime's slots or
+// hide the primary, a task without a visible message, or a draining worker.
+export function settingsSlots(slots: readonly SessionSlot[], expanded: boolean) {
+  const pinned = slots.filter(s => s.number === 1 || s.phase !== 'idle' || s.retiring);
+  const idle = slots.length - pinned.length;
+  return { visible: expanded || idle < 2 ? slots : pinned, idle };
+}
+
 /** Runtime reports omit idle slots and may arrive out of order. Never guess by task order. */
 export function sessionSlots(state: SessionCapacity, rows: readonly NodeTaskRow[]): SessionSlot[] {
   const visible = new Map<string, NodeTaskRow>();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { NodeConfigRead } from './api';
 import { chatCapacity, sessionBusy, sessionLimits, visibleSlots, parallelMessage, parallelTarget, primaryBody, sessionOccupancy, confirmationStillCurrent, currentSetting,
-  readCapacity, sessionBlock, sessionResult, sessionSlots, taskRef, type SessionRequest } from './parallel-sessions';
+  readCapacity, sessionBlock, sessionResult, sessionSlots, settingsSlots, taskRef, type SessionRequest } from './parallel-sessions';
 
 const off = { version: 1, primary_slot: 1, enabled: false, max_slots: 1, waiting: 0, slots: [], can_manage: true, supervised: true };
 const three = { ...off, enabled: true, max_slots: 3, slots: [{ slot: 1, phase: 'running' }, { slot: 3, phase: 'repairing' }] };
@@ -14,6 +14,13 @@ const confirmed: NodeConfigRead = { ...node, config_revision: 8,
   last_update: { update_id: 'A', status: 'applied', terminal: true }, multi_session: readCapacity(three) };
 
 assert.equal(sessionBlock(node), null);
+const mixed = sessionSlots(readCapacity({ ...three, live_resize_max: 8, max_slots: 6,
+  slots: [{ slot: 8, phase: 'running' }, { slot: 2, phase: 'verifying' }, { slot: 5, phase: 'repairing' }] })!, []);
+assert.deepEqual(settingsSlots(mixed, false).visible.map(s => s.number), [1, 2, 5, 8]);
+assert.equal(settingsSlots(mixed, false).idle, 3);
+assert.equal(settingsSlots(mixed, true).visible, mixed);
+const oneIdle = sessionSlots(readCapacity(three)!, []);
+assert.equal(settingsSlots(oneIdle, false).visible, oneIdle);
 assert.equal(confirmationStillCurrent(node, 7), true);
 assert.equal(confirmationStillCurrent(node, 6), false);
 assert.equal(confirmationStillCurrent(confirmed, 8), false); // busy beats a stale receipt
