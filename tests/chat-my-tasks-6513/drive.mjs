@@ -34,11 +34,11 @@ function fixture({ language, theme, scenario }) {
   window.__routeOverride = (u, body, method) => {
     if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
-    if (scenario === 'fresh' && u.pathname === '/api/nodes/n_sweep_a/config') {
+    if (['direct', 'member', 'fresh'].includes(scenario) && u.pathname === '/api/nodes/n_sweep_a/config') {
       window.configReads++;
       return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime,
         config_revision: 0, config_update_capable: true, flags: {},
-        multi_session: { version: 1, can_manage: true, supervised: true, enabled: false,
+        multi_session: { version: 1, can_manage: scenario !== 'member', supervised: true, enabled: false,
           max_slots: 1, primary_slot: 1, waiting: 0, slots: [] } };
     }
     if (method === 'POST' && (u.pathname.startsWith('/api/task') || body?.includes('update_node_config'))) window.writes++;
@@ -75,6 +75,44 @@ async function check(scenario, width, height, theme, language = 'zh') {
     } else await page.getByText(scenario === 'older' ? '本周资料 0' : '整理其他项目的资料').first().waitFor();
     assert.equal(await id('chat-my-tasks').count(), 0);
     assert.equal(await page.evaluate(() => window.userReads), 0);
+    if (scenario === 'direct' || scenario === 'member') {
+      // No "only me" filter, no read of other senders' tasks, no implicit write.
+      await id('chat-header-more').or(id('chat-tool-more')).first().click();
+      const info = id('chat-info-panel');
+      const toggle = info.getByTestId('parallel-toggle');
+      await toggle.waitFor();
+      const reads = await page.evaluate(() => window.configReads);
+      assert.equal(await info.getByTestId('parallel-switch').count(), 0);
+      await snap('shortcut');
+      await toggle.click();
+      const control = info.getByTestId('parallel-switch').locator('input');
+      await control.waitFor({ state: 'attached' });
+      assert.equal(await page.evaluate(() => window.configReads), reads + 1);
+      assert.equal(await control.isChecked(), false);
+      if (scenario === 'member') {
+        assert.ok(await control.isDisabled());
+        await info.getByTestId('parallel-reason').waitFor();
+      } else {
+        await control.press('Space');
+        await info.getByTestId('parallel-limit-4').click();
+        await snap('settings');
+        await info.getByTestId('parallel-cancel').click();
+        assert.equal(await control.isChecked(), false);
+      }
+      await toggle.click();
+      await id('chat-info-row-node').click();
+      await info.waitFor({ state: 'hidden' });
+      await id('parallel-toggle').click();
+      await id('parallel-reason').waitFor();
+      if (scenario === 'direct') assert.match(await id('parallel-reason').innerText(), /聊天右上角/);
+      assert.ok(await id('parallel-switch').locator('input').isDisabled());
+      await snap('overview');
+      assert.deepEqual(await page.evaluate(() => [window.userReads, window.writes]), [0, 0]);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(errors, []);
+      console.log('PASS', scenario, width, language);
+      return;
+    }
     await id('chat-only-me-toggle').click();
     await id('chat-my-tasks-toggle').waitFor();
     await page.evaluate(() => document.fonts.ready);
@@ -141,6 +179,9 @@ async function check(scenario, width, height, theme, language = 'zh') {
   } finally { await ctx.close(); }
 }
 try {
+  await check('direct',390,844,'light');
+  await check('direct',1440,900,'dark');
+  await check('member',320,670,'dark','en');
   await check('normal',390,844,'light');
   await check('normal',320,670,'dark','en');
   await check('normal',1440,900,'dark');

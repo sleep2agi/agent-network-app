@@ -348,6 +348,7 @@ import ChatSearchPanel from './ChatSearchPanel';
 import { useExecutionCounts } from './use-execution-counts';
 import { NodeExecutionCount } from './NodeExecutionCount';
 import { ChatMyTasks } from './ChatMyTasks';
+import { ParallelSettingsEntry } from './ParallelSessions';
 import { ChatQueueReturn } from './ChatQueueReturn';
 import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
@@ -8288,6 +8289,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         visible={infoOpen}
         presentation={chatInfoPresentation({ desktop, hideBack })}
         groups={infoGroups}
+        parallelSettings={infoOpen && foreground && matchedControlNodeId ? (
+          <ParallelSettingsEntry placement="chat" cfg={cfg} nodeId={matchedControlNodeId} alias={alias} runtime={targetRuntime} />
+        ) : null}
         alias={alias}
         subtitle={subtitle}
         statusTone={chatInfoStatusTone}
