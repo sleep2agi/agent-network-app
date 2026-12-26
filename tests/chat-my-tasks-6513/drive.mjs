@@ -172,7 +172,15 @@ async function check(scenario, width, height, theme, language = 'zh') {
       console.log('PASS', scenario, width, language);
       return;
     }
-    await id('chat-only-me-toggle').click();
+    if (phone) {
+      assert.equal(await id('chat-only-me-toggle').count(), 0);
+      await id('chat-header-more').click();
+      await id('chat-info-row-onlyMe-switch').click();
+      await id('chat-info-panel').waitFor({ state: 'hidden' });
+      assert.match(await id('chat-only-me-toggle').innerText(), /只看我|Only me/);
+    } else {
+      await id('chat-only-me-toggle').click();
+    }
     await id('chat-my-tasks-toggle').waitFor();
     await page.evaluate(() => document.fonts.ready);
     if (scenario === 'fresh') {
@@ -229,6 +237,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
     assert.equal(await page.evaluate(() => window.writes), 0);
     await id('chat-only-me-toggle').click();
     assert.equal(await id('chat-my-tasks').count(),0);
+    if (phone) assert.equal(await id('chat-only-me-toggle').count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
     console.log('PASS', scenario, width, language);

@@ -83,7 +83,8 @@ try {
     assert.match(await handoff.innerText(), /请核验安装包[\s\S]*检查安装包/);
     await toggle.tap();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    await page.getByTestId('chat-only-me-toggle').first().tap();
+    await page.getByTestId('chat-header-more').tap();
+    await page.getByTestId('chat-info-row-onlyMe-switch').tap();
     await handoff.waitFor({ state: 'detached' });
     assert.match(await page.getByTestId('chat-item-question').innerText(), /测试结果/);
     await page.close();

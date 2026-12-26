@@ -3,9 +3,8 @@
  *
  * Zero react-native imports so unit tests run directly under Bun.
  *
- * 390px phone budget (87842), without the call shortcut:
- *   paddingLeft(8) + back(44) + gap(4) + [avatar(32) + gap(8) + title(flex ≈190px)]
- *   + gap(4) + onlyMe(44) + gap(4) + more(44) + paddingRight(8) = 390px
+ * 390px phone, unfiltered: back and more are the only fixed buttons.
+ * 238px remain for the name and status after the avatar, gaps and padding.
  *
  * Desktop (1280px+):
  *   When the chat pane has room (>= 620px), preserve quota/usage badge summary,
@@ -42,7 +41,7 @@ export const DESKTOP_HEADER_TELEMETRY_MIN_WIDTH = 620;
 export const DESKTOP_HEADER_RING_MIN_WIDTH = 480;
 export const DESKTOP_HEADER_FULL_ONLY_ME_MIN_WIDTH = 680;
 
-export type ChatOnlyMeDisplayMode = 'icon' | 'compact' | 'full';
+export type ChatOnlyMeDisplayMode = 'info' | 'icon' | 'compact' | 'full';
 
 export interface ChatHeaderLayoutInput {
   desktop: boolean;
@@ -60,7 +59,7 @@ export interface ChatHeaderLayout {
   showTelemetryBadges: boolean;
   /** Allow ChatContextRingButton in header (still gated on valid context ratio). Never on phone. */
   showContextRing: boolean;
-  /** Visual density of ChatOnlyMeToggle in the header. */
+  /** 'info' moves activation into Chat Info. Only an active filter needs a clear button. */
   onlyMeMode: ChatOnlyMeDisplayMode;
   /** Standalone chevron `>` next to title is removed to eliminate clutter. */
   showIdentityChevron: boolean;
@@ -74,7 +73,7 @@ export function resolveChatHeaderLayout(input: ChatHeaderLayoutInput): ChatHeade
       isPhone: true,
       showTelemetryBadges: false,
       showContextRing: false,
-      onlyMeMode: 'icon',
+      onlyMeMode: 'info',
       showIdentityChevron: false,
       showSubtitleDescription: false,
     };
@@ -99,19 +98,19 @@ export function resolveChatHeaderLayout(input: ChatHeaderLayoutInput): ChatHeade
   };
 }
 
-// Preserve all four phone touch targets and the avatar. Spend extra width on
+// Preserve the visible phone touch targets and the avatar. Spend extra width on
 // outer padding and then row gaps only after reserving the name and status.
-export function phoneCallInsets(width: number, touch = PHONE_HEADER_TOUCH_MIN) {
-  const spare = Math.max(0, width - 4 * touch - PHONE_HEADER_AVATAR - PHONE_HEADER_IDENTITY_GAP - 170);
+export function phoneCallInsets(width: number, touch = PHONE_HEADER_TOUCH_MIN, slots = 2) {
+  const spare = Math.max(0, width - slots * touch - PHONE_HEADER_AVATAR - PHONE_HEADER_IDENTITY_GAP - 170);
   const paddingHorizontal = Math.min(PHONE_HEADER_PAD_X, Math.floor(spare / 2));
-  const gap = Math.min(PHONE_HEADER_GAP, Math.floor((spare - paddingHorizontal * 2) / 4));
+  const gap = Math.min(PHONE_HEADER_GAP, Math.floor((spare - paddingHorizontal * 2) / Math.max(1, slots)));
   return { paddingHorizontal, gap };
 }
 
 /**
  * Pure horizontal budget estimator for the 390px phone header title column.
  * Guarantees 8 CJK characters (e.g. "主微软审核机器人", ~136px at 17px) fit comfortably
- * with generous breathing room (~190px budget at 390px).
+ * with generous breathing room (~238px budget at 390px).
  */
 export function estimatePhoneHeaderTitleWidth(
   viewportWidth: number,
@@ -125,13 +124,13 @@ export function estimatePhoneHeaderTitleWidth(
   },
 ): number {
   const showBack = opts?.showBack ?? true;
-  const showOnlyMe = opts?.showOnlyMe ?? true;
+  const showOnlyMe = opts?.showOnlyMe ?? false;
   const showMore = opts?.showMore ?? true;
   const touch = Math.max(PHONE_HEADER_TOUCH_MIN, opts?.touchSize ?? PHONE_HEADER_TOUCH_MIN);
   const avatar = opts?.avatarSize ?? PHONE_HEADER_AVATAR;
 
   const fixedSlots = (showBack ? 1 : 0) + (showOnlyMe ? 1 : 0) + (showMore ? 1 : 0) + (opts?.showCall ? 1 : 0);
-  const insets = opts?.showCall && showBack ? phoneCallInsets(viewportWidth, touch)
+  const insets = showBack ? phoneCallInsets(viewportWidth, touch, fixedSlots)
     : { paddingHorizontal: PHONE_HEADER_PAD_X, gap: PHONE_HEADER_GAP };
   const itemCount = fixedSlots + 1; // +1 for identity flex container
   const totalGaps = Math.max(0, itemCount - 1) * insets.gap;

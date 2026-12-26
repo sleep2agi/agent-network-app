@@ -463,6 +463,7 @@ export const chatTranslations = {
   // t('chat.info.'+key) 找不到键,admin 2026-11-20 截图里这一行直接显示原始键名 "chat.info.department"。
   'chat.info.department': ['所属部门', 'Department'],
   'chat.info.searchFiles': ['查找聊天文件', 'Search chat files'],
+  'chat.info.onlyMe': ['只看与我相关', 'Only me'],
   'chat.info.agyLogin': ['Antigravity 账号', 'Antigravity account'],
   'chat.info.agyUnreported': ['已登录 · 节点未上报账号', 'Signed in · Account not reported'],
   'chat.info.agyUpdating': ['正在更新账号…', 'Refreshing account…'],

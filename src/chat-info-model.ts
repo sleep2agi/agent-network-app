@@ -92,6 +92,7 @@ export type ChatInfoRowKey =
   | 'grokLogin'
   | 'search'
   | 'searchFiles'
+  | 'onlyMe'
   | 'btw'
   | 'fork'
   | 'pin'
@@ -119,6 +120,8 @@ export interface ChatInfoRow {
 }
 
 export interface ChatInfoInput {
+  /** Phone chat filter. Desktop uses its existing header control. */
+  onlyMe?: boolean;
   showModelInfo?: boolean;
   alias: string;
   /** 有「设置」入口(onOpenNodeSettings)—— 头像行和节点分区行都靠它。 */
@@ -198,6 +201,7 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
 
   const tools: ChatInfoRow[] = [{ key: 'search', kind: 'link', label: '查找聊天内容' }];
   if (input.searchFiles) tools.push({ key: 'searchFiles', kind: 'link', label: '查找聊天文件' });
+  if (input.onlyMe !== undefined) tools.push({ key: 'onlyMe', kind: 'toggle', label: '只看与我相关', value: input.onlyMe });
   if (input.btw) tools.push({ key: 'btw', kind: 'link', label: 'BTW 旁路提问' });
   if (input.fork) tools.push({ key: 'fork', kind: 'link', label: 'Fork 当前节点' });
   groups.push(tools);
@@ -281,6 +285,7 @@ export function chatInfoRowVisual(key: ChatInfoRowKey): ChatInfoRowVisual {
     case 'department': return { icon: 'business-outline', tone: 'accent' };
     case 'search': return { icon: 'search-outline', tone: 'accent' };
     case 'searchFiles': return { icon: 'folder-open-outline', tone: 'accent' };
+    case 'onlyMe': return { icon: 'funnel-outline', tone: 'accent' };
     case 'btw': return { icon: 'chatbubbles-outline', tone: 'accent' };
     case 'fork': return { icon: 'git-branch-outline', tone: 'accent' };
     case 'pin': return { icon: 'pin-outline', tone: 'neutral' };
