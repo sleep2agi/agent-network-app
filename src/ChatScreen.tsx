@@ -5550,7 +5550,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         : null;
   const splitHeader = !desktop && !!onToggleListPane;
   const splitStatus = splitHeader ? splitHeaderStatus(sessionStatus, processing) : null;
-  const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
+  const countOnly = execution?.target && execution.executing > 0 && subtitleWaitingState?.stage === 'thinking'
+    && subtitleWaitingState.remoteStage === 'starting' && !subtitleWaitingState.detail;
+  const subtitle = countOnly ? '' : openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
       ? formatProcessSubtitle(subtitleWaitingState.detail, t('chat.waiting.thinking'))
       : t('chat.waiting.thinking'))

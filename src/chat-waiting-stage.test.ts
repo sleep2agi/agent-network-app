@@ -64,6 +64,20 @@ const T0_SQL = '2026-12-06 13:20:00';
 const T1_SQL = '2026-12-06 13:20:01';
 const T2_SQL = '2026-12-06 13:20:09';
 
+// #6824 The consumption receipt can arrive before the next stage push.
+for (const runtime of ['codex-sdk', 'codex-app-server', 'antigravity-acp', 'grok-build-acp']) {
+  const task = { status: 'running', stage: 'starting' as const, detail: '正在准备副会话 2', started_at: T1_SQL };
+  const before = resolveChatWaitingState({ task, runtime, nowMs: T0 + 1200 });
+  const active = { ...task, consumed_at: T2_SQL };
+  const after = resolveChatWaitingState({ task: active, runtime, nowMs: T0 + 9200 });
+  const work = resolveChatWaitingState({
+    task: { ...active, stage: 'tool', detail: '正在核对工单' }, runtime, nowMs: T0 + 9400,
+  });
+  ck(runtime + ' keeps setup before consumption and clears only stale setup after it',
+    before?.stage === 'starting' && before.detail === task.detail
+      && after?.stage === 'thinking' && after.detail === null && work?.detail === '正在核对工单');
+}
+
 ck('parses SQLite UTC and ISO timestamps cleanly',
   parseHubTimestampMs(T0_SQL) === T0
   && parseHubTimestampMs('2026-12-06T13:20:00Z') === T0
