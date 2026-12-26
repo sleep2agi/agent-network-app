@@ -12,6 +12,7 @@ import { useTranslation } from './i18n-react';
 
 type Props = {
   cfg: HubConfig; taskId: string; original?: string; queue: TaskQueueReceipt; foreground: boolean; canAct: boolean;
+  primaryRoute?: 'attachment' | 'command';
   replacement?: Recipient & { content: string; network: string; expires: string };
   refresh: () => Promise<unknown>;
 };
@@ -140,19 +141,23 @@ export default function TaskQueueNotice(props: Props) {
     const id = setTimeout(() => setClock(Date.now()), next - now + 20);
     return () => clearTimeout(id);
   }, [foreground, removed, verify, queue.deadline_at, queue.next_update_at, clock]);
+  const route = !removed && !verify && !outcome ? props.primaryRoute : undefined;
+  const waitTitle = route === 'attachment' ? 'chat.queue.filePrimary' : route === 'command' ? 'chat.queue.primary'
+    : queue.phase === 'waiting' ? 'chat.queue.waiting' : 'chat.queue.busy';
   const title = outcome ? t('chat.queue.' + outcome) : removed ? (queue.reason === 'sender_limit' ? t('chat.queue.senderLimit') :
     queue.reason === 'queue_full' ? t('chat.queue.full') : t('chat.queue.held')) :
-    verify ? t('chat.queue.verify') : queue.phase === 'waiting' ? t('chat.queue.waiting') : t('chat.queue.busy');
-  const detail = outcome ? t('chat.queue.once') : removed && revision ? t(queue.actions?.includes('transfer') ? 'chat.queue.options' : 'chat.queue.retry') : removed ? t('chat.queue.saved') : verify ? t('chat.queue.verifyHelp') : [
-    view.minutes ? t('chat.queue.elapsed', { n: view.minutes }) : t('chat.queue.justNow'),
-    t(view.time === 'next' ? 'chat.queue.next' : 'chat.queue.deadline', { time: view.clock }),
-  ].join(' · ');
+    verify ? t('chat.queue.verify') : t(waitTitle);
+  const elapsed = view.minutes ? t('chat.queue.elapsed', { n: view.minutes }) : t('chat.queue.justNow');
+  const update = t(view.time === 'next' ? 'chat.queue.next' : 'chat.queue.deadline', { time: view.clock });
+  const detail = outcome ? t('chat.queue.once') : removed && revision ? t(queue.actions?.includes('transfer') ? 'chat.queue.options' : 'chat.queue.retry') : removed ? t('chat.queue.saved') : verify ? t('chat.queue.verifyHelp') :
+    [elapsed, update].join(' · ');
   const show = expanded || (queue.phase === 'attention' && !kept && canAct && !!cancellation) || confirm;
-  const compact = show && !removed && !verify ? detail.split(' · ')[0] : (show ? '' : detail);
+  const compact = show && !route ? (removed || verify ? '' : elapsed) : route && !view.minutes ? update : detail;
   const body = removed || verify ? detail : [
+    route === 'attachment' ? t('chat.queue.filePrimaryHelp') : route ? t('chat.queue.primaryHelp') : null,
     queue.waiting_ahead ? t('chat.queue.position', { n: queue.waiting_ahead }) : null,
     t('chat.queue.keepUntil', { time: queueClock(queue.deadline_at) }),
-  ].filter(Boolean).join(' ');
+  ].filter(Boolean).join(route ? '\n' : ' ');
   async function cancel() {
     if (!canAct || !cancellation || busy.current) return;
     busy.current = true;

@@ -363,7 +363,7 @@ import { ChatMyTasks } from './ChatMyTasks';
 import { myTasks } from './chat-my-tasks';
 import { ChatParallelSessions } from './ChatParallelSessions';
 import { ParallelSettingsEntry } from './ParallelSessions';
-import { chatCapacity, parallelMessage, parallelTarget, primaryBody, sessionSlots } from './parallel-sessions';
+import { chatCapacity, parallelMessage, parallelTarget, primaryBody, queuedPrimaryRoute, sessionSlots } from './parallel-sessions';
 import { ChatQueueReturn } from './ChatQueueReturn';
 import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
@@ -7123,6 +7123,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const queueNotice = queue && item.task_id ? (
               <TaskQueueNotice key={JSON.stringify([conversationKeyFor, item.task_id, queue.queued_at, queue.receipt_id])}
                 cfg={cfg} taskId={item.task_id} queue={queue} foreground={foreground}
+                primaryRoute={sender.isCurrentUser && !outgoing && !effectiveEntry?.stale
+                  ? queuedPrimaryRoute(item, capacity, { alias, nodeId: matchedControlNodeId, network: chatNetworkId, username: currentUsername })
+                  : undefined}
                 replacement={(item.status === 'failed' || queue.phase === 'attention') && item.to_node_id && item.network_id && item.to_name && item.content && item.expires_at
                   ? { node_id: item.to_node_id, network: item.network_id, alias: item.to_name, content: item.content, expires: item.expires_at }
                   : undefined}

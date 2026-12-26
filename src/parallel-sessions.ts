@@ -1,5 +1,6 @@
 import { Sha256 } from './sha256';
-import type { NodeConfigRead } from './api';
+import type { HubTask, NodeConfigRead } from './api';
+import { parseMetaAttachmentRefs } from './attachment-display';
 import type { NodeTaskRow } from './node-tasks';
 
 const legacyLimits = [2, 3, 4] as const;
@@ -106,6 +107,22 @@ export function primaryBody(text: string) {
 export function parallelMessage(body: string, quote: string, target: ParallelTarget) {
   if (target === 'command') return body.replace(primaryCommand, prefix => prefix + quote);
   return (target === 'primary' ? '/main ' : '') + quote + body;
+}
+
+// Called for a validated queue receipt. The composer has already reset to
+// Auto, so use the sent message, never the next draft or a rendered file link.
+export function queuedPrimaryRoute(task: HubTask, capacity: SessionCapacity | undefined, scope: {
+  alias: string; nodeId?: string | null; network?: string | null; username?: string | null;
+}): 'attachment' | 'command' | undefined {
+  if (!capacity?.enabled || capacity.blocked || !capacity.waiting || !capacity.slots.some(s => s.slot === 1)) return;
+  if (!task.task_id || !scope.username || task.from_node_id || task.from_name !== scope.username ||
+      !scope.nodeId || task.to_node_id !== scope.nodeId || task.to_name !== scope.alias ||
+      !scope.network || task.network_id !== scope.network) return;
+  const target = parallelTarget(task.content ?? '', parseMetaAttachmentRefs(task.meta_json).length > 0, false);
+  if (target !== 'attachment' && target !== 'command') return;
+  // A fresher slot snapshot can arrive before the task history catches up.
+  const ref = taskRef(task.task_id);
+  if (!capacity.slots.some(s => s.task_ref === ref)) return target;
 }
 
 export function confirmationStillCurrent(node: NodeConfigRead, revision: number | null) {

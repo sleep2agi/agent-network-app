@@ -30,6 +30,17 @@ function fixture({ language, theme, scenario }) {
     waiting_ahead: 1, guarded: scenario !== 'v1', receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751',
   };
   const current = row('q1', 12, { status: 'running', started_at: ago(12), queue });
+  const routed = scenario.startsWith('route-');
+  if (routed) {
+    node.network_id = 'net-sweep';
+    Object.assign(queue, { phase: 'waiting', queued_at: ago(.1), reported_at: ago(.05), next_update_at: ago(-3), waiting_ahead: 0 });
+    Object.assign(current, { network_id: node.network_id, to_node_id: node.node_id, status: 'delivered',
+      created_at: ago(.1), delivered_at: ago(.1), started_at: undefined });
+    if (scenario === 'route-file') current.meta_json = JSON.stringify({ attachments: [
+      { type: 'file', file_id: 'report-0001', mime: 'application/pdf', name: 'report.pdf' },
+    ] });
+    if (scenario === 'route-main') current.content = '/main ' + current.content;
+  }
   const early = scenario.startsWith('early');
   if (replacement || early) {
     queue.actions = early ? ['transfer'] : ['retry', 'transfer'];
@@ -48,6 +59,12 @@ function fixture({ language, theme, scenario }) {
   window.pickerReads = 0;
   window.writes = [];
   window.__routeOverride = (u, body, method) => {
+    if (routed && u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
+    if (routed && u.pathname === '/api/nodes/n_sweep_a/config') {
+      return { ok: true, alias, node_id: node.node_id, runtime: node.runtime, model: 'model-x', config_revision: 5,
+        config_update_capable: true, multi_session: { version: 1, enabled: true, primary_slot: 1, live_resize_max: 8,
+          max_slots: 8, waiting: 1, supervised: true, can_manage: true, slots: [{ slot: 1, phase: 'running' }] } };
+    }
     if (u.pathname === '/api/status') {
       const target = { ...node, network_id: 'net-sweep', node_id: 'target', alias: '示例-B', status: 'idle' };
       // Ordinary light reads omit IDs, as does a Hub predating this projection.
@@ -111,7 +128,22 @@ async function check(scenario, width, height, theme, language = 'zh') {
     const id = s => page.getByTestId(s);
     await page.getByText(language === 'en' ? 'Review the weekly report.' : '帮我核对一下周报。').first().waitFor();
     await page.evaluate(() => document.fonts.ready);
-    if (scenario === 'old' || scenario === 'claimed') {
+    if (scenario.startsWith('route-')) {
+      assert.match(await id('composer-parallel-summary').innerText(), /1\/8.*1/);
+      assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
+      const toggle = id('task-queue-toggle');
+      const title = scenario === 'route-file' ? /主会话忙，附件排队中|File queued for primary/
+        : scenario === 'route-main' ? /等待主会话/ : /已排队/;
+      await toggle.getByText(title).first().waitFor();
+      assert.match(await toggle.innerText(), /再更新|Next update/);
+      await snap('compact');
+      await toggle.click();
+      const detail = await id('task-queue-notice').innerText();
+      if (scenario === 'route-text') assert.doesNotMatch(detail, /主会话|副会话/);
+      else assert.match(detail, /下一条消息|next message/);
+      if (scenario === 'route-file') assert.match(detail, /副会话无法接手|Idle workers/);
+      await snap('open');
+    } else if (scenario === 'old' || scenario === 'claimed') {
       assert.equal(await id('task-queue-notice').count(), 0);
     } else {
       await id('task-queue-toggle').waitFor();
@@ -215,6 +247,10 @@ async function check(scenario, width, height, theme, language = 'zh') {
 }
 
 try {
+  await check('route-file', 425, 622, 'light');
+  await check('route-file', 320, 680, 'dark', 'en');
+  await check('route-main', 390, 760, 'light');
+  await check('route-text', 1440, 900, 'dark');
   await check('active', 390, 844, 'light');
   await check('active', 320, 640, 'dark', 'en');
   await check('active', 1440, 900, 'dark');
