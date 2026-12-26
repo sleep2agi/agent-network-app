@@ -11,12 +11,13 @@ import { Text } from './ui-text';
 
 import { Ionicons } from './icons';
 import { t } from './i18n';
-import { colors } from './theme';
+import { colors, spacing } from './theme';
 import { ds } from './ui-scale';
 
 export default function ComposerInjectButton(props: {
   enabled: boolean;
   desktop?: boolean;
+  compact?: boolean;
   onPress: () => void;
 }) {
   const { enabled, desktop = false, onPress } = props;
@@ -28,14 +29,16 @@ export default function ComposerInjectButton(props: {
       accessibilityHint={t('chat.inject.actionHint')}
       testID="composer-inject"
       onPress={onPress}
-      hitSlop={{ top: 6, bottom: 6 }}
+      hitSlop={desktop ? { top: 6, bottom: 6 } : undefined}
       style={({ pressed }) => [
-        { flexDirection: 'row', alignItems: 'center', gap: desktop ? ds(3) : ds(2), paddingHorizontal: desktop ? ds(2) : ds(1) },
+        { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+        desktop ? { gap: ds(3), paddingHorizontal: ds(2) }
+          : { gap: spacing.xs, paddingHorizontal: spacing.xs, minHeight: 44, minWidth: 44 },
         pressed && { opacity: 0.7 },
       ]}
     >
-      <Ionicons name="git-merge-outline" size={12} color={colors.textMuted} />
-      <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={1}>{t('chat.inject.action')}</Text>
+      {!props.compact && <Ionicons name="git-merge-outline" size={desktop ? 12 : 14} color={desktop ? colors.textMuted : colors.textSecondary} />}
+      <Text style={{ fontSize: desktop ? 11 : 13, color: desktop ? colors.textMuted : colors.textSecondary }} numberOfLines={1}>{t('chat.inject.action')}</Text>
     </Pressable>
   );
 }

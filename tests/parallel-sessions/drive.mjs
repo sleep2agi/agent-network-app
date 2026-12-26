@@ -95,6 +95,19 @@ async function check(width, height, theme, language = 'zh', large = false) {
     assert.match(await id('composer-parallel-summary').innerText(), /3\/4.*1/);
     assert.match(await id('chat-item-worker').getByTestId('chat-author-sent').innerText(), /副会话 4|Worker 4/);
     assert.equal(await id('composer-parallel-list').count(), 0);
+    const surface = id('composer-input-surface');
+    assert.equal(await surface.count(), phone ? 1 : 0);
+    if (phone) {
+      const summary = id('composer-parallel-summary');
+      const box = await toggle.boundingBox();
+      const auto = await id('composer-target-auto').boundingBox();
+      assert.ok(box.height >= 44 && box.x + box.width <= auto.x, 'summary leaves room for the route switch');
+      if (width >= 390 && !large) {
+        assert.match(await summary.innerText(), /并行 3\/4|Parallel 3\/4/);
+        assert.ok(await summary.evaluate(el => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
+          'occupancy and queue fit on a single line');
+      }
+    }
     await snap('chat');
     if (!phone) {
       await id('composer-target-auto').press('ArrowRight');
@@ -142,6 +155,13 @@ async function check(width, height, theme, language = 'zh', large = false) {
     await list.waitFor({ state: 'hidden' });
     await id('chat-item-main').waitFor();
     await input.fill('继续整理');
+    if (phone) {
+      const area = await surface.boundingBox();
+      const field = await input.boundingBox();
+      assert.ok(area.y < field.y && area.y + area.height > field.y + field.height, 'focus surrounds the full input row');
+      assert.notEqual(await surface.evaluate(el => getComputedStyle(el).borderTopColor), 'rgba(0, 0, 0, 0)');
+      assert.equal(await input.evaluate(el => getComputedStyle(el).outlineWidth), '0px', 'no second focus ring around the text');
+    }
     await id('composer-target-primary').click();
     assert.equal(await input.inputValue(), '继续整理');
     if (!phone) assert.ok(await input.evaluate(el => el === document.activeElement));
