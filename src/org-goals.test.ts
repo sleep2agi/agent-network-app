@@ -20,6 +20,7 @@ import {
   ORG_ROOT_SCOPE_ID,
   peekOrgGoals,
   putOrgGoal,
+  resolveFreshOrgGoalDetail,
   resolveOrgGoalSavePayload,
   selectOrgGoalSyncTargets,
   shouldLoadOrgGoalDocForEditor,
@@ -433,6 +434,125 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     && isOrgGoalForbiddenError(new Error('owner/admin required')) === true
     && isOrgGoalForbiddenError(new Error('Owner/Admin required')) === true
     && isOrgGoalForbiddenError(new Error('HTTP 500')) === false);
+}
+
+// 10. #94046 P1: Cross-client v2(has_doc=false, T2) -> v3(has_doc=true, T3) stale detail invalidation & forced reload
+{
+  const detailV2 = {
+    network_id: 'net_1',
+    scope_id: 'dept_tmai',
+    goal: 'v2 目标',
+    doc: null,
+    has_doc: false,
+    updated_at: '2026-12-26T02:00:00Z',
+    ancestors: [],
+  };
+  const summaryV2 = {
+    scope_id: 'dept_tmai',
+    goal: 'v2 目标',
+    has_doc: false,
+    updated_at: '2026-12-26T02:00:00Z',
+  };
+  const summaryV3 = {
+    scope_id: 'dept_tmai',
+    goal: 'v2 目标',
+    has_doc: true,
+    updated_at: '2026-12-26T02:05:00Z',
+  };
+  const summarySameSecHasDoc = {
+    scope_id: 'dept_tmai',
+    goal: 'v2 目标',
+    has_doc: true,
+    updated_at: '2026-12-26T02:00:00Z',
+  };
+  const detailV3 = {
+    network_id: 'net_1',
+    scope_id: 'dept_tmai',
+    goal: 'v2 目标',
+    doc: '  ## v3 新纲领\r\n- 跨端新增必须保留  ',
+    has_doc: true,
+    updated_at: '2026-12-26T02:05:00Z',
+    ancestors: [],
+  };
+  const detailV4 = {
+    ...detailV3,
+    goal: 'v4 刚拉回',
+    updated_at: '2026-12-26T02:06:00Z',
+  };
+
+  ck('#94046 resolveFreshOrgGoalDetail 先比较版本/has_doc/goal：v2(has_doc=false) 遇到 v3(has_doc=true) 立即失效返回 null',
+    resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: summaryV2, detail: detailV2 }) === detailV2
+    && resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV2 }) === null
+    && resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: summarySameSecHasDoc, detail: detailV2 }) === null
+    && resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: { ...summaryV2, goal: '远端改过目标' }, detail: detailV2 }) === null
+    && resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: { ...summaryV3, updated_at: 'v3' }, detail: { ...detailV2, updated_at: 'v2' } }) === null
+    && resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV3 }) === detailV3
+    && resolveFreshOrgGoalDetail({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV4 }) === detailV4);
+
+  ck('#94046 shouldLoadOrgGoalDocForEditor 在 v2(has_doc=false, T2) -> v3(has_doc=true, T3) 时必须返回 true 强制重读',
+    shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV2 }) === true
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summarySameSecHasDoc, detail: detailV2 }) === true
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryV2, detail: detailV2 }) === false
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV3 }) === false);
+
+  // Full v2 -> v3 -> 503 locked -> retry success -> goal-only PUT retains v3 doc verbatim
+  const prevFetch = globalThis.fetch;
+  const puts: Array<{ goal: string | null; doc: string | null }> = [];
+  let getAttempt = 0;
+  try {
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        puts.push(body);
+        return new Response(JSON.stringify({
+          ok: true,
+          network_id: 'net_1',
+          scope_id: 'dept_tmai',
+          goal: body.goal,
+          doc: body.doc,
+          has_doc: Boolean(body.doc),
+          updated_at: '2026-12-26T02:10:00Z',
+          ancestors: [],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      getAttempt += 1;
+      if (getAttempt === 1) {
+        return new Response(JSON.stringify({ ok: false, error: 'service_unavailable' }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ ok: true, ...detailV3 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as any;
+
+    const needsReload = shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV2 });
+    const blockedDuringLoading = resolveOrgGoalSavePayload({ goalDraft: 'only-goal', docDraft: '', docState: 'loading', loadedDoc: null, docTouched: false });
+    const firstGet = await fetchOrgGoalDetail(cfgA, 'net_1', 'dept_tmai');
+    const blockedAfter503 = resolveOrgGoalSavePayload({ goalDraft: 'only-goal', docDraft: '', docState: firstGet ? 'ready' : 'error', loadedDoc: null, docTouched: false });
+    const retryGet = await fetchOrgGoalDetail(cfgA, 'net_1', 'dept_tmai');
+    const finalPayload = resolveOrgGoalSavePayload({
+      goalDraft: 'only-goal',
+      docDraft: retryGet?.doc ?? '',
+      docState: retryGet ? 'ready' : 'error',
+      loadedDoc: retryGet?.doc ?? null,
+      docTouched: false,
+    });
+    if (finalPayload.ok) {
+      await putOrgGoal(cfgA, 'net_1', 'dept_tmai', { goal: finalPayload.goal, doc: finalPayload.doc });
+    }
+
+    const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
+    ck('#94046 v2->v3 慢读/503 期间零 PUT，重试拉回 v3 后仅改 goal 只提交一次并原样保留 v3 纲领',
+      needsReload === true
+      && !blockedDuringLoading.ok && blockedDuringLoading.error === 'doc_not_ready'
+      && firstGet === null
+      && !blockedAfter503.ok && blockedAfter503.error === 'doc_not_ready'
+      && retryGet?.doc === detailV3.doc
+      && puts.length === 1
+      && puts[0].goal === 'only-goal'
+      && puts[0].doc === detailV3.doc
+      && cardSrc.includes('resolveFreshOrgGoalDetail({ scopeId: p.scopeId, summary, detail })'));
+  } finally {
+    globalThis.fetch = prevFetch;
+    clearOrgGoalsCache();
+  }
 }
 
 console.log(`\nSUMMARY: ${pass}/${total} passed`);

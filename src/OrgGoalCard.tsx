@@ -27,6 +27,7 @@ import {
   ORG_GOAL_MAX_CHARS,
   ORG_ROOT_SCOPE_ID,
   putOrgGoal,
+  resolveFreshOrgGoalDetail,
   resolveOrgGoalSavePayload,
   selectOrgGoalSyncTargets,
   shouldLoadOrgGoalDocForEditor,
@@ -90,7 +91,14 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const goalTouchedRef = useRef(false);
   const docTouchedRef = useRef(false);
 
-  const scopeDetail = detail && detail.scope_id === p.scopeId ? detail : null;
+  const scopeDetail = useMemo(
+    () => resolveFreshOrgGoalDetail({ scopeId: p.scopeId, summary, detail }),
+    [p.scopeId, summary, detail],
+  );
+
+  useEffect(() => {
+    if (detail && !scopeDetail) setDetail(null);
+  }, [detail, scopeDetail]);
 
   useEffect(() => {
     editEpochRef.current += 1;
@@ -110,9 +118,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   }, [p.cfg.serverUrl, p.cfg.token, p.networkId, p.scopeId]);
 
   const loadDetail = async (): Promise<OrgGoalDetail | null> => {
-    if (scopeDetail && (!summary?.updated_at || !scopeDetail.updated_at || summary.updated_at === scopeDetail.updated_at)) {
-      return scopeDetail;
-    }
+    if (scopeDetail) return scopeDetail;
     const capturedScope = scopeKey;
     setDocLoading(true);
     setDocLoadFailed(false);

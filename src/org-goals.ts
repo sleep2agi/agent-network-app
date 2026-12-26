@@ -64,19 +64,43 @@ export interface OrgGoalEditorSession {
 export const isSameOrgGoalSession = (a: OrgGoalEditorSession, b: OrgGoalEditorSession): boolean =>
   a.scopeKey === b.scopeKey && a.epoch === b.epoch;
 
+/**
+ * 校验本地缓存的 detail 是否仍与当前 scope 及最新 summary 一致。
+ * 只要 scope_id、updated_at、has_doc 或 goal 任一不一致（且 detail 并非严格更新的合法时间戳），
+ * 旧 detail 立即视为过期失效返回 null，不得参与卡片展示、编辑初值或跳过重新拉取。
+ */
+export function resolveFreshOrgGoalDetail(input: {
+  scopeId: string;
+  summary?: OrgGoalSummary | null;
+  detail?: OrgGoalDetail | null;
+}): OrgGoalDetail | null {
+  const { scopeId, summary, detail } = input;
+  if (!detail || detail.scope_id !== scopeId) return null;
+  if (!summary) return detail;
+  const sameUpdatedAt = (detail.updated_at ?? null) === (summary.updated_at ?? null);
+  const sameHasDoc = Boolean(detail.has_doc) === Boolean(summary.has_doc);
+  const sameGoal = (detail.goal ?? null) === (summary.goal ?? null);
+  if (sameUpdatedAt && sameHasDoc && sameGoal) return detail;
+  if (detail.updated_at && summary.updated_at) {
+    const detailMs = Date.parse(detail.updated_at);
+    const summaryMs = Date.parse(summary.updated_at);
+    if (Number.isFinite(detailMs) && Number.isFinite(summaryMs) && detailMs > summaryMs) {
+      return detail;
+    }
+  }
+  return null;
+}
+
 export function shouldLoadOrgGoalDocForEditor(input: {
   scopeId: string;
   summary?: OrgGoalSummary | null;
   detail?: OrgGoalDetail | null;
 }): boolean {
-  const scopeDetail = input.detail && input.detail.scope_id === input.scopeId ? input.detail : null;
-  const hasDoc = Boolean(scopeDetail?.has_doc ?? input.summary?.has_doc);
+  const freshDetail = resolveFreshOrgGoalDetail(input);
+  const hasDoc = Boolean(freshDetail?.has_doc ?? input.summary?.has_doc);
   if (!hasDoc) return false;
-  if (!scopeDetail) return true;
-  if (input.summary?.updated_at && scopeDetail.updated_at && input.summary.updated_at !== scopeDetail.updated_at) {
-    return true;
-  }
-  return scopeDetail.doc === null;
+  if (!freshDetail) return true;
+  return freshDetail.doc === null;
 }
 
 export type OrgGoalSaveResolution =
