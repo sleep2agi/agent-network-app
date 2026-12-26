@@ -9,12 +9,13 @@
 // 数据和规则都在 Hub(departments.ts);这里只调接口,失败照 Hub 的原因说(org-api.ts orgErrorText)。
 // 负责人模式(RFC-040,传 head):同一套页面,但只在本部门子树里能动 —— 按钮按 orgPerms(Hub 的 viewer_can)出现,
 // Hub 会拒的操作不画;部门选择器里本部门以外的灰掉;手机先进本部门,桌面多「任务 / Agent」两个页签。
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { t as orgText } from './i18n';
 import './i18n-users';
+import './i18n-member-goals';
 import AliasAvatar from './AliasAvatar';
 import DialogFrame from './DialogFrame';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
@@ -23,11 +24,13 @@ import { useModalSafePadding } from './safe-area-runtime';
 import type { HubConfig } from './api';
 import { DeptGroupSection, useGroupSupport } from './DeptGroupPanel';
 import { canManageDeptGroup } from './group-chat';
+import { fetchMemberGoal, hasMemberGoalContent, type MemberGoalDetail, type MemberGoalItem } from './member-goals';
 import { createDepartment, deleteDepartment, setMemberDepartment, updateDepartment, type DepartmentInput } from './org-api';
 import {
   childrenOf, deleteBlocker, departmentOf, flattenTree, managedRoots, membersIn, orgPerms, pathTo, personName, searchOrg, subtreeIds, totalMembers,
   type DeptKey, type Department, type OrgData, type OrgPerson,
 } from './org-model';
+import { MemberGoalDetailBody, MemberGoalOkrDialog, useNetworkMemberGoals } from './UserGoalOkrEditor';
 
 /** 负责人模式:我负责的部门(含下级,来自 /api/auth/me),以及「本部门任务 / 本部门 Agent」两页画什么。 */
 export type OrgHeadMode = { managed: ReadonlySet<string>; renderTasks: (deptId: string) => ReactNode; renderAgents: (deptId: string) => ReactNode };
@@ -56,15 +59,119 @@ function LeaderBadge() {
   return <View style={{ paddingHorizontal: 6, height: 18, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: colors.accent + '1f' }}><Text style={{ color: colors.accent, fontSize: 11 }}>负责人</Text></View>;
 }
 
-function PersonLine({ person, leader, subtitle }: { person: OrgPerson; leader?: boolean; subtitle?: string }) {
+function OkrBadge({ count, hasGoal, testID }: { count: number; hasGoal: boolean; testID: string }) {
+  if (count <= 0 && !hasGoal) return null;
+  const label = count > 0 ? orgText('memberGoals.okrBadge', { n: count }) : orgText('memberGoals.goalBadge');
+  return (
+    <View testID={testID} style={{ paddingHorizontal: 6, height: 18, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: colors.tonalBg, flexShrink: 0 }}>
+      <Text style={{ color: colors.accent, fontSize: 11, fontWeight: weight.medium }}>{label}</Text>
+    </View>
+  );
+}
+
+function MyGoalQuickStrip({ item, onPress, compact, testID }: { item?: MemberGoalItem | null; onPress: () => void; compact?: boolean; testID: string }) {
+  const filled = hasMemberGoalContent(item);
+  const period = item?.period?.trim() ?? '';
+  const goal = item?.goal?.trim() ?? '';
+  const krCount = item?.okrs?.length ?? 0;
+  return (
+    <View
+      testID={testID}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.sm + 2,
+        paddingHorizontal: compact ? spacing.md : spacing.md,
+        paddingVertical: spacing.sm + 2,
+        marginHorizontal: compact ? spacing.md : 0,
+        marginBottom: compact ? spacing.sm : 0,
+        borderRadius: radius.control,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.card,
+        maxWidth: '100%',
+        minWidth: 0,
+        overflow: 'hidden',
+      }}
+    >
+      <View style={{ width: 32, height: 32, borderRadius: radius.control, backgroundColor: colors.tonalBg, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Ionicons name="flag-outline" size={16} color={colors.accent} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, maxWidth: '100%', gap: 2, overflow: 'hidden' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' }}>
+          <Text style={{ color: colors.text, fontSize: typeScale.small, fontWeight: weight.strong, flexShrink: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">
+            {orgText('memberGoals.myStripTitle')}
+          </Text>
+          {period ? (
+            <View
+              testID={`${testID}-period`}
+              style={{
+                paddingHorizontal: 6,
+                height: 18,
+                maxWidth: compact ? 120 : 168,
+                minWidth: 0,
+                flexShrink: 1,
+                borderRadius: radius.pill,
+                backgroundColor: colors.subtleFill,
+                justifyContent: 'center',
+                overflow: 'hidden',
+              }}
+            >
+              <Text style={{ color: colors.textSecondary, fontSize: 11, flexShrink: 1, minWidth: 0, maxWidth: '100%' }} numberOfLines={1} ellipsizeMode="tail">
+                {period}
+              </Text>
+            </View>
+          ) : null}
+          {krCount > 0 ? <OkrBadge count={krCount} hasGoal={!!goal} testID={`${testID}-badge`} /> : null}
+        </View>
+        <Text style={{ color: filled && goal ? colors.textSecondary : colors.textMuted, fontSize: typeScale.small, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-summary`}>
+          {goal || orgText('memberGoals.myStripEmpty')}
+        </Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={filled ? orgText('memberGoals.editCta') : orgText('memberGoals.writeCta')}
+        onPress={onPress}
+        testID={`${testID}-btn`}
+        style={state => [
+          {
+            minHeight: compact ? 44 : 32,
+            minWidth: compact ? 44 : undefined,
+            paddingHorizontal: spacing.md,
+            borderRadius: radius.control,
+            backgroundColor: filled ? colors.tonalBg : colors.accent,
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          },
+          ((state as { hovered?: boolean }).hovered || state.pressed) ? { opacity: 0.85 } : null,
+        ]}
+      >
+        <Text style={{ color: filled ? colors.accent : colors.onAccent, fontSize: typeScale.small, fontWeight: weight.medium }}>
+          {filled ? orgText('memberGoals.editCta') : orgText('memberGoals.writeCta')}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function PersonLine({ person, leader, subtitle, goalItem }: { person: OrgPerson; leader?: boolean; subtitle?: string; goalItem?: MemberGoalItem | null }) {
+  const goalText = goalItem?.goal?.trim() ?? '';
+  const krCount = goalItem?.okrs?.length ?? 0;
   return (
     <>
       <AliasAvatar alias={personName(person)} size={36} />
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text style={{ color: colors.text, fontSize: typeScale.body, flexShrink: 1 }} numberOfLines={1}>{personName(person)}</Text>
           {leader ? <LeaderBadge /> : null}
+          <OkrBadge count={krCount} hasGoal={!!goalText} testID={`org-member-okr-${person.username}`} />
         </View>
+        {goalText ? (
+          <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }} numberOfLines={1} testID={`org-member-goal-${person.username}`}>
+            {goalText}
+          </Text>
+        ) : null}
         {subtitle ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small }} numberOfLines={1}>{subtitle}</Text> : null}
       </View>
     </>
@@ -163,17 +270,21 @@ type PhoneView =
   | { kind: 'agents'; dept: string }
   | { kind: 'group'; dept: string };
 
-type Sheet = { title: string; items: Array<{ label: string; onPress: () => void; danger?: boolean; disabled?: string; testID: string }> };
+type Sheet = { title: string; person?: OrgPerson; items: Array<{ label: string; onPress: () => void; danger?: boolean; disabled?: string; testID: string }> };
 
 export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChanged, onClose, head }: Common & { onClose: () => void }) {
   const safe = useModalSafePadding('fullScreen');
   const perms = useMemo(() => orgPerms(org, head?.managed ?? null), [org, head?.managed]);
   const groupsOn = useGroupSupport(cfg, networkId);
+  const goals = useNetworkMemberGoals(cfg, networkId);
   // 负责人:只负责一个部门 → 直接进那个部门(企业微信同样);负责几个 → 先列出来。
   const roots = useMemo(() => (head ? managedRoots(org, head.managed) : []), [org, head]);
   const [stack, setStack] = useState<PhoneView[]>(() => [{ kind: 'dept', id: head && roots.length === 1 ? roots[0].id : null }]);
   const [q, setQ] = useState('');
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [sheetGoalState, setSheetGoalState] = useState<{ userId: string; detail: MemberGoalDetail | null; loading: boolean } | null>(null);
+  const [goalEdit, setGoalEdit] = useState<{ userId: string; memberName?: string; initial?: MemberGoalItem | null } | null>(null);
+  const sheetReqRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // 表单的草稿(推选择页时不丢)
@@ -203,8 +314,26 @@ export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChan
         ...(dept && perms.canManage(dept.id) ? [{ label: dept.leader_user_id === p.user_id ? `已是${dept.name}负责人` : `设为${dept.name}负责人`, disabled: dept.leader_user_id === p.user_id ? '已是负责人' : undefined, onPress: () => { setSheet(null); void run(() => updateDepartment(cfg, networkId, dept.id, { leader_user_id: p.user_id })); }, testID: 'org-member-leader' }] : []),
         ...(where && perms.canUnassign ? [{ label: '移出部门(设为未分配)', danger: true, onPress: () => { setSheet(null); void run(() => setMemberDepartment(cfg, networkId, p.user_id, null)); }, testID: 'org-member-remove' }] : []),
     ];
-    // 负责人对这个人什么都不能做(比如本部门以外的人出现在搜索结果里)→ 不弹空面板。
-    if (items.length) setSheet({ title: `${personName(p)} · ${dept?.name ?? '未分配部门'}`, items });
+    // 支持 member-goals 时点同事可看其完整目标/OKR（本人或有权者可直接编辑）；旧 Hub 无动作时仍不弹空面板。
+    const sheetData: Sheet = { title: `${personName(p)} · ${dept?.name ?? '未分配部门'}`, person: p, items };
+    if (items.length) setSheet(sheetData);
+    else if (goals.supported) setSheet(sheetData);
+    else return;
+    if (goals.supported) {
+      const reqId = ++sheetReqRef.current;
+      setSheetGoalState({ userId: p.user_id, detail: null, loading: true });
+      void fetchMemberGoal(cfg, networkId, p.user_id)
+        .then(res => {
+          if (sheetReqRef.current === reqId) {
+            setSheetGoalState({ userId: p.user_id, detail: res.supported ? res.detail : null, loading: false });
+          }
+        })
+        .catch(() => {
+          if (sheetReqRef.current === reqId) setSheetGoalState({ userId: p.user_id, detail: null, loading: false });
+        });
+    } else {
+      setSheetGoalState(null);
+    }
   };
   const moreSheet = () => {
     const dept = here ? org.departments.find(d => d.id === here) : undefined;
@@ -264,7 +393,7 @@ export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChan
           {hits ? (
             <View testID="org-search-results">
               {hits.departments.map(d => <View key={d.id}><Row onPress={() => { setQ(''); push({ kind: 'dept', id: d.id }); }} testID={`org-hit-dept-${d.id}`}><Ionicons name="git-network-outline" size={18} color={colors.textMuted} /><Text style={{ flex: 1, color: colors.text, fontSize: typeScale.body }} numberOfLines={1}>{pathTo(org, d.id).map(x => x.name).join(' / ')}</Text><Ionicons name="chevron-forward" size={16} color={colors.textMuted} /></Row><Sep /></View>)}
-              {hits.people.map(p => <View key={p.user_id}><Row onPress={() => memberSheet(p)} testID={`org-hit-person-${p.username}`}><PersonLine person={p} subtitle={departmentOf(org, p.user_id) ? pathTo(org, departmentOf(org, p.user_id)).map(x => x.name).join(' / ') : '未分配部门'} /></Row><Sep inset={spacing.lg + 48} /></View>)}
+              {hits.people.map(p => <View key={p.user_id}><Row onPress={() => memberSheet(p)} testID={`org-hit-person-${p.username}`}><PersonLine person={p} goalItem={goals.supported ? goals.items[p.user_id] : undefined} subtitle={departmentOf(org, p.user_id) ? pathTo(org, departmentOf(org, p.user_id)).map(x => x.name).join(' / ') : '未分配部门'} /></Row><Sep inset={spacing.lg + 48} /></View>)}
               {!hits.departments.length && !hits.people.length ? <Text style={{ color: colors.textMuted, padding: spacing.lg }}>没有找到「{q.trim()}」</Text> : null}
             </View>
           ) : (
@@ -273,6 +402,14 @@ export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChan
                 {head && id === null ? '你负责的部门' : [networkName, ...pathTo(org, id).map(d => d.name)].join(' › ')}
               </Text>
               {dept?.leader_user_id && leaderName(org, dept, people) ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }} testID="org-leader-line">负责人:{leaderName(org, dept, people)}</Text> : null}
+              {goals.supported && (goals.selfCanEdit || !!goals.selfUserId) ? (
+                <MyGoalQuickStrip
+                  item={goals.selfUserId ? goals.items[goals.selfUserId] : null}
+                  onPress={() => setGoalEdit({ userId: 'me', initial: goals.selfUserId ? goals.items[goals.selfUserId] : null })}
+                  compact
+                  testID="org-phone-my-goal-strip"
+                />
+              ) : null}
               <View style={{ backgroundColor: colors.card }}>
                 {kids.map((d, i) => (
                   <View key={d.id}>
@@ -296,7 +433,7 @@ export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChan
                 {mine.map((p, i) => (
                   <View key={p.user_id}>
                     {i ? <Sep inset={spacing.lg + 48} /> : null}
-                    <Row onPress={() => memberSheet(p)} testID={`org-member-${p.username}`}><PersonLine person={p} leader={dept?.leader_user_id === p.user_id} /></Row>
+                    <Row onPress={() => memberSheet(p)} testID={`org-member-${p.username}`}><PersonLine person={p} leader={dept?.leader_user_id === p.user_id} goalItem={goals.supported ? goals.items[p.user_id] : undefined} /></Row>
                   </View>
                 ))}
               </View>
@@ -409,6 +546,39 @@ export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChan
           <Pressable style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' }} onPress={() => setSheet(null)} accessibilityLabel="关闭" testID="org-sheet-scrim" />
           <View style={{ backgroundColor: colors.card, borderTopLeftRadius: radius.surface, borderTopRightRadius: radius.surface, paddingBottom: safe.paddingBottom }}>
             <Text style={{ color: colors.textMuted, fontSize: typeScale.small, textAlign: 'center', paddingVertical: spacing.md }} numberOfLines={1}>{sheet.title}</Text>
+            {sheet.person && goals.supported ? (() => {
+              const sp = sheet.person;
+              const liveDetail = sheetGoalState?.userId === sp.user_id ? sheetGoalState.detail : null;
+              const displayItem = liveDetail ?? goals.items[sp.user_id] ?? null;
+              const canEditMember = sp.user_id === goals.selfUserId || liveDetail?.viewer_can.edit === true || goals.items[sp.user_id]?.viewer_can?.edit === true;
+              return (
+                <>
+                  <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.md }} testID="org-sheet-member-goals">
+                    <MemberGoalDetailBody item={displayItem} loading={sheetGoalState?.userId === sp.user_id && sheetGoalState.loading} testID="org-sheet-member-goals-body" />
+                  </View>
+                  {canEditMember ? (
+                    <View>
+                      <Sep inset={0} />
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setSheet(null);
+                          setGoalEdit({
+                            userId: sp.user_id === goals.selfUserId ? 'me' : sp.user_id,
+                            memberName: sp.user_id === goals.selfUserId ? undefined : personName(sp),
+                            initial: displayItem,
+                          });
+                        }}
+                        testID="org-member-edit-goals"
+                        style={state => [{ minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg }, state.pressed ? { backgroundColor: colors.rowHover } : null]}
+                      >
+                        <Text style={{ color: colors.accent, fontSize: typeScale.body, fontWeight: weight.medium }}>{orgText('memberGoals.editFullCta')}</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </>
+              );
+            })() : null}
             {sheet.items.map(it => (
               <View key={it.testID}>
                 <Sep inset={0} />
@@ -426,6 +596,20 @@ export function OrgPhoneModal({ cfg, networkId, networkName, org, people, onChan
           </View>
         </View>
       ) : null}
+      {goalEdit ? (
+        <MemberGoalOkrDialog
+          cfg={cfg}
+          networkId={networkId}
+          userId={goalEdit.userId}
+          memberName={goalEdit.memberName}
+          initial={goalEdit.initial}
+          onSaved={() => {
+            goals.refresh();
+            setGoalEdit(null);
+          }}
+          onClose={() => setGoalEdit(null)}
+        />
+      ) : null}
     </Modal>
   );
 }
@@ -437,7 +621,9 @@ type DeskDialog =
   | { kind: 'pickLeader'; dept: Department }
   | { kind: 'move'; dept: Department }
   | { kind: 'addMembers'; dept: DeptKey }
-  | { kind: 'moveMember'; userId: string };
+  | { kind: 'moveMember'; userId: string }
+  | { kind: 'memberGoals'; person: OrgPerson }
+  | { kind: 'editGoals'; userId: string; memberName?: string; initial?: MemberGoalItem | null };
 
 /**
  * embed(管理员 2026-11-15「这个 UI/UX 体验非常不好」—— 「成员与权限」里又嵌了一棵部门树,和左边侧栏的树并排两棵):
@@ -448,6 +634,7 @@ export type OrgPanelEmbed = { selected: DeptKey; onSelect: (id: DeptKey) => void
 export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onChanged, head, embed }: Common & { embed?: OrgPanelEmbed }) {
   const perms = useMemo(() => orgPerms(org, head?.managed ?? null), [org, head?.managed]);
   const groupsOn = useGroupSupport(cfg, networkId);
+  const goals = useNetworkMemberGoals(cfg, networkId);
   const { height: windowHeight } = useWindowDimensions();
   const [panelWidth, setPanelWidth] = useState(0);
   const standalone = !head && !embed;
@@ -460,11 +647,29 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
   const [dialog, setDialog] = useState<DeskDialog | null>(null);
+  const [memberGoalState, setMemberGoalState] = useState<{ userId: string; detail: MemberGoalDetail | null; loading: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState<{ name: string; id: string; parent: DeptKey; leader: string | null; sub: 'none' | 'parent' | 'leader' }>({ name: '', id: '', parent: null, leader: null, sub: 'none' });
   const [picked, setPicked] = useState<Set<string>>(new Set());
   useEffect(() => { if (sel && !org.departments.some(d => d.id === sel)) setSel(null); }, [org, sel]);
+  useEffect(() => {
+    if (dialog?.kind !== 'memberGoals' || !goals.supported) {
+      setMemberGoalState(null);
+      return;
+    }
+    let active = true;
+    const uid = dialog.person.user_id;
+    setMemberGoalState({ userId: uid, detail: null, loading: true });
+    void fetchMemberGoal(cfg, networkId, uid)
+      .then(res => {
+        if (active) setMemberGoalState({ userId: uid, detail: res.supported ? res.detail : null, loading: false });
+      })
+      .catch(() => {
+        if (active) setMemberGoalState({ userId: uid, detail: null, loading: false });
+      });
+    return () => { active = false; };
+  }, [dialog?.kind === 'memberGoals' ? dialog.person.user_id : '', cfg.serverUrl, cfg.profileId, cfg.token, networkId, goals.supported]);
   const dept = sel ? org.departments.find(d => d.id === sel) : undefined;
   const rows = flattenTree(org, { collapsed });
   const hits = q.trim() ? searchOrg(org, people, q) : null;
@@ -514,14 +719,28 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
   const blocker = dept ? deleteBlocker(org, dept.id) : null;
   const leader = dept?.leader_user_id ? people.find(p => p.user_id === dept.leader_user_id) : undefined;
 
-  const memberRow = (p: OrgPerson) => (
-    <View key={p.user_id} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border }} testID={`org-desk-member-${p.username}`}>
-      <PersonLine person={p} leader={!!dept && dept.leader_user_id === p.user_id} subtitle={personName(p) === p.username ? undefined : p.username} />
-      {perms.canMoveMember(p.user_id) ? btn('调动…', () => { setError(''); setDialog({ kind: 'moveMember', userId: p.user_id }); }, `org-desk-move-${p.username}`) : null}
-      {dept && dept.leader_user_id !== p.user_id && perms.canManage(dept.id) ? btn('设为负责人', () => void run(() => updateDepartment(cfg, networkId, dept.id, { leader_user_id: p.user_id })), `org-desk-lead-${p.username}`) : null}
-      {sel && perms.canUnassign ? btn('移出', () => void run(() => setMemberDepartment(cfg, networkId, p.user_id, null)), `org-desk-remove-${p.username}`, 'danger') : null}
-    </View>
-  );
+  const memberRow = (p: OrgPerson) => {
+    const goalItem = goals.supported ? goals.items[p.user_id] : undefined;
+    const personContent = <PersonLine person={p} leader={!!dept && dept.leader_user_id === p.user_id} goalItem={goalItem} subtitle={personName(p) === p.username ? undefined : p.username} />;
+    return (
+      <View key={p.user_id} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border }} testID={`org-desk-member-${p.username}`}>
+        {goals.supported ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={personName(p)}
+            onPress={() => setDialog({ kind: 'memberGoals', person: p })}
+            testID={`org-desk-member-open-${p.username}`}
+            style={state => [{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.item, paddingVertical: 4 }, ((state as { hovered?: boolean }).hovered || state.pressed) ? { backgroundColor: colors.rowHover } : null]}
+          >
+            {personContent}
+          </Pressable>
+        ) : personContent}
+        {perms.canMoveMember(p.user_id) ? btn('调动…', () => { setError(''); setDialog({ kind: 'moveMember', userId: p.user_id }); }, `org-desk-move-${p.username}`) : null}
+        {dept && dept.leader_user_id !== p.user_id && perms.canManage(dept.id) ? btn('设为负责人', () => void run(() => updateDepartment(cfg, networkId, dept.id, { leader_user_id: p.user_id })), `org-desk-lead-${p.username}`) : null}
+        {sel && perms.canUnassign ? btn('移出', () => void run(() => setMemberDepartment(cfg, networkId, p.user_id, null)), `org-desk-remove-${p.username}`, 'danger') : null}
+      </View>
+    );
+  };
 
   const dialogNode = (() => {
     if (!dialog) return null;
@@ -566,6 +785,61 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
             disabled={union(dialog.kind === 'move' ? subtreeIds(org, dialog.dept.id) : undefined, perms.pickDisabled)} rootDisabled={!perms.rootPickable}
             onPick={id => void run(() => (dialog.kind === 'move' ? updateDepartment(cfg, networkId, dialog.dept.id, { parent_id: id }) : setMemberDepartment(cfg, networkId, dialog.userId, id)), close)} testID="org-pick-move" />
           {error ? <Text style={{ color: colors.failed, padding: spacing.md }} accessibilityRole="alert" testID="org-error">{error}</Text> : null}
+        </DialogFrame>
+      );
+    }
+    if (dialog.kind === 'editGoals') {
+      return (
+        <MemberGoalOkrDialog
+          cfg={cfg}
+          networkId={networkId}
+          userId={dialog.userId}
+          memberName={dialog.memberName}
+          initial={dialog.initial}
+          onSaved={() => {
+            goals.refresh();
+            close();
+          }}
+          onClose={close}
+        />
+      );
+    }
+    if (dialog.kind === 'memberGoals') {
+      const p = dialog.person;
+      const liveDetail = memberGoalState?.userId === p.user_id ? memberGoalState.detail : null;
+      const displayItem = liveDetail ?? goals.items[p.user_id] ?? null;
+      const canEditMember = p.user_id === goals.selfUserId || liveDetail?.viewer_can.edit === true || goals.items[p.user_id]?.viewer_can?.edit === true;
+      return (
+        <DialogFrame
+          title={personName(p)}
+          subtitle={personName(p) === p.username ? undefined : p.username}
+          closeLabel={orgText('memberGoals.close')}
+          onClose={close}
+          testID="org-member-goal-dialog"
+          footer={
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm }}>
+              {btn(orgText('memberGoals.close'), close, 'org-member-goal-close')}
+              {canEditMember
+                ? btn(
+                    orgText('memberGoals.editFullCta'),
+                    () => setDialog({
+                      kind: 'editGoals',
+                      userId: p.user_id === goals.selfUserId ? 'me' : p.user_id,
+                      memberName: p.user_id === goals.selfUserId ? undefined : personName(p),
+                      initial: displayItem,
+                    }),
+                    'org-member-goal-edit',
+                    'accent',
+                  )
+                : null}
+            </View>
+          }
+        >
+          <MemberGoalDetailBody
+            item={displayItem}
+            loading={memberGoalState?.userId === p.user_id && memberGoalState.loading}
+            testID="org-member-goal-detail"
+          />
         </DialogFrame>
       );
     }
@@ -643,12 +917,31 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
         ) : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
           {error && !dialog ? <Text style={{ color: colors.failed }} accessibilityRole="alert" testID="org-error">{error}</Text> : null}
+          {goals.supported && (goals.selfCanEdit || !!goals.selfUserId) ? (
+            <MyGoalQuickStrip
+              item={goals.selfUserId ? goals.items[goals.selfUserId] : null}
+              onPress={() => setDialog({ kind: 'editGoals', userId: 'me', initial: goals.selfUserId ? goals.items[goals.selfUserId] : null })}
+              testID="org-my-goal-strip"
+            />
+          ) : null}
           {!embed && dept && blocker && perms.canManage(dept.id) ? <Text style={{ color: colors.textMuted, fontSize: 11 }} testID="org-detail-delete-reason">部门里还有{blocker.children ? ` ${blocker.children} 个子部门` : ''}{blocker.children && blocker.members ? '、' : ''}{blocker.members ? ` ${blocker.members} 个成员` : ''},先移走才能删除</Text> : null}
           {dept ? (
             <View style={{ gap: spacing.sm }}>
               <Text style={{ color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium }}>负责人</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border }} testID="org-detail-leader">
-                {leader ? <PersonLine person={leader} subtitle={leader.username} /> : <Text style={{ flex: 1, color: colors.textMuted }}>还没有负责人</Text>}
+                {leader ? (
+                  goals.supported ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={personName(leader)}
+                      onPress={() => setDialog({ kind: 'memberGoals', person: leader })}
+                      testID="org-detail-leader-open"
+                      style={state => [{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.item }, ((state as { hovered?: boolean }).hovered || state.pressed) ? { backgroundColor: colors.rowHover } : null]}
+                    >
+                      <PersonLine person={leader} goalItem={goals.items[leader.user_id]} subtitle={leader.username} />
+                    </Pressable>
+                  ) : <PersonLine person={leader} subtitle={leader.username} />
+                ) : <Text style={{ flex: 1, color: colors.textMuted }}>还没有负责人</Text>}
                 {perms.canManage(dept.id) ? btn(leader ? '更换' : '设置', () => { setError(''); setDialog({ kind: 'pickLeader', dept }); }, 'org-detail-leader-set') : null}
                 {leader && perms.canManage(dept.id) ? btn('清除', () => void run(() => updateDepartment(cfg, networkId, dept.id, { leader_user_id: null })), 'org-detail-leader-clear') : null}
               </View>

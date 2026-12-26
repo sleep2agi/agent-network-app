@@ -22,6 +22,7 @@ import LanguageSettings from './LanguageSettings';
 import ModelDisplaySetting from './ModelDisplaySetting';
 import ThemeStylePicker from './ThemeStylePicker';
 import UserAvatarEditor from './UserAvatarEditor';
+import UserGoalOkrEditor from './UserGoalOkrEditor';
 import './i18n-changelog';
 import './i18n-fatal';
 import { fatalSummary } from './fatal-report';
@@ -76,7 +77,7 @@ export type PhonePagesCtx = {
   closeDetail: () => void;
   // 账号
   profiles: HubProfile[];
-  me: { username?: string };
+  me: { username?: string; networkId?: string };
   profileError: string;
   storageDiagnostics: DesktopStorageDiagnostics | null;
   tauriDesktop: boolean;
@@ -225,6 +226,7 @@ function AccountPage({ ctx }: { ctx: PhonePagesCtx }) {
         </SettingsGroup>
       )}
       {show('account', 'avatar') ? <UserAvatarEditor cfg={cfg} /> : null}
+      {show('account', 'goals') ? <UserGoalOkrEditor cfg={cfg} networkId={ctx.me.networkId || cfg.networkId} /> : null}
       {devices || passwordRow ? (
         <SettingsGroup title={tr('accounts.groupSecurity')} testID="settings-account-security">
           {passwordRow ? (
