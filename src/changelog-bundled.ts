@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.810:",
+  "- 并行任务上限运行中可调：在「并行任务」设置中，配套支持的新版 Hub 与托管节点可在任务执行期间把并行上限调整为 2–8 个（含主会话）；调高后排队任务可接续，调低不会打断正在运行的任务，仍在运行的高编号会话会在完成后释放。并行任务默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整）；不支持并行时仍提示升级。 / Live parallel limit changes: with a compatible updated Hub and hosted node, Parallel tasks settings allow changing the limit between 2 and 8 tasks including the primary session while work is running; raising it lets queued tasks start, lowering it does not interrupt running tasks, and higher-numbered sessions still running finish and release normally. Parallel tasks remain off by default; older Hubs or nodes keep the existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt.",
+  "- 聊天任务槽与主会话续聊：开启并行任务后，聊天输入区会显示当前使用数和排队数，展开可查看主会话、副会话及执行、质检、修正状态，并可从当前可见且匹配的任务跳回原消息。新任务默认自动分配；选择「主会话」可让下一条消息继续在主会话处理，发送后自动恢复自动分配；带附件时仍走主会话。并行未开启或节点不支持时不显示该工具条。 / Parallel task slots and primary follow-up: when parallel tasks are on, the chat composer shows in-use and queued counts; expand it to see the primary session, worker sessions and their working, verifying or repairing states, and jump to the original message for visible matching tasks. New tasks are assigned automatically by default; choosing Primary lets the next message continue in the primary session and then returns to Auto, while messages with attachments still use the primary session. The bar stays hidden when parallel tasks are off or unsupported.",
+  "",
   "What's new in 0.2.809:",
   "- 组织与部门近期大目标：组织页顶部和所选部门头部常驻「近期大目标」卡片，展示上级目标、一句话核心目标与可展开的 Markdown 重点方向；管理员或部门负责人可从卡片、左侧部门菜单或组织空白区编辑，并可在确认后把目标与重点同步给在线 Agent（可选择含下级或仅直属）。 / Org and department recent goals: the Organization workspace and selected department now show a Recent goal card with parent goals, a one-line core goal, and expandable Markdown focus notes; admins or department heads can edit from the card, the left department menu, or the org area, then confirm syncing the goal and notes to online agents (inclusive or direct only).",
   "- 成员近期目标与 OKR：组织 → 成员页新增「我的近期目标与 OKR」入口，成员行显示目标摘要与 OKR 数量徽章，点击成员可查看完整目标、关键结果与进度（本人或有权管理员可编辑）；设置 → 账号头像下也提供同一入口。 / Member goals and OKR: Organization → Members adds a My goals and OKR entry; member rows show the goal summary and an OKR count badge, and tapping a member shows the full objective, key results, and progress with editing for that member or authorized admins; the same entry appears below the avatar in Settings → Account.",
@@ -3476,6 +3480,16 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.809": "2026-12-26T04:05:02Z",
+  "0.2.808": "2026-12-26T03:01:14Z",
+  "0.2.807": "2026-12-25T06:21:58Z",
+  "0.2.806": "2026-12-25T05:57:24Z",
+  "0.2.805": "2026-12-25T05:36:47Z",
+  "0.2.804": "2026-12-25T05:11:59Z",
+  "0.2.801": "2026-12-25T03:21:30Z",
+  "0.2.800": "2026-12-25T01:52:41Z",
+  "0.2.799": "2026-12-24T17:56:04Z",
+  "0.2.798": "2026-12-24T16:43:16Z",
   "0.2.796": "2026-12-24T14:09:17Z",
   "0.2.794": "2026-12-24T12:09:25Z",
   "0.2.793": "2026-12-24T11:25:14Z",

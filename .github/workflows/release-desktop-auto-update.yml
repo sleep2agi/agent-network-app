@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.810:
+            - 并行任务上限运行中可调：在「并行任务」设置中，配套支持的新版 Hub 与托管节点可在任务执行期间把并行上限调整为 2–8 个（含主会话）；调高后排队任务可接续，调低不会打断正在运行的任务，仍在运行的高编号会话会在完成后释放。并行任务默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整）；不支持并行时仍提示升级。 / Live parallel limit changes: with a compatible updated Hub and hosted node, Parallel tasks settings allow changing the limit between 2 and 8 tasks including the primary session while work is running; raising it lets queued tasks start, lowering it does not interrupt running tasks, and higher-numbered sessions still running finish and release normally. Parallel tasks remain off by default; older Hubs or nodes keep the existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt.
+            - 聊天任务槽与主会话续聊：开启并行任务后，聊天输入区会显示当前使用数和排队数，展开可查看主会话、副会话及执行、质检、修正状态，并可从当前可见且匹配的任务跳回原消息。新任务默认自动分配；选择「主会话」可让下一条消息继续在主会话处理，发送后自动恢复自动分配；带附件时仍走主会话。并行未开启或节点不支持时不显示该工具条。 / Parallel task slots and primary follow-up: when parallel tasks are on, the chat composer shows in-use and queued counts; expand it to see the primary session, worker sessions and their working, verifying or repairing states, and jump to the original message for visible matching tasks. New tasks are assigned automatically by default; choosing Primary lets the next message continue in the primary session and then returns to Auto, while messages with attachments still use the primary session. The bar stays hidden when parallel tasks are off or unsupported.
+
             What's new in 0.2.809:
             - 组织与部门近期大目标：组织页顶部和所选部门头部常驻「近期大目标」卡片，展示上级目标、一句话核心目标与可展开的 Markdown 重点方向；管理员或部门负责人可从卡片、左侧部门菜单或组织空白区编辑，并可在确认后把目标与重点同步给在线 Agent（可选择含下级或仅直属）。 / Org and department recent goals: the Organization workspace and selected department now show a Recent goal card with parent goals, a one-line core goal, and expandable Markdown focus notes; admins or department heads can edit from the card, the left department menu, or the org area, then confirm syncing the goal and notes to online agents (inclusive or direct only).
             - 成员近期目标与 OKR：组织 → 成员页新增「我的近期目标与 OKR」入口，成员行显示目标摘要与 OKR 数量徽章，点击成员可查看完整目标、关键结果与进度（本人或有权管理员可编辑）；设置 → 账号头像下也提供同一入口。 / Member goals and OKR: Organization → Members adds a My goals and OKR entry; member rows show the goal summary and an OKR count badge, and tapping a member shows the full objective, key results, and progress with editing for that member or authorized admins; the same entry appears below the avatar in Settings → Account.
@@ -2478,54 +2482,6 @@ jobs:
 
             What's new in 0.2.411:
             - 优化：节点详情里「复制别名 / 复制诊断」点完会短暂显示「已复制」，不再靠猜。
-
-            What's new in 0.2.410:
-            - 优化：机器没上报模型清单时，手输框的占位提示直接写成「手输 deepseek/<模型名>」，照着填就行。
-
-            What's new in 0.2.409:
-            - 优化：机器没上报模型清单时，提示里直接写出「当前用的是哪个 Provider，可手输 provider/<模型名>」，不用对着两个 OpenCode Zen 免费模型发愣。
-
-            What's new in 0.2.408:
-            - 修复：宽屏布局下节点少于 10 个时搜索框会消失，导致已有筛选清不掉 —— 现在只要输入框里有内容就一直显示。
-
-            What's new in 0.2.407:
-            - 优化：模型清单未上报时，状态行后面直接写「（下方按钮可立刻重试）」，不用再猜下一步该点哪。
-
-            What's new in 0.2.406:
-            - 优化：非 OpenCode V2 节点明确写一句「这个 runtime 不上报模型清单，模型由节点自己的配置决定」，不再让人以为状态行漏了。
-
-            What's new in 0.2.405:
-            - 优化：左栏搜索框右侧加了「×」清空按钮，不用再一个个删字。
-
-            What's new in 0.2.404:
-            - 优化：「复制节点诊断」再带上模型清单状态（`catalog=reported(N)` / `catalog=missing`），交接「这台机器报没报清单」时一行说清。
-
-            What's new in 0.2.403:
-            - 新增：搜索支持**运行时** —— 输 `codex` / `opencode` 直接筛出同类节点（与模型、状态搜索一致，1–2 个字符不参与）。
-
-            What's new in 0.2.402:
-            - 优化：「重新读取模型列表」从一行小字改成**看得见的按钮**（描边、可点、处理中禁用），之前很容易被当成说明文字忽略。
-
-            What's new in 0.2.401:
-            - 修复：从一个节点切到另一个节点时，「自动重试读取模型清单」的次数没重置，导致新节点不会再自动试 —— 现在每次切换节点都会重置。
-
-            What's new in 0.2.400:
-            - 新增：搜索支持**状态词** —— 输「离线 / 掉线 / 空闲 / 错误」直接筛出对应节点（也认 offline / idle / error），不再靠眼睛扫。
-
-            What's new in 0.2.399:
-            - 优化：搜不到时的提示把「能搜什么」说全了 —— 别名 / 拼音 / node_id / 模型名，不用猜为什么搜不到。
-
-            What's new in 0.2.398:
-            - 新增：左栏搜索也认「当前模型」—— 输 `deepseek` 就能找出所有在跑 deepseek 的节点（1–2 个字符不参与，避免噪音）。
-
-            What's new in 0.2.397:
-            - 优化：模型清单读不到时，20 秒后会自动再试一次（只自动试一次，不无限轮询），daemon 刚重启的那段空窗不用手动点「重新读取」。
-
-            What's new in 0.2.396:
-            - 优化：「复制节点诊断」再带上当前模型（model=…），连同 node_id / runtime / agent 版本，一行就能把节点环境说清。
-
-            What's new in 0.2.395:
-            - 优化：左栏搜索框提示改成「搜索 N 个 agent / node_id」—— 上一版加的 node_id 搜索，得说出来才有人知道。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
