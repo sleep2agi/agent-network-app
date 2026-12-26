@@ -35,13 +35,13 @@ use sha2::{Digest, Sha256};
 use super::{app_root, ensure_private_dir, write_private_atomic};
 
 pub const LOCAL_DAEMON_NAME: &str = "local-daemon";
-const ANET_PACKAGE: &str = "@sleep2agi/agent-network@2.3.9";
+const ANET_PACKAGE: &str = "@sleep2agi/agent-network@2.3.10";
 // The stable tag has no GitHub archive asset. Bypass stale registry metadata
 // with the exact published tarball and verify its bytes before installation.
-const ANET_TARBALL_URL: &str = "https://registry.npmjs.org/@sleep2agi/agent-network/-/agent-network-2.3.9.tgz";
-const ANET_TARBALL_SHA256: &str = "2a26523cd596a18ed520ed576fd3a42ccb322a2c727f25a56e8b3709cca426e0";
+const ANET_TARBALL_URL: &str = "https://registry.npmjs.org/@sleep2agi/agent-network/-/agent-network-2.3.10.tgz";
+const ANET_TARBALL_SHA256: &str = "c3360421e5767ea64084e912f2bf0a1b6429e9aa18d4931df46bd9a27f305cb9";
 // Keep the pair aligned with the CLI release that supports Codex installation.
-const AGENT_NODE_PACKAGE: &str = "@sleep2agi/agent-node@2.5.9";
+const AGENT_NODE_PACKAGE: &str = "@sleep2agi/agent-node@2.5.10";
 const MIN_HUB_VERSION: &str = "0.9.0-preview.128";
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 const NPM_MIRROR: &str = "https://registry.npmmirror.com";
@@ -1417,7 +1417,8 @@ mod tests {
         assert!(!package_compatible(Some(&info("2.3.0-preview.242")), ANET_PACKAGE));
         assert!(!package_compatible(Some(&info("2.3.7")), ANET_PACKAGE));
         assert!(!package_compatible(Some(&info("2.3.8")), ANET_PACKAGE));
-        assert!(package_compatible(Some(&info("2.3.9")), ANET_PACKAGE));
+        assert!(!package_compatible(Some(&info("2.3.9")), ANET_PACKAGE));
+        assert!(package_compatible(Some(&info("2.3.10")), ANET_PACKAGE));
         assert!(!package_compatible(Some(&info("2.5.0-preview.138")), AGENT_NODE_PACKAGE));
         // .209 rewrote global config (#3627). Neither .209 nor .210 supports Codex installation.
         assert!(!package_compatible(Some(&info("2.5.0-preview.209")), AGENT_NODE_PACKAGE));
@@ -1425,7 +1426,8 @@ mod tests {
         assert!(!package_compatible(Some(&info("2.5.0")), AGENT_NODE_PACKAGE));
         assert!(!package_compatible(Some(&info("2.5.7")), AGENT_NODE_PACKAGE));
         assert!(!package_compatible(Some(&info("2.5.8")), AGENT_NODE_PACKAGE));
-        assert!(package_compatible(Some(&info("2.5.9")), AGENT_NODE_PACKAGE));
+        assert!(!package_compatible(Some(&info("2.5.9")), AGENT_NODE_PACKAGE));
+        assert!(package_compatible(Some(&info("2.5.10")), AGENT_NODE_PACKAGE));
         assert!(!package_compatible(Some(&info("2.5.0-preview.12")), AGENT_NODE_PACKAGE));
         assert!(!package_compatible(Some(&info("2.5.0-preview.bad")), AGENT_NODE_PACKAGE));
         assert!(!package_compatible(None, AGENT_NODE_PACKAGE));

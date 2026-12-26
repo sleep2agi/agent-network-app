@@ -18,9 +18,9 @@ function verify(candidate, sourceRoot) {
   assert.equal(shipped.length, 731, 'exact pinned package must contain 731 files');
   // The release builds this manifest after checkout. Pin those exact bytes too.
   const info = readFileSync(join(candidate, 'build-info.json'));
-  assert.equal(hash(info), '08a7f7a991e0f5ce9e775b2dbde64e5b6b405631391a29aee889b14c5c8e2331', 'unexpected build metadata');
+  assert.equal(hash(info), '3b7aac225d6f894a97d4f0f3cb7544ff7f8f99af0896c5987369be9f3430e559', 'unexpected build metadata');
   const { commit, dirty } = JSON.parse(info);
-  assert.equal(commit, 'c98508c1dca19627f8007db78d36482f7844be42');
+  assert.equal(commit, '06262242deb59e1fd70b64b022e8ebf108835699');
   assert.equal(dirty, false);
   const mismatches = [];
   for (const path of shipped) {
@@ -34,7 +34,7 @@ function verify(candidate, sourceRoot) {
   return shipped.length;
 }
 const count = verify('/candidate', '/source/server');
-console.log(`PASS: ${count - 1} shipped source files match c98508c1dca19627f8007db78d36482f7844be42 and the release manifest matches its pinned digest`);
+console.log(`PASS: ${count - 1} shipped source files match 06262242deb59e1fd70b64b022e8ebf108835699 and the release manifest matches its pinned digest`);
 const fixtures = [
   ['altered build manifest', path => writeFileSync(join(path, 'build-info.json'), '{}'), /unexpected build metadata/],
   ['modified byte', path => writeFileSync(join(path, 'package.json'), 'modified'), /byte mismatch/],

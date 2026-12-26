@@ -1,7 +1,7 @@
 # Published Hub package byte provenance (#894)
 
 The offline Docker test compares 730 files from @sleep2agi/commhub-server
-0.9.18 with the server tree at `c98508c1dca19627f8007db78d36482f7844be42`.
+0.9.19 with the server tree at `06262242deb59e1fd70b64b022e8ebf108835699`.
 The release process adds a 731st file, `build-info.json`. The test verifies
 its exact digest, commit and clean build flag. It also checks that modified,
 missing, extra and substituted files, symlinks and altered metadata fail.

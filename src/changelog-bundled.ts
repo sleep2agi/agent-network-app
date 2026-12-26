@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.811:",
+  "- 本机工作区内置依赖升级：桌面内置本机服务升级到正式 0.9.19，本机工作区安装与修复改用 CLI 2.3.10 和 agent-node 2.5.10；配套支持并行任务运行中把上限调到 2–8 个（含主会话，默认关闭）、空工作区导入项目后的副会话交付修复，以及 Antigravity 后台命令未完结续等；安装 Codex 与登录仍需各自确认。 / Local workspace dependency upgrade: the bundled local service updates to official 0.9.19, and local workspace setup and repair use CLI 2.3.10 with agent-node 2.5.10, bringing live parallel task limits of 2–8 including the primary session (off by default), worker handoff fixes after importing a project, and Antigravity background-task continuation; installing Codex and signing in remain separate confirmations.",
+  "- 兼容性说明：并行任务仍默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整），不支持并行时仍提示升级；本版重点更新桌面内置依赖与对应说明。 / Compatibility: parallel tasks remain off by default; older Hubs or nodes keep existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt; this release focuses on the bundled desktop dependencies and related notes.",
+  "",
   "What's new in 0.2.810:",
   "- 并行任务上限运行中可调：在「并行任务」设置中，配套支持的新版 Hub 与托管节点可在任务执行期间把并行上限调整为 2–8 个（含主会话）；调高后排队任务可接续，调低不会打断正在运行的任务，仍在运行的高编号会话会在完成后释放。并行任务默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整）；不支持并行时仍提示升级。 / Live parallel limit changes: with a compatible updated Hub and hosted node, Parallel tasks settings allow changing the limit between 2 and 8 tasks including the primary session while work is running; raising it lets queued tasks start, lowering it does not interrupt running tasks, and higher-numbered sessions still running finish and release normally. Parallel tasks remain off by default; older Hubs or nodes keep the existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt.",
   "- 聊天任务槽与主会话续聊：开启并行任务后，聊天输入区会显示当前使用数和排队数，展开可查看主会话、副会话及执行、质检、修正状态，并可从当前可见且匹配的任务跳回原消息。新任务默认自动分配；选择「主会话」可让下一条消息继续在主会话处理，发送后自动恢复自动分配；带附件时仍走主会话。并行未开启或节点不支持时不显示该工具条。 / Parallel task slots and primary follow-up: when parallel tasks are on, the chat composer shows in-use and queued counts; expand it to see the primary session, worker sessions and their working, verifying or repairing states, and jump to the original message for visible matching tasks. New tasks are assigned automatically by default; choosing Primary lets the next message continue in the primary session and then returns to Auto, while messages with attachments still use the primary session. The bar stays hidden when parallel tasks are off or unsupported.",
@@ -3480,6 +3484,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.810": "2026-12-26T08:23:00Z",
   "0.2.809": "2026-12-26T04:05:02Z",
   "0.2.808": "2026-12-26T03:01:14Z",
   "0.2.807": "2026-12-25T06:21:58Z",
