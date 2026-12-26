@@ -37,12 +37,14 @@ function fixture({ language, theme, scenario }) {
     if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
     if (scenario === 'resize' && u.pathname === '/api/nodes/n_sweep_a/config') {
-      const revision = window.limits.length;
+      const pending = window.deferResize && window.limits.length === 1;
+      const revision = pending ? 0 : window.limits.length;
+      if (pending) window.pendingRead = true;
       return { ok: true, node_id: node.node_id, alias: node.alias, runtime: node.runtime,
         config_revision: revision, config_update_capable: true, flags: {},
         last_update: revision ? { update_id: 'u' + revision, status: 'applied', terminal: true } : null,
         multi_session: { version: 1, can_manage: true, supervised: true, enabled: true,
-          max_slots: limit, live_resize_max: 8, primary_slot: 1, waiting: revision ? 0 : 1,
+          max_slots: pending ? 3 : limit, live_resize_max: 8, primary_slot: 1, waiting: revision ? 0 : 1,
           slots: Array.from({ length: revision ? 4 : 3 }, (_, i) => ({ slot: i + 1, phase: 'running' })) } };
     }
     if (scenario === 'resize' && u.pathname === '/mcp' && body?.includes('update_node_config')) {
@@ -118,7 +120,17 @@ async function check(scenario, width, height, theme, language = 'zh') {
       assert.match(await change.innerText(), /额度|quota/);
       assert.deepEqual(await page.evaluate(() => window.limits), []);
       await snap('before');
+      if (width === 390) await page.evaluate(() => { window.deferResize = true; });
       await save.click();
+      if (width === 390) {
+        await page.waitForFunction(() => window.pendingRead);
+        await panel.getByTestId('parallel-notice').getByText(/新上限 8/).waitFor();
+        assert.match(await panel.getByTestId('parallel-occupancy').innerText(), /3\/3/);
+        assert.equal(await choice(8).getAttribute('aria-checked'), 'true');
+        assert.equal(await save.count(), 0);
+        assert.equal(await panel.getByTestId('parallel-cancel').count(), 0);
+        await page.evaluate(() => { window.deferResize = false; });
+      }
       const idle = panel.getByTestId('parallel-idle-toggle');
       await idle.waitFor();
       assert.equal(await idle.getAttribute('aria-expanded'), 'false');

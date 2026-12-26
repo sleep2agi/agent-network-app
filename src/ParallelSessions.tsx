@@ -239,7 +239,10 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
   if (loading && !settingsOnly) return null;
   const block = node ? sessionBlock(node) ?? (readOnly ? 'readOnly' : null) : 'unavailable';
   const current = node && currentSetting(node);
-  const proposed = draft || current;
+  // While a live resize is being confirmed, keep the submitted number selected.
+  // Occupancy and the list below still come exclusively from the node.
+  const pending = waiting && state?.enabled && state.live_resize_max ? draft ?? request.current?.draft : null;
+  const proposed = draft ?? (pending?.enabled ? pending : current);
   const dirty = !!(current && draft && (draft.enabled !== current.enabled ||
     (draft.enabled && draft.maxWriteWorkers !== current.maxWriteWorkers)));
   const canEdit = !block && !waiting && !request.current;
@@ -322,7 +325,10 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
     </Pressable>
     {notice && (show || notice !== 'unavailable') && <View style={{ paddingBottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
       <Text accessibilityLiveRegion="polite" testID="parallel-notice" style={[hint, { flex: 1,
-        color: notice === 'applied' ? colors.running : notice === 'rejected' ? colors.failed : colors.textSecondary }]}>{t('parallel.' + notice)}</Text>
+        color: notice === 'applied' ? colors.running : notice === 'rejected' ? colors.failed : colors.textSecondary }]}>
+        {notice === 'pending' && pending?.enabled
+          ? t('parallel.confirmLimit', { n: pending.maxWriteWorkers }) : t('parallel.' + notice)}
+      </Text>
       {notice !== 'pending' && notice !== 'applied' && <Pressable accessibilityRole="button" onPress={() => void refresh()}
         style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
     </View>}
@@ -378,7 +384,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
         </Text>}
       </View>}
       {loading && <ActivityIndicator color={colors.textSecondary} />}
-      {dirty && <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>
+      {dirty && !waiting && <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>
         {impact && state && draft && <View testID="parallel-change" accessible accessibilityLiveRegion="polite"
           accessibilityLabel={[t('parallel.change', { from: state.max_slots, to: draft.maxWriteWorkers }), impact].join(' · ')}
           style={{ flexGrow: 1, flexBasis: 100, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>

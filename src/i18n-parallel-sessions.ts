@@ -68,6 +68,7 @@ registerTranslations({
   'parallel.admin': ['仅网络管理员和网络所有者可更改设置。', 'Only network admins and owners can change this setting.'],
   'parallel.busy': ['当前版本需空闲后调整。更新 Hub 和节点后可在执行中调至 8 个。', 'This version requires an idle node. Update the Hub and node to adjust up to 8 while busy.'],
   'parallel.pending': ['等待节点确认设置…', 'Waiting for the node to confirm…'],
+  'parallel.confirmLimit': ['新上限 {n} · 等待节点确认', 'New limit {n} · Waiting for confirmation'],
   'parallel.unconfirmed': ['尚未确认结果，请刷新查看。', 'Still unconfirmed. Refresh to check again.'],
   'parallel.applied': ['节点已确认设置', 'Settings confirmed by node'],
   'parallel.changed': ['配置已变化，请核对最新状态。', 'Settings changed. Check the current state.'],
