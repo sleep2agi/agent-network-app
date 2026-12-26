@@ -134,6 +134,7 @@ export default function ChatInfoPanel({
   sessionControlTarget,
   identity,
   cardSlot,
+  parallelSettings,
   suppressDismiss,
 }: {
   visible: boolean;
@@ -199,6 +200,7 @@ export default function ChatInfoPanel({
   };
   /** 发送者面板里追加的一块内容（#6140 数字员工名片）；不传 = 不画。 */
   cardSlot?: ReactNode;
+  parallelSettings?: ReactNode;
   /** True when a child modal (e.g. GrokLoginModal) sits above ChatInfoPanel so Esc / outside clicks never dismiss the panel underneath. */
   suppressDismiss?: boolean;
 }) {
@@ -570,6 +572,7 @@ export default function ChatInfoPanel({
                 ))}
               </View>
             </View>
+            {visible && gi === 0 && rows[0]?.key === 'node' ? parallelSettings : null}
             {gi === 0 ? telemetryAndSessionSection : null}
           </Fragment>
         );

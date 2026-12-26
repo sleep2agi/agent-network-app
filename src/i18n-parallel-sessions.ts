@@ -30,6 +30,7 @@ registerTranslations({
   'parallel.runtime': ['请使用托管的 Codex App Server、Codex SDK、Antigravity ACP 或 Grok ACP。共享终端不支持并行。', 'Use managed Codex App Server, Codex SDK, Antigravity ACP or Grok ACP. Shared terminals are not supported.'],
   'parallel.workspace': ['需要用已有提交的 Git 仓库根目录作为工作目录。', 'Use the root of a Git repository with a commit.'],
   'parallel.supervisor': ['请先用守护进程托管节点，以便安全重启。', 'Run the node under a supervisor so it can restart safely.'],
+  'parallel.readOnly': ['这里仅供查看。请在聊天右上角打开「⋯」→「并行任务」更改设置。', 'View only. To change settings, open ⋯ in the chat header and choose Parallel tasks.'],
   'parallel.admin': ['仅网络管理员和网络所有者可更改设置。', 'Only network admins and owners can change this setting.'],
   'parallel.busy': ['等当前任务和排队任务结束后再调整。', 'Wait for active and queued tasks to finish before changing this.'],
   'parallel.pending': ['等待节点重启并确认设置…', 'Waiting for the node to restart and confirm…'],

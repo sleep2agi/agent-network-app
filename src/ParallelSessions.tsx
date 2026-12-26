@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { AppSwitch } from './AppSwitch';
 import { fetchNodeConfig, updateNodeConfig, type HubConfig, type NodeConfigRead } from './api';
 import { useTranslation } from './i18n-react';
@@ -15,8 +15,18 @@ import { usePoll } from './usePoll';
 
 type Props = {
   cfg: HubConfig; nodeId?: string | null; alias: string; active?: boolean; readOnly?: boolean;
+  settingsOnly?: 'chat' | 'overview';
   rows: NodeTaskRow[]; onLocate?: (taskId: string) => void;
 };
+
+// The settings shortcut never fetches a task list. The runtime name only
+// controls discoverability. The Hub capability response authorizes edits.
+export function ParallelSettingsEntry({ runtime, placement, ...props }: Pick<Props, 'cfg' | 'nodeId' | 'alias' | 'readOnly'> & {
+  runtime?: string | null; placement: 'chat' | 'overview';
+}) {
+  if (!/^(?:codex(?:-app-server)?(?:-sdk)?|antigravity(?:-acp|-sdk|-cli)?|agy|grok(?:-build-acp|-acp)?)$/i.test(runtime?.trim() ?? '')) return null;
+  return <ParallelSessions {...props} settingsOnly={placement} rows={[]} />;
+}
 
 export function ParallelSessions(props: Props) {
   const { cfg, nodeId, alias } = props;
@@ -39,7 +49,7 @@ function SwitchRow({ children, disabled }: { children: React.ReactNode; disabled
   return <View style={row}>{children}</View>;
 }
 
-function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props & { nodeId: string }) {
+function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsOnly }: Props & { nodeId: string }) {
   const { t } = useTranslation();
   const [wide, setWide] = useState(false);
   const [node, setNode] = useState<NodeConfigRead | null>(null);
@@ -102,7 +112,10 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
   const waiting = saving || notice === 'pending';
   const interval = waiting ? 2_000 : state?.enabled ? 5_000 : 30_000;
   // Changing the interval runs the poll immediately, even right after a receipt.
-  usePoll(() => { if (Date.now() - lastRead.current >= 1000) return refresh(); }, interval, [refresh, interval]);
+  // Don't poll when visiting the overview. Keep a pending save observable even if folded.
+  const folded = settingsOnly && !open && !waiting;
+  usePoll(() => { if (Date.now() - lastRead.current >= 1000) return refresh(); },
+    interval, [refresh, interval], folded ? false : undefined);
   const captions = useMemo(() => {
     const out = new Map<string, { id: string; text: string }>();
     if (state?.enabled && state.slots.length) for (const r of rows) {
@@ -114,8 +127,9 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
     return out;
   }, [state, rows]);
 
-  if (!node && !notice && !saving) return null;
-  const block = readOnly ? 'admin' : node ? sessionBlock(node) : 'unavailable';
+  const loading = !node && !notice && !saving;
+  if (loading && !settingsOnly) return null;
+  const block = node ? sessionBlock(node) ?? (readOnly ? 'readOnly' : null) : 'unavailable';
   const current = node && currentSetting(node);
   const proposed = draft || current;
   const dirty = !!(current && draft && (draft.enabled !== current.enabled ||
@@ -155,13 +169,24 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
   };
   const hint = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
   const label = { color: colors.text, fontSize: size.body, fontWeight: weight.strong } as const;
-  const show = open || !!state?.enabled;
+  const show = open || (!settingsOnly && !!state?.enabled);
   const freshAfterRestart = /^(?:antigravity(?:-acp|-sdk|-cli)?|agy)$/i.test(node?.runtime ?? '');
   const codex = ['codex', 'codex-sdk', 'codex-app-server', 'codex-app-server-sdk'].includes(node?.runtime ?? '');
-  return <View testID="parallel-sessions" onLayout={e => setWide(e.nativeEvent.layout.width >= 600)} style={{ marginBottom: spacing.sm, paddingHorizontal: spacing.md,
-    borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, backgroundColor: colors.card }}>
+  return <View testID="parallel-sessions" onLayout={e => setWide(e.nativeEvent.layout.width >= 600)} style={{
+    marginBottom: settingsOnly ? 0 : spacing.sm, paddingHorizontal: spacing.md,
+    ...(settingsOnly === 'chat' ? { marginHorizontal: spacing.lg, marginTop: spacing.md } : {}),
+    borderWidth: 1, borderColor: colors.border, borderRadius: settingsOnly ? radius.surface : radius.control, backgroundColor: colors.card }}>
     <Pressable accessibilityRole="button" testID="parallel-toggle" accessibilityState={{ expanded: open }}
-      onPress={() => { setOpen(!open); edit(null); if (!open && !node) void refresh(); }}
+      onPress={() => {
+        setOpen(!open);
+        edit(null);
+        if (!open && folded) {
+          // Recheck the revision and idle state before allowing edits.
+          lastRead.current = 0;
+          setNode(null);
+          if (!request.current) setNotice(null);
+        } else if (!open && !node && !settingsOnly) void refresh();
+      }}
       style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', minHeight: 46 }}>
       <Ionicons name="git-branch-outline" size={17} color={state?.enabled ? colors.accent : colors.textSecondary} />
       <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.md : 1,
@@ -170,12 +195,12 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
           <Text style={label}>{t('parallel.title')}</Text>
           <Text style={hint}>{t('parallel.experimental')}</Text>
         </View>
-        <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: wide ? 'auto' : 0 }]}>
+        {!folded && <Text testID="parallel-occupancy" style={[hint, { flexShrink: 1, marginLeft: wide ? 'auto' : 0 }]}>
           {dirty ? t('parallel.unsaved') : state?.enabled ?
             t(sessionOccupancy(state), { count: state.slots.length, max: state.max_slots }) +
               (state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '') :
             state && !block ? t('parallel.off') : t('parallel.settings')}
-        </Text>
+        </Text>}
       </View>
       <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
     </Pressable>
@@ -185,7 +210,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
       {notice !== 'pending' && notice !== 'applied' && <Pressable accessibilityRole="button" onPress={() => void refresh()}
         style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[label, { color: colors.accent }]}>{t('parallel.refresh')}</Text></Pressable>}
     </View>}
-    {state?.enabled && <View style={{ paddingBottom: spacing.sm }}>
+    {show && state?.enabled && <View style={{ paddingBottom: spacing.sm }}>
       {Array.from({ length: state.max_slots }, (_, i) => {
         const slot = state.slots.find(s => s.slot === i + 1);
         const caption = slot?.task_ref ? captions.get(slot.task_ref) : undefined;
@@ -230,7 +255,8 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate }: Props &
         </View>
         {proposed.enabled && <Text style={hint}>{t('parallel.cost')} {t(codex ? 'parallel.codexPin' : 'parallel.pin')}</Text>}
       </View>}
-      {block && notice !== block && <Text testID="parallel-reason" style={hint}>{t('parallel.' + block)}</Text>}
+      {loading && <ActivityIndicator color={colors.textSecondary} />}
+      {!loading && block && notice !== block && <Text testID="parallel-reason" style={hint}>{t('parallel.' + block)}</Text>}
       {dirty && canEdit && <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: wide ? 'flex-end' : 'stretch' }}>
         <Pressable accessibilityRole="button" testID="parallel-cancel" onPress={() => edit(null)}
           style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md }}>

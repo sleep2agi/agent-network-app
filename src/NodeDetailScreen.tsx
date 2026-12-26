@@ -99,6 +99,7 @@ import { ds } from './ui-scale';
 import { formatTime } from './time';
 import { usePoll } from './usePoll';
 import NodeTasksSection from './NodeTasksSection';
+import { ParallelSettingsEntry } from './ParallelSessions';
 import NodeInboxSection from './NodeInboxSection';
 import { readSessionInboxPending } from './node-inbox';
 import { nodeActionVisual, type NodeActionTone } from './node-action-visual';
@@ -1597,6 +1598,8 @@ export default function NodeDetailScreen({
             onSaved={(description, attrsRevision) => { if (readOnly) return; setNode(prev => prev ? { ...prev, description, attrs_revision: attrsRevision } : prev); }}
             onConflict={() => { void load(); }} />
         ) : null}
+        <ParallelSettingsEntry placement="overview" cfg={effectiveCfg} nodeId={effectiveNodeId} alias={alias}
+          runtime={node?.runtime ?? s.runtime} readOnly={readOnly} />
         {/* #6022 / #6027 / #6115 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（展示脱敏账号并透传一键切号/重登）。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" onRelogin={canAgyRelogin ? agyDialog.show : undefined} />
         {/* #5937 —— Codex 5h/周额度苹果极简卡片（同 AGY 槽位、位于 Token 用量上方，无数据静默不占位）。 */}
@@ -2076,7 +2079,7 @@ export default function NodeDetailScreen({
     if (section === 'tasks') return (
       <View>
         {/* app#157 —— 这个节点正在跑什么、前面排着几条(只读视图也显示,它不改任何东西) */}
-        <NodeTasksSection cfg={cfg} alias={alias} embedded nodeId={configTargetNodeId} readOnly={readOnly} />
+        <NodeTasksSection cfg={effectiveCfg} alias={alias} embedded nodeId={effectiveNodeId} readOnly={readOnly} />
       </View>
     );
     if (section === 'permissions' && node) return (
