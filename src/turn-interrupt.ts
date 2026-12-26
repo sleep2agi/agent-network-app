@@ -384,18 +384,21 @@ export type ComposerTurnBarMode = 'none' | 'inline' | 'stacked';
 /**
  * #6049 — 移动/平板端输入栏上方运行态控制条排布：
  * - 无动作 → 'none'；
- * - 窄屏（paneWidth < 430）且满载 3 动作（停止 + 打断并发送 + 插话）→ 'stacked'（与模型行齐左折行，保住模型胶囊 ≥ 60dp）；
- * - 其余所有常态（空草稿仅停止 / 1–2 动作 / 折叠屏与平板宽屏）→ 'inline'（单一整齐工具栏，彻底消除阶梯错位）。
+ * - 根据字号折算可用宽度。窄屏放不下多个动作时整组换行，给模型与持续模式留空间。
+ * - 仅停止时始终与模型同行。
  */
 export function composerTurnBarLayout(input: {
   hasStop: boolean;
   hasInterruptSend: boolean;
   hasInject: boolean;
   paneWidth: number;
+  longLabels?: boolean;
 }): ComposerTurnBarMode {
   if (!input.hasStop && !input.hasInterruptSend && !input.hasInject) return 'none';
   const count = (input.hasStop ? 1 : 0) + (input.hasInterruptSend ? 1 : 0) + (input.hasInject ? 1 : 0);
-  if (count >= 3 && input.paneWidth > 0 && input.paneWidth < 430) return 'stacked';
+  const inlineMin = count === 3 ? 430 : count === 2 ? 350 : 0;
+  const extra = input.longLabels && input.hasInterruptSend ? 60 : 0;
+  if (count > 1 && input.paneWidth > 0 && input.paneWidth < inlineMin + extra) return 'stacked';
   return 'inline';
 }
 

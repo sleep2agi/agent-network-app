@@ -41,6 +41,7 @@ try {
         const emptyModelRow = await page.getByTestId('composer-model-row').boundingBox();
         const emptyStop = await page.getByTestId('composer-stop-entry').boundingBox();
         assert.ok(emptyModelRow && emptyStop, 'mobile empty-draft inline bar should render');
+        assert.ok(emptyStop.width >= 44 && emptyStop.height >= 44, 'stop has a full touch target');
         assert.ok(Math.abs(emptyStop.y - emptyModelRow.y) <= 10, 'mobile empty-draft stop button shares single row with model pill');
       }
       // Once user types a draft, interrupt-and-send & inject appear per capability gate.
@@ -56,6 +57,11 @@ try {
         assert.ok(modelEntry.width >= 60, `mobile model pill should not be squashed into a blank bar (width=${modelEntry.width})`);
         assert.ok(turnRow.y >= modelRow.y + modelRow.height - 1, 'mobile turn controls sit cleanly below model row without overlapping');
         assert.ok(stopEntry.x >= 0 && stopEntry.x + stopEntry.width <= 390, 'mobile stop button stays inside viewport');
+        assert.ok(Math.abs(turnRow.x + turnRow.width - stopEntry.x - stopEntry.width) <= 16, 'stop stays at the trailing edge');
+        for (const key of ids) {
+          const action = await page.getByTestId(key).boundingBox();
+          assert.ok(action.height >= 44 && action.width >= 44 && action.y === stopEntry.y, key);
+        }
       }
       if (!mobile && name === 'both') {
         await page.locator('[data-agent-alias="示例-B"]').first().click();

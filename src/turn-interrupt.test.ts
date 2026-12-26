@@ -117,12 +117,16 @@ ck('empty status is not a flip', !statusFlipProvesInterrupted('working', ''));
     screen.includes('hasActiveInboundTurn(messages, alias)') && screen.includes('refreshSessionStatus'));
   ck('post-stop stale working status is suppressed and synced to prevent button rebound',
     screen.includes('isStopSuppressed(postStopSuppress') && screen.includes('POST_STOP_SUPPRESS_MS'));
-  ck('mobile turn controls use composerTurnBarLayout (inline single bar by default, aligned stacked only for 3 actions on narrow phones)',
+  ck('mobile turn controls stay inline unless multiple actions would crowd the model entry',
     screen.includes('composerTurnBarLayout(')
     && screen.includes('testID="composer-turn-row"')
     && composerTurnBarLayout({ hasStop: false, hasInterruptSend: false, hasInject: false, paneWidth: 390 }) === 'none'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: false, hasInject: false, paneWidth: 390 }) === 'inline'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: false, paneWidth: 390 }) === 'inline'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: false, hasInject: false, paneWidth: 280 }) === 'inline'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: false, paneWidth: 320 }) === 'stacked'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 432, longLabels: true }) === 'stacked'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 432 }) === 'inline'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 390 }) === 'stacked'
     && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 680 }) === 'inline');
   ck('#6049 hides disabled interrupt-and-send button when draft is empty (both desktop & mobile)',

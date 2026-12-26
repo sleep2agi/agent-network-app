@@ -35,7 +35,8 @@ function useReduceMotion(): boolean {
  * The gap before 发送 is the row gap (ChatScreen styles.inputRow.gap = spacing.sm), so
  * field → ＋ and ＋ → 发送 are the same distance.
  */
-export function ComposerRightSlot({ slot, sendDisabled, plusOpen, onSend, onPlus }: {
+export function ComposerRightSlot({ slot, sendDisabled, plusOpen, onSend, onPlus, embedded = false }: {
+  embedded?: boolean;
   slot: Slot;
   sendDisabled: boolean;
   plusOpen: boolean;
@@ -66,11 +67,12 @@ export function ComposerRightSlot({ slot, sendDisabled, plusOpen, onSend, onPlus
         accessibilityLabel={plusOpen ? t('chat.collapsePlus') : t('chat.openPlus')}
         accessibilityState={{ expanded: plusOpen }}
         testID="composer-plus"
-        style={({ pressed }) => [styles.plusBtn, plusOpen && styles.plusBtnActive, pressed && { opacity: 0.6 }]}
+        style={({ pressed }) => [styles.plusBtn, embedded && styles.plusEmbedded, plusOpen && styles.plusBtnActive, pressed && { opacity: 0.6 }]}
         onPress={onPlus}
         hitSlop={6}
       >
-        <Text style={[styles.plusBtnText, plusOpen && styles.plusBtnTextActive]}>＋</Text>
+        {embedded ? <Ionicons name={plusOpen ? 'close' : 'add'} size={25} color={plusOpen ? colors.accent : colors.text} />
+          : <Text style={[styles.plusBtnText, plusOpen && styles.plusBtnTextActive]}>＋</Text>}
       </Pressable>
       {mounted ? (
         <Animated.View
@@ -83,7 +85,7 @@ export function ComposerRightSlot({ slot, sendDisabled, plusOpen, onSend, onPlus
             accessibilityState={{ disabled: sendDisabled }}
             testID="composer-send"
             onLayout={e => { const w = Math.ceil(e.nativeEvent.layout.width); if (w > 0 && w !== pillWidth) setPillWidth(w); }}
-            style={({ pressed }) => [styles.sendPill, styles.sendPillPinned, sendDisabled && styles.sendPillDisabled, pressed && { opacity: 0.7 }]}
+            style={({ pressed }) => [styles.sendPill, styles.sendPillPinned, embedded && styles.sendEmbedded, sendDisabled && styles.sendPillDisabled, pressed && { opacity: 0.7 }]}
             onPress={onSend}
             disabled={sendDisabled || !show}
           >
@@ -194,6 +196,8 @@ const makeStyles = () => StyleSheet.create({
     justifyContent: 'center',
   },
   plusBtnText: { color: colors.text, fontSize: 20, lineHeight: 22 },
+  plusEmbedded: { borderWidth: 0 },
+  sendEmbedded: { borderRadius: radius.surface },
   plusBtnActive: { borderColor: colors.accent },
   plusBtnTextActive: { color: colors.accent },
   expandBtn: {

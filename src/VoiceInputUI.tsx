@@ -77,7 +77,7 @@ function KeyboardGlyph({ color }: { color: string }) {
   );
 }
 
-/** 输入行最左边的切换按钮:键盘模式显示 🔊(圆圈里的声波,点了进语音),语音模式显示 ⌨(点了回键盘)。 */
+/** 键盘模式显示声波，点按切换到语音。语音模式显示键盘。 */
 export function ComposerModeToggle({ mode, onToggle, disabled }: { mode: ComposerInputMode; onToggle: () => void; disabled?: boolean }) {
   useTranslation();
   const shows = toggleButtonShows(mode);
@@ -92,7 +92,7 @@ export function ComposerModeToggle({ mode, onToggle, disabled }: { mode: Compose
       style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }, disabled && { opacity: 0.4 }]}
     >
       {shows === 'voice'
-        ? <Ionicons name={VOICE_TOGGLE_ICON} size={20} color={colors.text} />
+        ? <Ionicons name={VOICE_TOGGLE_ICON} size={22} color={colors.text} />
         : <KeyboardGlyph color={colors.text} />}
     </Pressable>
   );
@@ -395,7 +395,7 @@ const makeStyles = () => StyleSheet.create({
   mic: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   micLive: { backgroundColor: colors.accent },
   // Same height as the 「按住 说话」 bar and the ＋ / 发送 slot (composer-row-layout.ts composerControlSize).
-  toggle: { width: composerControlSize(uiScale().densityFactor), height: composerControlSize(uiScale().densityFactor), borderRadius: radius.pill, borderWidth: 1.5, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
+  toggle: { width: composerControlSize(uiScale().densityFactor), height: composerControlSize(uiScale().densityFactor), alignItems: 'center', justifyContent: 'center' },
   kbd: { width: ds(20), height: ds(15), borderWidth: 1.5, borderRadius: radius.mark, alignItems: 'center', justifyContent: 'space-evenly', paddingVertical: 1 },
   kbdRow: { flexDirection: 'row', gap: ds(1.5) },
   kbdSpace: { width: ds(9), height: 1.5, borderRadius: radius.pill },

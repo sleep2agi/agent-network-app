@@ -426,7 +426,7 @@ import { webComposerInputHeight } from './composer-input-height';
 import { COMPOSER_INPUT_BORDER, COMPOSER_LINE_HEIGHT, composerControlSize, composerInputPadY, composerLineCount, composerRightSlot, composerRowAlign, nextFullEditor, shouldShowExpand, type FullEditorEvent } from './composer-row-layout';
 import { ComposerExpandButton, ComposerFullscreenEditor, ComposerRightSlot } from './ComposerRowParts';
 import { loadComposerInputMode, saveComposerInputMode } from './voice-prefs';
-import { elevated } from './elevation';
+import { elevated, shadowOnly } from './elevation';
 import { CHAT_PAGE, mergeNewestPage, mergeOlderPage, newestPageParams, olderPageHasMore, olderPageParams } from './chat-history-pages';
 import { cfgForAgent } from './agent-network';
 import { loadChatSources, mergeChatSource, type ChatSource } from './chat-source-load';
@@ -1036,6 +1036,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const endCall = useRef<(() => void) | null>(null);
   const [btwLaunch, setBtwLaunch] = useState<SideThreadLaunch>();
   const mainComposerRef = useRef<TextInput>(null);
+  const [composerFocused, setComposerFocused] = useState(false);
   // 语音模式的草稿卡片(不弹软键盘的输入框):大条的识别结果插到它的选区。和输入框不会同时挂着。
   const draftCardRef = useRef<TextInput>(null);
   // 语音插到光标处(voice-insert-model.ts):onSelectionChange 一直喂 track();按下大条 / 桌面麦克风
@@ -5261,6 +5262,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     (plusMenuOpen || keyboardVisible ? plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) : 0);
   const parallelComposer = capacity && effectiveEntry && loaded && !selectionMode && !searchOpen ? (
     <ChatParallelSessions key={conversationKeyFor} state={capacity} slots={slots} fetchedAt={effectiveEntry.fetchedAt}
+      mobileWidth={desktop ? undefined : paneWidth || windowWidth}
       roomHeight={(rootHeight || plusWindowHeight) - headerHeight - coveredHeight}
       onHeightChange={desktop ? setParallelBarHeight : undefined}
       open={taskPanel === 'slots'} setOpen={open => setTaskPanel(open ? 'slots' : null)}
@@ -5672,11 +5674,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const showComposerStop = turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle');
   const showInterruptSend = turnCaps.interrupt && interruptable(turnStatus) && canSend(draft, attached.length > 0, sending);
   const showInject = turnCaps.steer && canSteer(turnStatus) && canSend(draft, attached.length > 0, sending) && attached.length === 0;
+  const toolbarWidth = (paneWidth || windowWidth) / Math.max(1, uiScale().fontMultiplier);
+  const compactActions = toolbarWidth < 320;
   const mobileTurnBarMode = composerTurnBarLayout({
     hasStop: showComposerStop,
     hasInterruptSend: showInterruptSend,
     hasInject: showInject,
-    paneWidth,
+    paneWidth: toolbarWidth,
+    longLabels: currentLanguage() === 'en',
   });
   const mobileTurnActions = (
     <>
@@ -5688,20 +5693,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           testID="composer-interrupt-send"
           onPress={() => void submit({ interruptFirst: true })}
           disabled={interruptSending}
-          hitSlop={{ top: 6, bottom: 6 }}
           style={({ pressed }) => [
-            styles.composerTurnAction,
+            styles.mobileTurnAction,
             interruptSending && { opacity: 0.5 },
             pressed && { opacity: 0.7 },
           ]}
         >
-          <Ionicons name="flash-outline" size={12} color={colors.textSecondary} />
-          <Text style={styles.composerTurnActionText} numberOfLines={1}>{t('chat.steer.action')}</Text>
+          {!compactActions && <Ionicons name="flash-outline" size={14} color={colors.textSecondary} />}
+          <Text style={styles.mobileTurnLabel} numberOfLines={1}>{t('chat.steer.action')}</Text>
         </Pressable>
       ) : null}
       {showInject ? (
         <ComposerInjectButton
           enabled
+          compact={compactActions}
           onPress={() => void submit({ inject: true })}
         />
       ) : null}
@@ -8305,6 +8310,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         </View>
       ) : null}
       <View style={[styles.inputRow, { alignItems: composerRowAlign(inputLines, voiceMode), paddingBottom: spacing.sm + (plusMenuOpen ? 0 : composerInset) }]} onLayout={event => setInputRowLocalTop(event.nativeEvent.layout.y)}>
+        {!voiceMode && <View pointerEvents="none" testID="composer-input-surface" style={[
+          styles.inputSurface, { bottom: spacing.xs + (plusMenuOpen ? 0 : composerInset) },
+          composerFocused && { borderColor: colors.accent },
+        ]} />}
         {/* 微信式(composer-row-layout.ts):左 🎤/⌨ 切换 | 中 输入框或「按住 说话」 | 右 ＋ ⇄「发送」。
             ⤢ 在左列顶上,只在输入超过 3 行时出现(左列靠 stretch 撑满整行高度,不压输入框)。 */}
         {voice.available || showExpand ? (
@@ -8331,7 +8340,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         {voiceMode ? <VoiceHoldBar voice={voice} handlers={voiceHandlersFor('holdBar')} /> : (
         <TextInput
           ref={mainComposerRef}
-          style={[styles.input, styles.inputInWrap, Platform.OS === 'web' && { height: webComposerInputHeight(inputLines), flexBasis: 'auto' }]}
+          style={[styles.input, styles.inputInWrap, !voice.available && !showExpand && { paddingLeft: spacing.md },
+            Platform.OS === 'web' && { height: webComposerInputHeight(inputLines), flexBasis: 'auto' }]}
           // Web only: a textarea without rows is 2 lines tall, not 1 (native TextInput starts at
           // one line). rows=1 + the explicit height above make the web export lay out like the
           // phone, so the Playwright alignment check measures the real geometry.
@@ -8343,7 +8353,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onSelectionChange={onComposerSelectionChange}
           selection={forcedSelection}
           onContentSizeChange={event => onInputContentSize(event.nativeEvent.contentSize.height)}
-          onFocus={() => plusEvent('inputFocus')}
+          onFocus={() => { setComposerFocused(true); plusEvent('inputFocus'); }}
+          onBlur={() => setComposerFocused(false)}
           onKeyPress={(event) => {
             if (onSuggestKey(event)) return;
             if (!desktop) return;
@@ -8364,6 +8375,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         )}
         </View>
         <ComposerRightSlot
+          embedded
           slot={rightSlot}
           sendDisabled={!canSend(draft, attached.length > 0, sending)}
           plusOpen={plusMenuOpen}
@@ -8765,21 +8777,25 @@ const makeStyles = (B = bubbleLayout()) =>
   // 桌面挂在 desktopComposerWrap、手机挂在输入行 + 模型行所在块的上方。
   composerPaletteAnchor: { position: 'absolute', left: 0, right: 0, bottom: '100%', zIndex: 9999, elevation: 14, alignItems: 'center', paddingHorizontal: COMPOSER_CARD_INSET, paddingBottom: 8 },
   composerSuggestAnchor: { position: 'absolute', left: 0, right: 0, bottom: '100%', zIndex: 9998, elevation: 13, alignItems: 'flex-start', paddingHorizontal: COMPOSER_CARD_INSET, paddingBottom: 8 },
-  composerFooterBlock: { position: 'relative' },
-  // 手机：输入行下面一行「模型 + 思考档位」控件；未知就写未知，不摆默认值。
-  // Build/agent 下拉没有可信数据源（catalog 不含 agent 列表），按需求不显示，不造假。
-  // 左右内边距在渲染时按输入框所在列算（composerModelRowInset），底部带 Android 手势条安全区。
-  // #6049 / #6159 — 移动/平板端模型与思考档位工具栏：左右 12、控件间 8、外层按钮均 ≥44×44 不重叠；
-  // 贴齐 composerFooterBlock 顶边（无 marginTop，保证 keyboard-inset 几何契约），下接 inputRow 自带 12px paddingTop（≥8）。
+  // Keep one continuous surface under the controls, including the bottom
+  // inset. No clipping: suggestions and the model picker open above it.
+  composerFooterBlock: {
+    position: 'relative', backgroundColor: colors.card, borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet, ...shadowOnly('raised'),
+  },
+  // The model toolbar starts at the footer edge when parallel sessions are off.
+  // Keep its 44pt targets clear of the input row and the bottom gesture inset.
   composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
   composerModelLeft: { flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   composerTurnInline: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 0 },
-  composerTurnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
+  composerTurnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', columnGap: spacing.xs, paddingHorizontal: spacing.md },
+  mobileTurnAction: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44, paddingHorizontal: spacing.xs },
+  mobileTurnLabel: { fontSize: 13, lineHeight: 18, color: colors.textSecondary },
   composerTurnAction: { flexDirection: 'row', alignItems: 'center', gap: ds(3), height: ds(26), paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.subtleFill, flexShrink: 0 },
   composerTurnActionText: { fontSize: 11, lineHeight: 14, color: colors.textSecondary },
   composerModelTouch: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 1 },
-  composerModelPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
-  composerModelPillText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500', color: colors.text, flexShrink: 1, minWidth: 0 },
+  composerModelPill: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1, minWidth: 0, minHeight: 32, paddingHorizontal: spacing.xs },
+  composerModelPillText: { fontSize: 13, lineHeight: 18, fontWeight: weight.medium, color: colors.textSecondary, flexShrink: 1, minWidth: 0 },
   composerVariantTouch: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 0 },
   composerVariantPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
   composerVariantPillText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500', color: colors.text },
@@ -9048,8 +9064,12 @@ const makeStyles = (B = bubbleLayout()) =>
     alignItems: 'center',
     gap: spacing.sm,
     padding: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
+    paddingTop: spacing.sm,
+  },
+  inputSurface: {
+    position: 'absolute', top: spacing.xs, left: spacing.sm, right: spacing.sm,
+    borderRadius: radius.sheet, backgroundColor: themeMode() === 'dark' ? colors.rowActive : colors.inputBg,
+    borderWidth: 1, borderColor: 'transparent',
   },
   composerDivider: {
     height: 6,
@@ -9114,11 +9134,12 @@ const makeStyles = (B = bubbleLayout()) =>
   desktopSendText: { color: colors.onAccent, fontSize: 13, fontWeight: '600' },
   input: {
     flex: 1,
-    backgroundColor: colors.inputBg,
-    borderColor: colors.border,
+    backgroundColor: 'transparent',
+    ...(Platform.OS === 'web' ? { outlineStyle: 'solid' as const, outlineWidth: 0 } : {}),
+    borderColor: 'transparent',
     borderWidth: COMPOSER_INPUT_BORDER,
     borderRadius: radius.control,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: 0,
     // One line is exactly the row control height (the ⌨ / ＋ buttons): border + pad + line + pad + border.
     paddingVertical: composerInputPadY(composerControlSize(uiScale().densityFactor), COMPOSER_LINE_HEIGHT * uiScale().fontMultiplier),
     minHeight: composerControlSize(uiScale().densityFactor),

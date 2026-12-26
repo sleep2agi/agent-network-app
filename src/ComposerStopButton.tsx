@@ -46,7 +46,7 @@ export default function ComposerStopButton(props: {
     : view.tone === 'success'
       ? (isDark ? 'rgba(91,191,152,0.30)' : 'rgba(62,158,122,0.24)')
       : (isDark ? 'rgba(227,107,107,0.32)' : 'rgba(217,75,75,0.22)');
-  const iconSize = desktop ? 10 : 9;
+  const iconSize = desktop ? 10 : 17;
 
   return (
     <Pressable
@@ -56,21 +56,23 @@ export default function ComposerStopButton(props: {
       testID="composer-stop-entry"
       onPress={onPress}
       disabled={!actionable}
-      hitSlop={{ top: 6, bottom: 6 }}
+      hitSlop={desktop ? { top: 6, bottom: 6 } : undefined}
       style={({ pressed }) => [
         {
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
           gap: ds(4),
-          height: desktop ? ds(28) : ds(24),
-          paddingHorizontal: desktop ? spacing.sm + 4 : spacing.sm + 1,
+          flexShrink: 0,
+        },
+        desktop ? {
+          height: ds(28),
+          paddingHorizontal: spacing.sm + 4,
           borderRadius: radius.pill,
           borderWidth: StyleSheet.hairlineWidth,
           backgroundColor: pillBg,
           borderColor: pillBorder,
-          flexShrink: 0,
-        },
+        } : { minHeight: 44, minWidth: 44, paddingHorizontal: spacing.xs },
         !actionable && !busy && view.tone !== 'success' && { opacity: 0.48 },
         pressed && actionable && { opacity: 0.72 },
       ]}
@@ -78,14 +80,14 @@ export default function ComposerStopButton(props: {
       {view.kind === 'spinner' ? (
         <ActivityIndicator size="small" color={accent} style={{ transform: [{ scale: 0.68 }] }} />
       ) : view.kind === 'check' ? (
-        <Ionicons name="checkmark" size={desktop ? 12 : 11} color={accent} />
+        <Ionicons name="checkmark" size={desktop ? 12 : 16} color={accent} />
       ) : view.kind === 'retry' ? (
-        <Ionicons name="refresh" size={desktop ? 11 : 10} color={accent} />
+        <Ionicons name="refresh" size={desktop ? 11 : 16} color={accent} />
       ) : (
-        <Ionicons name="stop" size={iconSize} color={accent} />
+        <Ionicons name={desktop ? 'stop' : 'stop-circle-outline'} size={iconSize} color={accent} />
       )}
       <Text
-        style={{ fontSize: desktop ? 12 : 11, lineHeight: desktop ? 15 : 14, fontWeight: weight.strong, color: accent }}
+        style={{ fontSize: desktop ? 12 : 13, lineHeight: desktop ? 15 : 18, fontWeight: weight.strong, color: accent }}
         numberOfLines={1}
         testID="composer-stop-label"
       >
