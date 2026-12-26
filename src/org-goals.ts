@@ -4,6 +4,7 @@ import { appFetch } from './app-fetch';
 import type { HubConfig } from './api';
 import { staleDays, type PlacedAgent } from './agent-org-model';
 import { pathTo, subtreeIds, type Department } from './org-model';
+import { registerClearMemoryCacheHook } from './swr-cache';
 
 export const ORG_ROOT_SCOPE_ID = 'root';
 export const ORG_GOAL_MAX_CHARS = 200;
@@ -52,6 +53,58 @@ export interface OrgGoalsSnapshot {
 export type OrgGoalValidation =
   | { ok: true; goal: string | null; doc: string | null }
   | { ok: false; error: 'goal_too_long' | 'doc_too_long' };
+
+export type OrgGoalEditorDocState = 'ready' | 'loading' | 'error';
+
+export interface OrgGoalEditorSession {
+  scopeKey: string;
+  epoch: number;
+}
+
+export const isSameOrgGoalSession = (a: OrgGoalEditorSession, b: OrgGoalEditorSession): boolean =>
+  a.scopeKey === b.scopeKey && a.epoch === b.epoch;
+
+export function shouldLoadOrgGoalDocForEditor(input: {
+  scopeId: string;
+  summary?: OrgGoalSummary | null;
+  detail?: OrgGoalDetail | null;
+}): boolean {
+  const scopeDetail = input.detail && input.detail.scope_id === input.scopeId ? input.detail : null;
+  const hasDoc = Boolean(scopeDetail?.has_doc ?? input.summary?.has_doc);
+  if (!hasDoc) return false;
+  if (!scopeDetail) return true;
+  if (input.summary?.updated_at && scopeDetail.updated_at && input.summary.updated_at !== scopeDetail.updated_at) {
+    return true;
+  }
+  return scopeDetail.doc === null;
+}
+
+export type OrgGoalSaveResolution =
+  | { ok: true; goal: string | null; doc: string | null }
+  | { ok: false; error: 'doc_not_ready' | 'goal_too_long' | 'doc_too_long' };
+
+/** 将「尚未读取完成 / 读取失败」与「用户明确清空正文」严格分离：未就绪拒绝提交；未改正文保留已加载原文。 */
+export function resolveOrgGoalSavePayload(input: {
+  goalDraft: string;
+  docDraft: string;
+  docState: OrgGoalEditorDocState;
+  loadedDoc: string | null;
+  docTouched: boolean;
+}): OrgGoalSaveResolution {
+  if (input.docState !== 'ready') return { ok: false, error: 'doc_not_ready' };
+  const goal = normalizeOrgGoalText(input.goalDraft);
+  if (goal && charCount(goal) > ORG_GOAL_MAX_CHARS) return { ok: false, error: 'goal_too_long' };
+  const doc = !input.docTouched && input.loadedDoc !== null
+    ? input.loadedDoc
+    : normalizeOrgGoalDoc(input.docDraft);
+  if (doc && charCount(doc) > ORG_GOAL_DOC_MAX_CHARS) return { ok: false, error: 'doc_too_long' };
+  return { ok: true, goal, doc };
+}
+
+export function isOrgGoalForbiddenError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /forbidden|403|denied|owner\/admin\s+required/i.test(msg);
+}
 
 export const charCount = (text: string): number => [...text].length;
 
@@ -199,6 +252,7 @@ export const orgGoalsCacheKey = (cfg: Pick<HubConfig, 'serverUrl' | 'token'>, ne
 export const peekOrgGoals = (cfg: Pick<HubConfig, 'serverUrl' | 'token'>, networkId: string): OrgGoalsSnapshot | null =>
   goalsCache.get(orgGoalsCacheKey(cfg, networkId)) ?? null;
 export const clearOrgGoalsCache = (): void => { goalsCache.clear(); };
+registerClearMemoryCacheHook(clearOrgGoalsCache);
 
 export function applyOrgGoalDetailToSnapshot(prev: OrgGoalsSnapshot, detail: OrgGoalDetail): OrgGoalsSnapshot {
   const summary: OrgGoalSummary = {

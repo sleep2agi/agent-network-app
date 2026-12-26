@@ -13,15 +13,20 @@ import {
   deriveOrgGoalAncestors,
   fetchOrgGoalDetail,
   fetchOrgGoals,
+  isOrgGoalForbiddenError,
+  isSameOrgGoalSession,
   ORG_GOAL_DOC_MAX_CHARS,
   ORG_GOAL_MAX_CHARS,
   ORG_ROOT_SCOPE_ID,
   peekOrgGoals,
   putOrgGoal,
+  resolveOrgGoalSavePayload,
   selectOrgGoalSyncTargets,
+  shouldLoadOrgGoalDocForEditor,
   validateOrgGoalInput,
   type OrgGoalsSnapshot,
 } from './org-goals';
+import { clearSwrMemoryCaches } from './swr-cache';
 import { DEPT_MENU_LABEL_KEY, deptMenuActions } from './agent-org-dept-menu';
 import { agentOrgTranslations } from './i18n-agent-org';
 import type { Department } from './org-model';
@@ -288,6 +293,146 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     && cardSrc.includes('testID="org-goal-card"')
     && cardSrc.includes('testID="org-goal-editor-dialog"')
     && cardSrc.includes('testID="org-goal-sync-dialog"'));
+}
+
+// 7. #94029 P1-1: Guard existing Markdown doc during slow load / error + preserve on goal-only edit + explicit clear
+{
+  const summaryWithDoc = { scope_id: 'dept_tmai', goal: '旧目标', has_doc: true, updated_at: '2026-12-26T01:00:00Z' };
+  const summaryNoDoc = { scope_id: 'dept_tmai', goal: '旧目标', has_doc: false, updated_at: '2026-12-26T01:00:00Z' };
+  const loadedDetail = {
+    network_id: 'net_1',
+    scope_id: 'dept_tmai',
+    goal: '旧目标',
+    doc: '## 1. 近期核心目标\n- 原样保留旧纲领',
+    has_doc: true,
+    updated_at: '2026-12-26T01:00:00Z',
+    ancestors: [],
+  };
+  const otherScopeDetail = { ...loadedDetail, scope_id: 'dept_other' };
+  const staleDetail = { ...loadedDetail, updated_at: '2026-12-25T00:00:00Z' };
+
+  ck('P1-1 shouldLoadOrgGoalDocForEditor 准确识别 has_doc=true 未加载、跨范围或过期详情必须等待拉取',
+    shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryNoDoc, detail: null }) === false
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryWithDoc, detail: null }) === true
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryWithDoc, detail: otherScopeDetail }) === true
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryWithDoc, detail: staleDetail }) === true
+    && shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryWithDoc, detail: loadedDetail }) === false);
+
+  const blockedLoading = resolveOrgGoalSavePayload({
+    goalDraft: '测试新目标',
+    docDraft: '',
+    docState: 'loading',
+    loadedDoc: null,
+    docTouched: false,
+  });
+  const blockedError = resolveOrgGoalSavePayload({
+    goalDraft: '测试新目标',
+    docDraft: '',
+    docState: 'error',
+    loadedDoc: null,
+    docTouched: false,
+  });
+  const goalOnlyKeepDoc = resolveOrgGoalSavePayload({
+    goalDraft: '测试新目标',
+    docDraft: loadedDetail.doc,
+    docState: 'ready',
+    loadedDoc: loadedDetail.doc,
+    docTouched: false,
+  });
+  const explicitClearDoc = resolveOrgGoalSavePayload({
+    goalDraft: '测试新目标',
+    docDraft: '   \n  ',
+    docState: 'ready',
+    loadedDoc: loadedDetail.doc,
+    docTouched: true,
+  });
+
+  ck('P1-1 慢加载/读取失败期间禁止保存；加载后仅改一句话原样保留旧 doc；用户主动删空正文才提交 doc: null',
+    !blockedLoading.ok && blockedLoading.error === 'doc_not_ready'
+    && !blockedError.ok && blockedError.error === 'doc_not_ready'
+    && goalOnlyKeepDoc.ok && goalOnlyKeepDoc.goal === '测试新目标' && goalOnlyKeepDoc.doc === loadedDetail.doc
+    && explicitClearDoc.ok && explicitClearDoc.goal === '测试新目标' && explicitClearDoc.doc === null);
+
+  ck('P1-1 异步回包绑定 [scopeKey, epoch]，切范围或新编辑轮次自动丢弃旧回包',
+    isSameOrgGoalSession({ scopeKey: 's1', epoch: 2 }, { scopeKey: 's1', epoch: 2 }) === true
+    && isSameOrgGoalSession({ scopeKey: 's1', epoch: 2 }, { scopeKey: 's2', epoch: 2 }) === false
+    && isSameOrgGoalSession({ scopeKey: 's1', epoch: 2 }, { scopeKey: 's1', epoch: 3 }) === false);
+
+  const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
+  ck('P1-1 OrgGoalCard 编辑器在详情读完前锁定模板/正文/保存，提供加载与失败重试态并绑定范围和轮次',
+    cardSrc.includes('shouldLoadOrgGoalDocForEditor')
+    && cardSrc.includes('resolveOrgGoalSavePayload')
+    && cardSrc.includes('isSameOrgGoalSession')
+    && cardSrc.includes('testID="org-goal-doc-loading"')
+    && cardSrc.includes('testID="org-goal-doc-load-error"')
+    && cardSrc.includes('testID="org-goal-doc-retry"')
+    && cardSrc.includes('editable={!editorDocLocked}')
+    && cardSrc.includes('disabled={editorDocLocked}'));
+}
+
+// 8. #94029 P1-2: Phone actual touch box >= 44x44 & wrap layout
+{
+  const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
+  const hasMin44 = /minHeight:\s*44/.test(cardSrc) && /minWidth:\s*44/.test(cardSrc);
+  const touchButtons = [
+    'org-goal-toggle-doc',
+    'org-goal-edit-btn',
+    'org-goal-sync-btn',
+    'org-goal-expand-retry',
+    'org-goal-write-btn',
+    'org-goal-template-btn',
+    'org-goal-doc-retry',
+    'org-goal-cancel-btn',
+    'org-goal-save-btn',
+    'org-goal-sync-cancel',
+    'org-goal-sync-confirm',
+    'org-goal-sync-mode-${m}',
+  ];
+  const allWiredTouch = touchButtons.every(id => {
+    const idx = cardSrc.indexOf(id);
+    if (idx < 0) return false;
+    const closeIdx = cardSrc.indexOf('</Pressable>', idx);
+    if (closeIdx < 0) return false;
+    const snippet = cardSrc.slice(idx, closeIdx);
+    return snippet.includes('touchActionBtn') || snippet.includes('touchRowBtn');
+  });
+
+  ck('P1-2 手机态全部卡片与弹窗按钮实际容器盒尺寸 >= 44x44（非仅靠 hitSlop），支持换行不横溢',
+    hasMin44
+    && cardSrc.includes('useWindowDimensions')
+    && cardSrc.includes('compact={isCompact}')
+    && allWiredTouch);
+}
+
+// 9. #94024 Hardening: clearMemoryCache hook & owner/admin required 403 matching
+{
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      ok: true,
+      network_id: 'net_1',
+      root: { scope_id: 'root', goal: '登出应清空', has_doc: false, updated_at: null },
+      departments: {},
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as any;
+
+    await fetchOrgGoals(cfgA, 'net_1');
+    const beforeClear = peekOrgGoals(cfgA, 'net_1');
+    clearSwrMemoryCaches();
+    const afterClear = peekOrgGoals(cfgA, 'net_1');
+
+    ck('#94024 clearOrgGoalsCache 已接入 registerClearMemoryCacheHook，登出清缓存即刻生效',
+      beforeClear?.root.goal === '登出应清空' && afterClear === null);
+  } finally {
+    globalThis.fetch = prevFetch;
+    clearOrgGoalsCache();
+  }
+
+  ck('#94024 isOrgGoalForbiddenError 兼容 forbidden / 403 / denied 及根组织 owner/admin required',
+    isOrgGoalForbiddenError(new Error('forbidden')) === true
+    && isOrgGoalForbiddenError(new Error('HTTP 403')) === true
+    && isOrgGoalForbiddenError(new Error('owner/admin required')) === true
+    && isOrgGoalForbiddenError(new Error('Owner/Admin required')) === true
+    && isOrgGoalForbiddenError(new Error('HTTP 500')) === false);
 }
 
 console.log(`\nSUMMARY: ${pass}/${total} passed`);
