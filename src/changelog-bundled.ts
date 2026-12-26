@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.809:",
+  "- 组织与部门近期大目标：组织页顶部和所选部门头部常驻「近期大目标」卡片，展示上级目标、一句话核心目标与可展开的 Markdown 重点方向；管理员或部门负责人可从卡片、左侧部门菜单或组织空白区编辑，并可在确认后把目标与重点同步给在线 Agent（可选择含下级或仅直属）。 / Org and department recent goals: the Organization workspace and selected department now show a Recent goal card with parent goals, a one-line core goal, and expandable Markdown focus notes; admins or department heads can edit from the card, the left department menu, or the org area, then confirm syncing the goal and notes to online agents (inclusive or direct only).",
+  "- 成员近期目标与 OKR：组织 → 成员页新增「我的近期目标与 OKR」入口，成员行显示目标摘要与 OKR 数量徽章，点击成员可查看完整目标、关键结果与进度（本人或有权管理员可编辑）；设置 → 账号头像下也提供同一入口。 / Member goals and OKR: Organization → Members adds a My goals and OKR entry; member rows show the goal summary and an OKR count badge, and tapping a member shows the full objective, key results, and progress with editing for that member or authorized admins; the same entry appears below the avatar in Settings → Account.",
+  "",
   "What's new in 0.2.808:",
   "- 并行任务（实验，默认关闭）：在聊天右上角 ⋯ 打开「并行任务」，无需先选「只看与我相关」。托管 Codex App Server / SDK 等可设 2–4 个会话（含主会话），满员排队。没有执行中或排队任务时，管理员可以开启或关回串行，保存会重启节点。 / Parallel tasks (experimental, off by default): open ⋯ → Parallel tasks at the top-right of chat; no need to select \"only related to me\" first. Hosted Codex App Server / SDK and similar runtimes can use 2–4 sessions including the primary session, and extra work queues when full. With no active or queued tasks, administrators can turn it on or switch back to serial mode; saving restarts the node.",
   "- Token 用量：聊天中可看本轮及本会话已上报的用量。有匹配价格时显示 API 估算或订阅等效金额，缺少价格时标明未知。估算和等效金额不代表实际扣费。 / Token usage: chat shows reported usage for the current turn and session. When matching pricing is available, it shows API estimates or subscription-equivalent amounts; when pricing is missing, it is marked unknown. Estimates and equivalent amounts do not represent actual billing.",
