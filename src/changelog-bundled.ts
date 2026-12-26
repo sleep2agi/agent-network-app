@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.814:",
+  "- 并行任务设置更精简：并行任务面板折叠重复的空闲副会话，只保留主会话与有任务的槽位，并提供空闲数量与展开开关；当前运行上限与待应用改动分区展示，调整时明确提示「当前 → 新上限」及影响（调低不打断当前任务、调高可接排队任务），提交后保留所选上限并显示等待节点确认；并行说明收进可展开区域。 / Simpler parallel task settings: repeated idle worker rows are folded while keeping the primary and active slots, with an expand toggle and idle count; current limit and pending edits are clearly separated, showing current → new limit and impact (lowering keeps running tasks, raising admits queued work), the requested limit stays selected while waiting for node confirmation, and guidance lives in an expandable help section.",
+  "- 附件与指定主会话排队原因更清楚：其他并行槽位空闲但消息带附件或指定主会话时，排队提示会明确说明「主会话忙，附件排队中」或「等待主会话」，并显示等待/下次更新时间与说明，不再让人误以为节点卡住；普通文本排队保持原样。 / Clearer queue reasons for attachments and primary-pinned messages: when other parallel slots are idle but a message carries attachments or targets the primary session, the queue notice explains that files must wait for the primary or the message is queued for the primary, with elapsed/next-update time and one-line guidance instead of looking stuck; ordinary text queueing is unchanged.",
+  "- 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.",
+  "",
   "What's new in 0.2.813:",
   "- 作战室触屏体验升级：节点画布在触屏和紧凑视口下优先选中成员，通过信息栏不小于 44px 的通话入口操作，组织、全景、搜索与通话面板等按钮热区统一不小于 44px；2D/3D 军团缩放、筛选与更多操作在窄屏下更好点按。 / Better Studio touch controls: on touch and compact viewports, tapping canvas cards selects the member first and calls from the ≥44px info-panel action; organization, panorama, search and call buttons use at least 44px targets, and 2D/3D legion zoom, filters and secondary actions are easier to tap on smaller screens.",
   "- 手机聊天输入区更整洁：输入行与工具统一到一张连续卡片，聚焦时整行高亮；并行任务状态在手机上以「并行 N/M」直接展示占用与排队，执行中超过新上限时明确提示；发送、停止、打断并发送、插话按钮保持不小于 44px 并按可用宽度自动整理。 / Cleaner phone chat composer: input and tools share one continuous card with a full-row focus border; parallel task status shows occupancy and queue compactly, including a clear notice when running tasks exceed a reduced limit; send, stop, interrupt-and-send and inject controls keep ≥44px touch targets and wrap cleanly to available width.",
@@ -3496,6 +3501,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.813": "2026-12-26T17:15:59Z",
   "0.2.812": "2026-12-26T12:11:53Z",
   "0.2.811": "2026-12-26T10:01:47Z",
   "0.2.810": "2026-12-26T08:23:00Z",

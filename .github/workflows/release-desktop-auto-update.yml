@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.814:
+            - 并行任务设置更精简：并行任务面板折叠重复的空闲副会话，只保留主会话与有任务的槽位，并提供空闲数量与展开开关；当前运行上限与待应用改动分区展示，调整时明确提示「当前 → 新上限」及影响（调低不打断当前任务、调高可接排队任务），提交后保留所选上限并显示等待节点确认；并行说明收进可展开区域。 / Simpler parallel task settings: repeated idle worker rows are folded while keeping the primary and active slots, with an expand toggle and idle count; current limit and pending edits are clearly separated, showing current → new limit and impact (lowering keeps running tasks, raising admits queued work), the requested limit stays selected while waiting for node confirmation, and guidance lives in an expandable help section.
+            - 附件与指定主会话排队原因更清楚：其他并行槽位空闲但消息带附件或指定主会话时，排队提示会明确说明「主会话忙，附件排队中」或「等待主会话」，并显示等待/下次更新时间与说明，不再让人误以为节点卡住；普通文本排队保持原样。 / Clearer queue reasons for attachments and primary-pinned messages: when other parallel slots are idle but a message carries attachments or targets the primary session, the queue notice explains that files must wait for the primary or the message is queued for the primary, with elapsed/next-update time and one-line guidance instead of looking stuck; ordinary text queueing is unchanged.
+            - 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.
+
             What's new in 0.2.813:
             - 作战室触屏体验升级：节点画布在触屏和紧凑视口下优先选中成员，通过信息栏不小于 44px 的通话入口操作，组织、全景、搜索与通话面板等按钮热区统一不小于 44px；2D/3D 军团缩放、筛选与更多操作在窄屏下更好点按。 / Better Studio touch controls: on touch and compact viewports, tapping canvas cards selects the member first and calls from the ≥44px info-panel action; organization, panorama, search and call buttons use at least 44px targets, and 2D/3D legion zoom, filters and secondary actions are easier to tap on smaller screens.
             - 手机聊天输入区更整洁：输入行与工具统一到一张连续卡片，聚焦时整行高亮；并行任务状态在手机上以「并行 N/M」直接展示占用与排队，执行中超过新上限时明确提示；发送、停止、打断并发送、插话按钮保持不小于 44px 并按可用宽度自动整理。 / Cleaner phone chat composer: input and tools share one continuous card with a full-row focus border; parallel task status shows occupancy and queue compactly, including a clear notice when running tasks exceed a reduced limit; send, stop, interrupt-and-send and inject controls keep ≥44px touch targets and wrap cleanly to available width.
@@ -2309,57 +2314,6 @@ jobs:
             What's new in 0.2.475:
             - 切换模型超时后多一个「再检查一次」：读一次配置就能定论，不必重新下发一遍。
             - 侧栏顺序调整：新消息/会话排在前面，「已登记节点」和「人员」移到会话列表下面（搜索、折叠、未读都还在）。
-
-            What's new in 0.2.473:
-            - 切模型不再假超时：OpenCode V2 节点是热切换，以前客户端要等满 90s 才报超时，现在读回新模型就算成功。
-
-            What's new in 0.2.472:
-            - 读屏在刷新时会念「正在重新加载组织架构，请稍候」，不会再把「等结果」听成「按钮没反应」。
-
-            What's new in 0.2.471:
-            - 「刷新」在加载时会禁用，连点不会并发出多次请求（也不会拿到旧结果覆盖新的）。
-
-            What's new in 0.2.470:
-            - 「自转」开关也会记住：开着转的人下次打开还是在转，不用每次点一下。
-
-            What's new in 0.2.469:
-            - 点「刷新」后会回一句「已更新：N 人 · M 个 Agent · K 个部门」，数据没变也知道刷成功了。
-
-            What's new in 0.2.468:
-            - 军团 3D 加了一个「刷新」：组织架构刚改过时，不用退出去再进来。
-
-            What's new in 0.2.467:
-            - 自转速度（慢/中/快）会被记住，下次打开转轴按你上次选的档走。
-
-            What's new in 0.2.466:
-            - 点「复制标识」后，读屏会念出「已复制…」，不用再靠眼睛确认行尾那句提示。
-
-            What's new in 0.2.465:
-            - 读屏现在会念出你当前选中的是谁（人 / Agent / 部门），不再只有「点节点可看是谁」。
-
-            What's new in 0.2.464:
-            - 聚焦后不再多一个「看全图」按钮：点面包屑最左边的「军团」就能回全图，少一个重复控件。
-
-            What's new in 0.2.463:
-            - 军团 3D 会记住你上次聚焦的部门，下次打开直接回到那里；部门已不存在时自动退回全图。
-
-            What's new in 0.2.462:
-            - 聚焦到一个还没有人的部门时，会明确写「XX 下面还没有人 · 点面包屑返回上一级」，不再是一片空图。
-
-            What's new in 0.2.461:
-            - 点选人或 Agent 时，选中行会显示他所属的部门路径（如「平台部 / 前端组」），不用靠位置猜归属。
-
-            What's new in 0.2.460:
-            - 读屏（TalkBack/VoiceOver）现在会念出当前聚焦的部门、人数和可点的暗色部门数量，不再只有一句静态说明。
-
-            What's new in 0.2.459:
-            - 聚焦时多一句提示「点暗色部门可直接切过去（N 个）」，不用自己猜哪些能点。
-
-            What's new in 0.2.458:
-            - 聚焦某个部门时，汇总行会同时给军团总量（如「聚焦 平台部：37 人 · 12 个 Agent · 5 个部门（军团共 210 人）」），一眼看出这块占多少。
-
-            What's new in 0.2.457:
-            - 点一下图上的暗色部门，就直接切到那个部门看（不用先选中、再点「只看这个部门」）。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
