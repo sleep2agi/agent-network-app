@@ -2076,7 +2076,7 @@ export default function NodeDetailScreen({
     if (section === 'tasks') return (
       <View>
         {/* app#157 —— 这个节点正在跑什么、前面排着几条(只读视图也显示,它不改任何东西) */}
-        <NodeTasksSection cfg={cfg} alias={alias} embedded />
+        <NodeTasksSection cfg={cfg} alias={alias} embedded nodeId={configTargetNodeId} readOnly={readOnly} />
       </View>
     );
     if (section === 'permissions' && node) return (

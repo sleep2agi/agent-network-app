@@ -5550,7 +5550,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         : null;
   const splitHeader = !desktop && !!onToggleListPane;
   const splitStatus = splitHeader ? splitHeaderStatus(sessionStatus, processing) : null;
-  const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
+  const countOnly = execution?.target && execution.executing > 0 && subtitleWaitingState?.stage === 'thinking'
+    && subtitleWaitingState.remoteStage === 'starting' && !subtitleWaitingState.detail;
+  const subtitle = countOnly ? '' : openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
       ? formatProcessSubtitle(subtitleWaitingState.detail, t('chat.waiting.thinking'))
       : t('chat.waiting.thinking'))
@@ -6902,7 +6904,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           currentUsername={currentUsername} currentUserId={currentUserId} messages={visibleMessages}
           node={idle} page={queuePage} counts={execution} onLocate={goToMessage} />
       ) : null}
-      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder) ? (
+      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder || !!matchedControlNodeId) ? (
         <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
           cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
           currentUsername={effectiveOnlyMeUsername} currentUserId={currentUserId}
