@@ -21,7 +21,9 @@ try {
       }));
       window.__chatTasksFixture = [{
         task_id: 'running-node-task', from_name: '示例-B', from_node_id: 'n_sweep_b', to_name: '示例-A',
-        content: '请整理一份周报，列出需要跟进的事项。', status: 'processing', stage: 'tool',
+        content: '【周报】请整理一份周报，列出需要跟进的事项，并核实各项的负责人和截止日期。' +
+          '请保留来源和备注，分类列出人手不足与延迟交付的具体情况。最后附上核对表。源稿路径：/Users/editor/private/story.md',
+        status: 'processing', stage: 'tool',
         created_at: at(90), delivered_at: at(89), started_at: at(88), runtime_submitted_at: at(85),
         consumed_at: at(80), stage_updated_at: at(1), step_count: 71, detail: steps[7].detail, stage_steps: steps,
       }];
@@ -33,6 +35,20 @@ try {
     await part('reports').waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.match(await part('task').innerText(), /71 步/);
+    const frame = await part('task').boundingBox();
+    if (width === 390) {
+      assert.equal(frame.width, width);
+      assert(Math.abs(frame.y + frame.height - height) <= 1);
+    } else {
+      assert(frame.width <= 520 && Math.abs(frame.y * 2 + frame.height - height) <= 1);
+    }
+    assert.match(await part('phase').innerText(), /进行中/);
+    assert.match(await part('request').innerText(), /周报/);
+    assert.doesNotMatch(await part('request').innerText(), /核对表/);
+    await part('request-toggle').click();
+    assert.match(await part('request').innerText(), /核对表/);
+    assert.doesNotMatch(await part('request').innerText(), /Users|private/);
+    await part('request-toggle').click();
     assert.equal(await part('report-row').count(), 2);
     assert.match(await part('reports').innerText(), /执行命令\s+5 次/);
     assert.equal(await part('events').count(), 0);
@@ -47,15 +63,49 @@ try {
     await part('reports-toggle').click();
     assert.equal(await part('report-row').count(), 8);
     assert.equal(await part('events').count(), 1);
+    await part('request-toggle').click();
     await part('task-close').click();
     await part('task').waitFor({ state: 'detached' });
     await part('task-open').click();
     await part('reports').waitFor();
     assert.equal(await part('report-row').count(), 2);
     assert.equal(await part('events').count(), 0);
-    await part('task-close').click();
+    assert.doesNotMatch(await part('request').innerText(), /核对表/);
+    if (width === 390) await page.mouse.click(width / 2, 10);
+    else await part('task-close').click();
     await part('task').waitFor({ state: 'detached' });
     await ctx.close();
+  }
+  // A finished operation is not a finished task. One repeated action needs
+  // just one line on a small phone, with access to each public timestamp.
+  {
+    const page = await browser.newPage({ viewport: { width: 320, height: 568 }, locale: TEST_LOCALE, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(initScript, { theme: 'dark' });
+    await page.addInitScript(() => {
+      const now = Date.now(), at = n => new Date(now - n * 1000).toISOString();
+      const detail = '工具完成：custom · PRIVATE_ARGUMENT';
+      window.__chatTasksFixture = [{
+        task_id: 'running-task', from_name: '示例-B', from_node_id: 'n_sweep_b', to_name: '示例-A',
+        content: '核对换班表。', status: 'processing', stage: 'tool', created_at: at(90), started_at: at(80),
+        stage_updated_at: at(1), step_count: 8, detail,
+        stage_steps: [8, 5, 1].map(n => ({ stage: 'tool', detail, at: at(n) })),
+      }];
+    });
+    await page.goto(web.url);
+    await page.locator('[data-agent-alias="示例-A"]').first().click();
+    const part = name => page.getByTestId('chat-peer-' + name);
+    await part('task-open').tap();
+    assert.match(await part('phase').innerText(), /进行中\s+8 步 · 上一步已完成/);
+    assert.equal(await part('request-toggle').count(), 0);
+    assert.equal(await part('report-row').count(), 1);
+    assert.match(await part('reports').innerText(), /3 次/);
+    await part('reports-toggle').tap();
+    assert.equal(await part('report-row').count(), 3);
+    assert.doesNotMatch(await part('reports').innerText(), /PRIVATE_ARGUMENT/);
+    await part('reports-toggle').tap();
+    assert.equal(await part('report-row').count(), 1);
+    await page.close();
   }
   // A long peer receipt should not push a human question out of the conversation.
   {
