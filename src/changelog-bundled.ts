@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.812:",
+  "- 作战室通话更稳：同一节点通话中再次点击只聚焦当前通话，不再重拨；切换到其他节点会先二次确认，取消时保留原通话与计时；通话状态按真实阶段显示：呼叫中为中性提示、接通后才亮绿并计时、失败非绿可重试，过期回调不会影响新通话。 / Sturdier Studio calls: clicking the node already in a call focuses the current call instead of redialing; switching to another node asks for confirmation, and cancel keeps the current call and timer; call status now reflects the real stage—neutral while dialing, green with timer only once connected, non-green retry on failure—and late callbacks cannot affect a newer call.",
+  "- 全屏通话确认操作更顺手：舍弃/重说/发送固定在挂断栏上方，字幕独立滚动；按钮触摸区不小于 44px，短屏自动收紧头像区，长句首屏也可直接确认；发送键增加防连点保护，避免重复派单。 / Easier fullscreen confirmation: Discard/Retake/Send stay pinned above the hangup dock while captions scroll independently; touch targets stay at least 44px, shorter viewports compact the portrait area so long pending text can still be confirmed on the first screen, and the send button guards against rapid double taps to prevent duplicate tasks.",
+  "- Web/桌面端无障碍补齐：所有复选框、单选项和开关控件在网页与桌面端同步输出 aria-checked，屏幕阅读器可直接读出新选中状态；并新增全仓静态门禁防止后续回退。 / Web/desktop accessibility: checkboxes, radio options and switches now expose aria-checked on web and desktop so screen readers announce their checked state, backed by a repository-wide guard against regressions.",
+  "- 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.",
+  "",
   "What's new in 0.2.811:",
   "- 本机工作区内置依赖升级：桌面内置本机服务升级到正式 0.9.19，本机工作区安装与修复改用 CLI 2.3.10 和 agent-node 2.5.10；配套支持并行任务运行中把上限调到 2–8 个（含主会话，默认关闭）、空工作区导入项目后的副会话交付修复，以及 Antigravity 后台命令未完结续等；安装 Codex 与登录仍需各自确认。 / Local workspace dependency upgrade: the bundled local service updates to official 0.9.19, and local workspace setup and repair use CLI 2.3.10 with agent-node 2.5.10, bringing live parallel task limits of 2–8 including the primary session (off by default), worker handoff fixes after importing a project, and Antigravity background-task continuation; installing Codex and signing in remain separate confirmations.",
   "- 兼容性说明：并行任务仍默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整），不支持并行时仍提示升级；本版重点更新桌面内置依赖与对应说明。 / Compatibility: parallel tasks remain off by default; older Hubs or nodes keep existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt; this release focuses on the bundled desktop dependencies and related notes.",
@@ -3484,6 +3490,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.811": "2026-12-26T10:01:47Z",
   "0.2.810": "2026-12-26T08:23:00Z",
   "0.2.809": "2026-12-26T04:05:02Z",
   "0.2.808": "2026-12-26T03:01:14Z",
