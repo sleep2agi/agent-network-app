@@ -14,6 +14,7 @@ import { studioStreamLabel } from './i18n-studio';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { ORG_LIVE_FLOW_WINDOW_MINUTES, type OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioTopologyLayout } from './studio-canvas-model';
+import type { StudioCallStatus } from './studio-node-call';
 import {
   buildEmployeeInspectorData,
   buildSafeScreenPageUrl,
@@ -117,6 +118,7 @@ export interface StudioRightHudProps {
   onOpenFullChat?: () => void;
   onCall?: () => void;
   activeCallNodeId?: string | null;
+  activeCallStatus?: StudioCallStatus | null;
   onLocateMember?: (nodeId: string) => void;
   onSelectBoardCard: (item: StudioRequirementItem) => void;
   onOpenScreenPreview: (page: StudioExternalPageRef) => void;
@@ -302,6 +304,7 @@ export default function StudioRightHud({
   onOpenFullChat,
   onCall,
   activeCallNodeId,
+  activeCallStatus,
   onLocateMember = onSelectMember,
   onSelectBoardCard,
   onOpenScreenPreview,
@@ -514,20 +517,28 @@ export default function StudioRightHud({
                       </Pressable>
                     )}
                     {onCall && (() => {
-                      const isCalling = activeCallNodeId === node.nodeId;
+                      const matchesNode = activeCallNodeId === node.nodeId;
+                      const callStatus: StudioCallStatus | null = matchesNode ? (activeCallStatus ?? 'connected') : null;
+                      const isConnected = callStatus === 'connected';
+                      const isDialing = callStatus === 'dialing';
+                      const isFailed = callStatus === 'failed';
+                      const bg = isConnected ? P.emeraldSoft : isFailed ? P.amberSoft : isDialing ? P.inputBg : P.cardElevatedBg;
+                      const fg = isConnected ? W.success : isFailed ? W.attention : isDialing ? P.textSecondary : P.text;
+                      const iconName = isConnected ? 'call' : isFailed ? 'refresh-outline' : 'call-outline';
+                      const labelKey = isConnected ? 'studio.call.connected' : isDialing ? 'studio.call.calling' : isFailed ? 'studio.call.retry' : 'studio.call.voiceCall';
                       return (
                         <Pressable testID="studio-inspector-call" accessibilityRole="button"
                           accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
-                          accessibilityState={{ selected: isCalling }}
+                          accessibilityState={{ selected: isConnected }}
                           onPress={onCall}
                           style={({ pressed, hovered, focused }: InspectorInteraction) => ({
                             flex: 1, minWidth: 0, borderRadius: radius.control, minHeight: 44, paddingHorizontal: tightActions ? 8 : 12,
-                            backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cardElevatedBg,
+                            backgroundColor: pressed || hovered || focused ? P.cardHoverBg : bg,
                             flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: tightActions ? 5 : 7,
                           })}>
-                          <Ionicons name={isCalling ? 'call' : 'call-outline'} size={16} color={isCalling ? W.success : P.text} />
-                          <Text style={{ ...font, color: isCalling ? W.success : P.text, fontWeight: '600', fontSize: tightActions ? 13 : 14 }} numberOfLines={1}>
-                            {t(isCalling ? 'studio.call.connected' : 'studio.call.voiceCall')}
+                          <Ionicons name={iconName} size={16} color={fg} />
+                          <Text style={{ ...font, color: fg, fontWeight: '600', fontSize: tightActions ? 13 : 14 }} numberOfLines={1}>
+                            {t(labelKey)}
                           </Text>
                         </Pressable>
                       );

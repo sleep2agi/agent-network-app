@@ -9,6 +9,8 @@ export type StudioCallErrorKind =
   | 'closed' | 'grokLost' | 'grokDenied' | 'grokLimited';
 export type StudioCallStage = 'checking' | 'ready' | 'connecting' | 'live' | StudioCallErrorKind;
 export type StudioCallPhase = 'calling' | 'connected' | 'ended';
+export type StudioCallStatus = 'idle' | 'dialing' | 'connected' | 'failed' | 'ended';
+export type StudioCallReportedStatus = 'dialing' | 'connected' | 'failed' | 'ended';
 export type StudioCallVoiceActivity =
   | 'muted' | 'speaking' | 'buffering' | 'thinking' | 'recognizing' | 'sending' | 'capturing' | 'listening';
 
@@ -30,13 +32,14 @@ export interface StudioCallEndedSnapshot {
 
 export interface StudioCallControllerState {
   active: boolean;
+  status?: StudioCallStatus;
   callSeq: number;
   target: StudioCallTarget | null;
   ended: StudioCallEndedSnapshot | null;
 }
 
 export const INITIAL_STUDIO_CALL_STATE: StudioCallControllerState = {
-  active: false, callSeq: 0, target: null, ended: null,
+  active: false, status: 'idle', callSeq: 0, target: null, ended: null,
 };
 
 // The resumed session goes straight to live, bypassing the ready-only dial
@@ -45,7 +48,7 @@ export function resumeStudioCall(
   pending: { nodeId: string; alias: string }, networkId?: string | null,
 ): StudioCallControllerState {
   return {
-    active: true, callSeq: 1, ended: null,
+    active: true, status: 'connected', callSeq: 1, ended: null,
     target: { nodeId: pending.nodeId, alias: pending.alias, displayName: pending.alias, networkId: networkId ?? null },
   };
 }
@@ -133,6 +136,34 @@ export function resolveStudioCallPhase(
   return { phase: 'calling', error: null };
 }
 
+/** #6852 — Collapse session stage + liveSince into authoritative HUD status (dialing / connected / failed / ended). */
+export function resolveStudioCallReportedStatus(
+  stage: StudioCallStage,
+  liveSince: number,
+  endedSnapshot?: StudioCallEndedSnapshot | null,
+): StudioCallReportedStatus {
+  const { phase, error } = resolveStudioCallPhase(stage, liveSince, endedSnapshot);
+  if (phase === 'ended') return 'ended';
+  if (phase === 'connected') return 'connected';
+  if (error) return 'failed';
+  return 'dialing';
+}
+
+/**
+ * #6852 — Apply session-reported status only when `callSeq` matches the current call.
+ * Stale/late callbacks from an earlier session are dropped and never pollute the next call.
+ */
+export function reportStudioCallStatus(
+  prev: StudioCallControllerState,
+  callSeq: number,
+  status: StudioCallReportedStatus,
+): StudioCallControllerState {
+  if (!prev.target || callSeq !== prev.callSeq) return prev;
+  if (!prev.active && status !== 'ended') return prev;
+  if (prev.status === status) return prev;
+  return { ...prev, status };
+}
+
 export function shouldAutoStartStudioCall(stage: StudioCallStage, autoStartedSeq: number, callSeq: number): boolean {
   return stage === 'ready' && callSeq > 0 && autoStartedSeq !== callSeq;
 }
@@ -183,9 +214,11 @@ export function dialStudioNode(
   const alias = resolveStudioCallAlias(input.member, input.chatAliases, input.externalSnapshot);
   if (!alias) return prev;
   // #6851: clicking the already-active call node must never increment callSeq or remount the live session.
-  if (prev.active && !prev.ended && prev.target?.nodeId === input.member.nodeId) return prev;
+  // #6852: when status === 'failed', allow immediate retry on the same node.
+  if (prev.active && !prev.ended && prev.status !== 'failed' && prev.target?.nodeId === input.member.nodeId) return prev;
   return {
     active: true,
+    status: 'dialing',
     callSeq: prev.callSeq + 1,
     target: buildStudioCallTarget(input, alias),
     ended: null,
@@ -194,9 +227,9 @@ export function dialStudioNode(
 
 /**
  * #6851 — Unified Studio call entry guard:
- * - active same node -> focus existing call dock (never increment callSeq / never redial)
- * - active different node -> request user confirmation before ending current call A and calling B
- * - idle / ended -> dial immediately
+ * - active same node (dialing/connected) -> focus existing call dock (never increment callSeq / never redial)
+ * - active different node (dialing/connected) -> request user confirmation before ending current call A and calling B
+ * - idle / ended / failed -> dial (or retry) immediately
  */
 export function resolveStudioCallIntent(
   prev: StudioCallControllerState,
@@ -204,7 +237,7 @@ export function resolveStudioCallIntent(
 ): StudioCallIntent {
   const alias = resolveStudioCallAlias(input.member, input.chatAliases, input.externalSnapshot);
   if (!alias) return { kind: 'blocked' };
-  if (prev.active && !prev.ended && prev.target) {
+  if (prev.active && !prev.ended && prev.status !== 'failed' && prev.target) {
     if (prev.target.nodeId === input.member.nodeId) {
       return { kind: 'focus', current: prev.target };
     }
@@ -221,18 +254,20 @@ export function confirmSwitchStudioCall(
   prev: StudioCallControllerState,
   next: StudioCallTarget,
 ): StudioCallControllerState {
-  if (prev.active && !prev.ended && prev.target?.nodeId === next.nodeId) return prev;
-  return { active: true, callSeq: prev.callSeq + 1, target: next, ended: null };
+  if (prev.active && !prev.ended && prev.status !== 'failed' && prev.target?.nodeId === next.nodeId) return prev;
+  return { active: true, status: 'dialing', callSeq: prev.callSeq + 1, target: next, ended: null };
 }
 
 export function hangupStudioNode(
   prev: StudioCallControllerState,
-  info?: { since?: number; outcome?: CallExit; now?: number },
+  info?: { callSeq?: number; since?: number; outcome?: CallExit; now?: number },
 ): StudioCallControllerState {
   if (!prev.target) return prev;
+  if (info?.callSeq !== undefined && info.callSeq !== prev.callSeq) return prev;
   const now = info?.now ?? Date.now();
   return {
     active: false,
+    status: 'ended',
     callSeq: prev.callSeq,
     target: prev.target,
     ended: {
@@ -245,9 +280,9 @@ export function hangupStudioNode(
 
 export function redialStudioNode(prev: StudioCallControllerState): StudioCallControllerState {
   if (!prev.target) return prev;
-  return { active: true, callSeq: prev.callSeq + 1, target: prev.target, ended: null };
+  return { active: true, status: 'dialing', callSeq: prev.callSeq + 1, target: prev.target, ended: null };
 }
 
 export function dismissStudioCall(prev: StudioCallControllerState): StudioCallControllerState {
-  return { active: false, callSeq: prev.callSeq, target: null, ended: null };
+  return { active: false, status: 'idle', callSeq: prev.callSeq, target: null, ended: null };
 }

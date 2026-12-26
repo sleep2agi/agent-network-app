@@ -37,9 +37,11 @@ import {
   enrichStudioCall,
   hangupStudioNode,
   redialStudioNode,
+  reportStudioCallStatus,
   resolveStudioCallIntent,
   resumeStudioCall,
   type StudioCallControllerState,
+  type StudioCallReportedStatus,
   type StudioCallTarget,
 } from './studio-node-call';
 import DialogFrame from './DialogFrame';
@@ -403,7 +405,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     setCallState(prev => confirmSwitchStudioCall(prev, next));
   }, [pendingCallSwitch]);
 
-  const activeCallNodeId = callState.active && callState.target ? callState.target.nodeId : null;
+  const handleCallStatusChange = useCallback((callSeq: number, status: StudioCallReportedStatus) => {
+    setCallState(prev => reportStudioCallStatus(prev, callSeq, status));
+  }, []);
+
+  // #6852: Only highlight nodes green across canvas/search when truly connected (never during dialing/failed).
+  const activeCallNodeId = callState.active && callState.status === 'connected' && callState.target ? callState.target.nodeId : null;
+  const hudCallNodeId = callState.active && callState.target ? callState.target.nodeId : null;
+  const hudCallStatus = callState.active && callState.target ? (callState.status ?? 'dialing') : null;
 
   // Read-only Hub permission check when both A and B stars are selected in Panorama (#6414 + Hub #6417).
   const permFromId = showPanorama ? panoramaSelection.nodeAId : null;
@@ -805,7 +814,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           {!data.externalSnapshot && panelScope === callScopeKey && (
             <StudioCallLauncher key={data.selectedOrgId} members={data.members} aliases={data.chatAliases}
               teams={teamNames} selectedId={selectedMemberId} loading={data.loading || awaitingFirstPoll}
-              activeTarget={callState.active ? callState.target : null} compact={size.width < 1120}
+              activeTarget={callState.active ? callState.target : null}
+              activeStatus={callState.active ? (callState.status ?? 'dialing') : 'idle'}
+              compact={size.width < 1120}
               onOpen={() => { setShowResults(false); setDropdownOpen(false); }} onCall={startNodeCall} />
           )}
           {canPresent && (
@@ -1201,6 +1212,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             desktop={Platform.OS === 'web' && !mobileVisit}
             compact={size.width < 760}
             onHangup={info => setCallState(prev => hangupStudioNode(prev, info))}
+            onStatusChange={handleCallStatusChange}
             onRedial={() => setCallState(prev => redialStudioNode(prev))}
             onClose={() => setCallState(prev => dismissStudioCall(prev))}
             onOpenChat={handleCallOpenChat}
@@ -1558,7 +1570,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               onChat={recipient && selectedMemberId ? () => openChat(selectedMemberId) : undefined}
               onOpenFullChat={onOpenAgentChat && recipient && selectedMemberId ? () => openFullChat(selectedMemberId) : undefined}
               onCall={selectedMemberId && canCallNode(selectedMemberId) ? () => startNodeCall(selectedMemberId) : undefined}
-              activeCallNodeId={activeCallNodeId}
+              activeCallNodeId={hudCallNodeId}
+              activeCallStatus={hudCallStatus}
               onLocateMember={chooseNode}
               onSelectBoardCard={handleSelectBoardCard}
               onOpenScreenPreview={handleOpenScreenPreview}

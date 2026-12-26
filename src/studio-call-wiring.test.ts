@@ -207,6 +207,71 @@ setLanguagePreference('zh');
   );
   ck('Inspector highlights active call state when activeCallNodeId matches', activeHtml.includes('studio-inspector-call') && activeHtml.includes('通话中') && activeHtml.includes('aria-selected="true"'));
 
+  // #6852: dialing is neutral ("呼叫中…", NOT selected/green); failed is non-green ("重试") and retries on tap
+  const dialingHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('light') },
+      h(StudioRightHud, {
+        width: 420,
+        wide: true,
+        degraded: false,
+        orgLabel: '研发部',
+        topology,
+        requirements: [],
+        liveFlowEvents: [],
+        metrics,
+        externalSnapshot: null,
+        selectedMemberId: 'n_online',
+        onSelectMember: () => {},
+        onChat: () => {},
+        onCall: () => {},
+        activeCallNodeId: 'n_online',
+        activeCallStatus: 'dialing',
+        onSelectBoardCard: () => {},
+        onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  ck('#6852 Inspector shows neutral dialing state without premature connected/green selection', (
+    dialingHtml.includes('studio-inspector-call')
+    && dialingHtml.includes('呼叫中…')
+    && !dialingHtml.includes('通话中')
+    && !dialingHtml.includes('aria-selected="true"')
+  ));
+
+  let retryClicked = 0;
+  pressHandlers.clear();
+  const failedHtml = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioRightHud, {
+        width: 420,
+        wide: true,
+        degraded: false,
+        orgLabel: '研发部',
+        topology,
+        requirements: [],
+        liveFlowEvents: [],
+        metrics,
+        externalSnapshot: null,
+        selectedMemberId: 'n_online',
+        onSelectMember: () => {},
+        onChat: () => {},
+        onCall: () => { retryClicked++; },
+        activeCallNodeId: 'n_online',
+        activeCallStatus: 'failed',
+        onSelectBoardCard: () => {},
+        onOpenScreenPreview: () => {},
+      }),
+    ),
+  );
+  pressHandlers.get('studio-inspector-call')?.();
+  ck('#6852 Inspector shows non-green retry state on failed call and invokes retry on tap', (
+    failedHtml.includes('studio-inspector-call')
+    && failedHtml.includes('重试')
+    && !failedHtml.includes('通话中')
+    && !failedHtml.includes('aria-selected="true"')
+    && retryClicked === 1
+  ));
+
   const blockedHtml = renderToStaticMarkup(
     h(StudioAppearance.Provider, { value: studioPalette('dark') },
       h(StudioRightHud, {
@@ -334,6 +399,31 @@ ck('StudioScreen mounts StudioNodeCallPanel above view switch (keeps call live a
   const compact = renderLauncher(true, true);
   ck('Compact active launcher keeps its accessible name', compact.includes('data-icon="call"')
     && compact.includes('aria-label="语音通话"') && compact.includes('>通话<'));
+
+  const dialingLauncher = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioCallLauncher, {
+        members, aliases: new Map(), teams: new Map(), selectedId: null, loading: false, compact: false,
+        activeTarget: { nodeId: 'n_online', alias: 'dev-alpha', displayName: '研发一号', networkId: 'net' },
+        activeStatus: 'dialing',
+        onOpen: () => {}, onCall: () => {},
+      }),
+    ),
+  );
+  const failedLauncher = renderToStaticMarkup(
+    h(StudioAppearance.Provider, { value: studioPalette('dark') },
+      h(StudioCallLauncher, {
+        members, aliases: new Map(), teams: new Map(), selectedId: null, loading: false, compact: false,
+        activeTarget: { nodeId: 'n_online', alias: 'dev-alpha', displayName: '研发一号', networkId: 'net' },
+        activeStatus: 'failed',
+        onOpen: () => {}, onCall: () => {},
+      }),
+    ),
+  );
+  ck('#6852 Launcher distinguishes dialing (outline + 呼叫中…) and failed (refresh + 重试) from connected green state', (
+    dialingLauncher.includes('data-icon="call-outline"') && dialingLauncher.includes('呼叫中…')
+    && failedLauncher.includes('data-icon="refresh-outline"') && failedLauncher.includes('重试')
+  ));
 }
 
 // ── 4. Bilingual call trigger copy ──────────────────────────────────────────
