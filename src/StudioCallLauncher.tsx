@@ -8,6 +8,7 @@ import { withBasePadding } from './modal-safe-area';
 import { useModalSafePadding } from './safe-area-runtime';
 import { StudioPersonMark } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
+import { STUDIO_CALL_TOUCH_TARGET } from './studio-layout';
 import type { StudioMember } from './studio-model';
 import { studioCallDirectory, type StudioCallStatus, type StudioCallTarget } from './studio-node-call';
 import { radius } from './theme';
@@ -46,11 +47,12 @@ export function StudioCallLauncher(props: Props) {
       : (props.compact ? t('studio.call.short') : label);
   return <>
     <Pressable testID="studio-call-launcher" accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ expanded: open }} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
+      accessibilityState={{ expanded: open }}
       onPress={() => { props.onOpen(); setOpen(true); }}
       style={({ pressed, hovered, focused }: Interaction) => ({
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-        height: Platform.OS === 'web' ? 32 : 40, paddingHorizontal: props.compact ? 7 : 10, borderRadius: radius.item,
+        minWidth: STUDIO_CALL_TOUCH_TARGET, minHeight: STUDIO_CALL_TOUCH_TARGET, height: STUDIO_CALL_TOUCH_TARGET,
+        paddingHorizontal: props.compact ? 7 : 10, borderRadius: radius.item,
         borderWidth: 1, borderColor: focused ? P.cyan : hovered ? P.cyanBorder : 'transparent',
         backgroundColor: pressed ? P.cardHoverBg : bg,
       })}>
@@ -88,7 +90,7 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, activeS
             {t('studio.call.voiceCall')}
           </Text>
           <Pressable testID="studio-call-picker-close" accessibilityRole="button" accessibilityLabel={t('studio.call.close')}
-            hitSlop={6} onPress={onClose} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
+            onPress={onClose} style={{ width: STUDIO_CALL_TOUCH_TARGET, height: STUDIO_CALL_TOUCH_TARGET, minWidth: STUDIO_CALL_TOUCH_TARGET, minHeight: STUDIO_CALL_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' }}>
             <Ionicons name="close" size={22} color={P.textSecondary} />
           </Pressable>
         </View>

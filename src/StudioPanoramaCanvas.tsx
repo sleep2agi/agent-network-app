@@ -5,6 +5,7 @@
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
 import { studioCardContacts } from './studio-chat';
+import { STUDIO_CALL_ACTION_GAP, STUDIO_CALL_TOUCH_TARGET } from './studio-layout';
 import { isAndroidLike } from './wide-layout';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
@@ -1181,29 +1182,48 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         accessibilityRole="button"
         accessibilityLabel={t('studio.call.callNode', { name })}
         accessibilityState={{ selected: isCalling }}
-        hitSlop={4}
         onPress={e => {
           e?.stopPropagation?.();
           if (closeHover) setHoveredTeamId(null);
           onCallNode(nodeId);
         }}
-        style={({ pressed, hovered, focused }: RowState) => ({
-          width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
-          borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
-          backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
-        })}
+        style={{
+          width: STUDIO_CALL_TOUCH_TARGET,
+          height: STUDIO_CALL_TOUCH_TARGET,
+          minWidth: STUDIO_CALL_TOUCH_TARGET,
+          minHeight: STUDIO_CALL_TOUCH_TARGET,
+          flexShrink: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: radius.pill,
+        }}
       >
-        <Ionicons name={isCalling ? 'call' : 'call-outline'} size={13} color={isCalling ? P.emerald : P.cyan} />
+        {({ pressed, hovered, focused }: RowState) => (
+          <View
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: radius.pill,
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+              backgroundColor: pressed || hovered || focused ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+            }}
+          >
+            <Ionicons name={isCalling ? 'call' : 'call-outline'} size={15} color={isCalling ? P.emerald : P.cyan} />
+          </View>
+        )}
       </Pressable>
     );
   };
   const namedDispatch = (contact: { nodeId: string; alias: string }, hover = false) => (
-    <View key={contact.nodeId} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: hover ? 10 : 0, marginBottom: hover ? 10 : 0 }}>
+    <View key={contact.nodeId} style={{ flexDirection: 'row', alignItems: 'center', gap: STUDIO_CALL_ACTION_GAP, marginHorizontal: hover ? 10 : 0, marginBottom: hover ? 10 : 0 }}>
       <Pressable testID={hover ? 'panorama-hover-chat' : 'panorama-drawer-chat'} accessibilityRole="button"
         accessibilityLabel={t('studio.dispatchTo', { name: contact.alias })}
         onPress={() => { setHoveredTeamId(null); onChat?.(contact.nodeId); }}
         style={({ pressed, hovered, focused }: RowState) => ({
-          flex: 1, paddingHorizontal: 10, minHeight: docked ? 36 : 44, borderRadius: radius.item, gap: 6, alignItems: 'center',
+          flex: 1, paddingHorizontal: 10, minHeight: STUDIO_CALL_TOUCH_TARGET, borderRadius: radius.item, gap: 6, alignItems: 'center',
           flexDirection: 'row', backgroundColor: pressed || hovered || focused ? P.blueSoft : W.activeBg,
         })}>
         <Ionicons name="chatbubble-outline" size={15} color={W.accent} />
@@ -2402,14 +2422,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
             {/* Commander Card inside Header */}
             {drawerLead && <View style={{ display: short && !docked ? 'none' : 'flex',
-              flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              flexDirection: 'row', alignItems: 'center', gap: STUDIO_CALL_ACTION_GAP }}>
             <Pressable
               testID="panorama-drawer-commander"
               accessibilityRole="button"
               onPress={() => inspectEmployee(drawerLead)}
               style={({ pressed, hovered, focused }: RowState) => ({
                 flex: 1, minWidth: 0,
-                flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: docked ? 44 : 36,
+                flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: STUDIO_CALL_TOUCH_TARGET,
                 borderRadius: radius.item, backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
               })}
             >

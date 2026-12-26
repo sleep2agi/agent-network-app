@@ -61,7 +61,7 @@ import {
   type PanoramaPermissionUiState,
 } from './studio-panorama-interaction';
 import type { PanoramaStatusFilter, PanoramaTeamDisc } from './studio-panorama-model';
-import { studioBoardShelf, studioLayout } from './studio-layout';
+import { STUDIO_CALL_TOUCH_TARGET, shouldSeparateCanvasCallAction, studioBoardShelf, studioLayout } from './studio-layout';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
   resolveBoardCardTarget,
@@ -111,6 +111,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
+  const separateCanvasCall = shouldSeparateCanvasCallAction(size.width, size.height, Platform.OS !== 'web' || Boolean(mobileVisit));
   const compactBar = size.width < 480;
   // Reserve room for search and Call before adding tab icons or full-length labels.
   const compactWide = wide && size.width < 1040;
@@ -685,7 +686,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           justifyContent: 'space-between',
           gap: compactBar || compactWide ? 4 : spacing.sm,
           paddingHorizontal: barInset,
-          paddingVertical: 6,
+          paddingVertical: 0,
           borderBottomWidth: 1,
           borderBottomColor: P.border,
           backgroundColor: P.topbarBg,
@@ -936,7 +937,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               <Pressable key={node.nodeId} testID={`studio-found-${node.nodeId}`} accessibilityRole="button"
                 onPress={() => chooseNode(node.nodeId)}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8,
-                  padding: 9, borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : P.dropdownBg })}>
+                  minHeight: 48, paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : P.dropdownBg })}>
                 <StudioPersonMark alias={node.member.alias} avatarUrl={node.member.avatarUrl}
                   size={24} working={node.isWorkingLive} offline={node.isFaulted} />
                 <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: P.text }}>{node.displayName}</Text>
@@ -945,15 +946,27 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   <Pressable testID={`studio-search-call-${node.nodeId}`} accessibilityRole="button"
                     accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}
                     accessibilityState={{ selected: activeCallNodeId === node.nodeId }}
-                    hitSlop={4}
                     onPress={e => { e?.stopPropagation?.(); setShowResults(false); startNodeCall(node.nodeId); }}
-                    style={({ pressed }) => ({
-                      width: 26, height: 26, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
-                      borderWidth: 1, borderColor: activeCallNodeId === node.nodeId ? P.emeraldBorder : P.cyanBorder,
-                      backgroundColor: pressed ? P.cardHoverBg : activeCallNodeId === node.nodeId ? P.emeraldSoft : P.cyanSoft,
-                    })}>
-                    <Ionicons name={activeCallNodeId === node.nodeId ? 'call' : 'call-outline'} size={13}
-                      color={activeCallNodeId === node.nodeId ? P.emerald : P.cyan} />
+                    style={{
+                      width: STUDIO_CALL_TOUCH_TARGET,
+                      height: STUDIO_CALL_TOUCH_TARGET,
+                      minWidth: STUDIO_CALL_TOUCH_TARGET,
+                      minHeight: STUDIO_CALL_TOUCH_TARGET,
+                      flexShrink: 0,
+                      borderRadius: radius.pill,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}>
+                    {({ pressed }) => (
+                      <View style={{
+                        width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+                        borderWidth: 1, borderColor: activeCallNodeId === node.nodeId ? P.emeraldBorder : P.cyanBorder,
+                        backgroundColor: pressed ? P.cardHoverBg : activeCallNodeId === node.nodeId ? P.emeraldSoft : P.cyanSoft,
+                      }}>
+                        <Ionicons name={activeCallNodeId === node.nodeId ? 'call' : 'call-outline'} size={15}
+                          color={activeCallNodeId === node.nodeId ? P.emerald : P.cyan} />
+                      </View>
+                    )}
                   </Pressable>
                 )}
               </Pressable>
@@ -1391,7 +1404,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       onOpenScreenPreview={handleOpenScreenPreviewById}
                       canCallNode={canCallNode}
                       activeCallNodeId={activeCallNodeId}
-                      onCallNode={startNodeCall} />
+                      onCallNode={startNodeCall}
+                      separateCanvasCall={separateCanvasCall} />
                   ) : TeamCanvas === StudioTopologyCanvas ? (
                     <StudioTopologyCanvas
                       key={data.selectedOrgId}
@@ -1400,6 +1414,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       canCallNode={canCallNode}
                       activeCallNodeId={activeCallNodeId}
                       onCallNode={startNodeCall}
+                      separateCanvasCall={separateCanvasCall}
                       topology={topology}
                       selectedMemberId={selectedMemberId}
                       boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
@@ -1421,6 +1436,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                       canCallNode={canCallNode}
                       activeCallNodeId={activeCallNodeId}
                       onCallNode={startNodeCall}
+                      separateCanvasCall={separateCanvasCall}
                       topology={topology}
                       selectedMemberId={selectedMemberId}
                       boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
