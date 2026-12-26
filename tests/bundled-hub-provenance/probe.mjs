@@ -15,12 +15,12 @@ function files(root, prefix = '') {
 }
 function verify(candidate, sourceRoot) {
   const shipped = files(candidate);
-  assert.equal(shipped.length, 712, 'exact pinned package must contain 712 files');
+  assert.equal(shipped.length, 731, 'exact pinned package must contain 731 files');
   // The release builds this manifest after checkout. Pin those exact bytes too.
   const info = readFileSync(join(candidate, 'build-info.json'));
-  assert.equal(hash(info), '58eb64eea5dd0602526b765eb30bc797a324c38eac64a74ff1d80db8e0181aed', 'unexpected build metadata');
+  assert.equal(hash(info), '08a7f7a991e0f5ce9e775b2dbde64e5b6b405631391a29aee889b14c5c8e2331', 'unexpected build metadata');
   const { commit, dirty } = JSON.parse(info);
-  assert.equal(commit, '472b16b682596c252fb43a37ecd9696522df8064');
+  assert.equal(commit, 'c98508c1dca19627f8007db78d36482f7844be42');
   assert.equal(dirty, false);
   const mismatches = [];
   for (const path of shipped) {
@@ -34,12 +34,12 @@ function verify(candidate, sourceRoot) {
   return shipped.length;
 }
 const count = verify('/candidate', '/source/server');
-console.log(`PASS: ${count - 1} shipped source files match 472b16b682596c252fb43a37ecd9696522df8064 and the release manifest matches its pinned digest`);
+console.log(`PASS: ${count - 1} shipped source files match c98508c1dca19627f8007db78d36482f7844be42 and the release manifest matches its pinned digest`);
 const fixtures = [
   ['altered build manifest', path => writeFileSync(join(path, 'build-info.json'), '{}'), /unexpected build metadata/],
   ['modified byte', path => writeFileSync(join(path, 'package.json'), 'modified'), /byte mismatch/],
-  ['missing file', path => rmSync(join(path, 'package.json')), /must contain 712 files/],
-  ['extra file', path => writeFileSync(join(path, 'unexpected'), 'extra'), /must contain 712 files/],
+  ['missing file', path => rmSync(join(path, 'package.json')), /must contain 731 files/],
+  ['extra file', path => writeFileSync(join(path, 'unexpected'), 'extra'), /must contain 731 files/],
   ['same-count substitution', path => { rmSync(join(path, 'package.json')); writeFileSync(join(path, 'unexpected'), 'extra'); }, /absent from exact server tree/],
   ['symlink', path => { rmSync(join(path, 'package.json')); symlinkSync('/candidate/package.json', join(path, 'package.json')); }, /unexpected symlink/],
 ];
