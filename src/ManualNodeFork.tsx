@@ -195,7 +195,7 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
               {visibleHosts.map((d, i) => {
                 const picked = d === host;
                 const ready = readinessFor(d, source.runtime).state === 'ready';
-                return <Pressable key={d.daemon_node_id} accessibilityRole="radio" accessibilityState={{ checked: picked }}
+                return <Pressable key={d.daemon_node_id} accessibilityRole="radio" accessibilityState={{ checked: picked }} aria-checked={picked}
                   testID={`manual-fork-machine-${d.daemon_node_id}`} onPress={() => { if (!picked) consent(false); select(d); }}
                   style={({ pressed }) => [row, { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 50,
                     borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderColor: colors.border,
@@ -221,7 +221,7 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
         {!modelValid && <Text style={[detail, { color: colors.failed }]}>{t('manualFork.model')}</Text>}
         {v2 && host && modelValid && <View style={{ gap: spacing.xs }}>
           <Text style={detail}>{t('manualFork.v2')}</Text>
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: allowTools }} testID="manual-fork-consent"
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: allowTools }} aria-checked={allowTools} testID="manual-fork-consent"
             style={[row, { minHeight: 44 }]} onPress={() => consent(v => !v)}>
             <Ionicons name={allowTools ? 'checkbox' : 'square-outline'} size={20} color={colors.accent} />
             <Text style={[detail, { flex: 1, color: colors.text }]}>{t('manualFork.consent')}</Text>

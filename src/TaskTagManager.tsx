@@ -125,7 +125,7 @@ export default function TaskTagManager({ open, sheet, catalog, onOp, onClose, fo
   const palette = (tag: string) => (
     <View style={styles.palette} testID="tag-palette">
       {TAG_COLORS.map(c => (
-        <Pressable key={c} accessibilityRole="radio" accessibilityState={{ checked: colorOf(tag) === c }} accessibilityLabel={c} disabled={busy} onPress={() => { void setColor(tag, c); }} style={styles.paletteHit} testID={`tag-color-${c.slice(1)}`}>
+        <Pressable key={c} accessibilityRole="radio" accessibilityState={{ checked: colorOf(tag) === c }} aria-checked={colorOf(tag) === c} accessibilityLabel={c} disabled={busy} onPress={() => { void setColor(tag, c); }} style={styles.paletteHit} testID={`tag-color-${c.slice(1)}`}>
           <View style={[styles.paletteDot, { backgroundColor: c }, colorOf(tag) === c && { borderWidth: 2, borderColor: colors.text }]} />
         </Pressable>
       ))}
@@ -149,7 +149,7 @@ export default function TaskTagManager({ open, sheet, catalog, onOp, onClose, fo
     return (
       <View key={tag} testID={`tag-row-${tag}`} style={{ gap: spacing.xs }}>
         <View style={[styles.row, { paddingLeft: depthOf(tag) * 14 }]}>
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={tr('tags.pick', { tag })} onPress={() => toggle(tag)} style={styles.hit} testID={`tag-pick-${tag}`}>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={tr('tags.pick', { tag })} onPress={() => toggle(tag)} style={styles.hit} testID={`tag-pick-${tag}`}>
             <Ionicons name={on ? 'checkbox' : 'square-outline'} size={16} color={on ? colors.accent : colors.textMuted} />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={tr('tags.colorOf', { tag })} onPress={() => setPage(coloring ? { kind: 'list' } : { kind: 'color', tag })} style={styles.hit} testID={`tag-swatch-${tag}`}>
@@ -201,7 +201,7 @@ export default function TaskTagManager({ open, sheet, catalog, onOp, onClose, fo
   const sheetRow = (tag: string, last: boolean) => {
     const on = pickedLive.includes(tag);
     return (
-      <Pressable key={tag} testID={`tag-row-${tag}`} accessibilityRole={selecting ? 'checkbox' : 'button'} accessibilityState={selecting ? { checked: on } : undefined} accessibilityLabel={selecting ? tr('tags.pick', { tag }) : tr('tags.actions', { tag })}
+      <Pressable key={tag} testID={`tag-row-${tag}`} accessibilityRole={selecting ? 'checkbox' : 'button'} accessibilityState={selecting ? { checked: on } : undefined} aria-checked={selecting ? on : undefined} accessibilityLabel={selecting ? tr('tags.pick', { tag }) : tr('tags.actions', { tag })}
         onPress={() => (selecting ? toggle(tag) : setPage({ kind: 'actions', tag }))}
         style={state => [styles.sheetRow, { backgroundColor: state.pressed ? colors.groupedRowPressed : colors.groupedRow }]}>
         {selecting ? <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={on ? colors.accent : colors.textMuted} /> : null}

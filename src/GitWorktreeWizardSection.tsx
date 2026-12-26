@@ -40,7 +40,7 @@ export default function GitWorktreeWizardSection({
       <Pressable
         testID="create-git-worktree-toggle"
         accessibilityRole="switch"
-        accessibilityState={{ checked: value.enabled }}
+        accessibilityState={{ checked: value.enabled }} aria-checked={value.enabled}
         accessibilityLabel={t('gitWorktree.wizard.title')}
         onPress={toggleEnabled}
         style={({ pressed }) => [styles.toggleRow, pressed && { opacity: 0.72 }]}

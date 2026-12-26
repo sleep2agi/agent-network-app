@@ -109,13 +109,14 @@ function RowShell({ children, onPress, disabled, testID, accessibilityLabel, acc
 }) {
   const style = [styles.row, { minHeight: settingsRowMinHeight() }, disabled && styles.disabled];
   if (!onPress) return <View style={style} testID={testID} accessibilityLabel={accessibilityLabel}>{children}</View>;
+  const resolvedAriaChecked = ariaChecked !== undefined ? ariaChecked : accessibilityState?.checked;
   return (
     <Pressable
       testID={testID}
       accessibilityRole={accessibilityRole ?? 'button'}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: !!disabled, ...accessibilityState }}
-      {...(ariaChecked !== undefined ? { 'aria-checked': ariaChecked } : {})}
+      {...(resolvedAriaChecked !== undefined ? { 'aria-checked': resolvedAriaChecked } : {})}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [...style, pressed && styles.rowPressed]}
@@ -284,7 +285,7 @@ export function SettingsChoiceRow({ label, subtitle, subtitleTone, selected, onP
 }) {
   const id = testID ?? ROW_ID;
   return (
-    <RowShell onPress={onPress} disabled={disabled} testID={id} accessibilityLabel={label} accessibilityRole="radio" accessibilityState={{ checked: selected, selected }}>
+    <RowShell onPress={onPress} disabled={disabled} testID={id} accessibilityLabel={label} accessibilityRole="radio" accessibilityState={{ checked: selected, selected }} ariaChecked={selected}>
       <RowLabel label={label} subtitle={subtitle} subtitleTone={subtitleTone} testID={`${id}-label`} />
       <View style={styles.accessory} testID={`${id}-accessory`}>
         {selected ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : null}

@@ -39,7 +39,7 @@ function emptyForm(panel: VoicePanel, channel: StandardSpeechChannel) {
 function Option({ title, note, selected, choose, id, multi }: {
   title: string; note?: string; selected: boolean; choose: () => void; id: string; multi?: boolean;
 }) {
-  return <Pressable testID={id} accessibilityRole={multi ? 'checkbox' : 'radio'} accessibilityState={{ checked: selected }}
+  return <Pressable testID={id} accessibilityRole={multi ? 'checkbox' : 'radio'} accessibilityState={{ checked: selected }} aria-checked={selected}
     onPress={choose} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46,
       backgroundColor: selected ? colors.tonalBg : pressed ? colors.subtleFill : 'transparent', borderRadius: radius.control,
       paddingHorizontal: 12, paddingVertical: 9 })}>
@@ -221,7 +221,7 @@ function Editor({ cfg, close }: { cfg: HubConfig; close: () => void }) {
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           {(['admins', 'selected', 'members'] as SpeechBinding['audience'][]).map(audience =>
             <Pressable key={audience} testID={'speech-audience-' + audience} accessibilityRole="radio"
-              accessibilityState={{ checked: audience === form.audience }} onPress={() => { edit({ audience }); search(''); setPicker(null); }}
+              accessibilityState={{ checked: audience === form.audience }} aria-checked={audience === form.audience} onPress={() => { edit({ audience }); search(''); setPicker(null); }}
               style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control,
                 backgroundColor: form.audience === audience ? colors.tonalBg : colors.subtleFill, minHeight: 44, paddingHorizontal: 9 }}>
               <Text style={{ color: form.audience === audience ? colors.accent : colors.textSecondary, fontSize: 13, fontWeight: '600' }}>{t('speech.' + audience)}</Text>

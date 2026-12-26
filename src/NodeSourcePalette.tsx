@@ -945,7 +945,7 @@ export default function NodeSourcePalette({
                             key={item.id}
                             testID={`source-fork-carry-${item.id}`}
                             accessibilityRole="checkbox"
-                            accessibilityState={{ checked: item.checked, disabled }}
+                            accessibilityState={{ checked: item.checked, disabled }} aria-checked={item.checked}
                             disabled={disabled}
                             onPress={() => { item.onToggle(); setErrorText(null); }}
                             style={({ pressed }) => [{

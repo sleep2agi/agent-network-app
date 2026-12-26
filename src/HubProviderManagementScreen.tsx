@@ -2482,7 +2482,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                               key={modelId}
                               testID={`hub-provider-discovered-model-${modelId}`}
                               accessibilityRole="checkbox"
-                              accessibilityState={{ checked: included, disabled: busy || reconciling || writeBlockedByUnconfirmed }}
+                              accessibilityState={{ checked: included, disabled: busy || reconciling || writeBlockedByUnconfirmed }} aria-checked={included}
                               disabled={busy || reconciling || writeBlockedByUnconfirmed}
                               onFocus={() => setFocusedControl(mFocusKey)}
                               onBlur={() => setFocusedControl(cur => (cur === mFocusKey ? null : cur))}
@@ -2597,7 +2597,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 <Pressable
                   testID="hub-provider-field-enabled"
                   accessibilityRole="checkbox"
-                  accessibilityState={{ checked: form.enabled, disabled: busy }}
+                  accessibilityState={{ checked: form.enabled, disabled: busy }} aria-checked={form.enabled}
                   disabled={busy}
                   onFocus={() => setFocusedControl('field-enabled')}
                   onBlur={() => setFocusedControl(cur => (cur === 'field-enabled' ? null : cur))}
@@ -3164,7 +3164,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                               key={modelId}
                               testID={`hub-provider-card-discovered-model-${p.id}-${modelId}`}
                               accessibilityRole="checkbox"
-                              accessibilityState={{ checked: included, disabled: cardChipDisabled }}
+                              accessibilityState={{ checked: included, disabled: cardChipDisabled }} aria-checked={included}
                               disabled={cardChipDisabled}
                               onFocus={() => setFocusedControl(cardModelFocusKey)}
                               onBlur={() => setFocusedControl(cur => (cur === cardModelFocusKey ? null : cur))}
@@ -3349,7 +3349,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     >
                       <Pressable
                         accessibilityRole="checkbox"
-                        accessibilityState={{ checked, disabled: syncing || !provider.enabled }}
+                        accessibilityState={{ checked, disabled: syncing || !provider.enabled }} aria-checked={checked}
                         disabled={syncing || !provider.enabled}
                         onPress={() => setSyncSelection(old => old.includes(b.target_id) ? old.filter(id => id !== b.target_id) : [...old, b.target_id])}
                         style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: 44 }}
@@ -3499,7 +3499,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 <Pressable
                   testID={`hub-provider-target-${d.daemon_node_id}`}
                   accessibilityRole="checkbox"
-                  accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }}
+                  accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }} aria-checked={targets.includes(d.daemon_node_id)}
                   disabled={busy || !canBind}
                   onPress={() => { setTargets(old => old.includes(d.daemon_node_id) ? old.filter(id => id !== d.daemon_node_id) : [...old, d.daemon_node_id]); setConfirm(false); }}
                   style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.subtleFill, borderRadius: radius.item }}

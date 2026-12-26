@@ -120,7 +120,7 @@ export default function NodeCodexExecutionSection({ cfg, node }: { cfg: HubConfi
           <Pressable
             testID="node-codex-auto-execute-toggle"
             accessibilityRole="switch"
-            accessibilityState={{ checked: active, disabled: busy }}
+            accessibilityState={{ checked: active, disabled: busy }} aria-checked={active}
             disabled={busy}
             onPress={() => void toggle(!active)}
             style={({ pressed }) => [

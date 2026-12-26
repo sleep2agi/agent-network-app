@@ -1198,7 +1198,7 @@ export default function HubSkillsPane({ cfg, initialTab = 'published', onBack }:
                   <Pressable
                     testID={`hub-skill-autosync-${row.slug}`}
                     accessibilityRole="switch"
-                    accessibilityState={{ checked: autoSync, disabled: busy }}
+                    accessibilityState={{ checked: autoSync, disabled: busy }} aria-checked={autoSync}
                     disabled={busy}
                     onPress={() => void handleRequestAutoSyncToggle(row)}
                     style={({ pressed }) => [
@@ -1372,7 +1372,7 @@ export default function HubSkillsPane({ cfg, initialTab = 'published', onBack }:
                   <Pressable
                     testID="hub-skill-form-autosync"
                     accessibilityRole="switch"
-                    accessibilityState={{ checked: formAutoSync }}
+                    accessibilityState={{ checked: formAutoSync }} aria-checked={formAutoSync}
                     onPress={() => setFormAutoSync(v => !v)}
                     style={[styles.switchPill, formAutoSync && styles.switchPillOn]}
                   >
@@ -1464,7 +1464,7 @@ export default function HubSkillsPane({ cfg, initialTab = 'published', onBack }:
                     key={n.node_id}
                     testID={`hub-skill-install-node-${n.alias}`}
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked: picked, disabled: installing }}
+                    accessibilityState={{ checked: picked, disabled: installing }} aria-checked={picked}
                     disabled={installing}
                     onPress={() => toggleNodeSelection(n.node_id)}
                     style={[styles.nodeRow, picked && styles.nodeRowSelected]}
@@ -1552,7 +1552,7 @@ export default function HubSkillsPane({ cfg, initialTab = 'published', onBack }:
                             key={n.node_id}
                             testID={`hub-skill-install-node-${n.alias}`}
                             accessibilityRole="checkbox"
-                            accessibilityState={{ checked: picked, disabled: installing }}
+                            accessibilityState={{ checked: picked, disabled: installing }} aria-checked={picked}
                             disabled={installing}
                             onPress={() => toggleNodeSelection(n.node_id)}
                             style={[styles.nodeRow, picked && styles.nodeRowSelected]}

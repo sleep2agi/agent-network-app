@@ -328,7 +328,7 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
             {isLive && <PickupSwitch enabled={p.hold} disabled={p.live.input === 'sending'}
               toggle={() => { p.onToggleHold(); setMoreOpen(false); }} />}
             {p.canSend && !p.hold && (
-              <Pressable testID="call-fs-manual" accessibilityRole="switch" accessibilityState={{ checked: p.manual }}
+              <Pressable testID="call-fs-manual" accessibilityRole="switch" accessibilityState={{ checked: p.manual }} aria-checked={p.manual}
                 onPress={p.onToggleManual} style={st.menuRow}>
                 <Text style={[st.menuText, { color: colors.text }]}>{t('call.manual')}</Text>
                 <View style={[st.switchTrack, { backgroundColor: p.manual ? colors.solidBrand : colors.textMuted, alignItems: p.manual ? 'flex-end' : 'flex-start' }]}>

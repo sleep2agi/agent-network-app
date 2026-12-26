@@ -77,7 +77,7 @@ function FormatSegmented({ value, onChange, testID }: { value: ChangelogFormat; 
           <Pressable
             key={f}
             accessibilityRole="radio"
-            accessibilityState={{ selected: on, checked: on }}
+            accessibilityState={{ selected: on, checked: on }} aria-checked={on}
             testID={`changelog-format-${f}`}
             onPress={() => onChange(f)}
             style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && !on && { opacity: 0.6 }]}
@@ -232,7 +232,7 @@ export function ChangelogDesktop({ entries, online }: { entries: ChangelogEntry[
         return (
           <View key={e.version} style={[styles.cardDesktop, on && styles.cardOn]} testID={`changelog-card-${e.version}`}>
             <View style={styles.cardHead}>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={tr('changelog.selectVersion', { v: e.version })} testID={`changelog-check-${e.version}`} onPress={() => pk.toggle(e.version)} hitSlop={6} style={styles.checkHit}>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={tr('changelog.selectVersion', { v: e.version })} testID={`changelog-check-${e.version}`} onPress={() => pk.toggle(e.version)} hitSlop={6} style={styles.checkHit}>
                 <Check on={on} />
               </Pressable>
               <Text style={styles.version} testID={`changelog-version-${e.version}`}>v{e.version}</Text>
@@ -280,7 +280,7 @@ export function ChangelogDesktop({ entries, online }: { entries: ChangelogEntry[
 
 function Card({ selecting, on, onPress, style, testID, children }: { selecting: boolean; on: boolean; onPress: () => void; style: any; testID: string; children: ReactNode }) {
   if (!selecting) return <View style={style} testID={testID}>{children}</View>;
-  return <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={style} testID={testID}>{children}</Pressable>;
+  return <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on} style={style} testID={testID}>{children}</Pressable>;
 }
 
 // ── 手机 ────────────────────────────────────────────────────────────────────────────────────

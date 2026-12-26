@@ -256,7 +256,7 @@ export function CallVoicePickerPanel({
               const previewing = state.previewingKey === `doubao:${preset.id}`;
               return (
                 <View key={preset.id} testID={`call-voice-doubao-${preset.id}`} style={[st.row, selected && { backgroundColor: colors.tonalBg }]}>
-                  <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                  <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} aria-checked={selected}
                     onPress={() => state.selectDoubaoVoice(preset.id)} style={st.rowMain}>
                     <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={selected ? colors.accent : colors.textMuted} />
                     <Text numberOfLines={1} style={[st.rowLabel, { color: selected ? colors.accent : colors.text }]}>
@@ -286,7 +286,7 @@ export function CallVoicePickerPanel({
             const previewing = state.previewingKey === `sys:${opt.id}`;
             return (
               <View key={opt.id || '__auto__'} style={[st.row, selected && { backgroundColor: colors.tonalBg }]}>
-                <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} aria-checked={selected}
                   onPress={() => state.selectSystemVoice(opt.id)} style={st.rowMain}>
                   <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={selected ? colors.accent : colors.textMuted} />
                   <Text numberOfLines={1} style={[st.rowLabel, { color: selected ? colors.accent : colors.text }]}>{opt.label}</Text>

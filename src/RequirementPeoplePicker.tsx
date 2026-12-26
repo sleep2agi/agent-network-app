@@ -139,7 +139,7 @@ function Picker({ networkId, mode, people: allPeople, selected, onConfirm, onClo
           {missing.map(person => <Pressable key={personKey(person)} accessibilityRole="button" onPress={() => setDraft(prev => prev.filter(row => personKey(row) !== personKey(person)))} style={styles.row}>
             <Text style={styles.muted}>{tr('tasks.copy.71')}{personKey(person)} {tr('tasks.copy.72')}</Text>
           </Pressable>)}
-          {entries.map(entry => entry.type === 'header' ? <GroupHeader key={entry.key} entry={entry} /> : ((person: RequirementPerson) => <Pressable key={personKey(person)} testID={`person-${personKey(person)}`} accessibilityRole="checkbox" accessibilityState={{ checked: chosen.has(personKey(person)), disabled: !!person.unavailable && !chosen.has(personKey(person)) }} disabled={!!person.unavailable && !chosen.has(personKey(person))} onPress={() => setDraft(prev => togglePerson(prev, person, mode))} style={[styles.row, chosen.has(personKey(person)) && styles.selected]}>
+          {entries.map(entry => entry.type === 'header' ? <GroupHeader key={entry.key} entry={entry} /> : ((person: RequirementPerson) => <Pressable key={personKey(person)} testID={`person-${personKey(person)}`} accessibilityRole="checkbox" accessibilityState={{ checked: chosen.has(personKey(person)), disabled: !!person.unavailable && !chosen.has(personKey(person)) }} aria-checked={chosen.has(personKey(person))} disabled={!!person.unavailable && !chosen.has(personKey(person))} onPress={() => setDraft(prev => togglePerson(prev, person, mode))} style={[styles.row, chosen.has(personKey(person)) && styles.selected]}>
             <AliasAvatar alias={person.name || person.id} size={36} />
             <View style={styles.flex}><View style={styles.nameRow}><Text style={[styles.name, styles.shrink]} numberOfLines={1} testID={`person-name-${personKey(person)}`}>{isMe(person) ? tr('tasks.copy.62', { v0: person.name || person.id }) : person.name || person.id}</Text>{person.kind === 'node' ? <AgentTag /> : null}</View>{subtitle(person) ? <Text style={styles.muted} testID={`person-sub-${personKey(person)}`}>{subtitle(person)}</Text> : null}</View>
             <Text accessible={false} importantForAccessibility="no" style={[styles.action, !chosen.has(personKey(person)) && styles.checkOff]}>✓</Text>
@@ -216,7 +216,7 @@ function PeopleDropdown({ anchor, viewport, mode, rows, entries, missing, chosen
           const on = chosen.has(personKey(person));
           const off = !!person.unavailable && !on;
           return <Pressable key={personKey(person)} ref={(el: any) => { if (el) rowEls.current.set(i, el); else rowEls.current.delete(i); }}
-            testID={`person-${personKey(person)}`} accessibilityRole={mode === 'owner' ? 'menuitem' : 'checkbox'} accessibilityState={{ checked: on, selected: on, disabled: off }} disabled={off}
+            testID={`person-${personKey(person)}`} accessibilityRole={mode === 'owner' ? 'menuitem' : 'checkbox'} accessibilityState={{ checked: on, selected: on, disabled: off }} aria-checked={on} disabled={off}
             onPress={() => onPick(person)} onHoverIn={() => setActive(i)}
             style={state => ({ height: DROP_ROW_H, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: spacing.sm, borderRadius: radius.item, opacity: off ? 0.45 : 1,
               backgroundColor: i === active || state.pressed ? colors.rowHover : on ? colors.rowActive : 'transparent' })}>

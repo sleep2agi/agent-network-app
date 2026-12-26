@@ -111,7 +111,7 @@ export function DeleteNodeWorktreeCheckbox({
       <Pressable
         testID="delete-node-remove-worktree"
         accessibilityRole="checkbox"
-        accessibilityState={{ checked }}
+        accessibilityState={{ checked }} aria-checked={checked}
         accessibilityLabel={t('gitWorktree.delete.checkbox')}
         onPress={onToggle}
         hitSlop={4}

@@ -41,7 +41,7 @@ function Presets({ source, choose }: { source: SetupSource; choose: (id: SetupSo
       {[...primarySources, ...(more || moreSources.includes(source) ? moreSources : [])].map(id => {
         const p = setupPreset(id)!;
         const active = id === source;
-        return <Pressable key={id} testID={'setup-' + id} accessibilityRole="radio" accessibilityState={{ checked: active }}
+        return <Pressable key={id} testID={'setup-' + id} accessibilityRole="radio" accessibilityState={{ checked: active }} aria-checked={active}
           onPress={() => choose(id)} style={({ pressed }) => [box(), { flexBasis: '45%', flexGrow: 1,
             borderColor: active ? colors.accent : colors.border, backgroundColor: active ? colors.tonalBg : pressed ? colors.rowHover : colors.card }]}>
           <ProviderMark id={p.presetId} size={20} />
@@ -167,7 +167,7 @@ export default function SetupModelFields({ model, directory, manager, networkId,
         <Line id="choose-saved" title={t('setup.chooseProvider')} value={active.label || active.id} open={picker}
           onPress={() => setPicker(!picker)} />
         {picker && <View style={{ gap: 6 }}>{directory!.providers.map(p => (
-          <Pressable key={p.id} testID={'setup-saved-' + p.id} accessibilityRole="radio" accessibilityState={{ checked: saved.id === p.id }}
+          <Pressable key={p.id} testID={'setup-saved-' + p.id} accessibilityRole="radio" accessibilityState={{ checked: saved.id === p.id }} aria-checked={saved.id === p.id}
             style={box()} onPress={() => {
               if (saved.id !== p.id) onChange(selectSavedProvider(directory!, networkId, p.id));
               setPicker(false);

@@ -334,7 +334,7 @@ export function HubStorageSettingsCard() {
                   <Pressable
                     key={p}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: form.provider === p }}
+                    accessibilityState={{ checked: form.provider === p }} aria-checked={form.provider === p}
                     onPress={() => setProvider(p)}
                     style={[styles.chip, form.provider === p && styles.chipOn]}
                     testID={`hub-storage-provider-${p}`}
@@ -348,7 +348,7 @@ export function HubStorageSettingsCard() {
                   key="modelscope"
                   disabled
                   accessibilityRole="radio"
-                  accessibilityState={{ checked: false, disabled: true }}
+                  accessibilityState={{ checked: false, disabled: true }} aria-checked={false}
                   style={[styles.chip, styles.chipDisabled]}
                   testID="hub-storage-provider-modelscope"
                 >

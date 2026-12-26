@@ -676,7 +676,7 @@ function IconBtn({ icon, label, onPress, disabled, size, testID }: { icon: strin
 
 function ToggleBtn({ label, on, onPress, height, pointer, testID }: { label: string; on: boolean; onPress: () => void; height: number; pointer: boolean; testID?: string }) {
   return (
-    <Pressable accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={onPress} testID={testID}
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={label} onPress={onPress} testID={testID}
       style={(st: any) => [{ height, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.sm + 2, borderRadius: radius.item, borderWidth: 1, borderColor: on ? colors.accent : colors.border, backgroundColor: on ? colors.railActiveBg : 'transparent' },
         pointer && st.hovered && !on ? { backgroundColor: colors.rowHover } : null,
         st.pressed ? { opacity: 0.75 } : null,

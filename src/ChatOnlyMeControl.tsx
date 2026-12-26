@@ -70,7 +70,7 @@ export function ChatOnlyMeToggle({
       <Pressable
         testID="chat-only-me-toggle"
         accessibilityRole="switch"
-        accessibilityState={{ checked: enabled }}
+        accessibilityState={{ checked: enabled }} aria-checked={enabled}
         accessibilityLabel={a11yLabel}
         accessibilityHint={hint}
         onPress={onToggle}
@@ -100,7 +100,7 @@ export function ChatOnlyMeToggle({
     <Pressable
       testID="chat-only-me-toggle"
       accessibilityRole="switch"
-      accessibilityState={{ checked: enabled }}
+      accessibilityState={{ checked: enabled }} aria-checked={enabled}
       accessibilityLabel={a11yLabel}
       accessibilityHint={hint}
       onPress={onToggle}
