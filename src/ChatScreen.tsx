@@ -290,6 +290,18 @@ import {
 } from './grok-model-palette';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
+import { SessionTokenUsageStrip, TurnTokenUsageChip } from './TurnTokenUsageBar';
+import {
+  fetchSessionTurnTokenUsage,
+  fetchTaskTurnTokenUsage,
+  isTurnUsageUnsupported,
+  peekSessionTurnTokenUsage,
+  peekTaskTurnTokenUsage,
+  schedulePostFirstPaint,
+  repliedUsageIds,
+  type SessionTurnTokenUsage,
+  type TaskTurnTokenUsage,
+} from './turn-token-usage';
 import { useTokenUsageIndex } from './token-usage-store';
 import { extractOpencodeUsage, resolveSessionTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
@@ -5698,6 +5710,78 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // Later directory updates are checked by useAgentCall, never reopen a call.
   }, [alias, localChatScope, desktop, studioDocked]);
   const chatNetworkId = controlSession?.network_id ?? cfg.networkId ?? fallbackNetworkId ?? null;
+  // Only start accounting after the message list can paint. A view change
+  // invalidates both pending reads and deferred React updates (including A→B→A).
+  const chatSessionKey = controlSession?.session_key?.trim() || controlSession?.session_id?.trim() || '';
+  const usageOwner = useMemo(() => ({}), [composerModelScope, chatNetworkId, chatNodeId, chatSessionKey]);
+  const [usageView, setUsageView] = useState<{
+    owner: object;
+    session: SessionTurnTokenUsage | null;
+    tasks: Record<string, TaskTurnTokenUsage>;
+  } | null>(null);
+  const sessionTurnUsage = usageView?.owner === usageOwner ? usageView.session : null;
+  const taskTurnUsageMap = usageView?.owner === usageOwner ? usageView.tasks : {};
+  const [usageStart, setUsageStart] = useState(0);
+  const onUsageViewChange = useCallback(({ viewableItems }: { viewableItems: { index: number | null }[] }) => {
+    const first = viewableItems[0]?.index;
+    if (first != null) setUsageStart(first);
+  }, []);
+  useEffect(() => setUsageStart(0), [composerModelScope]);
+  const recentRepliedKey = useMemo(() => loaded && chatNetworkId
+    ? JSON.stringify(repliedUsageIds(visibleMessages, alias, chatNetworkId, usageStart)) : '[]',
+    [loaded, visibleMessages, alias, chatNetworkId, usageStart]);
+  const latestReply = useMemo(() => loaded && chatNetworkId
+    ? repliedUsageIds(visibleMessages, alias, chatNetworkId)[0] : undefined,
+    [loaded, visibleMessages, alias, chatNetworkId]);
+  useEffect(() => {
+    if (!chatNetworkId || !foreground || isTurnUsageUnsupported(cfg, chatNetworkId)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ids: string[] = JSON.parse(recentRepliedKey);
+    const seeded: Record<string, TaskTurnTokenUsage> = {};
+    for (const id of ids) {
+      const hit = peekTaskTurnTokenUsage(cfg, chatNetworkId, id);
+      if (hit) seeded[id] = hit;
+    }
+    const session = chatNodeId && chatSessionKey
+      ? peekSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey) ?? null : null;
+    setUsageView({ owner: usageOwner, tasks: seeded, session });
+    const refreshSession = async (force: boolean) => {
+      if (!chatNodeId || !chatSessionKey || signal.aborted) return;
+      const next = await fetchSessionTurnTokenUsage(cfg, chatNetworkId, chatNodeId, chatSessionKey, { force, signal });
+      if (!signal.aborted) setUsageView(prev =>
+        signal.aborted || prev?.owner !== usageOwner ? prev : { ...prev, session: next });
+    };
+    const refreshTask = async (id: string, force = false) => {
+      const row = await fetchTaskTurnTokenUsage(cfg, chatNetworkId, id, { force, signal });
+      if (!signal.aborted && row) setUsageView(prev => signal.aborted || prev?.owner !== usageOwner
+        ? prev : { ...prev, tasks: { ...prev.tasks, [id]: row } });
+      return row;
+    };
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const cancel = schedulePostFirstPaint(loaded, 150, () => {
+      void (async () => {
+        const newest = latestReply && ids.includes(latestReply) ? latestReply : null;
+        if (newest && !seeded[newest]) {
+          const row = await refreshTask(newest);
+          if (signal.aborted || isTurnUsageUnsupported(cfg, chatNetworkId)) return;
+          // The node reports independently of the reply. One bounded retry only
+          // for an explicitly empty latest turn, never for a denial or old Hub.
+          if (!row && peekTaskTurnTokenUsage(cfg, chatNetworkId, newest) === null) {
+            retry = setTimeout(async () => {
+              if (await refreshTask(newest, true)) await refreshSession(true);
+            }, 2000);
+          }
+        }
+        void refreshSession(Boolean(newest && !seeded[newest]));
+        for (const id of ids) {
+          if (signal.aborted || isTurnUsageUnsupported(cfg, chatNetworkId)) return;
+          if (id !== newest && !seeded[id]) await refreshTask(id);
+        }
+      })();
+    });
+    return () => { controller.abort(); cancel(); clearTimeout(retry); };
+  }, [loaded, foreground, cfg, usageOwner, chatNetworkId, chatNodeId, chatSessionKey, recentRepliedKey, latestReply]);
   const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
   const codexActiveNode = codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode;
   const codexProjection = useMemo(
@@ -6763,6 +6847,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             setInputMode('keyboard'); setDraft(next); setDraftCursor(next.length);
           }} />
       )}
+      <SessionTokenUsageStrip usage={sessionTurnUsage} compact={!desktop} />
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {showCodexLoginBanner ? (
         <View
@@ -6943,6 +7028,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           {...CHAT_LIST_PERF}
           keyboardShouldPersistTaps="handled"
           data={visibleMessages}
+          onViewableItemsChanged={onUsageViewChange}
           // 高亮(定位 / 搜索)只改 state 不改 data:不传 extraData,列表不重画格子,高亮根本画不出来(#463 量到的)。
           extraData={highlightExtra}
           keyExtractor={(m, i) => m._localId ?? m.task_id ?? String(i)}
@@ -7237,6 +7323,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       {plugin?.features.review && !selectionMode && !secretCard && !replyOutgoing && !item._proactive && (item.result || item.reply) ? (
                         <DecisionAction key={plugin.revision + alias + msgKey(item)} cfg={cfg} active={plugin} scene="review"
                           exclude={alias} text={item.content || ''} evidence={item.result || item.reply || ''} />
+                      ) : null}
+                      {!selectionMode && !replyOutgoing && !item._proactive && item.task_id && taskTurnUsageMap[item.task_id] ? (
+                        <TurnTokenUsageChip taskId={item.task_id} usage={taskTurnUsageMap[item.task_id]} compact={!desktop} />
                       ) : null}
                     </View>
                   </View>

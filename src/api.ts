@@ -62,6 +62,8 @@ export interface Session extends TurnCapabilityReport {
    * omit it; the node page still renders the cell and shows 「—」.
    */
   session_id?: string | null;
+  /** Runtime usage ledger key when supplied by the Hub. */
+  session_key?: string | null;
   model?: string | null;
   runtime?: string | null;
   /** Explicit runtime-reported OS identity only. Never infer this from project_dir. */
