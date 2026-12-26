@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.811:
+            - 本机工作区内置依赖升级：桌面内置本机服务升级到正式 0.9.19，本机工作区安装与修复改用 CLI 2.3.10 和 agent-node 2.5.10；配套支持并行任务运行中把上限调到 2–8 个（含主会话，默认关闭）、空工作区导入项目后的副会话交付修复，以及 Antigravity 后台命令未完结续等；安装 Codex 与登录仍需各自确认。 / Local workspace dependency upgrade: the bundled local service updates to official 0.9.19, and local workspace setup and repair use CLI 2.3.10 with agent-node 2.5.10, bringing live parallel task limits of 2–8 including the primary session (off by default), worker handoff fixes after importing a project, and Antigravity background-task continuation; installing Codex and signing in remain separate confirmations.
+            - 兼容性说明：并行任务仍默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整），不支持并行时仍提示升级；本版重点更新桌面内置依赖与对应说明。 / Compatibility: parallel tasks remain off by default; older Hubs or nodes keep existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt; this release focuses on the bundled desktop dependencies and related notes.
+
             What's new in 0.2.810:
             - 并行任务上限运行中可调：在「并行任务」设置中，配套支持的新版 Hub 与托管节点可在任务执行期间把并行上限调整为 2–8 个（含主会话）；调高后排队任务可接续，调低不会打断正在运行的任务，仍在运行的高编号会话会在完成后释放。并行任务默认关闭；旧版 Hub 或节点沿用原有并行限制（最多 2–4 个，需空闲时调整）；不支持并行时仍提示升级。 / Live parallel limit changes: with a compatible updated Hub and hosted node, Parallel tasks settings allow changing the limit between 2 and 8 tasks including the primary session while work is running; raising it lets queued tasks start, lowering it does not interrupt running tasks, and higher-numbered sessions still running finish and release normally. Parallel tasks remain off by default; older Hubs or nodes keep the existing parallel limits (up to 2–4 tasks, changed while idle), and unsupported versions still show the upgrade prompt.
             - 聊天任务槽与主会话续聊：开启并行任务后，聊天输入区会显示当前使用数和排队数，展开可查看主会话、副会话及执行、质检、修正状态，并可从当前可见且匹配的任务跳回原消息。新任务默认自动分配；选择「主会话」可让下一条消息继续在主会话处理，发送后自动恢复自动分配；带附件时仍走主会话。并行未开启或节点不支持时不显示该工具条。 / Parallel task slots and primary follow-up: when parallel tasks are on, the chat composer shows in-use and queued counts; expand it to see the primary session, worker sessions and their working, verifying or repairing states, and jump to the original message for visible matching tasks. New tasks are assigned automatically by default; choosing Primary lets the next message continue in the primary session and then returns to Auto, while messages with attachments still use the primary session. The bar stays hidden when parallel tasks are off or unsupported.
@@ -2446,42 +2450,6 @@ jobs:
 
             What's new in 0.2.423:
             - 新增：节点列表搜索支持 `agent=<版本>`（前缀匹配），发版后一眼找出还在旧版本上的节点。
-
-            What's new in 0.2.422:
-            - 新增：节点列表搜索支持 `net=<网络 id>`（与诊断行里的 net= 同一写法），多网络时只留某个网络的节点。
-
-            What's new in 0.2.421:
-            - 新增：设置 → 关于 里加「下载历史版本（回滚用）」入口，新版本出问题时能直接退回上一版。
-
-            What's new in 0.2.420:
-            - 优化：节点没上报模型清单、但版本其实够的时候，状态行直接说下一步——把诊断行贴给该节点的运维，不用自己猜是不是机器坏了。
-
-            What's new in 0.2.419:
-            - 修复：从文档里粘「deepseek / chat」这种带空格的模型 id 不再被判错，斜杠两侧空白会自动吃掉（其他位置的空白仍会拒绝）。
-
-            What's new in 0.2.418:
-            - 优化：节点诊断行加上网络标识 net=，多网络环境（同一节点在不同网络看到的表现不同）排查时不用再问「这是哪个网络的节点」。
-
-            What's new in 0.2.417:
-            - 优化：模型切换超时后，状态下面多一个「再下发一次」，不用重新挑一遍同一个模型。
-
-            What's new in 0.2.416:
-            - 优化：模型分组标题给「当前正在用的 Provider」标一句「· 当前」，配合置顶不用猜哪组是自己那组。
-
-            What's new in 0.2.415:
-            - 优化：模型建议里把「当前模型所在的 Provider」分组排到最前，换模型不用先滑过别的 Provider。
-
-            What's new in 0.2.414:
-            - 修复：复制别名 / 复制诊断只有在真的写进剪贴板后才提示「已复制」，失败不会再报成功。
-
-            What's new in 0.2.413:
-            - 优化：搜不到 agent 时的提示把能搜的东西说全（node_id、模型名、runtime、状态词、missing/未上报 查模型清单），不用再猜。
-
-            What's new in 0.2.412:
-            - 新增：节点列表搜索支持「未上报 / missing / 缺清单」，直接筛出没上报模型清单的节点；「已上报 / reported」只看上报了的。
-
-            What's new in 0.2.411:
-            - 优化：节点详情里「复制别名 / 复制诊断」点完会短暂显示「已复制」，不再靠猜。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
