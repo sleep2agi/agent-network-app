@@ -7314,7 +7314,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           exclude={alias} text={item.content || ''} evidence={item.result || item.reply || ''} />
                       ) : null}
                       {!selectionMode && !replyOutgoing && !item._proactive && item.task_id && taskTurnUsageMap[item.task_id] ? (
-                        <TurnTokenUsageChip taskId={item.task_id} usage={taskTurnUsageMap[item.task_id]} />
+                        <TurnTokenUsageChip taskId={item.task_id} usage={taskTurnUsageMap[item.task_id]} compact={!desktop} />
                       ) : null}
                     </View>
                   </View>

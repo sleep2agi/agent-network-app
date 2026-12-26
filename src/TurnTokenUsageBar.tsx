@@ -123,8 +123,10 @@ function TurnTokenUsageDetailDialog({
 export function TurnTokenUsageChip({
   taskId,
   usage,
+  compact = false,
 }: {
   taskId: string;
+  compact?: boolean;
   usage: TaskTurnTokenUsage | null | undefined;
 }) {
   const { t } = useTranslation();
@@ -144,6 +146,7 @@ export function TurnTokenUsageChip({
         onPress={() => setOpen(true)}
         style={({ hovered, pressed }: any) => [
           styles.chipBtn,
+          compact && styles.mobileTarget,
           (hovered || pressed) && { backgroundColor: colors.rowHover },
         ]}
       >
@@ -194,6 +197,7 @@ export function SessionTokenUsageStrip({
         style={({ hovered, pressed }: any) => [
           styles.stripBtn,
           compact && styles.stripBtnCompact,
+          compact && styles.mobileTarget,
           (hovered || pressed) && { backgroundColor: colors.rowHover },
         ]}
       >
@@ -228,13 +232,14 @@ export function SessionTokenUsageStrip({
 }
 
 const makeStyles = () => StyleSheet.create({
+  mobileTarget: { minWidth: 44, minHeight: 44, alignContent: 'center' },
   chipWrap: { alignSelf: 'flex-start', maxWidth: '100%', marginTop: 2 },
   chipAmount: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
   chipBtn: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
   chipText: { flexShrink: 1, fontSize: typeScale.caption, lineHeight: 15 },
   stripWrap: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingVertical: 3 },
   stripBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
-  stripBtnCompact: { paddingHorizontal: 4, alignSelf: 'stretch', minHeight: 40 },
+  stripBtnCompact: { paddingHorizontal: 4, alignSelf: 'stretch' },
   compactSummary: { flex: 1, minWidth: 0, gap: 1 },
   compactMeta: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 8, justifyContent: 'space-between' },
   fee: { fontWeight: weight.medium, fontVariant: ['tabular-nums'] },

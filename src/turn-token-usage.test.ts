@@ -432,6 +432,13 @@ const baseSummary = (over: Partial<TurnTokenUsageSummary> = {}): TurnTokenUsageS
     && compactHtml.includes('API 等效 ≈ $0.12') && compactHtml.includes('缓存 82%')
     && !compactHtml.includes('text-overflow:ellipsis'));
 
+  const target = (id: string) => Object.assign({}, ...rendered.get(id).style({ pressed: false, hovered: false }));
+  const dense = target('turn-token-usage-t_ok');
+  renderToStaticMarkup(h(TurnTokenUsageChip, { taskId: 'mobile', usage: validTask, compact: true }));
+  ck('手机单轮和会话用量入口可点区域至少 44×44，桌面行高不变',
+    dense.minHeight === undefined && ['turn-token-usage-mobile', 'session-token-usage-bar'].every(id =>
+      target(id).minWidth >= 44 && target(id).minHeight >= 44));
+
   // Bilingual i18n check
   const dict = turnTokenUsageTranslations as Record<string, readonly [string, string]>;
   ck('全部用量统计词条具备完整中英双语文案',
