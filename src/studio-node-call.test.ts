@@ -20,8 +20,10 @@ import {
   dismissStudioCall,
   hangupStudioNode,
   redialStudioNode,
+  reportStudioCallStatus,
   resolveStudioCallIntent,
   resolveStudioCallPhase,
+  resolveStudioCallReportedStatus,
   resolveStudioCallVoiceActivity,
   shouldAutoStartStudioCall,
   studioCallDirectory,
@@ -310,6 +312,50 @@ const baseCfg: HubConfig = {
     redialSameAfterEnd.kind === 'dial' && redialSameAfterEnd.nextState.callSeq === 2 && redialSameAfterEnd.nextState.target?.nodeId === 'n_1'
     && dialOtherAfterEnd.kind === 'dial' && dialOtherAfterEnd.nextState.callSeq === 2 && dialOtherAfterEnd.nextState.target?.nodeId === 'n_2'
   ));
+
+  // #6852 — Status truth sync by callSeq (dialing / connected / failed / ended) & stale callSeq drop
+  ck('#6852 dialStudioNode starts in dialing (never connected prematurely)', s1.status === 'dialing');
+  ck('#6852 resolveStudioCallReportedStatus maps stages accurately without fake connected', (
+    resolveStudioCallReportedStatus('checking', 0, null) === 'dialing'
+    && resolveStudioCallReportedStatus('connecting', 0, null) === 'dialing'
+    && resolveStudioCallReportedStatus('live', 0, null) === 'dialing'
+    && resolveStudioCallReportedStatus('live', 12345, null) === 'connected'
+    && resolveStudioCallReportedStatus('needAsr', 0, null) === 'failed'
+    && resolveStudioCallReportedStatus('targetError', 0, null) === 'failed'
+    && resolveStudioCallReportedStatus('live', 12345, { durationMs: 5000, endedAt: 17345 }) === 'ended'
+  ));
+
+  const s1Connected = reportStudioCallStatus(s1, 1, 'connected');
+  ck('#6852 matching callSeq transitions dialing -> connected', s1Connected.status === 'connected' && s1Connected.callSeq === 1);
+
+  const s1Failed = reportStudioCallStatus(s1, 1, 'failed');
+  ck('#6852 matching callSeq transitions dialing -> failed', s1Failed.status === 'failed' && s1Failed.active === true);
+
+  const retryFailedIntent = resolveStudioCallIntent(s1Failed, {
+    member: m1,
+    chatAliases: aliases,
+    externalSnapshot: null,
+    resolvedNetworkId: 'net_team_a',
+  });
+  ck('#6852 clicking same node in failed status retries immediately with incremented callSeq and dialing status', (
+    retryFailedIntent.kind === 'dial'
+    && retryFailedIntent.nextState.callSeq === 2
+    && retryFailedIntent.nextState.status === 'dialing'
+    && retryFailedIntent.nextState.target?.nodeId === 'n_1'
+  ));
+
+  const s2Dialing = confirmSwitchStudioCall(s1Connected, {
+    nodeId: 'n_2', alias: 'worker-beta', displayName: '测试二号', networkId: 'net_team_a',
+  });
+  const afterStaleFailed = reportStudioCallStatus(s2Dialing, 1, 'failed');
+  const afterStaleConnected = reportStudioCallStatus(s2Dialing, 1, 'connected');
+  const afterStaleHangup = hangupStudioNode(s2Dialing, { callSeq: 1, since: 1000, now: 2000 });
+  ck('#6852 stale callSeq callbacks (failed/connected/hangup) are strictly dropped without polluting next call', (
+    s2Dialing.callSeq === 2 && s2Dialing.status === 'dialing'
+    && afterStaleFailed === s2Dialing
+    && afterStaleConnected === s2Dialing
+    && afterStaleHangup === s2Dialing
+  ));
 }
 
 // ── 6. Voice sub-state activity mapping ─────────────────────────────────────
@@ -563,6 +609,13 @@ ck('#6851 StudioScreen wires resolveStudioCallIntent, confirmSwitchStudioCall & 
   && screenSrc.includes('testID="studio-call-switch-dialog"')
   && screenSrc.includes('testID="studio-call-switch-cancel"')
   && screenSrc.includes('testID="studio-call-switch-confirm"')
+));
+
+ck('#6852 StudioNodeCallPanel & StudioScreen wire callSeq-scoped status truth sync', (
+  panelSrc.includes('resolveStudioCallReportedStatus')
+  && panelSrc.includes('onStatusChange?.(callSeq,')
+  && screenSrc.includes('reportStudioCallStatus')
+  && screenSrc.includes("callState.status === 'connected'")
 ));
 
 console.log(`\nstudio-node-call: ${passed}/${total} passed`);

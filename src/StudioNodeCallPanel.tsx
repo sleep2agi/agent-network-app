@@ -12,10 +12,12 @@ import { useStudioPalette } from './studio-appearance';
 import {
   buildStudioCallScopedConfig,
   resolveStudioCallPhase,
+  resolveStudioCallReportedStatus,
   resolveStudioCallVoiceActivity,
   shouldAutoStartStudioCall,
   type StudioCallControllerState,
   type StudioCallErrorKind,
+  type StudioCallReportedStatus,
   type StudioCallStage,
   type StudioCallTarget,
   type StudioCallVoiceActivity,
@@ -32,7 +34,8 @@ export interface StudioNodeCallPanelProps {
   state: StudioCallControllerState;
   desktop?: boolean;
   compact?: boolean;
-  onHangup: (info: { since: number; outcome?: CallExit }) => void;
+  onHangup: (info: { callSeq: number; since: number; outcome?: CallExit }) => void;
+  onStatusChange?: (callSeq: number, status: StudioCallReportedStatus) => void;
   onRedial: () => void;
   onClose: () => void;
   onOpenChat?: (target: StudioCallTarget) => void;
@@ -116,9 +119,11 @@ function CallLevelMeter({ level, muted, activeColor, idleColor }: { level: numbe
   );
 }
 
-function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangup, onClose, onOpenChat, onOpenVoiceSettings, useCallHook }: {
+function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangup, onStatusChange, onClose, onOpenChat, onOpenVoiceSettings, useCallHook }: {
   cfg: HubConfig; target: StudioCallTarget; callSeq: number; desktop: boolean; compact: boolean;
-  onHangup: (info: { since: number; outcome?: CallExit }) => void; onClose: () => void;
+  onHangup: (info: { callSeq: number; since: number; outcome?: CallExit }) => void;
+  onStatusChange?: (callSeq: number, status: StudioCallReportedStatus) => void;
+  onClose: () => void;
   onOpenChat?: (target: StudioCallTarget) => void; onOpenVoiceSettings?: () => void; useCallHook: typeof useAgentCall;
 }) {
   const P = useStudioPalette();
@@ -134,7 +139,7 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
     onEnd: outcome => {
       if (endedHandledRef.current) return;
       endedHandledRef.current = true;
-      onHangup({ since: liveSinceRef.current, outcome });
+      onHangup({ callSeq, since: liveSinceRef.current, outcome });
     },
   });
 
@@ -148,6 +153,10 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
   }, [stage, callSeq, call]);
 
   const { phase, error } = resolveStudioCallPhase(stage, call.live.since, null);
+  const reportedStatus = resolveStudioCallReportedStatus(stage, call.live.since, null);
+  useEffect(() => {
+    onStatusChange?.(callSeq, reportedStatus);
+  }, [callSeq, reportedStatus, onStatusChange]);
   const subtitle = [target.departmentName, target.code].filter(Boolean).join(' · ') || target.alias;
   const voice = resolveStudioCallVoiceActivity(call.live);
   const errorCopy = error ? ERROR_COPY[error] : null;
@@ -203,7 +212,7 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
           {error ? (
             <>
               {error === 'needAsr' && onOpenVoiceSettings && <CallActionBtn compact={compact} testID="studio-call-settings" label={t('call.setup')} tone="accent" onPress={call.settings} />}
-              <CallActionBtn compact={compact} testID="studio-call-retry" label={t('studio.call.retry')} onPress={() => { autoStartedSeqRef.current = 0; call.retry(); }} />
+              <CallActionBtn compact={compact} testID="studio-call-retry" label={t('studio.call.retry')} onPress={() => { autoStartedSeqRef.current = 0; onStatusChange?.(callSeq, 'dialing'); call.retry(); }} />
               <CallActionBtn compact={compact} testID="studio-call-close" label={t('studio.call.close')} tone="ghost" onPress={onClose} />
             </>
           ) : (
@@ -222,14 +231,14 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
   );
 }
 
-export function StudioNodeCallPanel({ cfg, state, desktop = true, compact = false, onHangup, onRedial, onClose, onOpenChat, onOpenVoiceSettings, useCallHook = useAgentCall }: StudioNodeCallPanelProps) {
+export function StudioNodeCallPanel({ cfg, state, desktop = true, compact = false, onHangup, onStatusChange, onRedial, onClose, onOpenChat, onOpenVoiceSettings, useCallHook = useAgentCall }: StudioNodeCallPanelProps) {
   const P = useStudioPalette();
   const { t } = useTranslation();
   if (!state.target) return null;
   if (state.active && !state.ended) {
     return (
       <StudioNodeCallSession key={state.callSeq} cfg={cfg} target={state.target} callSeq={state.callSeq}
-        desktop={desktop} compact={compact} onHangup={onHangup} onClose={onClose} onOpenChat={onOpenChat}
+        desktop={desktop} compact={compact} onHangup={onHangup} onStatusChange={onStatusChange} onClose={onClose} onOpenChat={onOpenChat}
         onOpenVoiceSettings={onOpenVoiceSettings} useCallHook={useCallHook} />
     );
   }

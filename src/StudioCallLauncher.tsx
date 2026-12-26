@@ -9,7 +9,7 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { StudioPersonMark } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioMember } from './studio-model';
-import { studioCallDirectory, type StudioCallTarget } from './studio-node-call';
+import { studioCallDirectory, type StudioCallStatus, type StudioCallTarget } from './studio-node-call';
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 
@@ -19,6 +19,7 @@ type Props = {
   teams: ReadonlyMap<string, string>;
   selectedId: string | null;
   activeTarget: StudioCallTarget | null;
+  activeStatus?: StudioCallStatus;
   loading: boolean;
   compact: boolean;
   onOpen: () => void;
@@ -31,7 +32,18 @@ export function StudioCallLauncher(props: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const label = t('studio.call.voiceCall');
-  const inCall = !!props.activeTarget;
+  const effectiveStatus: StudioCallStatus = props.activeTarget ? (props.activeStatus ?? 'connected') : 'idle';
+  const isConnected = effectiveStatus === 'connected';
+  const isDialing = effectiveStatus === 'dialing';
+  const isFailed = effectiveStatus === 'failed';
+  const bg = isConnected ? P.emeraldSoft : isFailed ? P.amberSoft : isDialing ? P.inputBg : P.cyanSoft;
+  const iconName = isConnected ? 'call' : isFailed ? 'refresh-outline' : 'call-outline';
+  const iconColor = isConnected ? P.workspace.success : isFailed ? P.workspace.attention : isDialing ? P.textSecondary : P.cyan;
+  const text = isFailed
+    ? t('studio.call.retry')
+    : isDialing
+      ? (props.compact ? t('studio.call.short') : t('studio.call.calling'))
+      : (props.compact ? t('studio.call.short') : label);
   return <>
     <Pressable testID="studio-call-launcher" accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ expanded: open }} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
@@ -40,11 +52,11 @@ export function StudioCallLauncher(props: Props) {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
         height: Platform.OS === 'web' ? 32 : 40, paddingHorizontal: props.compact ? 7 : 10, borderRadius: radius.item,
         borderWidth: 1, borderColor: focused ? P.cyan : hovered ? P.cyanBorder : 'transparent',
-        backgroundColor: pressed ? P.cardHoverBg : inCall ? P.emeraldSoft : P.cyanSoft,
+        backgroundColor: pressed ? P.cardHoverBg : bg,
       })}>
-      <Ionicons name={inCall ? 'call' : 'call-outline'} size={16} color={inCall ? P.workspace.success : P.cyan} />
+      <Ionicons name={iconName} size={16} color={iconColor} />
       <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '500' }}>
-        {props.compact ? t('studio.call.short') : label}
+        {text}
       </Text>
     </Pressable>
     {open && <CallPicker {...props} onClose={() => setOpen(false)} />}
@@ -52,7 +64,7 @@ export function StudioCallLauncher(props: Props) {
 }
 
 // Only build the directory while open. The map's search and selection stay untouched.
-function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading, onCall, onClose }: Props & { onClose: () => void }) {
+function CallPicker({ members, aliases, teams, selectedId, activeTarget, activeStatus, loading, onCall, onClose }: Props & { onClose: () => void }) {
   const P = useStudioPalette();
   const { t } = useTranslation();
   const safe = useModalSafePadding('overlay');
@@ -80,14 +92,28 @@ function CallPicker({ members, aliases, teams, selectedId, activeTarget, loading
             <Ionicons name="close" size={22} color={P.textSecondary} />
           </Pressable>
         </View>
-        {activeTarget ? (
-          <Pressable accessibilityRole="button" testID="studio-call-return" onPress={onClose}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 }}>
-            <StudioPersonMark alias={activeTarget.alias} avatarUrl={activeTarget.avatarUrl} size={38} />
-            <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, color: P.textBright }}>{activeTarget.displayName}</Text>
-            <Text style={{ color: P.workspace.success }}>{t('studio.call.return')}</Text>
-          </Pressable>
-        ) : <>
+        {activeTarget ? (() => {
+          const status = activeStatus ?? 'connected';
+          const isFailed = status === 'failed';
+          const isDialing = status === 'dialing';
+          return (
+            <Pressable
+              accessibilityRole="button"
+              testID={isFailed ? 'studio-call-launcher-retry' : 'studio-call-return'}
+              onPress={() => {
+                onClose();
+                if (isFailed) onCall(activeTarget.nodeId);
+              }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 }}
+            >
+              <StudioPersonMark alias={activeTarget.alias} avatarUrl={activeTarget.avatarUrl} size={38} />
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, color: P.textBright }}>{activeTarget.displayName}</Text>
+              <Text style={{ color: isFailed ? P.workspace.attention : isDialing ? P.textSecondary : P.workspace.success }}>
+                {t(isFailed ? 'studio.call.retry' : isDialing ? 'studio.call.calling' : 'studio.call.return')}
+              </Text>
+            </Pressable>
+          );
+        })() : <>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 40,
             backgroundColor: P.inputBg, borderRadius: radius.item, borderWidth: 1, borderColor: focused ? P.cyan : P.borderBright }}>
             <Ionicons name="search-outline" size={16} color={P.textSecondary} />
