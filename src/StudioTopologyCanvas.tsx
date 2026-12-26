@@ -8,6 +8,7 @@
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { StudioTransferLights } from './StudioTransferLights';
+import { shouldSeparateCanvasCallAction } from './studio-layout';
 import { studioMapNames, studioRoleLines } from './studio-team-navigation';
 import { studioPortrait, studioStage } from './studio-stage';
 import { createElement, memo, useId, useMemo, useState } from 'react';
@@ -149,6 +150,8 @@ export interface StudioTopologyCanvasProps {
   canCallNode?: (nodeId: string) => boolean;
   activeCallNodeId?: string | null;
   onCallNode?: (nodeId: string) => void;
+  /** #6855: Hide mini canvas card call buttons on dense touch/compact viewports so taps select cleanly. */
+  separateCanvasCall?: boolean;
 }
 
 /** Deterministic pixel-width estimate (CJK ~ 1.04em, Latin/digits ~ 0.62em) so we drop secondary
@@ -872,6 +875,7 @@ export default function StudioTopologyCanvas({
   canCallNode,
   activeCallNodeId,
   onCallNode,
+  separateCanvasCall,
   topology: source,
   selectedMemberId,
   boardHighlightedNodeId,
@@ -888,6 +892,7 @@ export default function StudioTopologyCanvas({
   const { t } = useTranslation();
   const gridId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'grid';
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const hideCanvasCall = separateCanvasCall ?? shouldSeparateCanvasCallAction(viewport.width, viewport.height);
 
   const mapNames = useMemo(() => studioMapNames(source.allNodes), [source.allNodes]);
   const hasProgress = source.allNodes.some(n => n.member.progressMeasured);
@@ -1300,7 +1305,7 @@ export default function StudioTopologyCanvas({
                   hub={topology.hub}
                   isSelected={highlight.selectedNodeId === topology.hub.node.nodeId}
                   opacity={highlight.activeNodeIds.has(topology.hub.node.nodeId) ? 1 : highlight.dimOpacity}
-                  canCall={Boolean(canCallNode?.(topology.hub.node.nodeId))}
+                  canCall={!hideCanvasCall && Boolean(canCallNode?.(topology.hub.node.nodeId))}
                   isCallActive={activeCallNodeId === topology.hub.node.nodeId}
                   onCall={onCallNode ? () => onCallNode(topology.hub!.node.nodeId) : undefined}
                   onPress={() => {
@@ -1318,7 +1323,7 @@ export default function StudioTopologyCanvas({
                   shortName={mapNames.get(node.nodeId)}
                   isSelected={highlight.selectedNodeId === node.nodeId}
                   opacity={highlight.activeNodeIds.has(node.nodeId) ? 1 : highlight.dimOpacity}
-                  canCall={Boolean(canCallNode?.(node.nodeId))}
+                  canCall={!hideCanvasCall && Boolean(canCallNode?.(node.nodeId))}
                   isCallActive={activeCallNodeId === node.nodeId}
                   onCall={onCallNode ? () => onCallNode(node.nodeId) : undefined}
                   onPress={() => onSelectMember(selectedMemberId === node.nodeId ? null : node.nodeId)}

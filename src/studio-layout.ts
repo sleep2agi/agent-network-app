@@ -1,5 +1,22 @@
 import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-model';
 
+/** Minimum accessible touch target dimension (px) for Studio call/hangup controls (#6855). */
+export const STUDIO_CALL_TOUCH_TARGET = 44;
+
+/** Minimum gap (px) between Studio call actions (e.g. hangup vs chat) (#6855). */
+export const STUDIO_CALL_ACTION_GAP = 8;
+
+/**
+ * #6855 — On dense canvases under touch or compact viewports (e.g. 390×844 phone, 840×590 tablet/split),
+ * tapping a canvas card prioritizes selecting the member and reusing the HUD ≥44px call button instead
+ * of crowding 22–28px mini call icons inside node cards where edge taps easily mis-dial or touch neighbors.
+ */
+export function shouldSeparateCanvasCallAction(width: number, height: number, isTouch?: boolean): boolean {
+  if (isTouch) return true;
+  if (width <= 0 || height <= 0) return false;
+  return width <= 900 || height <= 620;
+}
+
 /** Measure the workspace after the navigation rail, window controls and split panes. */
 export function studioLayout(width: number, height: number) {
   // Unfolded foldables (~760–1040 × 535–685 dp window, leaving ~620–960 × 470–630 dp

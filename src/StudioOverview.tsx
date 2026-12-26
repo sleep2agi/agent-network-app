@@ -11,7 +11,7 @@ import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioStreamLabel } from './i18n-studio';
-import { studioGroupName, studioLaneTitle, studioOverview } from './studio-layout';
+import { shouldSeparateCanvasCallAction, studioGroupName, studioLaneTitle, studioOverview } from './studio-layout';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-model';
 import { resolveStudioCorridorArtifacts } from './studio-hud-board-model';
@@ -75,6 +75,7 @@ export default function StudioOverview({
   canCallNode,
   activeCallNodeId,
   onCallNode,
+  separateCanvasCall,
 }: {
   topology: StudioTopologyLayout;
   selectedId: string | null;
@@ -88,12 +89,14 @@ export default function StudioOverview({
   canCallNode?: (nodeId: string) => boolean;
   activeCallNodeId?: string | null;
   onCallNode?: (nodeId: string) => void;
+  separateCanvasCall?: boolean;
 }) {
   const P = useStudioPalette();
   const { t } = useTranslation();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const bgId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'ovGrid';
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
+  const hideCanvasCall = separateCanvasCall ?? shouldSeparateCanvasCallAction(width, height);
   const { visible, links } = useMemo(() => studioOverview(topology, selectedId), [topology, selectedId]);
   const groupNames = useMemo(() => new Map(topology.groups.map(g => [g.id, g.name])), [topology.groups]);
 
@@ -877,7 +880,7 @@ export default function StudioOverview({
                 })}
               >
                 <View style={{ position: 'absolute', top: 0, left: 18, right: 18, height: 2, borderRadius: radius.pill, backgroundColor: P.amber }} />
-                {onCallNode && canCallNode?.(commander.nodeId) && (() => {
+                {!hideCanvasCall && onCallNode && canCallNode?.(commander.nodeId) && (() => {
                   const isCalling = activeCallNodeId === commander.nodeId;
                   return (
                     <Pressable testID={`studio-overview-call-${commander.nodeId}`} accessibilityRole="button"
@@ -967,7 +970,7 @@ export default function StudioOverview({
                   opacity: pressed ? 0.78 : 1,
                 })}
               >
-                {onCallNode && canCallNode?.(node.nodeId) && (() => {
+                {!hideCanvasCall && onCallNode && canCallNode?.(node.nodeId) && (() => {
                   const isCalling = activeCallNodeId === node.nodeId;
                   return (
                     <Pressable testID={`studio-overview-call-${node.nodeId}`} accessibilityRole="button"

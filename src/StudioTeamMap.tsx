@@ -7,6 +7,7 @@ import type { StudioTopologyCanvasProps } from './StudioTopologyCanvas';
 import type { StudioCanvasNode } from './studio-canvas-model';
 import { StudioPortrait } from './StudioPersonMark';
 import { StudioTransferLights } from './StudioTransferLights';
+import { shouldSeparateCanvasCallAction } from './studio-layout';
 import { teamMapFocus, teamMapLayout } from './studio-team-map';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { useStudioZoom } from './use-studio-zoom';
@@ -22,7 +23,7 @@ const ink = (n: StudioCanvasNode, P: StudioPalette) => n.isFaulted ? P.textMuted
 export default function StudioTeamMap({
   topology, liveFlowEvents = [], groupTargets, onEnterGroup, onSelectMember, selectedMemberId,
   boardHighlightedNodeId, boardHighlightedGroupId, onClearCanvasSelection,
-  canCallNode, activeCallNodeId, onCallNode,
+  canCallNode, activeCallNodeId, onCallNode, separateCanvasCall,
 }: StudioTopologyCanvasProps) {
   const P = useStudioPalette();
   const W = P.workspace;
@@ -56,8 +57,9 @@ export default function StudioTeamMap({
   ] : [], [handoff, from, to, pathD]);
   const pick = useCallback((person: StudioCanvasNode) => selectedMemberId === person.nodeId
     ? onClearCanvasSelection?.() : onSelectMember(person.nodeId), [onClearCanvasSelection, onSelectMember, selectedMemberId]);
+  const hideCanvasCall = separateCanvasCall ?? shouldSeparateCanvasCallAction(view.width, view.height);
   const teamCallBtn = (n: StudioCanvasNode, compact = false) => {
-    if (!onCallNode || !canCallNode?.(n.nodeId)) return null;
+    if (hideCanvasCall || !onCallNode || !canCallNode?.(n.nodeId)) return null;
     const isCalling = activeCallNodeId === n.nodeId;
     const dim = compact ? 22 : 26;
     return (

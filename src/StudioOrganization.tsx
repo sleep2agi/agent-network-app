@@ -6,6 +6,7 @@ import { Text } from './ui-text';
 import { radius } from './theme';
 import { Ionicons } from './icons';
 import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
+import { STUDIO_CALL_TOUCH_TARGET } from './studio-layout';
 import { useTranslation } from './i18n-react';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember } from './studio-model';
@@ -50,15 +51,34 @@ export default function StudioOrganization({ org, members, expanded, selected, o
         accessibilityRole="button"
         accessibilityLabel={t('studio.call.callNode', { name: person.displayName })}
         accessibilityState={{ selected: isCalling }}
-        hitSlop={4}
         onPress={e => { e?.stopPropagation?.(); onCallNode(person.nodeId); }}
-        style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-          width: 26, height: 26, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
-          borderWidth: 1, borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
-          backgroundColor: pressed || hovered ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
-        })}
+        style={{
+          width: STUDIO_CALL_TOUCH_TARGET,
+          height: STUDIO_CALL_TOUCH_TARGET,
+          minWidth: STUDIO_CALL_TOUCH_TARGET,
+          minHeight: STUDIO_CALL_TOUCH_TARGET,
+          flexShrink: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: radius.pill,
+        }}
       >
-        <Ionicons name={isCalling ? 'call' : 'call-outline'} size={12} color={isCalling ? P.emerald : P.cyan} />
+        {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => (
+          <View
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: radius.pill,
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: isCalling ? P.emeraldBorder : P.cyanBorder,
+              backgroundColor: pressed || hovered ? P.cardHoverBg : isCalling ? P.emeraldSoft : P.cyanSoft,
+            }}
+          >
+            <Ionicons name={isCalling ? 'call' : 'call-outline'} size={15} color={isCalling ? P.emerald : P.cyan} />
+          </View>
+        )}
       </Pressable>
     );
   };
@@ -460,9 +480,9 @@ function makeStyles(P: StudioPalette) {
     portraits: { flexDirection: 'row' },
     portrait: { borderWidth: 2, borderRadius: radius.pill, borderColor: P.cardBg },
     roster: { paddingVertical: 3, borderTopWidth: 1, borderTopColor: P.border },
-    line: { paddingHorizontal: 14, minHeight: 42 },
+    line: { paddingHorizontal: 14, minHeight: 48 },
     rosterList: { backgroundColor: P.panelBg, borderRadius: radius.control, padding: 4 },
-    person: { gap: 12, paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item },
+    person: { gap: 12, paddingHorizontal: 12, paddingVertical: 8, minHeight: 48, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item },
     btn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38, paddingHorizontal: 13, borderRadius: radius.item },
     pageBtn: { alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.cardBg },
     name: { fontSize: 15, color: P.textBright, fontWeight: '600' },

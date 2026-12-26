@@ -9,6 +9,7 @@ import './i18n-call';
 import './i18n-studio';
 import { StudioPersonMark } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
+import { STUDIO_CALL_ACTION_GAP, STUDIO_CALL_TOUCH_TARGET } from './studio-layout';
 import {
   buildStudioCallScopedConfig,
   resolveStudioCallPhase,
@@ -83,8 +84,8 @@ function CallActionBtn({ testID, label, icon, tone = 'neutral', selected, onPres
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={selected === undefined ? undefined : { selected }} onPress={onPress}
       style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-        minHeight: compact ? 42 : 34, flexGrow: compact ? 1 : 0, justifyContent: 'center',
-        paddingHorizontal: compact ? 8 : tone === 'danger' ? 14 : 10, borderRadius: radius.pill,
+        minHeight: STUDIO_CALL_TOUCH_TARGET, minWidth: STUDIO_CALL_TOUCH_TARGET, flexGrow: compact ? 1 : 0, justifyContent: 'center',
+        paddingHorizontal: compact ? 10 : tone === 'danger' ? 14 : 12, borderRadius: radius.pill,
         flexDirection: 'row', alignItems: 'center', gap: 6,
         backgroundColor: (pressed || hovered || focused) && tone !== 'danger' ? P.cardHoverBg : bg,
         opacity: pressed ? 0.72 : hovered && tone === 'danger' ? 0.88 : 1,
@@ -199,7 +200,7 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
             <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 13 }}>{detail}</Text>
           </View>
         )}
-        <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '100%' }}>
+        <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: STUDIO_CALL_ACTION_GAP, flexWrap: 'wrap', maxWidth: '100%' }}>
           {phase === 'connected' && (
             <>
               <CallActionBtn compact={compact} testID="studio-call-mute" label={t(call.live.muted ? 'studio.call.unmute' : 'studio.call.mute')}
@@ -266,7 +267,7 @@ export function StudioNodeCallPanel({ cfg, state, desktop = true, compact = fals
           <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12 }}>{summaryLine || subtitle}</Text>
         </View>
       </View>
-      <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '100%' }}>
+      <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: STUDIO_CALL_ACTION_GAP, flexWrap: 'wrap', maxWidth: '100%' }}>
         <CallActionBtn compact={compact} testID="studio-call-redial" label={t('studio.call.redial')} icon="call-outline" tone="accent" onPress={onRedial} />
         <CallActionBtn compact={compact} testID="studio-call-close" label={t('studio.call.close')} tone="ghost" onPress={onClose} />
       </View>

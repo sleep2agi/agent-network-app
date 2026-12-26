@@ -567,6 +567,9 @@ test('unfolded foldables (760×535, 840×590, 862×610, 980×680) and desktop (1
       prevRight = box.x + box.width;
       prevId = id;
     }
+    const launcherBox = res.boxes.get('studio-call-launcher')!;
+    assert(launcherBox.height >= 44 && launcherBox.width >= 44,
+      `${vp.label}: studio-call-launcher touch target >=44×44 (${launcherBox.width}×${launcherBox.height})`);
 
     // Data status belongs to the refresh control and takes no space beside Call.
     const refresh = res.boxes.get('studio-refresh')!;
