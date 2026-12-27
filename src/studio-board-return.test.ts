@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setLanguagePreference } from './i18n';
-import { boardFilterMinWidth, boardReturnLabel } from './studio-board-return';
+import { boardFilterMinWidth, boardReturnLabel, filterOffsetReached, filterRestoreReady } from './studio-board-return';
 import { studioBoardPage, studioBoardShelf } from './studio-layout';
 
 for (const [viewport, gap] of [[188, 5], [272, 2], [366, 2], [450, 5]]) {
@@ -27,4 +27,11 @@ for (const width of [584, 1022]) {
   const shelf = studioBoardShelf(1, false, true);
   assert(shelf.height >= 44 + shelf.card);
 }
+assert(!filterRestoreReady(537, 0, 777));
+assert(!filterRestoreReady(537, 240, 752));
+assert(!filterOffsetReached(537, 512));
+assert(filterRestoreReady(537, 240, 777));
+assert(filterOffsetReached(537, 536.5));
+assert(filterRestoreReady(268, 240, 752));
+assert(filterOffsetReached(268, 268));
 console.log('studio-board-return: passed');
