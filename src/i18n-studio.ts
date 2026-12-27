@@ -212,6 +212,8 @@ registerTranslations({
   'studio.hudStreamTitle': ['最近协作', 'Handoffs'],
   'studio.hudStreamLiveTail': ['最新', 'Latest'],
   'studio.hudStreamCount': ['{count} 条', '{count} events'],
+  'studio.hudNewUpdate': ['{count} 条新动态', '{count} new update'],
+  'studio.hudNewUpdates': ['{count} 条新动态', '{count} new updates'],
   'studio.hudStreamEmpty': ['暂时没有新的协作记录', 'No recent handoffs'],
   'studio.teamDetails': ['团队详情', 'Details'],
   'studio.dispatch': ['对话派活', 'Chat & assign'],

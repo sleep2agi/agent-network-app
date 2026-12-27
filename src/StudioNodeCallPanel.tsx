@@ -26,6 +26,7 @@ import {
 import { radius } from './theme';
 import { Text } from './ui-text';
 import { useAgentCall } from './useAgentCall';
+import { CallCaption, canTalkNow } from './CallCaption';
 import { formatElapsed } from './voice-input-model';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -167,6 +168,15 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
     ? t('studio.call.resumeHint')
     : showingCaption && hintKey && call.live.caption === t(hintKey) ? call.live.lastHeard?.trim() : voice.summary;
   const connected = phase === 'connected';
+  const [interrupted, setInterrupted] = useState(false);
+  const canTalk = connected && canTalkNow(call.live) && !!call.session;
+  const listening = connected && voice.activity === 'listening';
+  useEffect(() => {
+    if (!interrupted) return;
+    if (!listening) { setInterrupted(false); return; }
+    const id = setTimeout(() => setInterrupted(false), 1800);
+    return () => clearTimeout(id);
+  }, [interrupted, listening]);
   const statusColor = call.live.muted ? P.workspace.attention : P.workspace.success;
 
   return (
@@ -197,12 +207,21 @@ function StudioNodeCallSession({ cfg, target, callSeq, desktop, compact, onHangu
         </View>
         {connected && (
           <View testID="studio-call-activity" style={{ flex: compact ? undefined : 1, minWidth: 0, minHeight: 18 }}>
-            <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 13 }}>{detail}</Text>
+            <CallCaption testID="studio-call-caption" lines={1} text={detail} ink={P.textBright}
+              style={{ color: P.textSecondary, fontSize: 13 }} />
           </View>
         )}
         <View testID="studio-call-actions" style={{ flexDirection: 'row', alignItems: 'center', gap: STUDIO_CALL_ACTION_GAP, flexWrap: 'wrap', maxWidth: '100%' }}>
           {phase === 'connected' && (
             <>
+              {canTalk && <CallActionBtn compact={compact} testID="studio-call-interrupt" tone="accent"
+                label={t('call.interruptAudio')} onPress={() => {
+                  call.session?.talkNow();
+                  setInterrupted(true);
+                }} />}
+              {interrupted && listening && <Text accessibilityLiveRegion="polite" style={{ color: statusColor, fontSize: 13 }}>
+                {t('call.backToListening')}
+              </Text>}
               <CallActionBtn compact={compact} testID="studio-call-mute" label={t(call.live.muted ? 'studio.call.unmute' : 'studio.call.mute')}
                 icon={call.live.muted ? 'mic-off-outline' : 'mic-outline'} tone={call.live.muted ? 'warn' : 'neutral'}
                 selected={call.live.muted} onPress={() => call.session?.mute()} />

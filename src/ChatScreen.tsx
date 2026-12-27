@@ -413,7 +413,7 @@ import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from '.
 import { SHOW_BOLT_ENTRY, SHOW_BTW_ENTRY, SHOW_CHAT_TOOL_RAIL, showHeaderCallEntry } from './chat-entry-flags';
 import { layoutGeneration, releaseOnUnmount, takeHandoff } from './layout-handoff';
 import SideThreadDrawer, { type SideThreadLaunch } from './SideThreadDrawer';
-import { nextPlusPanel, plusPanelHeight, plusPanelItems, type PlusItemKey, type PlusPanelEvent } from './composer-plus-panel';
+import { nextPlusPanel, plusPanelHeight, plusPanelItems, plusPanelLayout, type PlusItemKey, type PlusPanelEvent } from './composer-plus-panel';
 import { useVoiceInput } from './useVoiceInput';
 import { afterRecognized, showVoiceDraftCard, toggleComposerInputMode, type ComposerInputMode, type ComposerModeTransition } from './voice-input-model';
 import { SpeechPlayback } from './SpeechPlayback';
@@ -1087,7 +1087,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // iOS: the composer's keyboard inset, measured in window coordinates (#547, screen-keyboard-inset.tsx).
   const iosKeyboard = useScreenKeyboardInset();
   // 「＋」 panel (composer-plus-panel.ts). Mobile: inline panel under the input row,
-  // sharing the keyboard's slot. Desktop: the small popover Modal. One level either way.
+  // replacing the keyboard. Desktop opens the system file picker directly.
   const plusOpenRef = useRef(plusMenuOpen);
   plusOpenRef.current = plusMenuOpen;
   const lastKeyboardHeightRef = useRef<number | undefined>(undefined);
@@ -1106,7 +1106,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (keyboardVisible) plusEvent('keyboardShown');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyboardVisible]);
-  // Remember the real IME height so the panel occupies the same slot (WeChat).
+  // Reserve the keyboard's actual height while it is visible.
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const sub = Keyboard.addListener('keyboardDidShow', (e: any) => {
@@ -5268,8 +5268,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, new Date()).filter(task => task.state === 'running' || task.state === 'waiting').map(task => task.row) : [],
   [hasSlots, visibleMessages, alias, cfg.networkId, matchedControlNodeId, effectiveOnlyMeUsername, currentUserId]);
   const slots = useMemo(() => capacity ? sessionSlots(capacity, parallelRows) : [], [capacity, parallelRows]);
+  const plusItems = plusPanelItems({ os: Platform.OS, desktop, attachEnabled: ATTACH_ENABLED, agentCall: true });
+  const plusLayout = plusPanelLayout(paneWidth || windowWidth, plusWindowHeight, plusItems.length, uiScale().denseFontMultiplier);
+  const plusHeight = plusLayout.height + composerInset;
   const coveredHeight = desktop ? 0 : iosKeyboard.inset ||
-    (plusMenuOpen || keyboardVisible ? plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) : 0);
+    (plusMenuOpen ? plusHeight : keyboardVisible ? plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) : 0);
   const parallelComposer = capacity && effectiveEntry && loaded && !selectionMode && !searchOpen ? (
     <ChatParallelSessions key={conversationKeyFor} state={capacity} slots={slots} fetchedAt={effectiveEntry.fetchedAt}
       attachmentChoice={attachmentChoice}
@@ -5667,10 +5670,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     else setBtwLaunch(current => ({ id: (current?.id ?? 0) + 1 }));
   };
-  const plusItems = plusPanelItems({ os: Platform.OS, desktop, attachEnabled: ATTACH_ENABLED, agentCall: true });
-  const pairedCalls = plusItems.some(item => item.key === 'videoCall');
-  const compactMediaRow = plusItems.some(item => item.key === 'btw');
-  const tightPlus = plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) < 182;
   // 桌面「＋」= 系统文件选择器(多选、任意类型),没有中间面板;手机 = 微信式 相册 / 文件 面板。
   const onPlusPress = () => {
     if (plusPressAction({ desktop, attachEnabled: ATTACH_ENABLED }) === 'panel') { plusEvent('toggle'); return; }
@@ -8408,27 +8407,25 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         // list (flex:1) shrinks by the panel height and the newest message stays visible.
         <View
           accessibilityLabel={t('chat.moreSend')}
-          style={[styles.plusPanel, { height: plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) + composerInset, paddingBottom: composerInset }]}
+          style={[styles.plusPanel, { height: plusHeight, paddingBottom: composerInset, paddingHorizontal: plusLayout.inset }]}
         >
-          <View style={[styles.plusGrid, pairedCalls && styles.plusPairGrid]}>
+          <View style={[styles.plusGrid, { maxWidth: plusLayout.columns * 100, rowGap: plusLayout.compact ? 4 : 12 }]}>
             {plusItems.map(item => {
-              const row = pairedCalls && (item.key === 'call' || item.key === 'videoCall');
+              const isCall = item.key === 'call' || item.key === 'videoCall';
               return (
                 <Pressable
                   key={item.key}
                   accessibilityRole="button"
                   accessibilityLabel={t(`chat.plusHint.${item.key}`)}
                   testID={`composer-plus-${item.key}`}
-                  style={({ pressed }) => [styles.plusCell, pairedCalls && styles.plusPairCell,
-                    pairedCalls && compactMediaRow && { width: '25%' }, row && styles.plusActionCell,
+                  style={({ pressed }) => [styles.plusCell, { width: `${100 / plusLayout.columns}%`, gap: plusLayout.compact ? 2 : 6 },
                     pressed && { opacity: 0.6 }]}
                   onPress={() => runPlusItem(item.key)}
                 >
-                  <View style={[styles.plusCellIcon, row ? styles.plusAction : pairedCalls && tightPlus && styles.plusMini]}>
-                    {item.icon ? <Ionicons name={item.icon as any} size={row || tightPlus ? 23 : 28} color={row ? colors.accent : colors.text} /> : <Text style={styles.plusCellBtw}>BTW</Text>}
-                    {row && <Text style={styles.plusActionLabel} numberOfLines={1}>{t(`chat.plus.${item.key}`)}</Text>}
+                  <View style={[styles.plusCellIcon, isCall && styles.plusCallIcon, plusLayout.compact && styles.plusMini]}>
+                    {item.icon ? <Ionicons name={item.icon as any} size={plusLayout.compact ? 21 : 25} color={isCall ? colors.accent : colors.text} /> : <Text style={styles.plusCellBtw}>BTW</Text>}
                   </View>
-                  {!row && <Text style={[styles.plusCellLabel, pairedCalls && tightPlus && { marginTop: 0 }]} numberOfLines={1}>{t(`chat.plus.${item.key}`)}</Text>}
+                  <Text dense style={styles.plusCellLabel} numberOfLines={1}>{t(`chat.plus.${item.key}`)}</Text>
                 </Pressable>
               );
             })}
@@ -8974,18 +8971,14 @@ const makeStyles = (B = bubbleLayout()) =>
   selectionActions: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.md },
   selectionAction: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.item },
   selectionHint: { color: colors.textMuted, fontSize: 12 },
-  plusPanel: { backgroundColor: colors.inputBg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  plusGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.md, paddingTop: spacing.lg },
-  plusPairGrid: { width: '100%', maxWidth: 490, alignSelf: 'center', paddingTop: 0, height: '100%', alignContent: 'center', rowGap: 12, justifyContent: 'center' },
-  plusPairCell: { width: '33.33%', maxWidth: '100%', marginBottom: 0 },
-  plusMini: { width: 38, height: 38, backgroundColor: 'transparent', borderWidth: 0 },
-  plusActionCell: { width: '50%', paddingHorizontal: 5 },
-  plusAction: { width: '100%', height: 50, flexDirection: 'row', gap: 8, paddingHorizontal: 6 },
-  plusActionLabel: { flexShrink: 1, color: colors.text, fontWeight: '500', fontSize: 15 },
-  plusCell: { width: '25%', maxWidth: 104, alignItems: 'center', marginBottom: spacing.lg },
-  plusCellIcon: { width: 60, height: 60, borderRadius: radius.surface, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  plusPanel: { backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
+  plusGrid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
+  plusCell: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  plusCellIcon: { width: 48, height: 48, borderRadius: radius.surface, backgroundColor: colors.subtleFill, alignItems: 'center', justifyContent: 'center' },
+  plusCallIcon: { backgroundColor: colors.tonalBg },
+  plusMini: { width: 32, height: 32, backgroundColor: 'transparent' },
   plusCellBtw: { color: colors.accent, fontSize: 13, fontWeight: '600' },
-  plusCellLabel: { color: colors.textSecondary, fontSize: 12, marginTop: 6 },
+  plusCellLabel: { color: colors.textSecondary, fontSize: 12 },
   forwardBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   forwardPanel: { width: 360, maxWidth: '92%', maxHeight: '100%', borderRadius: radius.surface, backgroundColor: colors.card, padding: spacing.lg, ...elevated('floating') },
   forwardTitle: { color: colors.text, fontSize: 17, fontWeight: '600', marginBottom: spacing.md },

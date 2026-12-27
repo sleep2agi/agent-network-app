@@ -385,6 +385,7 @@ mock.module('react-native', () => ({
   ActivityIndicator: host,
 }));
 mock.module('./ui-text', () => ({ Text: host }));
+mock.module('./DialogFrame', () => ({ default: host }));
 mock.module('./icons', () => ({ Ionicons: ({ name }: any) => h('span', { 'data-icon': name }) }));
 mock.module('./StudioPersonMark', () => ({ StudioPersonMark: ({ alias }: any) => h('span', { 'data-mark': alias }) }));
 mock.module('./useAgentCall', () => ({ useAgentCall: () => { throw new Error('useCallHook override expected in test'); } }));
@@ -522,6 +523,19 @@ for (const language of ['zh', 'en'] as const) {
     ),
   );
   const caption = t('call.thinkingCaption');
+  const speech = { output: 'speaking', input: 'listening', muted: false } as const;
+  const phrase = '请核对'.repeat(80) + '未经确认请勿执行';
+  const speaking = display({ ...speech, caption: phrase });
+  ck(`${language} full confirmation and independent interruption during playback`, (
+    speaking.includes('studio-call-caption') && speaking.includes(phrase)
+    && speaking.includes('studio-call-interrupt') && speaking.includes(t('call.interruptAudio'))
+    && speaking.includes('studio-call-mute') && speaking.includes('studio-call-hangup')
+  ));
+  ck(`${language} queued audio can be interrupted`, display({ ...speech, output: 'buffering' }).includes('studio-call-interrupt'));
+  for (const override of [{ muted: true }, { output: 'idle' }, { input: 'capturing' }] as const) {
+    ck(`${language} no interrupt for ${JSON.stringify(override)}`,
+      !display({ ...speech, ...override }).includes('studio-call-interrupt'));
+  }
   const thinking = display({ thinking: true, caption, lastHeard: 'A17' });
   ck(`${language} one thinking status alongside the actual last instruction`, (
     thinking.includes(t('studio.call.stateThinking')) && !thinking.includes(caption) && thinking.includes('A17')
