@@ -10,6 +10,7 @@ import {
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import type { HubConfig } from './api';
 import MobileCallVideo from './MobileCallVideo';
+import { CallCaption } from './CallCaption';
 import { HeldMic, PickupSwitch } from './CallPickup';
 import AliasAvatar from './AliasAvatar';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
@@ -420,9 +421,8 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               {!withVideo && <VoicePortrait alias={p.alias} size={compactPortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={st.drawerTopMeta} accessibilityLiveRegion="polite">
                 <Text numberOfLines={1} style={[st.drawerAlias, { color: colors.text }]}>{p.alias}</Text>
-                <Text testID="call-fullscreen-caption" numberOfLines={2} style={[st.drawerCaption, { color: colors.textSecondary }]}>
-                  {p.live.heard || p.live.pending || p.captionText}
-                </Text>
+                <CallCaption testID="call-fullscreen-caption" text={p.live.heard || p.live.pending || p.captionText}
+                  style={[st.drawerCaption, { color: colors.textSecondary }]} />
                 {p.canTalk && (
                   <Pressable testID="call-fs-drawer-cut" accessibilityRole="button" onPress={() => p.session?.talkNow()}
                     style={[st.miniCutBtn, { backgroundColor: colors.tonalBg }]}>
@@ -450,9 +450,9 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
               {!withVideo && <VoicePortrait alias={p.alias} size={stagePortraitSize} quiet={quietPortrait} speaking={p.speaking || p.live.input === 'capturing'} level={p.level} />}
               <View style={[st.captionBox, landscape && queueLayout !== 'split_board' && st.sideCaption]} accessibilityLiveRegion="polite">
                 {landscape && queueLayout !== 'split_board' && identity}
-                <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || compactSetup || compactConfirm || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>
-                  {isLive ? (p.live.heard || p.live.pending || p.captionText) : p.about}
-                </Text>
+                {isLive ? <CallCaption testID="call-fullscreen-caption" text={p.live.heard || p.live.pending || p.captionText}
+                  style={[st.words, { color: colors.text }, (landscape || tightSummary || wantsVideo || queueLayout === 'split_board') && st.smallWords]} />
+                  : <Text testID="call-fullscreen-caption" style={[st.words, { color: colors.text }, (landscape || tightSummary || compactSetup || compactConfirm || (ready && wantsVideo) || queueLayout === 'split_board') && st.smallWords]}>{p.about}</Text>}
                 {isLive && !withVideo && p.live.androidBackground && (
                   <View testID="call-android-background" style={st.backgroundInfo}>
                     <Ionicons name={p.live.androidBackground === 'ready' ? 'lock-closed-outline' : 'information-circle-outline'}
