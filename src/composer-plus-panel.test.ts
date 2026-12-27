@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 
-const { nextPlusPanel, plusPanelItems, plusPanelHeight, cameraAvailable, PLUS_PANEL_DEFAULT_HEIGHT } = await import('./composer-plus-panel');
+const { nextPlusPanel, plusPanelItems, plusPanelHeight, plusPanelLayout, cameraAvailable, PLUS_PANEL_DEFAULT_HEIGHT } = await import('./composer-plus-panel');
 
 let ck = 0;
 const check = (cond: boolean, msg: string) => { assert.ok(cond, msg); ck++; };
@@ -71,16 +71,28 @@ check(plusPanelHeight(850, 900) === 340 && plusPanelHeight(850, 50) === 200, 'ke
 check(plusPanelHeight(400) === 180, 'short landscape: at most 45% of the window');
 check(plusPanelHeight(0) === 260, 'unknown window height falls back to the fixed height');
 
+for (const width of [336, 344, 360, 390, 612]) {
+  const layout = plusPanelLayout(width, 693, 5, 1);
+  check(layout.columns === 5 && layout.height === 104, `five equal actions fit a ${width}dp pane without reserving a full keyboard`);
+}
+check(plusPanelLayout(320, 650, 5, 1).columns === 3, 'narrow chat pane keeps both calls together on the second row');
+check(plusPanelLayout(390, 840, 5, 1.3).columns === 3, 'larger labels can wrap as a group');
+check(plusPanelLayout(612, 693, 6, 1).columns === 3, 'optional side question gives two balanced rows');
+check(plusPanelLayout(320, 640, 3, 1.3).height === 104, 'mobile web does not reserve a camera row');
+const landscape = plusPanelLayout(320, 320, 5, 1.3);
+check(landscape.columns === 3 && landscape.compact && landscape.height === 144, 'short landscape stays under the keyboard cap');
+
 // ── ChatScreen wiring (source contract) ────────────────────────────────────
 const chat = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
 check(!chat.includes("'发送附件'"), 'the second-level 「发送附件」 Alert is gone');
 check(!/Alert\.alert\([^)]*\[\s*\{\s*text:\s*'图片'/.test(chat), 'no 图片/文件 Alert chooser left');
 {
-  const run = chat.slice(chat.indexOf('const runPlusItem'), chat.indexOf('const plusItems ='));
+  const run = chat.slice(chat.indexOf('const runPlusItem'), chat.indexOf('const onPlusPress', chat.indexOf('const runPlusItem')));
   check(/key === 'album'\) \{[\s\S]*?pickGalleryMedia\(slots\)[\s\S]*?\.then\(appendAttachments\)/.test(run), '相册 multi-selects (pickGalleryMedia with the remaining slots) straight into the draft');
   check(run.includes("key === 'file') pickInto(pickDocument)"), '文件 calls pickDocument directly');
   check(run.includes("key === 'camera') pickInto(pickCameraPhoto)"), '拍照 calls pickCameraPhoto directly');
   check(run.includes("key === 'call') showAgentCall()"), 'call never falls through to the side thread, even while busy');
+  check(/key === 'videoCall'\) \{[^}]*setVideoRequested\(true\);\s*showAgentCall\(\)/.test(run), 'video opens the same call flow with a video request');
   check(chat.includes('onPress={showAgentCall}') && /const showAgentCall = \(\) => \{\s*if \(voiceBusy \|\| callOpen\) return;\s*if \(!desktop\) Keyboard\.dismiss\(\);\s*setCallOpen\(true\);/.test(chat),
     'phone and desktop share a guarded entry. Hide the phone keyboard before opening the call');
   check(run.includes('appendAttachment(item)'), 'picked items land in the main composer draft');
@@ -102,7 +114,8 @@ check(!/Alert\.alert\([^)]*\[\s*\{\s*text:\s*'图片'/.test(chat), 'no 图片/�
   // 0.2.574：#574 的「＋」首次提示要在聚焦时收起，所以 onFocus 先写一次状态再发 inputFocus；
   // 行为不变（聚焦 = 关面板），断言的两种写法都收。
   check(/onFocus=\{\(\) => (\{[^}]*setComposerFocused\(true\);\s*)?plusEvent\('inputFocus'\)/.test(mobile), 'input focus closes the panel');
-  check(mobile.includes('plusPanelHeight(plusWindowHeight'), 'panel has the fixed height');
+  check(chat.includes('plusPanelLayout(paneWidth || windowWidth') && chat.includes('plusMenuOpen ? plusHeight') &&
+    mobile.includes('height: plusHeight, paddingBottom: composerInset'), 'panel and parallel task bar account for the same chat pane and bottom inset');
   check(mobile.includes('(plusMenuOpen ? 0 : composerInset)'), 'bottom inset moves from the input row to the panel');
 }
 check(/if \(keyboardVisible\) plusEvent\('keyboardShown'\)/.test(chat), 'keyboard showing closes the panel');

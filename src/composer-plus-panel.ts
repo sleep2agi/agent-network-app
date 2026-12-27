@@ -7,7 +7,7 @@
 //
 // Now (mobile, incl. Android two-pane): ＋ toggles an inline panel rendered directly
 // under the input row, inside the chat pane. Every cell launches its picker/action
-// directly. Desktop keeps its small popover but lists the same actions (one level).
+// directly. Desktop opens the system file picker.
 //
 // Pure (no react-native import) so the ck test can drive it.
 //
@@ -105,4 +105,15 @@ export function plusPanelHeight(windowHeight: number, lastKeyboardHeight?: numbe
     : PLUS_PANEL_DEFAULT_HEIGHT;
   if (!(windowHeight > 0)) return wanted;
   return Math.max(120, Math.min(wanted, Math.floor(windowHeight * 0.45)));
+}
+
+/** Use the chat pane, not the entire foldable, when sizing the agent's actions.
+ * Keep voice and video together on the last row if five labels won't fit. */
+export function plusPanelLayout(paneWidth: number, windowHeight: number, count: number, fontScale: number) {
+  const inset = 8;
+  const cellWidth = 64 * Math.max(1, fontScale);
+  const wrap = count > 3 && (count > 5 || paneWidth - 2 * inset < count * cellWidth);
+  const columns = wrap ? Math.ceil(count / 2) : Math.max(1, count);
+  const height = wrap ? Math.min(192, plusPanelHeight(windowHeight)) : 104;
+  return { columns, height, inset, compact: wrap && height < 180 };
 }
