@@ -1,7 +1,8 @@
 // Agent 组织架构:点设置入口必须打开页面;部门树和负责人是 Hub 数据;调整结构写 Hub(PUT),失败回滚。
 import { existsSync, readFileSync } from 'node:fs';
 import { agentCount, agentsDirectlyIn, hiddenAgentsDirectlyIn, placeAgents, staleDays, type AgentOrgData, type OrgOwner } from './agent-org-model';
-import { DIRECTORY_MAX_PAGES, loadAgentOrg, moveAgentDepartment, parseDirectoryPage } from './agent-org-api';
+import { DIRECTORY_MAX_PAGES, loadAgentDepartments, loadAgentOrg, moveAgentDepartment, openAgentOrg, orgCacheScope, parseDirectoryPage, peekAgentDepartments } from './agent-org-api';
+import { clearSwrMemoryCaches, peekOrg, rememberOrg } from './swr-cache';
 import { agentOrgTranslations } from './i18n-agent-org';
 import type { Department } from './org-model';
 import { createDepartment, updateDepartment, OrgRequestError } from './org-api';
@@ -86,7 +87,7 @@ const legacyData = (patch: Partial<AgentOrgData> = {}): AgentOrgData =>
 const original = globalThis.fetch;
 const cfg = { serverUrl: 'https://hub.example', token: 'tok', networkId: 'net 1' };
 type Call = { url: string; method: string; body?: string };
-async function withFetch(handler: (url: string, method: string) => Response, body: () => Promise<void>) {
+async function withFetch(handler: (url: string, method: string) => Response | Promise<Response>, body: () => Promise<void>) {
   const calls: Call[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -99,6 +100,67 @@ async function withFetch(handler: (url: string, method: string) => Response, bod
 }
 const json = (status: number, body: unknown) => new Response(body == null ? '' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+{
+  let release!: (res: Response) => void;
+  const gate = new Promise<Response>(ok => { release = ok; });
+  const tree = [dept('eng', '工程部')];
+  const scope = orgCacheScope(cfg, 'net 1');
+  clearSwrMemoryCaches();
+  const calls = await withFetch(url => url.includes('/departments')
+    ? json(200, { departments: tree, members: [] })
+    : gate, async () => {
+    const grouped = loadAgentDepartments(cfg, 'net 1');
+    const request = openAgentOrg(cfg, 'net 1');
+    await grouped;
+    const first = await request.tree;
+    ck('通讯录未回时先拿到 Agent 页共享的部门树', first?.departments[0].id === 'eng' && peekAgentDepartments(cfg, 'net 1') === first.departments);
+    ck('切回时复用整个读取', openAgentOrg(cfg, 'net 1') === request);
+    ck('部门树不进入完整组织缓存', !peekOrg(undefined, 'net 1', scope));
+    ck('部门预览严格隔离网络、Hub、账号和登录', !peekAgentDepartments(cfg, 'other')
+      && [{ token: 'other' }, { serverUrl: 'https://other.example' }, { username: 'guest' }, { profileId: 'p2' }]
+        .every(change => !peekAgentDepartments({ ...cfg, ...change }, 'net 1')));
+    release(json(200, { ok: true, people: [{ user_id: 'u1', username: 'a', agents: [] }] }));
+    const result = await request.complete;
+    ck('完整结果仍含成员', result?.owners[0]?.userId === 'u1');
+    rememberOrg(undefined, 'net 1', result, scope);
+    ck('完整缓存不跨 Hub 命中', peekOrg(undefined, 'net 1', scope) === result
+      && !peekOrg(undefined, 'net 1', orgCacheScope({ ...cfg, serverUrl: 'https://other.example' }, 'net 1')));
+    clearSwrMemoryCaches();
+    ck('退出清空树预览和完整缓存', !peekAgentDepartments(cfg, 'net 1') && !peekOrg(undefined, 'net 1', scope));
+  });
+  ck('Agent、组织、再切入总共只有两次读取', calls.length === 2);
+}
+
+{
+  let n = 0;
+  const calls = await withFetch(url => url.includes('departments')
+    ? json(200, { departments: [dept('eng', '工程部')] })
+    : ++n === 1 ? json(401, {}) : json(200, { ok: true, people: [] }), async () => {
+    const request = openAgentOrg(cfg, 'net 1');
+    await request.complete.catch(() => undefined);
+    ck('401 不重复提交且预览失效', n === 1 && !peekAgentDepartments(cfg, 'net 1'));
+    const recovered = await openAgentOrg(cfg, 'net 1').complete;
+    ck('重试重新读取，成功后不复用已结束的结果', recovered?.directory === true && n === 2);
+    await loadAgentOrg(cfg, 'net 1');
+  });
+  ck('写后回读独立重新请求两端', calls.length === 6);
+}
+
+{
+  const offsets: string[] = [];
+  const calls = await withFetch(url => {
+    if (url.includes('departments')) return json(200, { departments: [dept('eng', '工程部')] });
+    const offset = new URL(url).searchParams.get('offset')!;
+    offsets.push(offset);
+    if (offset === '0') return json(200, { ok: true, people: [{ user_id: '1', username: 'one' }], has_more: true, next_offset: 200 });
+    return offsets.length === 2 ? json(503, {}) : json(200, { ok: true, people: [{ user_id: '2', username: 'two' }] });
+  }, async () => {
+    const result = await openAgentOrg(cfg, 'net 1').complete;
+    ck('后页短暂故障后仍保留首批成员', result?.owners.map(x => x.username).join(',') === 'one,two');
+  });
+  ck('后页失败只补读该页一次', offsets.join(',') === '0,200,200' && calls.length === 4);
+  clearSwrMemoryCaches();
+}
 {
   const calls = await withFetch(url => json(url.includes('departments') ? 404 : 405, ''), async () => {
     ck('两边都没有则是旧 Hub', await loadAgentOrg(cfg, 'net 1') === null);
@@ -348,7 +410,8 @@ const json = (status: number, body: unknown) => new Response(body == null ? '' :
   ck('删除部门的计数 = 看得见的 + 隐藏的（和 Hub 口径一致）', /agentsDirectlyIn\(placed, deleting\.id\)\.length \+ hiddenAgentsDirectlyIn\(data, placed, deleting\.id\)\.length/.test(screen));
   // admin 2026-11-16「没有在线的那些 agent 也在架构里显示一下」
   ck('🔴 久未上线 → 返回天数；最近有动静 / 不知道 → null', staleDays({ updatedAt: iso(20 * day) }, NOW) === 20 && staleDays({ updatedAt: iso(2 * day) }, NOW) === null && staleDays({}, NOW) === null);
-  ck('🔴 组织页不再按 7 天过滤（久未上线的也显示）', (screen.match(/placeAgents\(data, (\[\]|moves), \{ recentDays: 0 \}\)/g) ?? []).length === 2);
+  ck('默认部门与名单共用一次归属计算，仍显示久未上线的 Agent', (screen.match(/placeAgents\(/g) ?? []).length === 1
+    && screen.includes('placeAgents(data, moves, { recentDays: 0 })'));
   ck('只剩隐藏 Agent 时给「移到未归属并删除」', screen.includes("'agentOrg.deleteMoveHidden'") && /moveAgentDepartment\(p\.cfg, p\.networkId, a\.nodeId, null\)/.test(screen));
 
   // 向后兼容：老 Hub 没有 updated_at ⇒ 既不过滤也不过早去重

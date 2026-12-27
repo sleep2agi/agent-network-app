@@ -8,7 +8,7 @@ import { requestProfileCard, setProfileCardDepartmentListener } from './profile-
 import DialogFrame from './DialogFrame';
 import { listenEscapeClose } from './escape-close';
 import { fetchScopedStatus, type HubConfig } from './api';
-import { loadAgentOrg, moveAgentDepartment, orgLoadErrorReason } from './agent-org-api';
+import { loadAgentOrg, moveAgentDepartment, openAgentOrg, orgCacheScope, orgLoadErrorReason, peekAgentDepartments } from './agent-org-api';
 import { showUnassigned, agentCount, agentsDirectlyIn, formatPriorRegistrationMeta, hiddenAgentsDirectlyIn, matchesPlacedAgentQuery, orgTree, placeAgents, staleDays, type AgentOrgData, type DemoMove, type PlacedAgent } from './agent-org-model';
 import { childrenOf, deptPathLabel, flattenTree, subtreeIds, type Department } from './org-model';
 import { createDepartment, deleteDepartment, updateDepartment, OrgRequestError } from './org-api';
@@ -74,7 +74,7 @@ export default function AgentOrgScreen(p: Props) {
     <AgentOrgErrorActionsContext.Provider value={errorActions}>
       <View testID="agent-org-page" style={[styles.page, p.fullWidth && styles.pageFill, p.phone && styles.pagePhone]}>
         {p.networkId
-          ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
+          ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.profileId, p.cfg.username, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
           : <>{p.phoneHeader}<NoNetwork /></>}
       </View>
     </AgentOrgErrorActionsContext.Provider>
@@ -103,19 +103,42 @@ function writeCollapsed(ids: ReadonlySet<string>) {
   try { (globalThis as { localStorage?: Storage }).localStorage?.setItem(TREE_COLLAPSED_KEY, JSON.stringify([...ids])); } catch { /* 存不了就只在本次有效 */ }
 }
 
+type OrgPhase =
+  | { kind: 'loading'; departments?: Department[] }
+  | { kind: 'error'; reason: string }
+  | { kind: 'ready'; data: AgentOrgData | null };
+
+function firstOrgFrame(cfg: HubConfig, networkId: string): OrgPhase {
+  const data = peekOrg(cfg.profileId, networkId, orgCacheScope(cfg, networkId)) as AgentOrgData | null;
+  return data ? { kind: 'ready', data } : { kind: 'loading', departments: peekAgentDepartments(cfg, networkId) };
+}
+
 function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; phoneHeader?: ReactNode; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode }) {
   const { t } = useTranslation();
   const win = useWindowDimensions();
   const narrowFill = !!p.fill && win.width < 920;
   const [attempt, setAttempt] = useState(0);
-  const [phase, setPhase] = useState<{ kind: 'loading' } | { kind: 'error'; reason: string } | { kind: 'ready'; data: AgentOrgData | null }>({ kind: 'loading' });
-  const [focus, setFocusedDepartment] = useState<string | null | undefined>(undefined);
+  const [phase, setPhase] = useState<OrgPhase>(() => firstOrgFrame(p.cfg, p.networkId));
+  const data = phase.kind === 'ready' ? phase.data : null;
+  const pendingDepartments = phase.kind === 'loading' ? phase.departments : undefined;
+  const preview = useMemo(() => pendingDepartments?.length ? { departments: pendingDepartments } : null, [pendingDepartments]);
+  const navigation = data ?? preview;
+  const [selected, setFocusedDepartment] = useState<string | null | undefined>(undefined);
   const [memberQuery, setMemberQuery] = useState('');
   const setFocus = useCallback((id: string | null | undefined) => {
     setFocusedDepartment(id);
     setMemberQuery('');
   }, []);
   const [moves, setMoves] = useState<DemoMove[]>([]);
+  // 默认落点和成员列表共享一次归属计算。预览时已点选的部门优先。
+  const placed = useMemo(() => (data ? placeAgents(data, moves, { recentDays: 0 }) : []), [data, moves]);
+  const focus = useMemo(() => {
+    if (selected === null || (selected && (!data || data.departments.some(d => d.id === selected)))) return selected;
+    if (p.phone || !data) return undefined;
+    const ids = new Set(placed.map(a => a.departmentId));
+    const rows = flattenTree(orgTree(data));
+    return ids.has(null) ? null : rows.find(row => ids.has(row.dept.id))?.dept.id ?? rows[0]?.dept.id ?? null;
+  }, [selected, data, placed, p.phone]);
   const [pickAgent, setPickAgent] = useState<string | null>(null);
   const [pickDept, setPickDept] = useState<string | null | undefined>(undefined);
   const [adjustNote, setAdjustNote] = useState('');
@@ -179,41 +202,44 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
 
   useEffect(() => {
     let live = true;
-    let painted = false;
-    setMoves([]);
+    let settled = false;
+    setMoves(prev => prev.length ? [] : prev);
     setPickAgent(null);
     setPickDept(undefined);
     setAdjustNote('');
-    // 首次画出时定落点;实时结果替换缓存时不动用户已经点到的部门。
-    const show = (data: AgentOrgData | null) => {
-      setPhase({ kind: 'ready', data });
-      if (painted) return;
-      painted = true;
-      const initialAgents = data ? placeAgents(data, [], { recentDays: 0 }) : [];
-      // #2025：有未归属 Agent 时右栏直接落在「未归属」，不再先落在某个部门上。
-      const unowned = data ? agentCount(initialAgents, data, null) : 0;
-      const populated = data ? flattenTree(orgTree(data)).find(row => agentsDirectlyIn(initialAgents, row.dept.id).length > 0) : undefined;
-      const fallback = data ? flattenTree(orgTree(data))[0]?.dept.id ?? null : null;
-      setFocus(p.phone ? undefined : (unowned > 0 ? null : (populated?.dept.id ?? fallback)));
-    };
-    // admin 2026-11-16「这个UI 加载UI太差了」:先画上次读到的组织架构(内存瞬开,磁盘次之),实时结果回来再替换。
     const profile = p.cfg.profileId;
-    const mem = peekOrg(profile, p.networkId) as AgentOrgData | null;
-    if (mem) show(mem); else setPhase({ kind: 'loading' });
-    if (!mem) void recallOrg(profile, p.networkId).then(cached => { if (live && !painted && cached) show(cached as AgentOrgData); });
-    void loadAgentOrg(p.cfg, p.networkId).then(data => {
+    const scope = orgCacheScope(p.cfg, p.networkId);
+    const cached = firstOrgFrame(p.cfg, p.networkId);
+    let painted = cached.kind === 'ready';
+    if (attempt) setPhase(cached);
+    const request = openAgentOrg(p.cfg, p.networkId);
+    // 整份快照优先，只有部门先到时也可以浏览。部分数据不落盘、不开放写操作。
+    if (!painted) {
+      void recallOrg(profile, p.networkId, scope).then(saved => {
+        if (!live || settled || !saved) return;
+        painted = true;
+        setPhase({ kind: 'ready', data: saved as AgentOrgData });
+      });
+      void request.tree.then(org => {
+        if (live && !settled && !painted) setPhase({ kind: 'loading', departments: org?.departments });
+      }, () => { /* 合并结果统一处理错误 */ });
+    }
+    void request.complete.then(fresh => {
+      settled = true;
       if (!live) return;
-      show(data);
-      if (data) rememberOrg(profile, p.networkId, data);
-    }, (e: unknown) => { if (live && !painted) setPhase({ kind: 'error', reason: orgLoadErrorReason(e) }); });
+      setPhase({ kind: 'ready', data: fresh });
+      if (fresh) rememberOrg(profile, p.networkId, fresh, scope);
+    }, (e: unknown) => {
+      settled = true;
+      if (!live) return;
+      const reason = orgLoadErrorReason(e);
+      if (!painted || reason === 'unauthorized' || reason === 'forbidden') setPhase({ kind: 'error', reason });
+    });
     setOrgGoals(peekOrgGoals(p.cfg, p.networkId));
     void loadOrgGoals(p.cfg, p.networkId).then(snap => { if (live) setOrgGoals(snap); }).catch(() => { if (live) setOrgGoals(null); });
     return () => { live = false; };
-  }, [p.cfg.serverUrl, p.cfg.token, p.networkId, p.phone, attempt]);
+  }, [p.cfg.serverUrl, p.cfg.profileId, p.cfg.username, p.cfg.token, p.networkId, attempt]);
 
-  const data = phase.kind === 'ready' ? phase.data : null;
-  // admin 2026-11-16「没有在线的那些 agent 也在架构里显示一下」:不再按 7 天过滤;久未上线的变灰、排后面、标「N 天未上线」。
-  const placed = useMemo(() => (data ? placeAgents(data, moves, { recentDays: 0 }) : []), [data, moves]);
   // 手机「需要关注」与在线数看会话状态（/api/status?light=1），只在手机上读；
   // 切 Tab 返回时先同步命中 SWR 内存缓存（#5428），避免首帧闪「0 个运行中」，后台静默刷新。
   const statusScope = agentQueryScope({ ...p.cfg, networkId: p.networkId });
@@ -283,7 +309,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
     else if (action === 'rename' || action === 'reparent') setDeptEditor({ dept, parent: dept.parent_id ?? null, mode: action });
     else if (action === 'delete') setDeleting(dept);
   };
-  const showDetail = !!data && (p.phone ? focus !== undefined && view !== 'chart' : true);
+  const showDetail = !!navigation && (p.phone ? focus !== undefined && view !== 'chart' : true);
   // 单个 Agent 换部门:「调整结构」和(整页模式)行上「移动到…」共用。乐观更新,失败回滚。
   const moveOne = (nodeId: string, target: string | null) => {
     if (saving) return;
@@ -331,7 +357,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
     <View style={p.fill ? styles.fillRoot : undefined}>
       {view === 'chart' ? null : p.phoneHeader}
       {deptNote && !p.fill ? <Text accessibilityLiveRegion="polite" testID="agent-org-department-result" style={[styles.note, { padding: spacing.md }]}>{deptNote}</Text> : null}
-      {phase.kind === 'loading' ? (
+      {phase.kind === 'loading' && !preview ? (
         // 管理员 2026-11-15「改成动画吧,那种转圈的」:整页是居中转圈;设置里是带转圈的那一行。
         // 手机「组织」页同样居中转圈(admin 2026-11-16「这也特别丑」:原来是设置风格的一张卡片 + 小转圈)。
         p.fill || p.phone
@@ -370,10 +396,10 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
       {phase.kind === 'ready' && data === null ? (
         <SettingsGroup testID="agent-org-empty-hub"><SettingsRow label={t('agentOrg.oldHub')} /></SettingsGroup>
       ) : null}
-      {data && (showTree || showDetail || (p.phone && view === 'chart')) ? (
+      {navigation && (showTree || showDetail || (p.phone && view === 'chart')) ? (
         <View testID="agent-org-tree" style={p.fill ? [styles.workspaceFill, mobileGlowActive() && { backgroundColor: 'transparent' }] : p.phone && view === 'chart' ? { flex: 1, minHeight: 0 } : p.phone ? styles.workspacePhone : styles.workspace}>
           {/* 手机看架构图:不再套一层外框 + 「16 个部门 · 27 个未归属」工具条(架构图自己就有这些数)。 */}
-          {!p.fill && !p.phone ? <View style={styles.toolbar} testID="agent-org-department-actions">
+          {data && !p.fill && !p.phone ? <View style={styles.toolbar} testID="agent-org-department-actions">
             <View style={styles.toolbarContext}>
               {p.phone && p.title ? null : <Text style={styles.title}>{t('agentOrg.workspaceTitle')}</Text>}
               <Text testID="agent-org-summary" style={styles.note}>{t('agentOrg.summary', { departments: data.departments.length, unowned: agentCount(placed, data, null) })}</Text>
@@ -387,16 +413,16 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           {showTree ? (
             <View testID="agent-org-navigation" style={!p.phone ? [styles.navigation, p.fill && styles.navigationFill, narrowFill && { width: 216 }, p.fill && mobileGlowActive() && { backgroundColor: 'transparent', borderRightColor: colors.border + '66' }] : undefined}>
               {p.fill ? <>
-                <DepartmentTree fill onOpenAgent={p.onOpenAgent} onSelectAgent={selectDirectoryAgent} title={p.title} data={data} placed={placed} focus={view !== 'dept' ? undefined : focus} onFocus={focusDept} collapsed={collapsed} onToggle={toggleCollapsed}
-                  nav={[
+                <DepartmentTree fill onOpenAgent={p.onOpenAgent} onSelectAgent={selectDirectoryAgent} title={p.title} data={navigation} pending={!!preview} placed={placed} focus={view !== 'dept' ? undefined : focus} onFocus={focusDept} collapsed={collapsed} onToggle={toggleCollapsed}
+                  nav={preview ? [] : [
                     // 管理员 2026-11-15「组织架构图做好看一点，还需要有那种宣传效果」:侧栏第一项「架构图」。
                     { key: 'chart', label: t('agentOrg.showcase.nav'), icon: 'git-network-outline', selected: view === 'chart', onPress: () => setView('chart') },
                     ...(p.renderMembers ? [{ key: 'members', label: t('agentOrg.memberAccounts'), icon: 'people-outline' as const, selected: view === 'members', onPress: () => setView('members') }] : []),
                   ]}
-                  onMenu={(dept, x, y) => { openDeptMenu(dept, x, y, !pointerUi()); }}
-                  summary={t('agentOrg.summary', { departments: data.departments.length, unowned: agentCount(placed, data, null) })}
+                  onMenu={preview ? undefined : (dept, x, y) => { openDeptMenu(dept, x, y, !pointerUi()); }}
+                  summary={data ? t('agentOrg.summary', { departments: data.departments.length, unowned: agentCount(placed, data, null) }) : t('agentOrg.departmentTotal', { count: navigation.departments.length })}
                   onCreateRoot={canCreateRoot ? () => runMenu('createRoot', null) : undefined} />
-                <View testID="agent-org-info" style={[styles.treeFooter, mobileGlowActive() && { borderTopColor: colors.border + '66' }]}>
+                {data ? <View testID="agent-org-info" style={[styles.treeFooter, mobileGlowActive() && { borderTopColor: colors.border + '66' }]}>
                   {/* 右键能编辑这件事要一直看得见（不然管理员不知道能改）；只这一行小字，其余说明仍收在「关于这棵树」里。 */}
                   {editHint ? <View style={styles.treeFooterHint}>{editHint}</View> : null}
                   <Pressable testID="agent-org-info-toggle" accessibilityRole="button" accessibilityState={{ expanded: infoOpen }} onPress={() => setInfoOpen(v => !v)} style={styles.treeFooterToggle}>
@@ -405,16 +431,21 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                     <Ionicons name={infoOpen ? 'chevron-down' : 'chevron-up'} size={14} color={colors.textMuted} />
                   </Pressable>
                   {infoOpen ? <View style={{ gap: spacing.xs }}><Text style={styles.note}>{t('agentOrg.infoSummary')}</Text>{infoBody}</View> : null}
-                </View>
-              </> : <>
-                {p.phone ? <PhoneChartCard data={data} placed={placed} statusByAlias={statusByAlias} hasStatus={hasStatus} onPress={() => setView('chart')} /> : null}
-                {p.phone
-                  ? <PhoneDepartmentList data={data} placed={placed} statusByAlias={statusByAlias} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onFocus={setFocus} hint={canEditAnyDepartment(data.departments, p.canManageStructure, treeApi)} onMenu={(dept, x, y) => { openDeptMenu(dept, x, y, true); }} />
-                  : <DepartmentTree data={data} placed={placed} focus={focus} onFocus={setFocus} onMenu={(dept, x, y) => { openDeptMenu(dept, x, y, true); }} />}
-              </>}
+                </View> : null}
+              </> : p.phone ? <>
+                {data
+                  ? <PhoneChartCard data={data} placed={placed} statusByAlias={statusByAlias} hasStatus={hasStatus} onPress={() => setView('chart')} />
+                  : <DirectoryPending tree={navigation} onFocus={setFocus} phone />}
+                <PhoneDepartmentList data={navigation} pending={!data} placed={placed} statusByAlias={statusByAlias} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onFocus={setFocus}
+                  hint={!!data && canEditAnyDepartment(data.departments, p.canManageStructure, treeApi)}
+                  onMenu={data ? (dept, x, y) => { openDeptMenu(dept, x, y, true); } : undefined} />
+              </> : <DepartmentTree pending={!data} data={navigation} placed={placed} focus={focus} onFocus={setFocus}
+                onMenu={data ? (dept, x, y) => { openDeptMenu(dept, x, y, true); } : undefined} />}
             </View>
           ) : null}
-          {(p.fill || p.phone) && view === 'chart' ? (
+          {!data ? (
+            !p.phone || !showTree ? <DirectoryPending tree={navigation} focus={focus} onFocus={setFocus} phone={p.phone} /> : null
+          ) : (p.fill || p.phone) && view === 'chart' ? (
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }} testID="agent-org-chart">
               {p.phone && !nativeOrgMapActive() ? (
                 <Pressable testID="agent-org-chart-back" accessibilityRole="button" accessibilityLabel={t('agentOrg.back')} onPress={() => setView('dept')} hitSlop={8} style={[styles.phoneBack, { marginLeft: spacing.lg, minHeight: 44 }]}>
@@ -697,7 +728,7 @@ function DepartmentEditor(p: { cfg: HubConfig; networkId: string; data: AgentOrg
   </DialogFrame>;
 }
 
-function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null | undefined; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void;
+function DepartmentTree(p: { data: Pick<AgentOrgData, 'departments'>; pending?: boolean; placed: PlacedAgent[]; focus: string | null | undefined; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void;
   /** 一级栏整页:列头带统计 / 新建,未归属置顶,可折叠,行更紧,树撑满列高。 */
   fill?: boolean; onOpenAgent?: (alias: string) => void; onSelectAgent?: (agent: PlacedAgent) => void; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
   title?: string; nav?: { key: string; label: string; icon: 'git-network-outline' | 'people-outline'; selected: boolean; onPress: () => void }[] }) {
@@ -708,7 +739,7 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
   const found = useMemo(() => phoneSearch(p.data, p.placed, query, undefined, Infinity), [p.data, p.placed, query]);
   const rows = found ? [] : flattenTree(tree, p.fill ? { collapsed: p.collapsed } : {});
   const unowned = agentCount(p.placed, p.data, null);
-  const unassignedRow = showUnassigned(unowned) ? (
+  const unassignedRow = !p.pending && showUnassigned(unowned) ? (
     <DepartmentRow
       testID="agent-org-dept-unassigned"
       label={t('agentOrg.unowned')}
@@ -727,7 +758,7 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
       label={row.dept.name}
       depth={row.depth}
       selected={p.focus === row.dept.id}
-      count={agentCount(p.placed, p.data, row.dept.id)}
+      count={p.pending ? undefined : agentCount(p.placed, p.data, row.dept.id)}
       onPress={() => p.onFocus(row.dept.id)}
       deptId={row.dept.id}
       dense={p.fill}
@@ -801,7 +832,7 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
             </View>
           </Pressable>
         ))}
-        {!found.agents.length && !found.departments.length ? <Text testID="agent-org-search-empty" style={styles.phoneHint}>{t('agentOrg.noResults')}</Text> : null}
+        {!found.agents.length && !found.departments.length ? <Text testID="agent-org-search-empty" style={styles.phoneHint}>{t(p.pending ? 'agentOrg.loadingDirectory' : 'agentOrg.noResults')}</Text> : null}
         {Math.max(found.agents.length, found.departments.length) > PHONE_SEARCH_CAP ? <Text style={styles.phoneHint}>{t('agentOrg.narrowSearch', { count: PHONE_SEARCH_CAP })}</Text> : null}
       </ScrollView> : (
         <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, minHeight: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }}>
@@ -853,7 +884,7 @@ function AvatarStack(p: { aliases: string[]; muted?: boolean }) {
   </View>;
 }
 
-function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void; hint: boolean;
+function PhoneDepartmentList(p: { data: Pick<AgentOrgData, 'departments'>; pending?: boolean; placed: PlacedAgent[]; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void; hint: boolean;
   statusByAlias: ReadonlyMap<string, string>; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -936,7 +967,7 @@ function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onF
         <Text style={[styles.phoneSection, { marginTop: spacing.md }]}>Agent</Text>
         <View style={styles.phoneGroup}>{found.agents.map((a, i) => agentRow(a, i, 'agent-org-search-agent'))}</View>
       </> : null}
-      {!found.departments.length && !found.agents.length ? <Text testID="agent-org-search-empty" style={styles.phoneHint}>{t('agentOrg.noResults')}</Text> : null}
+      {!found.departments.length && !found.agents.length ? <Text testID="agent-org-search-empty" style={styles.phoneHint}>{t(p.pending ? 'agentOrg.loadingDirectory' : 'agentOrg.noResults')}</Text> : null}
     </View> : <>
     {/* 需要关注：有阻塞 / 出错的 Agent 时才出现；点开列出来，点 Agent 直接去处理。 */}
     {attention.length ? <View style={[styles.phoneGroup, { marginTop: spacing.md }]}>
@@ -955,7 +986,7 @@ function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onF
     <View style={styles.phoneGroup}>
       {rows.length ? rows.map((row, i) => {
         const f = phoneDeptFacts(p.placed, p.data, row.dept.id, PHONE_AVATAR_STACK, p.statusByAlias);
-        return <Pressable key={row.dept.id} testID={`agent-org-dept-${row.dept.id}`} accessibilityRole="button" accessibilityLabel={`${row.dept.name}, ${sub(f)}`}
+        return <Pressable key={row.dept.id} testID={`agent-org-dept-${row.dept.id}`} accessibilityRole="button" accessibilityLabel={p.pending ? row.dept.name : `${row.dept.name}, ${sub(f)}`}
           {...({ dataSet: { orgDept: row.dept.id } } as object)}
           onPress={() => p.onFocus(row.dept.id)}
           onLongPress={pointerUi() ? undefined : p.onMenu ? e => p.onMenu!(row.dept, e.nativeEvent.pageX, e.nativeEvent.pageY) : undefined}
@@ -963,13 +994,13 @@ function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onF
           <AvatarStack aliases={f.avatars} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text testID={`agent-org-dept-${row.dept.id}-label`} numberOfLines={1} style={styles.phoneRowTitle}>{row.dept.name}</Text>
-            <Text testID={`agent-org-dept-${row.dept.id}-value`} numberOfLines={1} style={styles.phoneRowSub}>{row.hasChildren ? t('agentOrg.phone.deptSubWithChildren', { text: sub(f), children: childrenOf(orgTree(p.data), row.dept.id).length }) : sub(f)}</Text>
+            {p.pending ? null : <Text testID={`agent-org-dept-${row.dept.id}-value`} numberOfLines={1} style={styles.phoneRowSub}>{row.hasChildren ? t('agentOrg.phone.deptSubWithChildren', { text: sub(f), children: childrenOf(orgTree(p.data), row.dept.id).length }) : sub(f)}</Text>}
           </View>
           <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
         </Pressable>;
       }) : <Text testID="agent-org-empty" style={[styles.phoneRowSub, { padding: spacing.md }]}>{t('agentOrg.empty')}</Text>}
     </View>
-    {showUnassigned(unowned.count) ? <View style={[styles.phoneGroup, { marginTop: spacing.md }]}>
+    {!p.pending && showUnassigned(unowned.count) ? <View style={[styles.phoneGroup, { marginTop: spacing.md }]}>
       <Pressable testID="agent-org-dept-unassigned" accessibilityRole="button" onPress={() => p.onFocus(null)}
         onLongPress={pointerUi() ? undefined : p.onMenu ? e => p.onMenu!(null, e.nativeEvent.pageX, e.nativeEvent.pageY) : undefined}
         style={({ pressed }) => [styles.phoneRow, { paddingLeft: spacing.md }, pressed && { backgroundColor: colors.rowHover }]}>
@@ -995,14 +1026,14 @@ function IconAction(p: { testID: string; icon: 'add' | 'ellipsis-horizontal'; la
 }
 
 const TREE_INDENT = 14;
-function DepartmentRow(p: { testID: string; label: string; depth?: number; selected: boolean; count: number; onPress: () => void; deptId?: string; onMenuAt?: (x: number, y: number) => void;
+function DepartmentRow(p: { testID: string; label: string; depth?: number; selected: boolean; count?: number; onPress: () => void; deptId?: string; onMenuAt?: (x: number, y: number) => void;
   dense?: boolean; expanded?: boolean; onToggle?: () => void; attention?: boolean }) {
   const { t } = useTranslation();
   const pointer = pointerUi();
   const unassigned = p.testID === 'agent-org-dept-unassigned';
   if (p.dense) {
     // 整页:行 34 高;左侧固定一格放折叠箭头(没有子部门就空着,文字照样对齐);悬停出「⋯」。
-    return <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={`${p.label}, ${t('agentOrg.agentsCount', { count: p.count })}`} accessibilityState={{ selected: p.selected, expanded: p.expanded }} aria-selected={p.selected} onPress={p.onPress}
+    return <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.count == null ? p.label : `${p.label}, ${t('agentOrg.agentsCount', { count: p.count })}`} accessibilityState={{ selected: p.selected, expanded: p.expanded }} aria-selected={p.selected} onPress={p.onPress}
       {...(p.deptId ? ({ dataSet: { orgDept: p.deptId } } as object) : {})}
       onLongPress={pointer ? undefined : p.onMenuAt ? e => p.onMenuAt!(e.nativeEvent.pageX, e.nativeEvent.pageY) : undefined}
       style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [styles.departmentRowDense, { paddingLeft: 2 + (p.depth ?? 0) * TREE_INDENT }, (pressed || hovered) && { backgroundColor: colors.rowHover }, p.selected && { backgroundColor: colors.railActiveBg }]}>
@@ -1023,7 +1054,7 @@ function DepartmentRow(p: { testID: string; label: string; depth?: number; selec
       </>}
     </Pressable>;
   }
-  return <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={`${p.label}, ${t('agentOrg.agentsCount', { count: p.count })}`} accessibilityState={{ selected: p.selected }} aria-selected={p.selected} onPress={p.onPress}
+  return <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.count == null ? p.label : `${p.label}, ${t('agentOrg.agentsCount', { count: p.count })}`} accessibilityState={{ selected: p.selected }} aria-selected={p.selected} onPress={p.onPress}
     {...(p.deptId ? ({ dataSet: { orgDept: p.deptId } } as object) : {})}
     // 触屏长按出同一份菜单;鼠标(pointer)走右键 —— document 捕获见 OrgBody。
     onLongPress={pointer ? undefined : p.onMenuAt ? e => p.onMenuAt!(e.nativeEvent.pageX, e.nativeEvent.pageY) : undefined}
@@ -1034,18 +1065,44 @@ function DepartmentRow(p: { testID: string; label: string; depth?: number; selec
   </Pressable>;
 }
 
+function DirectoryPending(p: {
+  tree: Pick<AgentOrgData, 'departments'>; focus?: string | null; phone: boolean; onFocus: (id: string | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const tree = useMemo(() => orgTree(p.tree), [p.tree]);
+  const children = childrenOf(tree, p.focus ?? null);
+  const title = p.focus ? deptPathLabel(tree, p.focus) : t('agentOrg.departments');
+  return (
+    <View testID="agent-org-preview" style={p.phone ? undefined : { flex: 1, minWidth: 0 }}>
+      <View style={styles.detailHeadFill}>
+        {p.focus ? <Pressable testID="agent-org-preview-back" accessibilityRole="button" accessibilityLabel={t('agentOrg.back')}
+          onPress={() => p.onFocus(undefined)} hitSlop={8} style={styles.phoneBack}>
+          <Ionicons name="chevron-back" size={18} color={colors.accent} />
+        </Pressable> : null}
+        {p.focus || !p.phone ? <Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={1}>{title}</Text> : null}
+        <ActivityIndicator size="small" color={colors.accent} />
+        <Text accessibilityLiveRegion="polite" style={styles.note}>{t('agentOrg.loadingDirectory')}</Text>
+      </View>
+      {children.length && (!p.phone || p.focus) ? <ScrollView>
+        <DepartmentOverview pending root={!p.focus} departments={children} data={p.tree} placed={[]} onFocus={p.onFocus}
+          direct={0} searching={false} fill />
+      </ScrollView> : null}
+    </View>
+  );
+}
+
 // Measure the actual panel: the sidebar, split view and display density can all
 // change its width without changing the window size. Keep a single scroll owner.
 function DepartmentOverview(p: {
-  departments: Department[]; data: AgentOrgData; placed: PlacedAgent[];
+  departments: Department[]; data: Pick<AgentOrgData, 'departments'>; pending?: boolean; root?: boolean; placed: PlacedAgent[];
   onFocus: (id: string) => void; direct: number; searching: boolean; fill?: boolean;
 }) {
   const { t } = useTranslation();
   const [width, setWidth] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
-  const counts = useMemo(() => new Map(p.departments.map(d => [d.id, agentCount(p.placed, p.data, d.id)])), [p.departments, p.placed, p.data]);
+  const counts = useMemo(() => p.pending ? null : new Map(p.departments.map(d => [d.id, agentCount(p.placed, p.data, d.id)])), [p.departments, p.placed, p.data, p.pending]);
   const columns = Math.min(4, Math.max(1, Math.floor(width / 256)));
-  const label = t('agentOrg.subdepartments');
+  const label = t(p.root ? 'agentOrg.rootDepartments' : 'agentOrg.subdepartments');
   return (
     <View style={p.fill && styles.overviewInset} onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}>
       {!p.searching ? <>
@@ -1055,33 +1112,33 @@ function DepartmentOverview(p: {
           <Ionicons name={collapsed ? 'chevron-forward' : 'chevron-down'} size={15} color={colors.textSecondary} />
           <Text style={styles.overviewLabel}>{label}</Text>
           <Text style={styles.overviewCount}>{p.departments.length}</Text>
-          <Text numberOfLines={1} style={styles.overviewHint}>{t('agentOrg.childCounts')}</Text>
+          {p.pending ? null : <Text numberOfLines={1} style={styles.overviewHint}>{t('agentOrg.childCounts')}</Text>}
         </Pressable>
         {!collapsed ? <View testID="agent-org-children-grid" style={styles.folderGrid}>
           {p.departments.map(child => {
-            const count = counts.get(child.id) ?? 0;
+            const count = counts?.get(child.id);
             return <View key={child.id} style={[styles.folderCell, { width: `${100 / columns}%` }]}>
               <Pressable testID={`agent-org-child-${child.id}`} accessibilityRole="button"
-                accessibilityLabel={`${child.name} · ${t('agentOrg.agentsCount', { count })}`} onPress={() => p.onFocus(child.id)}
+                accessibilityLabel={count == null ? child.name : `${child.name} · ${t('agentOrg.agentsCount', { count })}`} onPress={() => p.onFocus(child.id)}
                 style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
                   styles.folderButton, mobileGlowActive() && { backgroundColor: colors.card + '80', borderColor: colors.border + '88' },
                   (hovered || pressed) && { backgroundColor: colors.tonalBg, borderColor: colors.accent },
                 ]}>
                 <Ionicons name="folder-outline" size={18} color={colors.accent} />
                 <Text numberOfLines={2} style={styles.folderName}>{child.name}</Text>
-                <Text style={styles.folderCount}>{count}</Text>
+                {count == null ? null : <Text style={styles.folderCount}>{count}</Text>}
                 <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
               </Pressable>
             </View>;
           })}
         </View> : null}
       </> : null}
-      <View testID="agent-org-direct-heading" style={styles.overviewTitle} accessibilityRole="header">
+      {p.pending ? null : <View testID="agent-org-direct-heading" style={styles.overviewTitle} accessibilityRole="header">
         <Ionicons name="sparkles-outline" size={15} color={colors.textSecondary} />
         <Text style={styles.overviewLabel}>{t(p.searching ? 'agentOrg.directResults' : 'agentOrg.directAgents')}</Text>
         <Text style={styles.overviewCount}>{p.direct}</Text>
         <View style={styles.overviewRule} />
-      </View>
+      </View>}
     </View>
   );
 }

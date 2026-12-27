@@ -5,7 +5,8 @@ import type { HubConfig } from './api';
 import type { AgentOrgData, OrgAgent, OrgOwner } from './agent-org-model';
 import { fetchOrg, OrgRequestError } from './org-api';
 import { notifyNodeDepartmentChanged } from './node-department-edit';
-import type { Department } from './org-model';
+import type { Department, OrgData } from './org-model';
+import { registerClearMemoryCacheHook } from './swr-cache';
 
 // 手机经中转从国内读,通讯录一页可能要十几秒;12 s 太紧(admin 2026-11-16 手机上「组织架构没有读到」)。
 const TIMEOUT_MS = 20_000;
@@ -115,10 +116,9 @@ async function getJson(cfg: HubConfig, path: string): Promise<{ status: number; 
       signal: ctrl.signal,
     });
     const text = await res.text();
-    if (!text) return { status: res.status, body: null };
+    if (!text || !res.ok) return { status: res.status, body: null };
     try { return { status: res.status, body: JSON.parse(text) as unknown }; }
     catch {
-      if (res.status === 404 || res.status === 405) return { status: res.status, body: null };
       throw new Error('directory response was not json');
     }
   } finally {
@@ -128,7 +128,7 @@ async function getJson(cfg: HubConfig, path: string): Promise<{ status: number; 
 
 type DirectoryRead = { missing: true } | { missing: false; owners: OrgOwner[]; unowned: OrgAgent[]; deptNames: Map<string, string>; agentDepartmentSupported: boolean };
 
-async function readDirectory(cfg: HubConfig, networkId: string): Promise<DirectoryRead> {
+async function readDirectory(cfg: HubConfig, networkId: string, active?: () => boolean): Promise<DirectoryRead> {
   const owners = new Map<string, OrgOwner>();
   const deptNames = new Map<string, string>();
   let unowned: OrgAgent[] = [];
@@ -137,7 +137,12 @@ async function readDirectory(cfg: HubConfig, networkId: string): Promise<Directo
   let agentDepartmentSupported = false;
   for (let page = 0; page < DIRECTORY_MAX_PAGES; page++) {
     const path = `/api/requirements/people/directory?network_id=${encodeURIComponent(networkId)}&limit=${DIRECTORY_PAGE_LIMIT}&offset=${offset}`;
-    const res = await getJson(cfg, path);
+    // 只补读失败的那一页，保留之前已读取的页。
+    const res = await retryRead(async () => {
+      const result = await getJson(cfg, path);
+      if (result.status >= 500) throw new Error(`directory HTTP ${result.status}`);
+      return result;
+    }, active);
     if ((res.status === 404 || res.status === 405) && offset === 0) return { missing: true };
     if (res.status === 404 || res.status === 405) throw new Error(`directory HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300) throw new Error(`directory HTTP ${res.status}`);
@@ -253,31 +258,95 @@ export function orgLoadErrorReason(e: unknown): string {
   return msg.slice(0, 80) || 'unknown';
 }
 
-/** 读一次失败就自动再试一次(手机网络抖一下很常见),两次都失败才交给页面显示错误。 */
-export async function loadAgentOrg(cfg: HubConfig, networkId: string): Promise<AgentOrgData | null> {
+/** 各自重试，通讯录慢或失败时不重复下载已到的部门树。 */
+async function retryRead<T>(read: () => Promise<T>, active?: () => boolean): Promise<T> {
   try {
-    return await loadAgentOrgOnce(cfg, networkId);
-  } catch {
+    return await read();
+  } catch (e) {
+    const reason = orgLoadErrorReason(e);
+    if (reason === 'unauthorized' || reason === 'forbidden' || reason === 'wrong_org_network') throw e;
     await new Promise(r => setTimeout(r, 800));
-    return loadAgentOrgOnce(cfg, networkId);
+    if (active && !active()) throw e;
+    return read();
   }
 }
 
+type ScreenRead = { tree: Promise<OrgData | null>; complete: Promise<AgentOrgData | null> };
+type OrgSession = {
+  scope: string;
+  token: string;
+  preview?: { at: number; departments: Department[] };
+  tree?: Promise<OrgData | null>;
+  screen?: ScreenRead;
+};
+// Agent 页已为分组读取部门。仅保留当前登录的最近一份树，不缓存部分名单或权限。
+let session: OrgSession | undefined;
+registerClearMemoryCacheHook(() => { session = undefined; });
+
+export function orgCacheScope(cfg: HubConfig, networkId: string): string {
+  return JSON.stringify([cfg.serverUrl, cfg.profileId, cfg.username, networkId]);
+}
+
+function sessionFor(cfg: HubConfig, networkId: string): OrgSession {
+  const scope = orgCacheScope(cfg, networkId);
+  if (!session || session.scope !== scope || session.token !== cfg.token) session = { scope, token: cfg.token };
+  return session;
+}
+
+export function peekAgentDepartments(cfg: HubConfig, networkId: string): Department[] | undefined {
+  if (!session || session.token !== cfg.token || session.scope !== orgCacheScope(cfg, networkId)) return;
+  const recent = session.preview;
+  return recent && Date.now() - recent.at < 60_000 ? recent.departments : undefined;
+}
+
+export function loadAgentDepartments(cfg: HubConfig, networkId: string): Promise<OrgData | null> {
+  const current = sessionFor(cfg, networkId);
+  if (current.tree) return current.tree;
+  const tree = fetchOrg(cfg, networkId);
+  current.tree = tree;
+  void tree.then(org => {
+    current.tree = undefined;
+    current.preview = org?.departments.length ? { at: Date.now(), departments: org.departments } : undefined;
+  }, () => {
+    current.tree = undefined;
+    current.preview = undefined;
+  });
+  return tree;
+}
+
+/** 只合并同一登录、同一网络正在进行的页面读取。写操作后的回读必须独立发起。 */
+export function openAgentOrg(cfg: HubConfig, networkId: string): ScreenRead {
+  const current = sessionFor(cfg, networkId);
+  if (current.screen) return current.screen;
+  const active = () => session === current && current.screen?.tree === tree;
+  const tree: Promise<OrgData | null> = retryRead(() => loadAgentDepartments(cfg, networkId), active);
+  const complete = readOrg(cfg, networkId, tree, active);
+  current.screen = { tree, complete };
+  const release = () => { current.screen = undefined; };
+  void complete.then(release, e => {
+    release();
+    const reason = orgLoadErrorReason(e);
+    if (session === current && (reason === 'unauthorized' || reason === 'forbidden')) session = undefined;
+  });
+  return current.screen;
+}
+
+export function loadAgentOrg(cfg: HubConfig, networkId: string): Promise<AgentOrgData | null> {
+  return readOrg(cfg, networkId, retryRead(() => fetchOrg(cfg, networkId)));
+}
+
 /** null = 部门接口和通讯录都没有(旧 Hub)。其它 HTTP 错误抛出去,让页面重试。 */
-async function loadAgentOrgOnce(cfg: HubConfig, networkId: string): Promise<AgentOrgData | null> {
-  const [org, directory] = await Promise.all([
-    fetchOrg(cfg, networkId).then(data => (data ? { missing: false as const, data } : { missing: true as const })),
-    readDirectory(cfg, networkId),
-  ]);
-  if (org.missing && directory.missing) return null;
+async function readOrg(cfg: HubConfig, networkId: string, tree: Promise<OrgData | null>, active?: () => boolean): Promise<AgentOrgData | null> {
+  const [org, directory] = await Promise.all([tree, readDirectory(cfg, networkId, active)]);
+  if (!org && directory.missing) return null;
   const owners = directory.missing ? [] : directory.owners;
-  const departments = org.missing ? flatDepartments(directory.missing ? new Map() : directory.deptNames, owners) : org.data.departments;
+  const departments = org?.departments ?? flatDepartments(directory.missing ? new Map() : directory.deptNames, owners);
   return {
     departments,
     owners,
     unowned: directory.missing ? [] : directory.unowned,
     directory: !directory.missing,
-    departmentsApi: !org.missing,
+    departmentsApi: !!org,
     // #1976 —— 目录接口说「不支持显式 Agent 部门」时,Agent 的位置退回旧的推断口径。
     agentDepartmentSupported: !directory.missing && directory.agentDepartmentSupported,
   };

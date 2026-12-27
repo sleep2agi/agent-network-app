@@ -77,7 +77,7 @@ const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').r
   ck('手机:组织与权限页签挂部门与 Agent / 成员', src.includes('renderAgentOrg: () => <AgentOrgScreen cfg={cfg} networkId={me.networkId || cfg.networkId} phone canManageStructure={usersAvailable} />') && norm('./SettingsPhonePages.tsx').includes('<OrgAccessPage phone canManageMembers={ctx.usersAvailable} scope={ctx.orgAccessScope} detailOpen={!!detail} renderOrg={ctx.renderAgentOrg} renderMembers={() => ctx.renderUsers(detail)} />'));
   ck('手机列表行仍会打开子页', src.includes('onPress={() => openPage(cat.key)}'));
   const org = norm('./AgentOrgScreen.tsx');
-  ck('组织页换账号和网络时重挂', org.includes('key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])}') && org.includes('testID="agent-org-page"') && !org.includes('return null'));
+  ck('组织页换账号和网络时重挂', org.includes('key={JSON.stringify([p.cfg.serverUrl, p.cfg.profileId, p.cfg.username, p.cfg.token, p.networkId])}') && org.includes('testID="agent-org-page"') && !org.includes('return null'));
   ck('关闭按钮(仅传了 onClose 时)', src.includes("accessibilityLabel={tr('settings.copy.2')}"));
   ck('分类按钮按模型渲染并翻译', src.includes("accessibilityLabel={tr('settings.copy.178', { v0: settingsText(cat.label) })}"));
   ck('右栏标题 = 当前分类名', src.includes('<Text style={styles.paneTitle}>'));

@@ -209,6 +209,33 @@ for (const theme of ['light', 'dark']) {
   record('⑦ 部门读不到时标签写「分组 · 名称前缀」', label.includes('名称前缀'), label);
   await ctx.close();
 }
+// #6873: 单列屏先选部门。正在加载时可返回、能下钻，回包后直接落在该组成员。
+{
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(9000);
+  await page.addInitScript(initScript, { theme: 'light' });
+  await page.addInitScript(fixture);
+  await page.addInitScript(() => {
+    const gate = new Promise(resolve => { window.releaseDirectory = resolve; });
+    window.__tasksFixture = { beforeReply: url => url.pathname === '/api/requirements/people/directory' ? gate : undefined };
+  });
+  await page.goto(web.url);
+  const org = id => page.getByTestId('agent-org-' + id);
+  await page.getByTestId('mobile-tab-org').click();
+  await org('dept-d_a').click();
+  await org('preview-back').click();
+  record('同步中返回一级列表，无假人数或多余层级', await org('dept-d_a').isVisible()
+    && !await org('dept-d_b').count() && !await org('dept-d_a-value').count(), null);
+  await org('dept-d_a').click();
+  await org('child-d_b').click();
+  await org('preview').waitFor();
+  const visible = await org('preview').innerText();
+  await page.evaluate(() => window.releaseDirectory());
+  await org('agent-n_102').waitFor();
+  record('同步中可点子部门，回包后补齐当前部门员工', visible.includes('VSCODE插件') && !await org('preview').count(), null);
+  await ctx.close();
+}
 // ⑧ 读取中:居中转圈,不是设置风格的卡片(admin 2026-11-16「这也特别丑」)。
 {
   const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
@@ -216,9 +243,11 @@ for (const theme of ['light', 'dark']) {
   page.setDefaultTimeout(15000);
   await page.addInitScript(initScript, { theme: 'light' });
   await page.addInitScript(fixture);
+  // 仅在 Agent 页未拿到树的冷启动场景下，才应该看到整页加载动画。
+  await page.addInitScript(() => { window.__noDepts = true; });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.locator('[data-testid="mobile-tab-bar"]').waitFor();
-  await page.evaluate(() => { window.__stubDelayMs = 4000; });
+  await page.evaluate(() => { window.__noDepts = false; window.__stubDelayMs = 4000; });
   await page.locator('[data-testid="mobile-tab-org"]').click();
   await page.locator('[data-testid="agent-org-loading"]').waitFor({ timeout: 5000 });
   const geo = await page.evaluate(() => {

@@ -50,6 +50,7 @@ const fixture = (large = false) => {
     if (p === '/api/dm/threads') return { ok: true, threads: [] };
     if (p === '/api/status') return { ok: true, sessions: [{ alias: '基建甲', status: 'idle', agent: 'claude-code', runtime: 'agent-node', node_id: 'n_100', updated_at: now }] };
     if (p === '/api/nodes') return { ok: true, nodes: [{ node_id: 'n_100', alias: '基建甲', owner_user_id: 'u_me', permission_mode: 'default', department_id: 'd_k5', lifecycle_state: 'active', viewer_can: { permission_mode: true } }] };
+    if (p.endsWith('/departments') && window.__noDepts) return { __status: 404 };
     if (p === `/api/networks/${NET}/departments`) return { ok: true, departments: departments.map(d => ({ ...d, leader_user_id: d.id === 'd_k5' ? 'u_li' : null, viewer_can: { manage: true, create_child: true }, member_count: 0 })), members: [{ user_id: 'u_li', department_id: 'd_k5' }, { user_id: 'u_wang', department_id: 'd_k5' }] };
     if (p === `/api/networks/${NET}/members`) return { ok: true, members: [{ user_id: 'u_me', username: 'admin', role: 'owner' }, { user_id: 'u_li', username: 'lisi', display_name: '李四', role: 'member' }, { user_id: 'u_wang', username: 'wangwu', display_name: '王五', role: 'member' }] };
     if (p === `/api/networks/${NET}/humans`) return { ok: true, humans: [{ user_id: 'u_me', username: 'admin' }] };
@@ -437,14 +438,54 @@ for (const theme of ['light', 'dark']) {
   await ctx.close();
 }
 {
-  // ⑪ 读取中:整页居中转圈(管理员「改成动画吧,那种转圈的」)
+  // #6873: 卡住通讯录响应，部门先可操作；不能把未知人数说成 0 或展示编辑入口。
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 980, height: 693 }, hasTouch: true });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(initScript, { theme: 'light' });
+  await page.addInitScript(fixture);
+  await page.addInitScript(() => {
+    const gate = new Promise(resolve => { window.releaseDirectory = resolve; });
+    window.directoryReads = 0;
+    window.__tasksFixture = { beforeReply: url => {
+      if (url.pathname === '/api/requirements/people/directory') {
+        window.directoryReads++;
+        return gate;
+      }
+    } };
+  });
+  await page.goto(web.url);
+  const tab = page.getByRole('tab', { name: '组织', exact: true });
+  const org = id => page.getByTestId('agent-org-' + id);
+  await tab.click();
+  await org('preview').waitFor();
+  await page.waitForFunction(() => window.directoryReads > 0);
+  await page.getByRole('tab', { name: 'Agent', exact: true }).click();
+  await tab.click();
+  await org('dept-d_k5').click();
+  record('通讯录返回前可选部门，不显示虚假人数或编辑入口',
+    await org('dept-d_k5').getAttribute('aria-selected') === 'true'
+      && !await org('dept-d_k5-value').textContent() && !await org('create-root').count()
+      && !await org('loading').count() && !await org('dept-unassigned').count(), null);
+  await page.evaluate(() => window.releaseDirectory());
+  await org('agent-n_100').waitFor();
+  record('切回复用同一份通讯录，回包后保持预选部门并补齐名单',
+    await page.evaluate(() => window.directoryReads === 1)
+      && await org('dept-d_k5').getAttribute('aria-selected') === 'true'
+      && Number(await org('dept-d_k5-value').textContent()) > 0 && !await org('preview').count(), null);
+  await ctx.close();
+}
+{
+  // ⑪ 无任何树和快照时整页居中转圈
   const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1240, height: 920 } });
   const page = await ctx.newPage();
   await page.addInitScript(initScript, { theme: 'light' });
   await page.addInitScript(fixture);
+  // 仅在 Agent 页未拿到树的冷启动场景下，才应该看到整页加载动画。
+  await page.addInitScript(() => { window.__noDepts = true; });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.locator('[data-testid="desktop-rail"]').waitFor({ timeout: 20000 });
-  await page.evaluate(() => { window.__stubDelayMs = 2500; });
+  await page.evaluate(() => { window.__noDepts = false; window.__stubDelayMs = 2500; });
   await page.getByRole('tab', { name: '组织', exact: true }).click();
   await page.locator('[data-testid="agent-org-loading"]').waitFor({ timeout: 5000 });
   await page.screenshot({ path: `${OUT}/org-loading.png` });

@@ -6,7 +6,8 @@
 // 主题切换时整体重新赋值,复制的那份不会跟着变(见 app-styles.ts 头注释)。
 
 import * as Clipboard from 'expo-clipboard';
-import { fetchDepartmentNodes, fetchOrg } from './org-api';
+import { fetchDepartmentNodes } from './org-api';
+import { loadAgentDepartments } from './agent-org-api';
 import { departmentLabelsByAlias, groupPeopleByDepartment, managedDepartmentIds, type OrgData } from './org-model';
 import { ManageDepartmentDesktop, ManageDepartmentIcon } from './ManageDepartment';
 import { deptHeaderLayout, deptTreeRank } from './agent-list-dept-tree';
@@ -396,8 +397,8 @@ export default function AgentsScreen({
   // 部门树单独读(以前夹在 loadPeople 里:人员接口失败、或档案缺 networkId 时整棵树都不读 ⇒ 列表退回前缀分组)。
   const loadOrg = useCallback(async () => {
     if (preview || !orgNetworkId) return;
-    await fetchOrg(cfg, orgNetworkId).then(setOrg).catch(() => { /* 读不到部门就不分组 */ });
-  }, [cfg.serverUrl, cfg.token, orgNetworkId, preview]);
+    await loadAgentDepartments(cfg, orgNetworkId).then(setOrg).catch(() => { /* 读不到部门就不分组 */ });
+  }, [cfg.serverUrl, cfg.profileId, cfg.username, cfg.token, orgNetworkId, preview]);
   usePoll(loadOrg, 60000, [loadOrg]);
   useEffect(() => subscribeHumanDm(() => { void loadPeople(); }), [loadPeople]);
   // 群消息 / 已读的实时变化:Hub 在事件里带了我的未读数,就地改那一行;列表里没有这个群(新入群)→ 整表重拉。

@@ -296,7 +296,7 @@ export function hiddenAgentsDirectlyIn(data: AgentOrgData, placed: readonly Plac
 }
 
 /** 树上的数字:该部门含下级。未归属(null)只算直接挂在外面的。 */
-export function agentCount(placed: readonly PlacedAgent[], data: AgentOrgData, dept: string | null): number {
+export function agentCount(placed: readonly PlacedAgent[], data: Pick<AgentOrgData, 'departments'>, dept: string | null): number {
   if (dept === null) return placed.filter(a => a.departmentId === null).length;
   const ids = subtreeIds(orgTree(data), dept);
   return placed.filter(a => a.departmentId !== null && ids.has(a.departmentId)).length;

@@ -16,7 +16,7 @@ export interface PhoneDeptFacts {
 
 export const PHONE_AVATAR_STACK = 3;
 
-function agentsIn(placed: readonly PlacedAgent[], data: AgentOrgData, dept: string | null): PlacedAgent[] {
+function agentsIn(placed: readonly PlacedAgent[], data: Pick<AgentOrgData, 'departments'>, dept: string | null): PlacedAgent[] {
   if (dept === null) return placed.filter(a => a.departmentId === null);
   const ids = subtreeIds(orgTree(data), dept);
   return placed.filter(a => a.departmentId !== null && ids.has(a.departmentId));
@@ -25,7 +25,7 @@ function agentsIn(placed: readonly PlacedAgent[], data: AgentOrgData, dept: stri
 /** dept null = 未归属. Counts include sub-departments, like the existing counts on this page. */
 export function phoneDeptFacts(
   placed: readonly PlacedAgent[],
-  data: AgentOrgData,
+  data: Pick<AgentOrgData, 'departments'>,
   dept: string | null,
   max = PHONE_AVATAR_STACK,
   statusByAlias?: ReadonlyMap<string, string> | null,
@@ -43,7 +43,7 @@ export const PHONE_TREE_INDENT = 14;
 // 外面的共识：手机上不要摊开整棵树（认知负担太重），一层一层点进去；先搜索、后层级；把卡住的 Agent 提到最前面。
 
 /** The departments shown at one drill level: the children of `parent` (null = top level). */
-export function phoneLevel(data: AgentOrgData, parent: string | null) {
+export function phoneLevel(data: Pick<AgentOrgData, 'departments'>, parent: string | null) {
   const tree = orgTree(data);
   return childrenOf(tree, parent).map(dept => ({ dept, hasChildren: childrenOf(tree, dept.id).length > 0 }));
 }
@@ -66,7 +66,7 @@ export const PHONE_SEARCH_CAP = 30;
 
 /** Case-insensitive search over department names, agent aliases and owner names. Empty query ⇒ null (no search). */
 export function phoneSearch(
-  data: AgentOrgData,
+  data: Pick<AgentOrgData, 'departments'>,
   placed: readonly PlacedAgent[],
   query: string,
   statusByAlias?: ReadonlyMap<string, string> | null,

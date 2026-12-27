@@ -35,7 +35,7 @@ ck('empty department has no avatars', phoneDeptFacts([], data, 'root').avatars.l
 
 const screen = readFileSync(new URL('./AgentOrgScreen.tsx', import.meta.url), 'utf8');
 ck('phone page has no outer card frame', screen.includes("p.phone ? styles.workspacePhone : styles.workspace") && screen.includes('workspacePhone: {}'));
-ck('phone page drops the summary toolbar and the settings-style chart row', screen.includes("{!p.fill && !p.phone ? <View style={styles.toolbar}") && !screen.includes('agent-org-phone-nav'));
+ck('phone page drops the summary toolbar and the settings-style chart row', screen.includes("{data && !p.fill && !p.phone ? <View style={styles.toolbar}") && !screen.includes('agent-org-phone-nav'));
 ck('phone shows the chart as a card carrying the totals', screen.includes('<PhoneChartCard data={data} placed={placed}') && screen.includes("t('agentOrg.phone.chartSub'"));
 const list = screen.slice(screen.indexOf('function PhoneDepartmentList'), screen.indexOf('function IconAction'));
 ck('phone department rows: avatar stack + name + count/running line, no folder icon', list.includes('<AvatarStack aliases={f.avatars} />') && list.includes("t('agentOrg.phone.deptSub'") && !list.includes('folder-outline'));
