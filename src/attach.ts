@@ -500,12 +500,14 @@ export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: Upload
   return { file_id: data.file_id, path: data.path, url: data.url, size: data.size, mime: data.mime };
 };
 
-/** Agent runtimes don't surface meta.attachments to the agent yet
- *  (Vincent tg 744: 副指挥 couldn't see the image), so spell the file
- *  location out in the message text — hub-host agents can Read the
- *  absolute path directly, remote ones can GET the API URL. */
+/** The worker receives its own resolved paths. Keep only the ordered labels
+ * in the message shared with the Hub and the other session controls. */
+export const attachmentLabel = (img: PickedImage, up: UploadedFile): string =>
+  `\n\n📎 附件 ${img.fileName}（${up.mime}）`;
+
+/** Older runtimes still need the Hub location in the message. */
 export const attachmentTextHint = (img: PickedImage, up: UploadedFile): string =>
-  `\n\n📎 附件 ${img.fileName}（${up.mime}）\n服务器路径: ${up.path}\nAPI: GET ${up.url}`;
+  `${attachmentLabel(img, up)}\n服务器路径: ${up.path}\nAPI: GET ${up.url}`;
 
 /** Attachment entry for POST /api/task (validateAttachments schema). */
 export const toTaskAttachment = (img: PickedImage, up: UploadedFile): TaskAttachment =>

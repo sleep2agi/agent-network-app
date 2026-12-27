@@ -32,6 +32,7 @@ registerTranslations({
   'parallel.worker': ['副会话', 'Worker'],
   'parallel.auto': ['自动', 'Auto'],
   'parallel.imageAuto': ['图片可交给空闲会话。接着聊选「主会话」。', 'A free session can take these images. Choose Primary to keep context.'],
+  'parallel.attachmentAuto': ['空闲的副会话也能处理附件。接着聊选「主会话」。', 'A free worker can handle these files. Choose Primary to keep context.'],
   'parallel.next': ['下一条消息', 'Next message'],
   'parallel.chooseAuto': ['自动分配下一条消息', 'Assign the next message automatically'],
   'parallel.choosePrimary': ['下一条消息继续主会话', 'Continue in the primary session for the next message'],

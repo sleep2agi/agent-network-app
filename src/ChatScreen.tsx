@@ -129,6 +129,7 @@ import { nextIdentityRetryDelay } from './identity-retry';
 import { COMPOSER_CARD_INSET, COMPOSER_HEIGHT_DEFAULT, composerCardHeight, composerDragHandlers, inputMaxHeight, loadComposerHeight, lockDocumentSelection, saveComposerHeight } from './composer-resize';
 import {
   ATTACH_ENABLED,
+  attachmentLabel,
   attachmentTextHint,
   pickCameraPhoto,
   pickDocument,
@@ -363,7 +364,7 @@ import { ChatMyTasks } from './ChatMyTasks';
 import { myTasks } from './chat-my-tasks';
 import { ChatParallelSessions } from './ChatParallelSessions';
 import { ParallelSettingsEntry } from './ParallelSessions';
-import { canParallelImages, chatCapacity, parallelMessage, parallelTarget, primaryBody, queuedPrimaryRoute, sessionSlots } from './parallel-sessions';
+import { parallelAttachmentChoice, chatCapacity, parallelMessage, parallelTarget, primaryBody, queuedPrimaryRoute, sessionSlots } from './parallel-sessions';
 import { ChatQueueReturn } from './ChatQueueReturn';
 import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
@@ -2951,6 +2952,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     try {
       let attachments: TaskAttachment[] | undefined;
       let outgoing = content;
+      const { parallelImages, parallelAttachments } = outboxEntry(localId) ?? {};
       if (imgs.length) {
         // 并发 ≤ 3、按选择顺序;逐张状态画在回显气泡的缩略图上。
         const setState = (index: number, state: UploadState) => {
@@ -3052,6 +3054,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         const uploaded = run.uploaded;
         attachments = uploaded.map(({ img, up }) => toTaskAttachment(img, up));
         outgoing = `${content}${uploaded.map(({ img, up }) => {
+          if (parallelAttachments) return attachmentLabel(img, up);
           if (up.local_only && up.local_rel_path) {
             return localAttachmentTextHint(img.fileName, up.mime, up.local_rel_path, up.size);
           }
@@ -3060,9 +3063,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         }).join('')}`;
       }
       const sendTaskWithLocalCompat = async () => {
+        const routing = { parallelImages, parallelAttachments, currentNetworkOnly: studioDocked };
         try {
           return await sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId),
-            { parallelImages: outboxEntry(localId)?.parallelImages, currentNetworkOnly: studioDocked });
+            routing);
         } catch (err) {
           // 兼容老 Hub .319：若因无 file_id 的 local_only 或 >12MB 被 HTTP 400 (bad_attachments) 拒绝，
           // 将无 file_id 条目移出顶层 attachments（保留已上传项）并完整保留 meta.local_attachments 重发成功。
@@ -3075,7 +3079,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               retryPlan.compatAttachments,
               priority,
               dashboardRequestIdForLocalId(localId),
-              { localAttachments: retryPlan.metaLocalAttachments, parallelImages: outboxEntry(localId)?.parallelImages, currentNetworkOnly: studioDocked },
+              { localAttachments: retryPlan.metaLocalAttachments, ...routing },
             );
           }
           throw err;
@@ -3358,9 +3362,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         source: 'manual',
       });
     }
-    const parallelImages = imageChoice && messageTarget === 'auto' && matchedControlNodeId && !opts?.interruptFirst
+    const hint = attachmentChoice && messageTarget === 'auto' && matchedControlNodeId && !opts?.interruptFirst
       ? { node_id: matchedControlNodeId, count: imgs.length } : undefined;
-    outboxAdd({ id: localId, alias, content, createdAt: Date.now(), state: 'pending', hadImage: imgs.length > 0, priority, original, parallelImages }, imgs);
+    const parallelImages = attachmentChoice === 'images' ? hint : undefined;
+    const parallelAttachments = attachmentChoice === 'attachments' ? hint : undefined;
+    outboxAdd({ id: localId, alias, content, createdAt: Date.now(), state: 'pending', hadImage: imgs.length > 0, priority, original, parallelImages, parallelAttachments }, imgs);
     setMessages(prev => [
       { content, created_at: new Date().toISOString(), _localId: localId, _pending: true, _imgs: imgs, _priority: priority, _original: original },
       ...prev,
@@ -5251,9 +5257,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // network, alias or node must never inherit a previous primary selection.
   const parallelEnabled = !!capacity;
   useEffect(() => { setPrimaryScope(null); }, [effectiveScope, parallelEnabled]);
-  const imageChoice = !!matchedControlNodeId && canParallelImages(capacity, attached, !!quote, !!effectiveEntry?.stale);
+  const attachmentChoice = matchedControlNodeId ? parallelAttachmentChoice(capacity, attached, !!quote, !!effectiveEntry?.stale,
+    isLocalChatNode && localProcessNodeId === matchedControlNodeId && localAttachmentEnvRef.current.nodeCapable) : undefined;
   const messageTarget = capacity && parseBtwFirstToken(draft).kind === 'ordinary'
-    ? parallelTarget(draft, attached.length > 0 && !imageChoice, primaryScope === effectiveScope) : null;
+    ? parallelTarget(draft, attached.length > 0 && !attachmentChoice, primaryScope === effectiveScope) : null;
   const readParallelConfig = useCallback(() => loadScopedNodeConfig({ force: true }), [loadScopedNodeConfig]);
   const hasSlots = !!capacity?.slots.some(s => s.task_ref) && !effectiveEntry?.stale;
   const parallelRows = useMemo(() => hasSlots ? myTasks(visibleMessages, [], {
@@ -5265,7 +5272,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     (plusMenuOpen || keyboardVisible ? plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) : 0);
   const parallelComposer = capacity && effectiveEntry && loaded && !selectionMode && !searchOpen ? (
     <ChatParallelSessions key={conversationKeyFor} state={capacity} slots={slots} fetchedAt={effectiveEntry.fetchedAt}
-      imageChoice={imageChoice}
+      attachmentChoice={attachmentChoice}
       mobileWidth={desktop ? undefined : paneWidth || windowWidth}
       roomHeight={(rootHeight || plusWindowHeight) - headerHeight - coveredHeight}
       onHeightChange={desktop ? setParallelBarHeight : undefined}

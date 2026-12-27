@@ -20,9 +20,10 @@
 //   - 都拿不回来的图 = 丢了:重试拒发(绝不发出只剩文字的半条),见 resend-plan.ts。
 
 import type { SendFailureReason } from './send-failure-reason';
-import type { ParallelImageRequest } from './api';
+import type { ParallelAttachmentRouting } from './api';
 
-export interface OutboxEntry {
+/** Retry the original routing decision, even if the composer has since changed. */
+export interface OutboxEntry extends ParallelAttachmentRouting {
   id: string; // == ChatScreen 的 _localId,重试复用
   alias: string; // 目标会话
   content: string;
@@ -31,8 +32,6 @@ export interface OutboxEntry {
   /** 最近一次失败的分类原因（切会话/重开后仍保留「对方卡住了」等提示及是否允许重试）。 */
   failReason?: SendFailureReason;
   hadImage?: boolean;
-  /** Retry the original routing decision, even if the composer has since changed. */
-  parallelImages?: ParallelImageRequest;
   priority?: 'high' | 'normal';
   /** 发送时的「原图」开关;重试沿用它。 */
   original?: boolean;
@@ -208,6 +207,7 @@ export function outboxRemoveAttachment(id: string, index: number): void {
   if (e.attachments) {
     const attachments = e.attachments.filter((_, i) => i !== index);
     entries[id] = { ...e, attachments, hadImage: attachments.length > 0,
+      parallelAttachments: e.parallelAttachments && attachments.length ? { ...e.parallelAttachments, count: attachments.length } : undefined,
       parallelImages: e.parallelImages && attachments.length ? { ...e.parallelImages, count: attachments.length } : undefined };
   }
   if (liveImages[id]) liveImages[id] = liveImages[id].filter((_, i) => i !== index);

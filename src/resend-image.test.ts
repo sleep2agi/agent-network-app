@@ -224,6 +224,19 @@ await retry(item(id));
 imageDelivered('H', id, ['f_1', 'f_2']);
 ck('H: retry uploaded nothing new', hub.uploads.length === 2 && calls === 3, `uploads=${hub.uploads.length}`);
 
+fresh();
+id = 'dreq_' + 'c'.repeat(32);
+outboxAdd({ id, alias: ALIAS, content: 'compare', createdAt: Date.now(), state: 'failed',
+  parallelAttachments: { node_id: 'files-node', count: 2 } },
+  [fileImg('photo.png'), { ...fileImg('report.pdf'), mimeType: 'application/pdf' }]);
+outboxRemoveAttachment(id, 0);
+restart();
+ck('I: mixed retry retains the original node and the remaining document after restart',
+  outboxEntry(id)?.parallelAttachments?.node_id === 'files-node' && outboxEntry(id)?.parallelAttachments?.count === 1 &&
+  outboxEntry(id)?.attachments?.[0].fileName === 'report.pdf' && !outboxEntry(id)?.parallelImages);
+outboxRemoveAttachment(id, 0);
+ck('I: removing the last document also clears the routing hint', !outboxEntry(id)?.parallelAttachments);
+
 // ── planResend unit edges ─────────────────────────────────────────────────────
 ck('planResend: images ride along', (() => { const p = planResend({ _localId: 'x', content: 'a', _imgs: [1, 2] }); return p.kind === 'send' && p.imgs.length === 2; })());
 ck('planResend: image-only message (empty text) still resends', planResend({ _localId: 'x', content: '', _imgs: [1] }).kind === 'send');
@@ -232,7 +245,7 @@ ck('planResend: images lost → refuse', planResend({ _localId: 'x', content: 'a
 // ── anchors: ChatScreen composes these exactly as above ───────────────────────
 const src = fs.readFileSync(path.join(import.meta.dir ?? path.dirname(new URL(import.meta.url).pathname), 'ChatScreen.tsx'), 'utf8');
 ck('anchor: restore rebuilds images from the outbox', /imagesForResend\(e, outboxLiveImages\(e\.id\), cfg\.serverUrl\)/.test(src));
-ck('anchor: submit hands the images and route to the outbox', /outboxAdd\(\{[^}]*original, parallelImages \}, imgs\)/.test(src));
+ck('anchor: submit hands the files and route to the outbox', /outboxAdd\(\{[^}]*original, parallelImages, parallelAttachments \}, imgs\)/.test(src));
 ck('anchor: upload phase goes through uploadForSend', /await uploadForSend</.test(src));
 ck('anchor: retry asks planResend and sends plan.imgs', /const plan = planResend\(item\)/.test(src) && /doSend\(plan\.content, item\._localId, plan\.imgs/.test(src));
 ck('anchor: removing a failed attachment updates the outbox', /outboxRemoveAttachment\(item\._localId, index\)/.test(src));

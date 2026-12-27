@@ -36,7 +36,9 @@ function fixture({ language, theme, scenario }) {
     Object.assign(queue, { phase: 'waiting', queued_at: ago(.1), reported_at: ago(.05), next_update_at: ago(-3), waiting_ahead: 0 });
     Object.assign(current, { network_id: node.network_id, to_node_id: node.node_id, status: 'delivered',
       created_at: ago(.1), delivered_at: ago(.1), started_at: undefined });
-    if (scenario === 'route-file') current.meta_json = JSON.stringify({ attachments: [
+    if (scenario === 'route-file' || scenario === 'route-auto-file') current.meta_json = JSON.stringify({
+      ...(scenario === 'route-auto-file' ? { parallel_attachments: { node_id: node.node_id, count: 1 } } : {}),
+      attachments: [
       { type: 'file', file_id: 'report-0001', mime: 'application/pdf', name: 'report.pdf' },
     ] });
     if (scenario === 'route-main') current.content = '/main ' + current.content;
@@ -63,6 +65,7 @@ function fixture({ language, theme, scenario }) {
     if (routed && u.pathname === '/api/nodes/n_sweep_a/config') {
       return { ok: true, alias, node_id: node.node_id, runtime: node.runtime, model: 'model-x', config_revision: 5,
         config_update_capable: true, multi_session: { version: 1, enabled: true, primary_slot: 1, live_resize_max: 8,
+          ...(scenario === 'route-auto-file' ? { attachment_workers: true } : {}),
           max_slots: 8, waiting: 1, supervised: true, can_manage: true, slots: [{ slot: 1, phase: 'running' }] } };
     }
     if (u.pathname === '/api/status') {
@@ -139,7 +142,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
       await snap('compact');
       await toggle.click();
       const detail = await id('task-queue-notice').innerText();
-      if (scenario === 'route-text') assert.doesNotMatch(detail, /主会话|副会话/);
+      if (scenario === 'route-text' || scenario === 'route-auto-file') assert.doesNotMatch(detail, /主会话|副会话/);
       else assert.match(detail, /下一条消息|next message/);
       if (scenario === 'route-file') assert.match(detail, /这条附件消息需要主会话|This attachment needs the primary/);
       await snap('open');
@@ -247,6 +250,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
 }
 
 try {
+  await check('route-auto-file', 390, 760, 'light');
   await check('route-file', 425, 622, 'light');
   await check('route-file', 320, 680, 'dark', 'en');
   await check('route-main', 390, 760, 'light');

@@ -5,7 +5,7 @@ import { useTranslation } from './i18n-react';
 import './i18n-parallel-sessions';
 import { Ionicons } from './icons';
 import { parallelRadioKeys, ParallelSlots } from './ParallelSessions';
-import { sessionOccupancy, type ParallelTarget, type SessionCapacity, type SessionSlot } from './parallel-sessions';
+import { sessionOccupancy, type AttachmentChoice, type ParallelTarget, type SessionCapacity, type SessionSlot } from './parallel-sessions';
 import { colors, radius, spacing, themeMode, type as size, weight } from './theme';
 import { uiScale } from './ui-scale';
 import { Text } from './ui-text';
@@ -25,7 +25,7 @@ type Props = {
   onHeightChange?: (height: number) => void;
   refresh: () => Promise<unknown>;
   target: ParallelTarget | null;
-  imageChoice?: boolean;
+  attachmentChoice?: AttachmentChoice;
   onChoose: (primary: boolean) => void;
   onLocate: (taskId: string) => void;
 };
@@ -38,7 +38,7 @@ const keepDraftFocus = Platform.OS === 'web' ? {
 
 // A one-message choice, separate from the node's restart-required settings.
 export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, busy, open, setOpen,
-  mobileWidth, roomHeight, onHeightChange, refresh, target, imageChoice, onChoose, onLocate }: Props) {
+  mobileWidth, roomHeight, onHeightChange, refresh, target, attachmentChoice, onChoose, onLocate }: Props) {
   const { t } = useTranslation();
   useEffect(() => () => onHeightChange?.(0), [onHeightChange]);
   const mobile = mobileWidth !== undefined;
@@ -63,7 +63,8 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
   const pinned = target !== null && target !== 'auto';
   const note = stale || !target ? null : pinned && primaryBusy ? 'parallel.primaryBusy'
     : target === 'primary' ? 'parallel.primaryNext' : full ? 'parallel.allBusy'
-    : imageChoice && target === 'auto' ? 'parallel.imageAuto' : null;
+    : target !== 'auto' ? null : attachmentChoice === 'images' ? 'parallel.imageAuto'
+    : attachmentChoice === 'attachments' ? 'parallel.attachmentAuto' : null;
   const counts = { count: state.slots.length, max: state.max_slots };
   const queued = state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '';
   const summary = stale ? t('parallel.unavailable') : t(sessionOccupancy(state), counts) + queued;
@@ -149,7 +150,7 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
         })}
       </View>}
     </View>
-    {note && (pinned || open || imageChoice) && <Text testID="composer-parallel-hint" accessibilityLiveRegion="polite"
-      style={[small, { color: primaryBusy && note !== 'parallel.imageAuto' ? colors.blocked : colors.textSecondary, paddingBottom: spacing.sm }]}>{t(note)}</Text>}
+    {note && (pinned || open || !!attachmentChoice) && <Text testID="composer-parallel-hint" accessibilityLiveRegion="polite"
+      style={[small, { color: primaryBusy && (pinned || full) ? colors.blocked : colors.textSecondary, paddingBottom: spacing.sm }]}>{t(note)}</Text>}
   </View>;
 }

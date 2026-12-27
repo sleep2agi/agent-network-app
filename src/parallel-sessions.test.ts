@@ -2,22 +2,44 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { NodeConfigRead } from './api';
 import { chatCapacity, sessionBusy, sessionLimits, visibleSlots, parallelMessage, parallelTarget, primaryBody, sessionOccupancy, confirmationStillCurrent, currentSetting,
-  canParallelImages, readCapacity, sessionBlock, sessionResult, sessionSlots, settingsSlots, taskRef, type SessionRequest } from './parallel-sessions';
+  parallelAttachmentChoice, readCapacity, sessionBlock, sessionResult, sessionSlots, settingsSlots, taskRef, type SessionRequest } from './parallel-sessions';
 
 const off = { version: 1, primary_slot: 1, enabled: false, max_slots: 1, waiting: 0, slots: [], can_manage: true, supervised: true };
 const three = { ...off, enabled: true, max_slots: 3, slots: [{ slot: 1, phase: 'running' }, { slot: 3, phase: 'repairing' }] };
 const photoCapacity = readCapacity({ ...three, live_resize_max: 8, image_workers: true });
 const files = ['image/jpeg', 'image/png', 'image/webp'].map(mimeType => ({ mimeType }));
-assert.ok(canParallelImages(photoCapacity, files, false, false));
+assert.equal(parallelAttachmentChoice(photoCapacity, files, false, false), 'images');
 for (const unsupported of [three, { ...three, image_workers: true }, { ...off, live_resize_max: 8, image_workers: true },
   { ...three, live_resize_max: 8, image_workers: 'true' }]) {
-  assert.equal(canParallelImages(readCapacity(unsupported), files, false, false), false);
+  assert.equal(parallelAttachmentChoice(readCapacity(unsupported), files, false, false), undefined);
 }
 for (const batch of [[], [...files, { mimeType: 'application/pdf' }], [{ mimeType: 'image/svg+xml' }], Array(21).fill(files[0])]) {
-  assert.equal(canParallelImages(photoCapacity, batch, false, false), false);
+  assert.equal(parallelAttachmentChoice(photoCapacity, batch, false, false), undefined);
 }
-assert.equal(canParallelImages(photoCapacity, files, true, false), false);
-assert.equal(canParallelImages(photoCapacity, files, false, true), false);
+assert.equal(parallelAttachmentChoice(photoCapacity, files, true, false), undefined);
+assert.equal(parallelAttachmentChoice(photoCapacity, files, false, true), undefined);
+const fileCapacity = readCapacity({ ...three, live_resize_max: 8, attachment_workers: true });
+const pdf = { fileName: 'report.pdf', mimeType: 'application/pdf' };
+const batch = [pdf, ...files, { fileName: 'rows.CSV', mimeType: 'application/octet-stream' },
+  { fileName: 'README', mimeType: '' }, { fileName: 'draft.docx', mimeType: '' },
+  { fileName: 'notes', mimeType: 'text/markdown; charset=UTF-8' }];
+assert.equal(parallelAttachmentChoice(fileCapacity, [pdf], false, false), 'attachments');
+assert.equal(parallelAttachmentChoice(fileCapacity, files, false, false), 'attachments');
+assert.equal(parallelAttachmentChoice(fileCapacity, batch, false, false), 'attachments');
+assert.equal(parallelAttachmentChoice({ ...fileCapacity!, image_workers: true }, files, false, false), 'images');
+assert.equal(parallelAttachmentChoice({ ...fileCapacity!, image_workers: true }, batch, false, false), 'attachments');
+assert.equal(parallelAttachmentChoice(fileCapacity, batch, true, false), undefined);
+assert.equal(parallelAttachmentChoice(fileCapacity, batch, false, true), undefined);
+assert.equal(parallelAttachmentChoice(fileCapacity, [], false, false), undefined);
+assert.equal(parallelAttachmentChoice(fileCapacity, Array(21).fill(pdf), false, false), undefined);
+assert.equal(parallelAttachmentChoice(fileCapacity, Array(20).fill(pdf), false, false), 'attachments');
+const localFile = { fileName: 'archive.zip', mimeType: 'application/zip' };
+assert.equal(parallelAttachmentChoice(fileCapacity, [pdf, localFile], false, false), undefined);
+assert.equal(parallelAttachmentChoice(fileCapacity, [pdf, localFile], false, false, true), 'attachments');
+for (const state of [three, { ...three, attachment_workers: true }, { ...off, live_resize_max: 8, attachment_workers: true },
+  { ...three, live_resize_max: 8, attachment_workers: 'true' }, { ...three, live_resize_max: 8, attachment_workers: false }]) {
+  assert.equal(parallelAttachmentChoice(readCapacity(state), batch, false, false), undefined);
+}
 const node: NodeConfigRead = {
   node_id: 'agent-a', model: null, config_revision: 7, config_update_capable: true, multi_session: readCapacity(off),
 };

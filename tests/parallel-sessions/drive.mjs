@@ -12,7 +12,7 @@ const web = await serveExport(WEB_DIR);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || findChromium(), args: ['--no-sandbox'] });
 const ref = id => createHash('sha256').update(id).digest('hex').slice(0, 16);
 
-function fixture({ language, theme, refs, large, photos }) {
+function fixture({ language, theme, refs, large, photos, documents }) {
   localStorage.setItem('anet.language.v1', language);
   localStorage.setItem('theme_mode_v1', theme);
   localStorage.setItem('theme_style_v1', 'warm-glow');
@@ -30,7 +30,8 @@ function fixture({ language, theme, refs, large, photos }) {
   window.__chatTasksPaged = true;
   window.capacity = {
     version: 1, enabled: true, primary_slot: 1, max_slots: 4, waiting: 1, supervised: true, can_manage: true,
-    ...(photos ? { live_resize_max: 8, image_workers: true, max_slots: 8, waiting: 0 } : {}),
+    ...(photos || documents ? { live_resize_max: 8, image_workers: true, max_slots: 8, waiting: 0 } : {}),
+    ...(documents ? { attachment_workers: true } : {}),
     slots: [
       { slot: 4, task_ref: refs.worker, phase: 'verifying' },
       { slot: 1, task_ref: refs.main, phase: 'running' },
@@ -57,7 +58,8 @@ function fixture({ language, theme, refs, large, photos }) {
         config_revision: window.revision, last_update: window.lastUpdate, config_update_capable: true, multi_session: window.capacity };
     }
     if (method === 'POST' && u.pathname === '/api/upload') {
-      return { ok: true, file_id: 'photo_test_' + ++uploads, size: 68, mime: 'image/png' };
+      const mime = body.includes('report.csv') ? 'text/csv' : 'image/png';
+      return { ok: true, file_id: 'upload_test_' + ++uploads, size: 68, mime };
     }
     if (method === 'POST' && u.pathname === '/api/task') {
       window.sends.push(JSON.parse(body));
@@ -73,7 +75,10 @@ function fixture({ language, theme, refs, large, photos }) {
   };
 }
 
-async function check(width, height, theme, language = 'zh', large = false, photos = false) {
+async function check(width, height, theme, language = 'zh', scenario = '') {
+  const large = scenario === 'large';
+  const photos = scenario === 'photos';
+  const documents = scenario === 'documents';
   const phone = width < 700;
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: language === 'en' ? 'en-US' : TEST_LOCALE,
     ...(phone ? { userAgent: ANDROID_UA, hasTouch: true } : {}) });
@@ -82,7 +87,7 @@ async function check(width, height, theme, language = 'zh', large = false, photo
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(8000);
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixture, { language, theme, large, photos, refs: { main: ref('main'), worker: ref('worker'), peer: ref('peer') } });
+  await page.addInitScript(fixture, { language, theme, large, photos, documents, refs: { main: ref('main'), worker: ref('worker'), peer: ref('peer') } });
   const id = key => page.getByTestId(key);
   const snap = async name => {
     if (OUT) await page.screenshot({ path: OUT + '/' + [width, language, name].join('-') + '.png', animations: 'disabled' });
@@ -95,8 +100,66 @@ async function check(width, height, theme, language = 'zh', large = false, photo
     const toggle = id('composer-parallel-toggle');
     const input = page.locator('textarea').last();
     const send = id(phone ? 'composer-send' : 'desktop-composer-send');
+    const waitForSend = async () => {
+      await send.waitFor();
+      if (phone) await page.waitForFunction(() => {
+        const reveal = document.querySelector('[data-testid="composer-send-reveal"]');
+        return reveal && getComputedStyle(reveal).opacity === '1';
+      });
+    };
     await toggle.waitFor();
     await page.evaluate(() => document.fonts.ready);
+    if (documents) {
+      const csv = { name: 'report.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') };
+      const png = { name: 'photo.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') };
+      for (const primary of [false, true]) {
+        const files = phone ? [csv] : [csv, png];
+        await input.fill(primary ? '接着核对上一份表' : phone ? '' : '对比图片和表格');
+        if (phone) await id('composer-plus').click();
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
+          phone ? page.getByText('文件', { exact: true }).first().click() : id('composer-desktop-plus').click()]);
+        await chooser.setFiles(files);
+        await id('composer-parallel-hint').getByText(/空闲的副会话也能处理附件/).waitFor();
+        assert.equal(await id('composer-parallel-fixed').count(), 0);
+        if (primary) {
+          await id('composer-target-primary').click();
+          await id('composer-parallel-hint').getByText(/主会话忙/).waitFor();
+        }
+        await waitForSend();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await snap(primary ? 'files-main' : 'files-auto');
+        await send.click();
+        await page.waitForFunction(n => window.sends.length === n, primary ? 2 : 1);
+        const sent = await page.evaluate(() => window.sends.at(-1));
+        assert.deepEqual(sent.attachments.map(f => f.name), files.map(f => f.name));
+        assert.equal(sent.attachments[0].mime, 'text/csv');
+        assert.equal(sent.task.startsWith('/main '), primary);
+        assert.match(sent.task, /📎 附件 report\.csv（text\/csv）/);
+        if (!primary) assert.doesNotMatch(sent.task, /服务器路径|API: GET|本机相对路径/);
+        assert.equal(sent.meta.parallel_images, undefined);
+        assert.deepEqual(sent.meta.parallel_attachments, primary ? undefined : { node_id: 'n_sweep_a', count: files.length });
+        assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
+      }
+      if (!phone) {
+        await id('chat-item-main').getByText('接着整理上周的访谈记录').first().click({ button: 'right' });
+        await page.getByText('引用', { exact: true }).first().click();
+        await input.fill('请结合访谈记录检查这份表');
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), id('composer-desktop-plus').click()]);
+        await chooser.setFiles([csv]);
+        await id('composer-parallel-fixed').getByText('附件走主会话').waitFor();
+        assert.equal(await id('composer-target-auto').count(), 0);
+        await send.click();
+        await page.waitForFunction(() => window.sends.length === 3);
+        const quoted = await page.evaluate(() => window.sends.at(-1));
+        assert.match(quoted.task, /^「@[^:]+: 接着整理上周的访谈记录」\n请结合访谈记录检查这份表/);
+        assert.equal(quoted.attachments[0].name, 'report.csv');
+        assert.equal(quoted.meta.parallel_attachments, undefined);
+      }
+      assert.deepEqual(errors, []);
+      console.log('PASS document routing', width, theme);
+      return;
+    }
     if (photos) {
       for (const primary of [false, true]) {
         await input.fill(primary ? '接着看上一张图' : '看看这张图里的排班');
@@ -119,6 +182,7 @@ async function check(width, height, theme, language = 'zh', large = false, photo
           await id('composer-target-primary').click();
           await id('composer-parallel-hint').getByText(/主会话忙/).waitFor();
         }
+        await waitForSend();
         await snap(primary ? 'photo-main' : 'photo-auto');
         await send.click();
         await page.waitForFunction(n => window.sends.length === n, primary ? 2 : 1);
@@ -209,11 +273,7 @@ async function check(width, height, theme, language = 'zh', large = false, photo
     if (!phone) assert.ok(await input.evaluate(el => el === document.activeElement));
     assert.equal(await id('composer-target-primary').getAttribute('aria-checked'), 'true');
     assert.match(await id('composer-parallel-hint').innerText(), /主会话忙|primary is busy/);
-    await send.waitFor();
-    if (phone) await page.waitForFunction(() => {
-      const reveal = document.querySelector('[data-testid="composer-send-reveal"]');
-      return reveal && getComputedStyle(reveal).opacity === '1';
-    });
+    await waitForSend();
     await snap('primary');
     await id('composer-target-auto').click();
     assert.equal(await input.inputValue(), '继续整理');
@@ -354,10 +414,12 @@ async function check(width, height, theme, language = 'zh', large = false, photo
   } finally { await ctx.close(); }
 }
 try {
-  await check(390, 844, 'light', 'zh', false, true);
-  await check(1440, 900, 'dark', 'zh', false, true);
+  await check(390, 844, 'light', 'zh', 'documents');
+  await check(1440, 900, 'dark', 'zh', 'documents');
+  await check(390, 844, 'light', 'zh', 'photos');
+  await check(1440, 900, 'dark', 'zh', 'photos');
   await check(390, 844, 'light');
   await check(320, 670, 'dark', 'en');
-  await check(360, 760, 'light', 'en', true);
+  await check(360, 760, 'light', 'en', 'large');
   await check(1440, 900, 'dark');
 } finally { await browser.close(); await web.close(); }

@@ -1,6 +1,6 @@
 import { Sha256 } from './sha256';
 import type { HubTask, NodeConfigRead } from './api';
-import { parseMetaAttachmentRefs } from './attachment-display';
+import { extensionForMime, normalizeMimeType, parseMetaAttachmentRefs } from './attachment-display';
 import type { NodeTaskRow } from './node-tasks';
 
 const legacyLimits = [2, 3, 4] as const;
@@ -13,6 +13,7 @@ export type SessionCapacity = {
   enabled: boolean; max_slots: 1 | SlotCount; slots: RunningSlot[]; waiting: number;
   live_resize_max?: 8; can_manage: boolean; supervised: boolean; blocked?: 'runtime' | 'workspace';
   image_workers?: true;
+  attachment_workers?: true;
 };
 
 export function validLimit(n: unknown): n is SlotCount {
@@ -55,6 +56,7 @@ export function readCapacity(value: unknown): SessionCapacity | undefined {
     enabled: v.enabled, max_slots: limit, slots, waiting: v.waiting,
     ...(live ? { live_resize_max: 8 as const } : {}),
     ...(live && v.enabled && v.image_workers === true ? { image_workers: true as const } : {}),
+    ...(live && v.enabled && v.attachment_workers === true ? { attachment_workers: true as const } : {}),
     can_manage: v.can_manage === true, supervised: v.supervised === true, blocked: v.blocked,
   };
 }
@@ -95,11 +97,25 @@ export function chatCapacity(node: NodeConfigRead | undefined, nodeId: string | 
 /** The runtime accepts a first-token directive followed by a non-empty message. */
 const primaryCommand = /^\s*\/(?:main|主会话)\s+(?=\S)/i;
 export type ParallelTarget = 'auto' | 'primary' | 'attachment' | 'command';
-export function canParallelImages(state: SessionCapacity | undefined, files: readonly { mimeType: string }[],
-  quoted: boolean, stale: boolean): boolean {
-  return !!state?.enabled && !!state.image_workers && !state.blocked && !quoted && !stale
-    && files.length > 0 && files.length <= 20
-    && files.every(f => /^image\/(?:jpeg|png|webp)$/i.test(f.mimeType));
+type DraftFile = { mimeType: string; fileName?: string };
+export type AttachmentChoice = 'images' | 'attachments';
+
+// Match agent-node's readable-attachment-prompt. An extensionless upload
+// still needs a successful UTF-8 check at the node before it can run.
+function readableUpload({ mimeType, fileName = '' }: DraftFile) {
+  const mime = normalizeMimeType(mimeType);
+  const name = fileName.trim();
+  const readable = /\.(?:bmp|csv|docx|gif|jpe?g|json|md|pdf|png|txt|webp)$/i;
+  return readable.test(name) || readable.test(extensionForMime(mime))
+    || ((!mime || mime === 'application/octet-stream') && !!name && !/[.\\/]/.test(name));
+}
+
+export function parallelAttachmentChoice(state: SessionCapacity | undefined, files: readonly DraftFile[],
+  quoted: boolean, stale: boolean, local = false): AttachmentChoice | undefined {
+  if (!state?.enabled || state.blocked || quoted || stale || !files.length || files.length > 20) return;
+  // Preserve the existing image protocol for nodes that only support photos.
+  if (state.image_workers && files.every(f => /^image\/(?:jpeg|png|webp)$/i.test(f.mimeType))) return 'images';
+  if (state.attachment_workers && (local || files.every(readableUpload))) return 'attachments';
 }
 
 export function parallelTarget(draft: string, attached: boolean, primary: boolean): ParallelTarget {
@@ -130,10 +146,13 @@ export function queuedPrimaryRoute(task: HubTask, capacity: SessionCapacity | un
   const files = parseMetaAttachmentRefs(task.meta_json);
   const target = parallelTarget(task.content ?? '', files.length > 0, false);
   if (target !== 'attachment' && target !== 'command') return;
-  if (target === 'attachment' && capacity.image_workers && task.meta_json) {
+  if (target === 'attachment' && task.meta_json) {
     // Don't infer a primary-only wait from an attachment when this send opted into Auto.
     try {
-      const hint = JSON.parse(task.meta_json)?.parallel_images;
+      const meta = JSON.parse(task.meta_json);
+      const hint = meta?.parallel_attachments !== undefined
+        ? capacity.attachment_workers && meta.parallel_images === undefined && meta.parallel_attachments
+        : capacity.image_workers && meta?.parallel_images;
       if (hint?.node_id === scope.nodeId && hint.count === files.length) return;
     } catch { /* Older receipts can omit metadata. */ }
   }
