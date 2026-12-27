@@ -72,6 +72,7 @@ jobs:
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76
         with:
           bun-version: '1.3.14'
+          bun-download-url: ${{ runner.os == 'Linux' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip' || runner.os == 'Windows' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-windows-x64.zip' || runner.arch == 'ARM64' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-aarch64.zip' || 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-x64.zip' }}
       - run: npm ci
       - run: npx expo export -p web
       # cargo 1.100 的新 build-dir 布局让 tauri-build 2.6.3 把 externalBin 拷到 target/release/build/（0.2.529 Windows smoke 两次红）。固定到 1.99.1，tauri-build 适配后再放开。
@@ -124,6 +125,7 @@ jobs:
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76
         with:
           bun-version: '1.3.14'
+          bun-download-url: ${{ runner.os == 'Linux' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip' || runner.os == 'Windows' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-windows-x64.zip' || runner.arch == 'ARM64' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-aarch64.zip' || 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-x64.zip' }}
       - run: npm ci
       - run: npx expo export -p web
       # cargo 1.100 的新 build-dir 布局让 tauri-build 2.6.3 把 externalBin 拷到 target/release/build/（0.2.529 Windows smoke 两次红）。固定到 1.99.1，tauri-build 适配后再放开。
