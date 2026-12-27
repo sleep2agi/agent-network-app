@@ -2,8 +2,8 @@
 import { studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
-import { memo, useMemo, useRef, useState } from 'react';
-import { boardFilterMinWidth, boardReturnLabel } from './studio-board-return';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { boardFilterMinWidth, boardReturnLabel, filterOffsetReached, filterRestoreReady } from './studio-board-return';
 import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Ionicons } from './icons';
@@ -273,7 +273,23 @@ export default function StudioProjectBoard({
   const [showFilters, setShowFilters] = useState(false);
   const [filterWidth, setFilterWidth] = useState(0);
   const filterStrip = useRef<ScrollView>(null);
-  const restored = useRef(false);
+  const [contentWidth, setContentWidth] = useState(0);
+  const restoring = useRef(false);
+  const takeOver = () => { restoring.current = false; };
+  useLayoutEffect(() => {
+    restoring.current = expanded && !!filterOffset?.current;
+    const node = filterStrip.current?.getScrollableNode?.();
+    node?.addEventListener?.('wheel', takeOver, { passive: true });
+    return () => node?.removeEventListener?.('wheel', takeOver);
+  }, [expanded, filterOffset]);
+  useLayoutEffect(() => {
+    const target = filterOffset?.current ?? 0;
+    if (!restoring.current || !filterRestoreReady(target, filterWidth, contentWidth)) return;
+    const frame = requestAnimationFrame(() => {
+      if (restoring.current) filterStrip.current?.scrollTo({ x: target, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [contentWidth, filterWidth, filterOffset]);
   const dock = teamDock && !expanded ? studioTeamBoard(width, rows, items.length) : null;
   const single = dock?.inline ?? false;
   const inline = single && !showFilters && filter === 'all' && !selectedCardId;
@@ -427,13 +443,14 @@ export default function StudioProjectBoard({
         <ScrollView ref={filterStrip} testID="studio-board-filters" horizontal showsHorizontalScrollIndicator={false}
           style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ alignItems: 'center', gap: filterGap }}
           onLayout={e => setFilterWidth(Math.floor(e.nativeEvent.layout.width))}
-          onContentSizeChange={() => {
-            if (!expanded || !filterWidth || restored.current) return;
-            restored.current = true;
-            if (filterOffset?.current) filterStrip.current?.scrollTo({ x: filterOffset.current, animated: false });
-          }}
+          onContentSizeChange={w => setContentWidth(w)}
+          onTouchStart={takeOver} onScrollBeginDrag={takeOver} onPointerDown={takeOver}
           scrollEventThrottle={16} onScroll={e => {
-            if (expanded && filterOffset) filterOffset.current = Math.max(0, e.nativeEvent.contentOffset.x);
+            if (!expanded || !filterOffset) return;
+            const x = Math.max(0, e.nativeEvent.contentOffset.x);
+            if (restoring.current && !filterOffsetReached(filterOffset.current, x)) return;
+            restoring.current = false;
+            filterOffset.current = x;
           }}>
           {filters.map(f => {
             const active = filter === f.id;

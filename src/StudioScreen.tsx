@@ -1198,11 +1198,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
         </View>
       )}
       {!empty && !wide && (
-        <View style={{ flexDirection: 'row', padding: 5, gap: 5 }}>
+        <View style={{ flexDirection: 'row', paddingHorizontal: 5, paddingVertical: 1, gap: 5 }}>
           {tabs.map(section => (
             <Pressable key={section.id} testID={`studio-tab-${section.id}`} accessibilityRole="tab"
               accessibilityState={{ selected: pane === section.id }} onPress={() => setPane(section.id)}
-              style={{ flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'center', borderRadius: radius.item,
+              style={{ flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: radius.item,
                 backgroundColor: pane === section.id ? P.blueSoft : 'transparent' }}>
               <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: pane === section.id ? P.cyan : P.textSecondary }}>{section.label}</Text>
             </Pressable>
