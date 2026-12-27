@@ -7,17 +7,17 @@ function check(name: string, ok: boolean) {
   if (!ok) process.exit(1);
 }
 const manifest = JSON.parse(readFileSync('/candidate/package.json', 'utf8'));
-check('exact candidate version', manifest.version === '0.9.19');
+check('exact candidate version', manifest.version === '0.9.20');
 check('product pin agrees', JSON.parse(readFileSync('/fixture/package.json', 'utf8')).dependencies['@sleep2agi/commhub-server'] === manifest.version);
 const locked = JSON.parse(readFileSync('/fixture/package-lock.json', 'utf8')).packages['node_modules/@sleep2agi/commhub-server'];
-check('product lock agrees', locked.version === manifest.version && locked.integrity === 'sha512-lEA1oWYoCp9OWl/fAkwqZ0RpGJg7pCrksecXNbb9FIe068E+GefQDiRWO94BNhrDe/7IoTuBFYN8X930cYya8g==');
+check('product lock agrees', locked.version === manifest.version && locked.integrity === 'sha512-n2V5okfUyHI2s0+1nIb3FpjKKTt4GN9cFWN4vm8lO8kvR8jMj80+UMwGZFRHz146p8kDSN/wJF5K4/JvGpm3Hg==');
 check('Rust expected Hub agrees', readFileSync('/fixture/local_hub.rs', 'utf8').includes(`const EXPECTED_HUB_VERSION: &str = "${manifest.version}";`));
-// These files match the exact main ancestor 06262242deb59e1fd70b64b022e8ebf108835699.
+// These files match the exact main ancestor bb83b68ce9c132decab43cf6d45cb19bd3b4e549.
 const sourceHashes = {
   'runtime-install.ts': 'f5dc1616bb7e0a0b6721aa42e30cdb5e9e74d8fd6f09b3d239ba3eb52657431d',
   'create-node-validate.ts': '3da5d29c679b34022b369eb172a946a872f5fe8aba9bd9a97fa6cdb1ea999088',
-  'db.ts': '3e7f5a2a0dbf4e09194a39c5ea9480ef9fd4de8cd6f392b0f5c6de1e2733b151',
-  'tools.ts': '4061ae7978fbbe3bb5d2d759bd7668b4f1bcf331776ecb9efea8bc10ae3ac903',
+  'db.ts': '7dae7f2cf74d7000f73ef3941314a2a7b3ca5ce76683f9cf7d37ca9caf8c7a45',
+  'tools.ts': 'd7bf2c12d7086eea355ad3bbdccd996610af9f4198ac9882b85e2704d5240b4d',
   'server.ts': 'c048b44d8494dbd4be899b9fe87198a461be0c4bec12754db5df99889efe60c5',
 };
 for (const [file, digest] of Object.entries(sourceHashes)) {
