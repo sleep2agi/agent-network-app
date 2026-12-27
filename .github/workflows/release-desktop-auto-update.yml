@@ -178,6 +178,7 @@ jobs:
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: '1.3.14'
+          bun-download-url: ${{ runner.os == 'Linux' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip' || runner.os == 'Windows' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-windows-x64.zip' || runner.arch == 'ARM64' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-aarch64.zip' || 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-x64.zip' }}
       - run: npm ci
       - name: Use Bash 4+ for macOS release tests
         if: runner.os == 'macOS'
