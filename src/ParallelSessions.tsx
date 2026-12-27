@@ -5,10 +5,9 @@ import { fetchNodeConfig, updateNodeConfig, type HubConfig, type NodeConfigRead 
 import { useTranslation } from './i18n-react';
 import './i18n-parallel-sessions';
 import { Ionicons } from './icons';
-import { taskCaption } from './node-task-progress';
-import { taskPreview } from './node-task-view';
+import { chatTaskTitle } from './chat-work';
 import type { NodeTaskRow } from './node-tasks';
-import { sessionBusy, sessionLimits, sessionOccupancy, confirmationStillCurrent, currentSetting, primaryBody, sessionBlock, sessionResult, sessionSlots, settingsSlots,
+import { sessionBusy, sessionLimits, sessionOccupancy, confirmationStillCurrent, currentSetting, sessionBlock, sessionResult, sessionSlots, settingsSlots,
   type ParallelDraft, type SessionCapacity, type SessionRequest, type SessionSlot } from './parallel-sessions';
 import { colors, radius, spacing, type as size, weight } from './theme';
 import { uiScale } from './ui-scale';
@@ -18,6 +17,7 @@ import { usePoll } from './usePoll';
 type Props = {
   cfg: HubConfig; nodeId?: string | null; alias: string; active?: boolean; readOnly?: boolean;
   settingsOnly?: 'chat' | 'overview';
+  collapseSlots?: boolean;
   rows: readonly NodeTaskRow[]; onLocate?: (taskId: string) => void;
   readConfig?: () => Promise<NodeConfigRead | null>;
   preview?: SessionCapacity;
@@ -75,8 +75,8 @@ export function parallelRadioKeys(selected: boolean, disabled = false) {
   };
 }
 
-export function ParallelSlots({ slots, onLocate, width, prefix = 'parallel' }: Pick<Props, 'onLocate'> & {
-  slots: readonly SessionSlot[]; width: number; prefix?: string;
+function ParallelSlots({ slots, onLocate, width }: Pick<Props, 'onLocate'> & {
+  slots: readonly SessionSlot[]; width: number;
 }) {
   const { t } = useTranslation();
   const tones = { running: colors.running, verifying: colors.broadcast, repairing: colors.blocked, idle: colors.textSecondary };
@@ -91,16 +91,14 @@ export function ParallelSlots({ slots, onLocate, width, prefix = 'parallel' }: P
       const primary = number === 1;
       const name = primary ? t('parallel.main') : t('parallel.extra', { n: number });
       const status = t('parallel.' + phase) + (retiring ? ' · ' + t('parallel.retiring') : '');
-      const caption = row && taskCaption(primaryBody(row.content || row.summary));
-      const subject = caption?.text.trim() || caption?.names[0];
-      const title = row && subject ? taskPreview(subject, row.from, 90) : '';
+      const title = row ? chatTaskTitle(row, 90) : '';
       const jump = row && onLocate ? () => onLocate(row.taskId) : undefined;
       const detail = title || (active && onLocate ? t('parallel.unmatched') : tiles ?
         t(primary ? 'parallel.context' : 'parallel.independent') : '');
       const preview = !!detail && <Text numberOfLines={inline ? 1 : 2} style={[small, {
         flex: inline ? 1 : undefined, color: title ? colors.text : colors.textSecondary,
       }]}>{detail}</Text>;
-      return <Pressable key={number} testID={prefix + '-slot-' + number} disabled={!jump}
+      return <Pressable key={number} testID={'parallel-slot-' + number} disabled={!jump}
         accessibilityRole={jump ? 'button' : 'text'} accessibilityLabel={[name, status, detail].filter(Boolean).join(' · ')}
         accessibilityHint={jump ? t('parallel.locate') : undefined}
         onPress={jump} style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
@@ -163,7 +161,7 @@ function SessionDetails({ slots, onLocate, width, live, codex }: Pick<Props, 'on
   </>;
 }
 
-function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsOnly, readConfig, preview }: Props & { nodeId: string }) {
+function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsOnly, collapseSlots, readConfig, preview }: Props & { nodeId: string }) {
   const { t } = useTranslation();
   const [width, setWidth] = useState(0);
   const wide = width >= 600;
@@ -284,7 +282,7 @@ function CapacityPanel({ cfg, nodeId, alias, readOnly, rows, onLocate, settingsO
   };
   const hint = { color: colors.textSecondary, fontSize: size.small, lineHeight: 18 } as const;
   const label = { color: colors.text, fontSize: size.body, fontWeight: weight.strong } as const;
-  const show = open || (!settingsOnly && !!state?.enabled);
+  const show = open || (!settingsOnly && !collapseSlots && !!state?.enabled);
   const freshAfterRestart = /^(?:antigravity(?:-acp|-sdk|-cli)?|agy)$/i.test(node?.runtime ?? '');
   const codex = ['codex', 'codex-sdk', 'codex-app-server', 'codex-app-server-sdk'].includes(node?.runtime ?? '');
   const impact = liveResize && dirty && draft && state

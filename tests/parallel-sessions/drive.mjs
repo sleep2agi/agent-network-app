@@ -198,8 +198,9 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
     }
     assert.equal(await page.evaluate(() => window.reads), 1);
     assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
-    assert.match(await id('composer-parallel-summary').innerText(), /3\/4.*1/);
-    assert.match(await id('chat-item-worker').getByTestId('chat-author-sent').innerText(), /副会话 4|Worker 4/);
+    assert.match(await toggle.getAttribute('aria-label'), /3\/4.*1/);
+    assert.match(await id('composer-parallel-summary').innerText(), /进行中 3 · 排队 1|3 active · 1 queued/);
+    assert.match(await id('chat-item-worker').getByTestId('chat-author-sent').innerText(), /质检中|Verifying/);
     assert.equal(await id('composer-parallel-list').count(), 0);
     const surface = id('composer-input-surface');
     assert.equal(await surface.count(), phone ? 1 : 0);
@@ -209,7 +210,7 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
       const auto = await id('composer-target-auto').boundingBox();
       assert.ok(box.height >= 44 && box.x + box.width <= auto.x, 'summary leaves room for the route switch');
       if (width >= 390 && !large) {
-        assert.match(await summary.innerText(), /并行 3\/4|Parallel 3\/4/);
+        assert.match(await summary.innerText(), /进行中 3|3 active/);
         assert.ok(await summary.evaluate(el => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
           'occupancy and queue fit on a single line');
       }
@@ -226,19 +227,23 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
     const list = id('composer-parallel-list');
     await list.waitFor();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-    assert.match(await id('composer-slot-1').innerText(), /上周的访谈记录/);
+    assert.match(await id('composer-work-main').innerText(), /上周的访谈记录/);
     assert.doesNotMatch(await id('chat-item-main').innerText(), /\/main/);
-    assert.match(await id('composer-slot-2').innerText(), /修正中|Revising/);
-    assert.match(await id('composer-slot-3').innerText(), /空闲|Idle/);
-    assert.match(await id('composer-slot-4').innerText(), /崩溃报告/);
+    assert.match(await id('composer-work-main').innerText(), /执行中|Working/);
+    assert.match(await id('composer-work-worker').innerText(), /质检中|Verifying/);
+    assert.match(await id('composer-work-capacity').innerText(), /同时最多 4 项|Limit 4/);
+    assert.match(await id('composer-work-other').innerText(), /进行中 1 · 排队 1|1 active · 1 queued/);
+    assert.equal(await list.getByRole('button').count(), 2);
+    assert.doesNotMatch(await list.innerText(), /副会话 [0-9]|Worker [0-9]|空闲|Idle/);
+    assert.match(await id('composer-work-worker').innerText(), /崩溃报告/);
     assert.doesNotMatch(await list.innerText(), /其他人的任务|private-thread|parallel\.|\/main/);
-    assert.notEqual(await id('composer-slot-2').getAttribute('role'), 'button');
-    for (const key of ['composer-target-auto', 'composer-target-primary', 'composer-slot-1', 'composer-slot-4']) {
+    assert.notEqual(await id('composer-work-other').getAttribute('role'), 'button');
+    for (const key of ['composer-target-auto', 'composer-target-primary', 'composer-work-main', 'composer-work-worker']) {
       const box = await id(key).boundingBox();
       assert.ok(box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1, key);
     }
-    const first = await id('composer-slot-1').boundingBox();
-    const last = await id('composer-slot-4').boundingBox();
+    const first = await id('composer-work-main').boundingBox();
+    const last = await id('composer-work-worker').boundingBox();
     assert.ok(phone ? last.y > first.y : last.x > first.x);
     await snap('slots');
     if (phone) {
@@ -257,7 +262,7 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
       await emit('keyboardWillHide', 0);
       await page.waitForFunction(() => document.querySelector('textarea:last-of-type').getBoundingClientRect().bottom > innerHeight - 120);
     }
-    await id('composer-slot-1').click();
+    await id('composer-work-main').click();
     await list.waitFor({ state: 'hidden' });
     await id('chat-item-main').waitFor();
     await input.fill('继续整理');
@@ -344,7 +349,8 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
         window.capacity = { ...window.capacity, slots: [], waiting: 0 };
       });
       await toggle.click();
-      await id('composer-parallel-summary').getByText(/0\/4/).waitFor();
+      await page.locator('[data-testid="composer-parallel-toggle"][aria-label*="0/4"]').waitFor();
+      assert.match(await id('composer-parallel-summary').innerText(), /当前空闲/);
       await list.waitFor();
       assert.doesNotMatch(await list.innerText(), /访谈记录|崩溃报告/);
       await toggle.click();
@@ -368,12 +374,17 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
       });
       await info.getByTestId('parallel-notice').getByText(/节点已确认设置/).waitFor();
       await id('chat-info-backdrop').click();
-      await id('composer-parallel-summary').getByText(/0\/3/).waitFor();
+      await page.locator('[data-testid="composer-parallel-toggle"][aria-label*="0/3"]').waitFor();
+      assert.match(await id('composer-parallel-summary').innerText(), /当前空闲/);
       await id('chat-only-me-toggle').click();
+      const own = id('chat-my-tasks-toggle');
+      await own.getByText(/进行中 2/).waitFor();
+      assert.doesNotMatch(await own.innerText(), /访谈记录|崩溃报告/);
       await toggle.click();
       await list.waitFor();
       await id('chat-my-tasks-toggle').click();
       await id('chat-my-tasks-list').getByTestId('parallel-occupancy').getByText(/0\/3/).waitFor();
+      assert.equal(await id('chat-my-tasks-list').getByTestId('parallel-slot-1').count(), 0);
       assert.equal(await list.count(), 0);
       const before = await page.evaluate(() => window.reads);
       await page.waitForFunction(n => window.reads > n, before);
@@ -401,7 +412,8 @@ async function check(width, height, theme, language = 'zh', scenario = '') {
       await toggle.click();
       await id('composer-target-primary').click();
       await page.locator('[data-agent-alias="示例-B"]').first().click();
-      await id('composer-parallel-summary').getByText(/0\/2/).waitFor();
+      await page.locator('[data-testid="composer-parallel-toggle"][aria-label*="0/2"]').waitFor();
+      assert.match(await id('composer-parallel-summary').innerText(), /当前空闲/);
       assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
       assert.equal(await page.evaluate(() => window.writes.length), 1);
     }

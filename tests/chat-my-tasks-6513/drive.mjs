@@ -97,7 +97,8 @@ async function check(scenario, width, height, theme, language = 'zh') {
     assert.equal(await id('chat-my-tasks').count(), 0);
     if (scenario === 'resize') {
       await id('composer-parallel').waitFor();
-      assert.match(await id('composer-parallel-summary').innerText(), /3\/3/);
+      assert.match(await id('composer-parallel-toggle').getAttribute('aria-label'), /3\/3/);
+      assert.match(await id('composer-parallel-summary').innerText(), /进行中 3 · 排队 1|3 active · 1 queued/);
     } else assert.equal(await id('composer-parallel').count(), 0);
     assert.equal(await page.evaluate(() => window.userReads), 0);
     if (scenario === 'resize') {

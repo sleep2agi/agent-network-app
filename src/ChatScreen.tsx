@@ -362,6 +362,7 @@ import { useExecutionCounts } from './use-execution-counts';
 import { NodeExecutionCount } from './NodeExecutionCount';
 import { ChatMyTasks } from './ChatMyTasks';
 import { myTasks } from './chat-my-tasks';
+import { chatWork } from './chat-work';
 import { ChatParallelSessions } from './ChatParallelSessions';
 import { ParallelSettingsEntry } from './ParallelSessions';
 import { parallelAttachmentChoice, chatCapacity, parallelMessage, parallelTarget, primaryBody, queuedPrimaryRoute, sessionSlots } from './parallel-sessions';
@@ -5247,8 +5248,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 前台 15s 刷新并在回合状态变化 / 开关信息面板时重读，信号消失（null / 缺字段）立即清空旧态。
   const matchedControlNodeId = controlSession?.alias === alias ? controlSession.node_id : null;
   const [primaryScope, setPrimaryScope] = useState<object | null>(null);
-  // Both panels contain the slot list. Keep room for the conversation and
-  // let only the visible panel refresh capacity.
+  // Keep room for the conversation and let only the visible panel refresh capacity.
   const [taskPanel, setTaskPanel] = useState<'mine' | 'slots' | null>(null);
   useEffect(() => { setTaskPanel(null); }, [conversationKeyFor, onlyMe, effectiveOnlyMeUsername, currentUserId, selectionMode, searchOpen]);
   const knownCapacity = chatCapacity(effectiveEntry?.config, matchedControlNodeId, alias);
@@ -5262,19 +5262,27 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const messageTarget = capacity && parseBtwFirstToken(draft).kind === 'ordinary'
     ? parallelTarget(draft, attached.length > 0 && !attachmentChoice, primaryScope === effectiveScope) : null;
   const readParallelConfig = useCallback(() => loadScopedNodeConfig({ force: true }), [loadScopedNodeConfig]);
-  const hasSlots = !!capacity?.slots.some(s => s.task_ref) && !effectiveEntry?.stale;
-  const parallelRows = useMemo(() => hasSlots ? myTasks(visibleMessages, [], {
+  const showWork = !effectiveEntry?.stale && (!!capacity?.slots.some(s => s.task_ref) ||
+    (taskPanel === 'slots' && !!capacity?.waiting));
+  const chatWorkTasks = useMemo(() => showWork ? myTasks(visibleMessages, [], {
     alias, network: cfg.networkId, nodeId: matchedControlNodeId, currentUsername: effectiveOnlyMeUsername, currentUserId,
-  }, new Date()).filter(task => task.state === 'running' || task.state === 'waiting').map(task => task.row) : [],
-  [hasSlots, visibleMessages, alias, cfg.networkId, matchedControlNodeId, effectiveOnlyMeUsername, currentUserId]);
+  }, new Date()) : [],
+  [showWork, visibleMessages, alias, cfg.networkId, matchedControlNodeId, effectiveOnlyMeUsername, currentUserId]);
+  const parallelRows = useMemo(() => chatWorkTasks.filter(task => task.state === 'running' || task.state === 'waiting')
+    .map(task => task.row), [chatWorkTasks]);
   const slots = useMemo(() => capacity ? sessionSlots(capacity, parallelRows) : [], [capacity, parallelRows]);
+  const work = useMemo(() => taskPanel === 'slots' && capacity && !effectiveEntry?.stale
+    ? chatWork(capacity, slots, chatWorkTasks, visibleMessages, {
+      alias, network: cfg.networkId, nodeId: matchedControlNodeId, currentUsername: effectiveOnlyMeUsername,
+    }) : null,
+  [taskPanel, capacity, effectiveEntry?.stale, slots, chatWorkTasks, visibleMessages, alias, cfg.networkId, matchedControlNodeId, effectiveOnlyMeUsername]);
   const plusItems = plusPanelItems({ os: Platform.OS, desktop, attachEnabled: ATTACH_ENABLED, agentCall: true });
   const plusLayout = plusPanelLayout(paneWidth || windowWidth, plusWindowHeight, plusItems.length, uiScale().denseFontMultiplier);
   const plusHeight = plusLayout.height + composerInset;
   const coveredHeight = desktop ? 0 : iosKeyboard.inset ||
     (plusMenuOpen ? plusHeight : keyboardVisible ? plusPanelHeight(plusWindowHeight, lastKeyboardHeightRef.current) : 0);
   const parallelComposer = capacity && effectiveEntry && loaded && !selectionMode && !searchOpen ? (
-    <ChatParallelSessions key={conversationKeyFor} state={capacity} slots={slots} fetchedAt={effectiveEntry.fetchedAt}
+    <ChatParallelSessions key={conversationKeyFor} state={capacity} work={work} fetchedAt={effectiveEntry.fetchedAt}
       attachmentChoice={attachmentChoice}
       mobileWidth={desktop ? undefined : paneWidth || windowWidth}
       roomHeight={(rootHeight || plusWindowHeight) - headerHeight - coveredHeight}
@@ -7057,7 +7065,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
           cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
           currentUsername={effectiveOnlyMeUsername} currentUserId={currentUserId}
-          messages={visibleMessages} hasOlder={hasOlder} onLocate={goToMessage}
+          messages={visibleMessages} hasOlder={hasOlder} onLocate={goToMessage} slots={slots}
           readConfig={readParallelConfig} open={taskPanel === 'mine'} setOpen={open => setTaskPanel(open ? 'mine' : null)} />
       ) : null}
       {!loaded ? (
@@ -7147,7 +7155,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const slot = item.task_id && slots.find(s => s.row?.taskId === item.task_id);
             const sentText = capacity && sender.isCurrentUser && !outgoing && item.content ? primaryBody(item.content) : item.content;
             const sentQuoted = parseQuoted(sentText);
-            const slotName = slot ? slot.number === 1 ? t('parallel.main') : t('parallel.extra', { n: slot.number })
+            const taskPhase = slot ? t('parallel.' + slot.phase)
               : sentText !== item.content ? t('parallel.command') : null;
             const sentEnriched = enrichAttachments(sentAttachmentViews(item, cfg.serverUrl));
             const sentGridNames = sentEnriched.filter(gridRenderable).map(a => a.name);
@@ -7211,7 +7219,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 {!folded && !item._proactive ? (sender.isCurrentUser || outgoing) ? (
                 <View style={[styles.messageRow, styles.sentRow]}>
                   <View style={[styles.messageContent, styles.sentContent, bubbleCap]}>
-                    <ChatMetaLine name={sentAuthor} time={item.created_at ? formatChatHeader(item.created_at) : ''} label={slotName} textStyle={styles.messageAuthor} style={styles.authorRow} testID="chat-author-sent" />
+                    <ChatMetaLine name={sentAuthor} time={item.created_at ? formatChatHeader(item.created_at) : ''} label={taskPhase} textStyle={styles.messageAuthor} style={styles.authorRow} testID="chat-author-sent" />
                     <Pressable
                       {...(pointer ? ({ dataSet: { messageKey: msgKey(item), messagePart: 'sent', primaryRequested: sentText !== item.content ? '1' : undefined }, onMouseEnter: () => setHoverKey(`${msgKey(item)}:sent`), onMouseLeave: () => setHoverKey(null) } as any) : {})}
                       onLongPress={pointer ? undefined : () => openSelect(`${msgKey(item)}:sent`, { item, text: sentText ?? '', author: sentAuthor }, 'sent')}

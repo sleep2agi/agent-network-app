@@ -4,8 +4,10 @@ import { shadowOnly } from './elevation';
 import { useTranslation } from './i18n-react';
 import './i18n-parallel-sessions';
 import { Ionicons } from './icons';
-import { parallelRadioKeys, ParallelSlots } from './ParallelSessions';
-import { sessionOccupancy, type AttachmentChoice, type ParallelTarget, type SessionCapacity, type SessionSlot } from './parallel-sessions';
+import { parallelRadioKeys } from './ParallelSessions';
+import { ChatWorkList } from './ChatWorkList';
+import type { ChatWork } from './chat-work';
+import { sessionOccupancy, type AttachmentChoice, type ParallelTarget, type SessionCapacity } from './parallel-sessions';
 import { colors, radius, spacing, themeMode, type as size, weight } from './theme';
 import { uiScale } from './ui-scale';
 import { Text } from './ui-text';
@@ -13,7 +15,7 @@ import { usePoll } from './usePoll';
 
 type Props = {
   state: SessionCapacity;
-  slots: readonly SessionSlot[];
+  work: ChatWork | null;
   fetchedAt: number;
   stale: boolean;
   active: boolean;
@@ -37,7 +39,7 @@ const keepDraftFocus = Platform.OS === 'web' ? {
 } : null;
 
 // A one-message choice, separate from the node's restart-required settings.
-export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, busy, open, setOpen,
+export function ChatParallelSessions({ state, work, fetchedAt, stale, active, busy, open, setOpen,
   mobileWidth, roomHeight, onHeightChange, refresh, target, attachmentChoice, onChoose, onLocate }: Props) {
   const { t } = useTranslation();
   useEffect(() => () => onHeightChange?.(0), [onHeightChange]);
@@ -47,7 +49,7 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
   const scaledWidth = width / fontScale;
   const wide = scaledWidth >= 560;
   // Leave room for input, model picker and route controls. Keep at least
-  // one slot reachable when the soft keyboard takes most of a small screen.
+  // one task reachable when the soft keyboard takes most of a small screen.
   const listHeight = Math.max(56, Math.min(280 * fontScale, (roomHeight - 170) * 0.65));
   const lastRead = useRef(fetchedAt);
   lastRead.current = fetchedAt;
@@ -68,17 +70,10 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
   const counts = { count: state.slots.length, max: state.max_slots };
   const queued = state.waiting ? ' · ' + t('parallel.waiting', { n: state.waiting }) : '';
   const summary = stale ? t('parallel.unavailable') : t(sessionOccupancy(state), counts) + queued;
-  const compact = scaledWidth < 360 && queued && !stale && !full;
-  // A shrinking limit can leave more running jobs than slots. Never show a
-  // misleading full meter (or stale capacity) in place of that explanation.
   const draining = counts.count > counts.max;
-  // Drop the decoration before wrapping the count or squeezing the routing
-  // buttons. Each bar uses 4pt plus a 3pt gap.
-  const meter = mobile && !stale && !draining && scaledWidth >= 330 + counts.max * 7;
-  const mobileStatus = !stale && draining && scaledWidth < 390
-    ? t('parallel.mobileDraining', counts) + queued
-    : stale || full ? summary
-    : t(scaledWidth < 310 ? 'parallel.compact' : 'parallel.mobileCount', counts) + queued;
+  const workStatus = stale ? summary : draining ? t(mobile && scaledWidth < 390 ? 'parallel.mobileDraining' : 'parallel.draining', counts) + queued
+    : counts.count ? t('parallel.workingCount', { n: counts.count }) + (queued || (full ? ' · ' + t('parallel.atLimit') : ''))
+    : state.waiting ? t('parallel.waiting', { n: state.waiting }) : t('parallel.noWork');
   // In dark themes the card and track are almost the same shade, and there
   // is no raised shadow. Use the lighter surface edge for the selected tab.
   const selectedFill = !mobile ? colors.tonalBg : themeMode() === 'dark' ? colors.floatingBorder : colors.card;
@@ -91,37 +86,28 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
     style={mobile ? { paddingHorizontal: spacing.lg } : {
       paddingHorizontal: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card,
     }}>
-    {open && !stale && <ScrollView testID="composer-parallel-list" keyboardShouldPersistTaps="handled" nestedScrollEnabled
-      style={{ maxHeight: listHeight, flexGrow: 0 }} contentContainerStyle={{ paddingVertical: spacing.sm, gap: spacing.xs }}>
-      <ParallelSlots slots={slots} width={width - 2 * (mobile ? spacing.lg : spacing.md)} prefix="composer" onLocate={id => { setOpen(false); onLocate(id); }} />
+    {open && work && !stale && <ScrollView testID="composer-parallel-list" keyboardShouldPersistTaps="handled" nestedScrollEnabled
+      style={{ maxHeight: listHeight, flexGrow: 0 }} contentContainerStyle={{ paddingVertical: spacing.xs, gap: spacing.xs }}>
+      <ChatWorkList state={state} work={work} wide={wide} onLocate={id => { setOpen(false); onLocate(id); }} />
       {target === 'auto' && <Text style={small}>{t('parallel.routeHelp')}</Text>}
     </ScrollView>}
     <View style={{ minHeight: mobile ? 44 : 46, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
       <Pressable testID="composer-parallel-toggle" accessibilityRole="button"
         {...keepDraftFocus}
         accessibilityState={{ expanded: open && !stale }} aria-expanded={open && !stale}
-        accessibilityLabel={[t('parallel.title'), summary, stale && t('parallel.refresh')].filter(Boolean).join(' · ')}
+        accessibilityLabel={[t('parallel.progress'), summary, stale && t('parallel.refresh')].filter(Boolean).join(' · ')}
         onPress={() => {
           if (!stale) setOpen(!open);
           if (stale || (!open && Date.now() - lastRead.current >= 1_000)) void refresh();
         }}
         style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row',
           alignItems: 'center', gap: spacing.sm, opacity: pressed ? 0.65 : 1 })}>
-        {meter && <View style={{ flexDirection: 'row', gap: 3 }} accessible={false}>
-          {Array.from({ length: counts.max }, (_, i) => (
-            <View key={i} style={{ width: 4, height: 14, borderRadius: radius.mark,
-              backgroundColor: i < counts.count ? colors.running : colors.border }} />
-          ))}
-        </View>}
-        {!mobile && scaledWidth >= 310 && <Ionicons name="layers-outline" size={17} color={colors.accent} />}
-        <View style={{ flexShrink: 1, minWidth: 0, flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.sm : 0 }}>
-          {!mobile && <Text style={emphasis}>{t('parallel.title')}</Text>}
-          <Text testID="composer-parallel-summary" style={[small, { fontVariant: ['tabular-nums'],
-            color: stale || full || state.waiting ? colors.blocked : colors.textSecondary },
-            mobile && { fontSize: 13, fontWeight: weight.medium, color: stale || draining ? colors.blocked : colors.text }]}>
-            {mobile ? mobileStatus : compact ? t('parallel.compact', counts) + queued : summary}
-          </Text>
-        </View>
+        {scaledWidth >= 340 && <Ionicons name="list-outline" size={18} color={colors.textSecondary} />}
+        <Text testID="composer-parallel-summary" style={{ flexShrink: 1, minWidth: 0,
+          fontVariant: ['tabular-nums'], fontSize: mobile ? 13 : size.small, lineHeight: 18,
+          fontWeight: weight.medium, color: stale || draining ? colors.blocked : colors.text }}>
+          {workStatus}
+        </Text>
         <Ionicons name={stale ? 'refresh' : open ? 'chevron-down' : 'chevron-up'} size={15} color={colors.textSecondary} />
       </Pressable>
       {target === 'attachment' || target === 'command' ? (
@@ -144,7 +130,7 @@ export function ChatParallelSessions({ state, slots, fetchedAt, stale, active, b
               backgroundColor: selected ? selectedFill : pressed ? colors.rowActive : 'transparent',
               ...(mobile && selected ? shadowOnly('raised') : {}) }}>
               <Text style={[emphasis, { color: selected ? colors.accent : colors.textSecondary },
-                mobile && { fontWeight: selected ? weight.strong : weight.regular }]}>{t('parallel.' + mode)}</Text>
+                mobile && { fontWeight: selected ? weight.strong : weight.regular }]}>{t(mode === 'primary' ? 'parallel.continue' : 'parallel.auto')}</Text>
             </View>}
           </Pressable>;
         })}

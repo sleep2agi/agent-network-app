@@ -132,7 +132,8 @@ async function check(scenario, width, height, theme, language = 'zh') {
     await page.getByText(language === 'en' ? 'Review the weekly report.' : '帮我核对一下周报。').first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     if (scenario.startsWith('route-')) {
-      assert.match(await id('composer-parallel-summary').innerText(), /1\/8.*1/);
+      assert.match(await id('composer-parallel-toggle').getAttribute('aria-label'), /1\/8.*1/);
+      assert.match(await id('composer-parallel-summary').innerText(), /进行中 1 · 排队 1|1 active · 1 queued/);
       assert.equal(await id('composer-target-auto').getAttribute('aria-checked'), 'true');
       const toggle = id('task-queue-toggle');
       const title = scenario === 'route-file' ? /主会话忙，附件排队中|File queued for primary/
@@ -146,6 +147,20 @@ async function check(scenario, width, height, theme, language = 'zh') {
       else assert.match(detail, /下一条消息|next message/);
       if (scenario === 'route-file') assert.match(detail, /这条附件消息需要主会话|This attachment needs the primary/);
       await snap('open');
+      await id('composer-parallel-toggle').click();
+      const work = id('composer-work-q1');
+      await work.waitFor();
+      assert.match(await work.innerText(), /周报|weekly report/);
+      assert.doesNotMatch(await work.innerText(), /\/main/);
+      if (scenario === 'route-file' || scenario === 'route-main') {
+        assert.match(await work.innerText(), /等待主会话|Queued for primary/);
+      } else {
+        assert.match(await work.innerText(), /排队中|Queued/);
+        assert.doesNotMatch(await work.innerText(), /主会话|primary/);
+      }
+      await work.click();
+      await id('composer-parallel-list').waitFor({ state: 'hidden' });
+      await id('chat-item-q1').waitFor();
     } else if (scenario === 'old' || scenario === 'claimed') {
       assert.equal(await id('task-queue-notice').count(), 0);
     } else {
