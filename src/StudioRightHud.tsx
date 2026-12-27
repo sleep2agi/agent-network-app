@@ -4,7 +4,8 @@ import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { studioRailFont, studioReadingFont } from './studio-typography';
 import { formatRuntimeBrandLabel } from './runtime-brand';
 import { useStudioPalette } from './studio-appearance';
-import { createElement, memo, useId, useMemo, useState } from 'react';
+import { createElement, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { scrollFeed, updateFeed, type FeedAnchor } from './studio-feed-anchor';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { useStudioFrame } from './use-studio-frame';
@@ -354,7 +355,7 @@ export default function StudioRightHud({
   const roomy = readingRail && width >= 380;
   const active = useMemo(() => topology.allNodes.filter(node => node.member.status === 'working'), [topology.allNodes]);
   const byId = useMemo(() => new Map(topology.allNodes.map(node => [node.nodeId, node])), [topology.allNodes]);
-  const visibleFeed = useMemo(
+  const latestFeed = useMemo(
     () => buildStudioHandoffFeed({
       liveFlowEvents,
       externalSnapshot,
@@ -362,6 +363,14 @@ export default function StudioRightHud({
     }),
     [liveFlowEvents, externalSnapshot],
   );
+  const scrollRef = useRef<ScrollView>(null);
+  const [anchor, setAnchor] = useState<FeedAnchor<typeof latestFeed[number]> | null>(null);
+  const external = !!externalSnapshot;
+  useEffect(() => { setAnchor(null); }, [external, selectedMemberId]);
+  useEffect(() => { setAnchor(prev => updateFeed(prev, latestFeed)); }, [latestFeed]);
+  const visibleFeed = anchor && latestFeed.length ? anchor.rows : latestFeed;
+  const unread = anchor?.unread ?? 0;
+  const unreadLabel = t(unread === 1 ? 'studio.hudNewUpdate' : 'studio.hudNewUpdates', { count: unread });
 
   const visibleWorkingCount = !externalSnapshot && active.length > 0
     ? (showRoster ? active.length : Math.min(active.length, previewSize))
@@ -858,6 +867,11 @@ export default function StudioRightHud({
       }}
     >
       <ScrollView
+        ref={scrollRef} testID="studio-feed-scroll" scrollEventThrottle={16}
+        onScroll={({ nativeEvent: { contentOffset } }) => {
+          const y = contentOffset.y;
+          if ((y > 12) !== !!anchor) setAnchor(prev => scrollFeed(prev, latestFeed, y));
+        }}
         style={{ flex: 1 }}
         contentContainerStyle={readingRail ? { paddingHorizontal: gutter, paddingBottom: 20 }
           : { padding: wide && width >= 400 ? 14 : 12, gap: 10, paddingBottom: 18 }}
@@ -1217,6 +1231,19 @@ export default function StudioRightHud({
 
       {externalSnapshot || visibleFeed.length === 0 ? stream : null}
       </ScrollView>
+      {unread > 0 && (
+        <Pressable testID="studio-feed-unread" accessibilityRole="button" accessibilityLabel={unreadLabel}
+          accessibilityLiveRegion="polite" onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
+          style={({ pressed }) => ({
+            position: 'absolute', top: 10, alignSelf: 'center', minHeight: 44, minWidth: 44,
+            paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: W.accent,
+            flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center',
+            transform: [{ scale: pressed ? 0.98 : 1 }],
+          })}>
+          <Ionicons name="arrow-up" size={16} color={W.surface} />
+          <Text style={{ color: W.surface, fontSize: 14, fontWeight: '600' }}>{unreadLabel}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
