@@ -14,6 +14,7 @@ import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
+import { studioEscape } from './studio-focus';
 import { StudioMiniPortrait, StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { StudioHandoffLine } from './StudioHandoffLine';
 import { useTranslation } from './i18n-react';
@@ -1638,14 +1639,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     };
 
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.defaultPrevented || (ev.target instanceof HTMLElement && (ev.target.isContentEditable ||
-        ev.target.matches('input,textarea')))) return;
-      if (ev.key === 'Escape') {
+      if (studioEscape(ev)) {
         cancelPreview();
         setOverRoute(null);
         setHoveredTeamId(null);
         const cam = cameraRef.current;
         if (drawerActiveRef.current || Math.abs(cam.zoom - 1) > 0.01 || Math.hypot(cam.panX, cam.panY) > 10) {
+          ev.preventDefault();
           resetViewRef.current();
         }
       }
@@ -2635,7 +2635,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   }, [setSelection]);
   useEffect(() => {
     if (!pairSelected || Platform.OS !== 'web' || activeDrawerTeamId) return;
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') closePair(); };
+    const escape = (e: KeyboardEvent) => {
+      if (!studioEscape(e)) return;
+      e.preventDefault();
+      closePair();
+    };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
   }, [pairSelected, activeDrawerTeamId, closePair]);

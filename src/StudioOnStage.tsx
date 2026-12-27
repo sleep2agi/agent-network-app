@@ -42,7 +42,7 @@ export function StudioOnStage({ members, width, online, total, onLocate }: {
       {working.slice(index, next).map(m => (
         <Pressable key={m.nodeId} testID={`studio-stage-worker-${m.nodeId}`} accessibilityRole="button" onPress={() => onLocate(m.nodeId)}
           style={({ hovered, focused, pressed }: { hovered?: boolean; focused?: boolean; pressed: boolean }) => ({
-            flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, gap: 12,
+            flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 44, minHeight: 44, gap: 12,
             borderRadius: radius.control, paddingHorizontal: 12, paddingVertical: 8,
             backgroundColor: hovered || pressed || focused ? P.cardHoverBg : 'transparent',
           })}>
@@ -58,10 +58,14 @@ export function StudioOnStage({ members, width, online, total, onLocate }: {
       {more && (
         <Pressable accessibilityRole="button" testID="studio-stage-next" accessibilityLabel={t('studio.stageNext')}
           onPress={() => setOffset(next < working.length ? next : 0)}
-          style={({ pressed }) => ({ minWidth: 62, height: 42, flexDirection: 'row', gap: 4,
-            alignItems: 'center', justifyContent: 'center', borderRadius: radius.control, backgroundColor: pressed ? P.cardHoverBg : 'transparent' })}>
-          <Text style={{ color: W.secondary, fontSize: 13, fontVariant: ['tabular-nums'] }}>{1 + index / count} / {Math.ceil(working.length / count)}</Text>
-          <Ionicons name="chevron-forward" size={14} color={W.secondary} />
+          style={{ minWidth: 62, height: 44, justifyContent: 'center' }}>
+          {({ pressed }) => (
+            <View pointerEvents="none" style={{ minHeight: 34, flexDirection: 'row', gap: 4, paddingHorizontal: 8,
+              alignItems: 'center', justifyContent: 'center', borderRadius: radius.control, backgroundColor: pressed ? P.cardHoverBg : W.activeBg }}>
+              <Text style={{ color: P.textBright, fontSize: 13, fontVariant: ['tabular-nums'] }}>{1 + index / count} / {Math.ceil(working.length / count)}</Text>
+              <Ionicons name="chevron-forward" size={14} color={P.textBright} />
+            </View>
+          )}
         </Pressable>
       )}
     </View>

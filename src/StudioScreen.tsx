@@ -22,6 +22,7 @@ import { StudioThemeControl } from './StudioThemeControl';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
 import { StudioOnStage } from './StudioOnStage';
+import { focusEscapeLayer, studioEscape } from './studio-focus';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
 import ProjectBoard, { BoardBack } from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
@@ -581,22 +582,36 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   const openingMap = desktopMap && topology.allNodes.length > 0 ? data.pendingDetails : undefined;
   const fullscreen = useWindowFullscreen();
   const fullscreenSupported = isWindowFullscreenSupported(Platform.OS);
-  const fullscreenLabel = t(fullscreen ? 'nav.fullscreenExit' : 'nav.fullscreenEnter', {
+  const fullscreenLabel = t(fullscreen ? 'studio.windowExit' : 'studio.windowEnter', {
     shortcut: windowFullscreenShortcutLabel(isMacKeyboard()),
   });
   const [stage, setStage] = useState(false);
   const canPresent = desktopMap && topology.allNodes.length > 0 && !data.loading;
   const presenting = stage && canPresent;
+  const focusLabel = t(presenting ? 'studio.exitStage' : 'studio.present');
+  const focusHint = t(presenting ? 'studio.focusExitHint' : 'studio.focusEnterHint');
   useEffect(() => {
     if (Platform.OS !== 'web' || !presenting) return;
     const exit = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing ||
-        dropdownOpen || showResults || previewPageId || e.target instanceof HTMLInputElement) return;
-      setStage(false);
+      if (!studioEscape(e)) return;
+      const layer = focusEscapeLayer({
+        modal: !!(previewPageId || pendingCallSwitch), menu: dropdownOpen, results: showResults,
+        chat: inChat, inspector: !!selectedMemberId,
+        panorama: !!(navigationRef.current?.snapshot().team || (permFromId && permToId)),
+      });
+      // Panorama drawers handle their own dismissal at window bubble phase.
+      if (layer === 'modal' || layer === 'panorama') return;
+      e.preventDefault();
+      if (layer === 'menu') setDropdownOpen(false);
+      else if (layer === 'results') setShowResults(false);
+      else if (layer === 'chat') closeChat();
+      else if (layer === 'inspector') handleSelectMember(null);
+      else setStage(false);
     };
-    window.addEventListener('keydown', exit);
-    return () => window.removeEventListener('keydown', exit);
-  }, [presenting, dropdownOpen, showResults, previewPageId]);
+    document.addEventListener('keydown', exit);
+    return () => document.removeEventListener('keydown', exit);
+  }, [presenting, dropdownOpen, showResults, previewPageId, pendingCallSwitch, inChat, closeChat,
+    selectedMemberId, handleSelectMember, permFromId, permToId]);
   // Use the board for progress, and keep the actual queue count in reach even
   // with no tasks on the board. Do not infer it from employee availability.
   const executionCount = data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
@@ -824,17 +839,18 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
           )}
           {canPresent && (
             <Pressable testID="studio-present" accessibilityRole="button"
-              accessibilityLabel={t(presenting ? 'studio.exitStage' : 'studio.present')}
+              accessibilityLabel={`${focusLabel} · ${focusHint}`}
+              {...(Platform.OS === 'web' ? { title: `${focusLabel} · ${focusHint}` } : {})}
               aria-pressed={presenting}
               onPress={() => setStage(v => !v)}
               style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
                 alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6,
-                paddingHorizontal: compactWide ? 6 : 8, height: 32, borderRadius: radius.item,
+                paddingHorizontal: compactWide ? 6 : 8, minWidth: 44, height: 44, borderRadius: radius.item,
                 backgroundColor: pressed || hovered || focused ? P.cardHoverBg : presenting ? P.cyanSoft : P.inputBg,
               })}>
-              <Ionicons name={presenting ? 'contract-outline' : 'expand-outline'} size={16} color={P.cyan} />
+              <Ionicons name={presenting ? 'eye-outline' : 'eye-off-outline'} size={18} color={P.workspace.accent} />
               {size.width >= 1110 && <Text style={{ fontSize: 13, color: P.textBright, fontWeight: '500' }}>
-                {t(presenting ? 'studio.exitStage' : 'studio.present')}
+                {focusLabel}
               </Text>}
             </Pressable>
           )}
@@ -850,12 +866,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               {...(Platform.OS === 'web' ? { title: fullscreenLabel } : {})}
               onPress={() => { void toggleWindowFullscreen(Platform.OS); }}
               style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                width: compactWide ? 28 : 32, height: 32, borderRadius: radius.item,
+                width: 44, height: 44, borderRadius: radius.item,
                 alignItems: 'center', justifyContent: 'center',
                 backgroundColor: pressed || hovered || focused ? P.cardHoverBg : fullscreen ? P.cyanSoft : wide ? 'transparent' : P.insetBg,
               })}
             >
-              <Ionicons name={fullscreen ? 'contract-outline' : 'scan-outline'} size={17} color={fullscreen ? P.cyan : P.text} />
+              <Ionicons name={fullscreen ? 'contract-outline' : 'expand-outline'} size={17} color={fullscreen ? P.workspace.accent : P.text} />
             </Pressable>
           )}
           <Pressable
