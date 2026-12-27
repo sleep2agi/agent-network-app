@@ -178,6 +178,7 @@ jobs:
       - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
         with:
           bun-version: '1.3.14'
+          bun-download-url: ${{ runner.os == 'Linux' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip' || runner.os == 'Windows' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-windows-x64.zip' || runner.arch == 'ARM64' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-aarch64.zip' || 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-x64.zip' }}
       - run: npm ci
       - name: Use Bash 4+ for macOS release tests
         if: runner.os == 'macOS'
@@ -641,6 +642,11 @@ jobs:
           uploadUpdaterJson: ${{ inputs.include_linux }}
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
+
+            What's new in 0.2.815:
+            - 图片任务可自动交给空闲会话：在已启用并行任务、支持图片并行的新版 Codex 节点上，聊天发送纯 PNG、JPEG 或 WebP 图片时提供「自动 / 主会话」选择。选「自动」后，主会话忙时独立图片任务会交给空闲副会话，同一条消息的多张图片交给同一个会话；需要延续上下文时选「主会话」。引用消息、混合文件、旧客户端及旧版 Hub 或节点仍走主会话。 / Image tasks can use idle sessions: with parallel tasks enabled on a compatible Codex node, chat offers Auto or Primary for pure PNG, JPEG or WebP images. Choose Auto to let an independent image task run on an idle worker while the primary is busy, with all images in one message kept together; choose Primary to keep context. Quoted messages, mixed files, older clients and older Hubs or nodes still use the primary session.
+            - 本机工作区内置依赖升级：桌面内置本机服务升级到正式 0.9.20，本机工作区安装与修复改用 CLI 2.3.11 和 agent-node 2.5.11；配套支持独立图片任务在空闲副会话执行；安装 Codex 与登录仍需各自确认。 / Local workspace dependency upgrade: the bundled local service updates to official 0.9.20, and local workspace setup and repair use CLI 2.3.11 with agent-node 2.5.11, enabling independent image tasks on idle workers; installing Codex and signing in remain separate confirmations.
+            - 兼容性说明：并行任务仍默认关闭；旧版 Hub 或节点不会显示图片并行提示，带图消息继续在主会话等待；本版可直接升级客户端，独立图片任务需配套新版 Hub 与支持图片并行的 Codex 节点。 / Compatibility: parallel tasks remain off by default; older Hubs or nodes do not offer image parallel routing and image messages stay on the primary session; the client can upgrade directly, while independent image tasks require the updated Hub and compatible Codex node.
 
             What's new in 0.2.814:
             - 并行任务设置更精简：并行任务面板折叠重复的空闲副会话，只保留主会话与有任务的槽位，并提供空闲数量与展开开关；当前运行上限与待应用改动分区展示，调整时明确提示「当前 → 新上限」及影响（调低不打断当前任务、调高可接排队任务），提交后保留所选上限并显示等待节点确认；并行说明收进可展开区域。 / Simpler parallel task settings: repeated idle worker rows are folded while keeping the primary and active slots, with an expand toggle and idle count; current limit and pending edits are clearly separated, showing current → new limit and impact (lowering keeps running tasks, raising admits queued work), the requested limit stays selected while waiting for node confirmation, and guidance lives in an expandable help section.
@@ -2270,50 +2276,6 @@ jobs:
             - 聊天输入框底部会显示这个会话正在用的模型（形如「codex-tui · gpt-5-codex」）；
               没上报就什么都不显示，不会拿默认配置冒充；会话离线时标出「离线」。
             - 设置子页的自动化检查改成按结构识行，以后再加行内元素不会再误判。
-
-            What's new in 0.2.488:
-            - 手机设置首页改版：顶部一张身份卡（头像/名字/管理员/Hub 地址），分类图标各有一色，外观行直接显示当前深浅，「切换账号 / 退出登录」合成最下面一组两行。
-            - 军团 3D 的标签会避让：不再压在更近的部门盘上，也不会互相叠字。
-
-            What's new in 0.2.487:
-            - 切节点后不会再把上一个节点的模型当成候选：B 的清单还在读时，列表是空的 + 「正在读取」，不会再让你把 A 的模型点给 B。
-
-            What's new in 0.2.486:
-            - 切模型超时/报错时，界面给出一行可复制的诊断（node_id / runtime / 从哪个模型到哪个模型 / 等了多久 / 错误摘要），贴给运维不用再问五个问题。
-
-            What's new in 0.2.485:
-            - 分组按钮更好点：可点范围从 ~20pt 放宽到 44pt 以上，展开后的三档选项也一起变高，拇指不容易点空。
-
-            What's new in 0.2.484:
-            - 搜 `status=` / `runtime=` 时分组被搜索固定住；这时点分组按钮选别的档，会自动清掉那段搜索并说明原因，不会再出现「点了没反应」。
-
-            What's new in 0.2.483:
-            - 侧栏标题会标出当前视图（「40 个 agent · 按在线态」/「· 按运行时」），避免以为会话变少了；按部门时照旧不标。
-
-            What's new in 0.2.482:
-            - 搜 `status=offline` 或 `runtime=codex` 时，分组会自动切到对应维度（只影响这次筛选，不改你选的默认分组）。
-
-            What's new in 0.2.481:
-            - 「未上报」分组会解释原因：旧 agent-node 不上报清单，或这条只是别名、没有节点身份 —— 不再让人以为数据丢了。
-
-            What's new in 0.2.480:
-            - 按在线态/运行时分组时，组标题右边的计数不再写「0/4」这种自相矛盾的数字，改为直接显示「4」；按部门分组的「在线/总数」保持不变。
-
-            What's new in 0.2.479:
-            - 「分组」按钮改成点开直接选三档（部门 / 在线态 / 运行时）：以前要连点三次才绕回部门，现在一步到位。
-
-            What's new in 0.2.478:
-            - 「分组」再多一档：可以按运行时分区（codex-cli / opencode-cli / grok… / 未上报），点同一个按钮在三档之间循环。
-
-            What's new in 0.2.477:
-            - 侧栏多了「分组」开关：可以在「按部门」和「按在线态（正在工作/在线/异常/离线/未上报）」之间切换，选择按设备记住。
-
-            What's new in 0.2.476:
-            - 侧栏清单标题改成「40 个 agent」，与中文界面一致；搜索框提示不再被截成「搜索 agent…」，能直接看见可以搜 node_id。
-
-            What's new in 0.2.475:
-            - 切换模型超时后多一个「再检查一次」：读一次配置就能定论，不必重新下发一遍。
-            - 侧栏顺序调整：新消息/会话排在前面，「已登记节点」和「人员」移到会话列表下面（搜索、折叠、未读都还在）。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true

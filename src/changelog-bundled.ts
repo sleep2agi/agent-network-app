@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.815:",
+  "- 图片任务可自动交给空闲会话：在已启用并行任务、支持图片并行的新版 Codex 节点上，聊天发送纯 PNG、JPEG 或 WebP 图片时提供「自动 / 主会话」选择。选「自动」后，主会话忙时独立图片任务会交给空闲副会话，同一条消息的多张图片交给同一个会话；需要延续上下文时选「主会话」。引用消息、混合文件、旧客户端及旧版 Hub 或节点仍走主会话。 / Image tasks can use idle sessions: with parallel tasks enabled on a compatible Codex node, chat offers Auto or Primary for pure PNG, JPEG or WebP images. Choose Auto to let an independent image task run on an idle worker while the primary is busy, with all images in one message kept together; choose Primary to keep context. Quoted messages, mixed files, older clients and older Hubs or nodes still use the primary session.",
+  "- 本机工作区内置依赖升级：桌面内置本机服务升级到正式 0.9.20，本机工作区安装与修复改用 CLI 2.3.11 和 agent-node 2.5.11；配套支持独立图片任务在空闲副会话执行；安装 Codex 与登录仍需各自确认。 / Local workspace dependency upgrade: the bundled local service updates to official 0.9.20, and local workspace setup and repair use CLI 2.3.11 with agent-node 2.5.11, enabling independent image tasks on idle workers; installing Codex and signing in remain separate confirmations.",
+  "- 兼容性说明：并行任务仍默认关闭；旧版 Hub 或节点不会显示图片并行提示，带图消息继续在主会话等待；本版可直接升级客户端，独立图片任务需配套新版 Hub 与支持图片并行的 Codex 节点。 / Compatibility: parallel tasks remain off by default; older Hubs or nodes do not offer image parallel routing and image messages stay on the primary session; the client can upgrade directly, while independent image tasks require the updated Hub and compatible Codex node.",
+  "",
   "What's new in 0.2.814:",
   "- 并行任务设置更精简：并行任务面板折叠重复的空闲副会话，只保留主会话与有任务的槽位，并提供空闲数量与展开开关；当前运行上限与待应用改动分区展示，调整时明确提示「当前 → 新上限」及影响（调低不打断当前任务、调高可接排队任务），提交后保留所选上限并显示等待节点确认；并行说明收进可展开区域。 / Simpler parallel task settings: repeated idle worker rows are folded while keeping the primary and active slots, with an expand toggle and idle count; current limit and pending edits are clearly separated, showing current → new limit and impact (lowering keeps running tasks, raising admits queued work), the requested limit stays selected while waiting for node confirmation, and guidance lives in an expandable help section.",
   "- 附件与指定主会话排队原因更清楚：其他并行槽位空闲但消息带附件或指定主会话时，排队提示会明确说明「主会话忙，附件排队中」或「等待主会话」，并显示等待/下次更新时间与说明，不再让人误以为节点卡住；普通文本排队保持原样。 / Clearer queue reasons for attachments and primary-pinned messages: when other parallel slots are idle but a message carries attachments or targets the primary session, the queue notice explains that files must wait for the primary or the message is queued for the primary, with elapsed/next-update time and one-line guidance instead of looking stuck; ordinary text queueing is unchanged.",
@@ -3501,6 +3506,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.814": "2026-12-27T00:08:01Z",
   "0.2.813": "2026-12-26T17:15:59Z",
   "0.2.812": "2026-12-26T12:11:53Z",
   "0.2.811": "2026-12-26T10:01:47Z",
