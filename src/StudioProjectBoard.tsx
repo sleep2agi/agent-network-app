@@ -2,7 +2,8 @@
 import { studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
+import { boardFilterMinWidth, boardReturnLabel } from './studio-board-return';
 import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Ionicons } from './icons';
@@ -42,6 +43,23 @@ export interface StudioProjectBoardProps {
   expanded: boolean;
   anchor: number;
   onPageChange: (index: number) => void;
+  filterOffset?: { current: number };
+}
+
+export function BoardBack({ item, onPress }: { item: StudioRequirementItem; onPress: () => void }) {
+  const W = useStudioPalette().workspace;
+  useTranslation();
+  const label = boardReturnLabel(item);
+  return (
+    <Pressable testID="studio-board-close" accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 5, minHeight: 44,
+        paddingHorizontal: 10, borderRadius: radius.item, backgroundColor: W.accent, opacity: pressed ? 0.9 : 1,
+      })}>
+      <Ionicons name="chevron-back" size={16} color={W.surface} />
+      <Text fixedSize style={{ color: W.surface, fontSize: 13, fontWeight: '600' }}>{label}</Text>
+    </Pressable>
+  );
 }
 
 function boardMeta(item: StudioRequirementItem, W: StudioPalette['workspace']) {
@@ -234,6 +252,7 @@ export default function StudioProjectBoard({
   expanded,
   anchor,
   onPageChange,
+  filterOffset,
 }: StudioProjectBoardProps) {
   const P = useStudioPalette();
   const W = P.workspace;
@@ -252,9 +271,12 @@ export default function StudioProjectBoard({
   // In tab mode use the full height, keeping the selected card on the same page as the docked board.
   const [gridHeight, setGridHeight] = useState(0);
   const [showFilters, setShowFilters] = useState(false);
+  const [filterWidth, setFilterWidth] = useState(0);
+  const filterStrip = useRef<ScrollView>(null);
+  const restored = useRef(false);
   const dock = teamDock && !expanded ? studioTeamBoard(width, rows, items.length) : null;
   const single = dock?.inline ?? false;
-  const inline = single && !showFilters && filter === 'all';
+  const inline = single && !showFilters && filter === 'all' && !selectedCardId;
   const count = expanded
     ? Math.min(5, Math.max(gridHeight >= 160 ? 2 : 1, Math.floor((gridHeight + 8) / 160)))
     : dock?.rows ?? rows;
@@ -265,7 +287,9 @@ export default function StudioProjectBoard({
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
   const docked = !!(overview || dock);
   const narrowFilters = docked && width < 800;
-  const picked = docked ? visibleItems.find(item => item.id === selectedCardId) : undefined;
+  const filterGap = narrowFilters ? 2 : 5;
+  const chipWidth = boardFilterMinWidth(filterWidth, filterGap);
+  const picked = !expanded ? visibleItems.find(item => item.id === selectedCardId) : undefined;
   const pickedMeta = picked && boardMeta(picked, W);
   const shelf = studioBoardShelf(count, !!picked, preview);
   const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8)) : shelf.card;
@@ -291,7 +315,7 @@ export default function StudioProjectBoard({
         setShowFilters(inline);
       }}
       style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-        flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32, paddingHorizontal: 8,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, minWidth: 44, paddingHorizontal: 8,
         borderRadius: radius.item, backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
       })}>
       {inline && <Text fixedSize style={{ color: W.label, fontSize: 13, fontWeight: '600' }}>{t('studio.boardTab')}</Text>}
@@ -352,13 +376,14 @@ export default function StudioProjectBoard({
         borderTopColor: P.border,
         backgroundColor: preview ? P.boardBg : docked ? P.railBg : W.surface,
         paddingHorizontal: 12,
-        paddingVertical: expanded ? 9 : 6,
-        gap: expanded ? 8 : 6,
+        paddingVertical: expanded ? 9 : 2,
+        gap: expanded ? 8 : 2,
       }}
     >
       {picked && pickedMeta && (
-        <View testID="studio-board-detail" style={{ flexDirection: 'row', height: 58, alignItems: 'center', gap: 10,
+        <View testID="studio-board-detail" style={{ flexDirection: 'row', height: 58, marginBottom: 4, alignItems: 'center', gap: 10,
           borderBottomColor: P.borderSubtle, borderBottomWidth: 1, paddingHorizontal: 6, paddingBottom: 6 }}>
+          <BoardBack item={picked} onPress={() => onSelectCard(null)} />
           <ScrollView key={picked.id} style={{ flex: 1 }} contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}>
             <Text selectable style={{ fontSize: 14, lineHeight: 20, fontWeight: '600', color: P.textBright }}>{picked.title}</Text>
             <Text selectable style={{ fontSize: 12, lineHeight: 18, color: W.secondary }}>
@@ -368,20 +393,16 @@ export default function StudioProjectBoard({
           </ScrollView>
           {onLocate && <Pressable testID="studio-board-locate" accessibilityRole="button" accessibilityLabel={t('studio.viewOwner')}
             onPress={onLocate} style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-              flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11, height: 36, gap: 6,
+              flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11, height: 44, gap: 6,
               borderRadius: radius.item, borderWidth: 1, borderColor: focused || hovered ? W.activeBorder : 'transparent',
               backgroundColor: pressed ? P.cardHoverBg : W.activeBg,
             })}>
             <Ionicons name="person-outline" size={15} color={W.accent} />
-            <Text style={{ color: W.accent, fontSize: 13, fontWeight: '500' }}>{t('studio.viewOwner')}</Text>
+            {width >= 540 && <Text style={{ color: W.accent, fontSize: 13, fontWeight: '500' }}>{t('studio.viewOwner')}</Text>}
           </Pressable>}
-          <Pressable accessibilityRole="button" testID="studio-board-close" accessibilityLabel={t('studio.pairClose')}
-            onPress={() => onSelectCard(null)} style={{ padding: 8 }}>
-            <Ionicons name="close" color={W.label} size={17} />
-          </Pressable>
         </View>
       )}
-      <View style={{ flexDirection: 'row', alignItems: 'center', height: 30, gap: narrowFilters ? 5 : 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', height: 44, gap: narrowFilters ? 5 : 8 }}>
         {overview ? (
           <View testID="studio-progress-strip" accessibilityRole="progressbar" accessibilityLabel={t('studio.progressLabel')}
             accessibilityValue={{ min: 0, max: 100, now: overview.pct }}
@@ -403,8 +424,17 @@ export default function StudioProjectBoard({
             {!dock && width >= 1020 ? t('studio.boardTitle', { org: orgName }) : t('studio.boardTab')}
           </Text>
         ) : null}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
-          contentContainerStyle={{ alignItems: 'center', gap: narrowFilters ? 2 : 5 }}>
+        <ScrollView ref={filterStrip} testID="studio-board-filters" horizontal showsHorizontalScrollIndicator={false}
+          style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ alignItems: 'center', gap: filterGap }}
+          onLayout={e => setFilterWidth(Math.floor(e.nativeEvent.layout.width))}
+          onContentSizeChange={() => {
+            if (!expanded || !filterWidth || restored.current) return;
+            restored.current = true;
+            if (filterOffset?.current) filterStrip.current?.scrollTo({ x: filterOffset.current, animated: false });
+          }}
+          scrollEventThrottle={16} onScroll={e => {
+            if (expanded && filterOffset) filterOffset.current = Math.max(0, e.nativeEvent.contentOffset.x);
+          }}>
           {filters.map(f => {
             const active = filter === f.id;
             return (
@@ -412,9 +442,10 @@ export default function StudioProjectBoard({
                 key={f.id}
                 testID={`studio-board-filter-${f.id}`}
                 accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ selected: active }} aria-pressed={active}
                 onPress={() => onFilterChange(f.id)}
                 style={({ pressed }) => ({
+                  minWidth: chipWidth, minHeight: 44, justifyContent: 'center', alignItems: 'center', flexShrink: 0,
                   paddingHorizontal: expanded ? 12 : narrowFilters ? 4 : 8,
                   paddingVertical: expanded ? 5 : 4,
                   borderRadius: radius.item,
@@ -469,7 +500,7 @@ export default function StudioProjectBoard({
             accessibilityLabel={t(rows === 1 ? 'studio.boardShowTwoRows' : 'studio.boardShowOneRow')}
             onPress={() => onChangeRows(rows === 1 ? 2 : 1)}
             style={({ pressed }) => ({
-              width: 30, height: 30, alignItems: 'center', justifyContent: 'center',
+              width: 44, height: 44, alignItems: 'center', justifyContent: 'center',
               borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : 'transparent',
             })}>
             <Ionicons size={16} name={rows === 1 ? 'chevron-up' : 'chevron-down'} color={P.textSecondary} />
@@ -514,7 +545,7 @@ function PageButton({ forward, disabled, onPress }: { forward: boolean; disabled
     <Pressable testID={forward ? 'studio-next' : 'studio-previous'} accessibilityRole="button"
       accessibilityLabel={t(forward ? 'studio.next' : 'studio.previous')} disabled={disabled} onPress={onPress}
       style={({ pressed }) => ({
-        width: 30, height: 30, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.38 : 1,
+        width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.38 : 1,
         borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : 'transparent',
       })}>
       <Ionicons size={15} name={forward ? 'chevron-forward' : 'chevron-back'} color={P.text} />

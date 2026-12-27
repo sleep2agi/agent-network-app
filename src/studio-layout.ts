@@ -97,7 +97,7 @@ export function studioOverview(topology: StudioTopologyLayout, targetId?: string
 // Keep pagination and the stage stable even on the last, partially filled page.
 export function studioBoardShelf(rows: number, selected: boolean, preview = false) {
   const card = preview ? 86 : 54;
-  const header = 1 + 12 + 30 + 6; // divider, padding, toolbar and gap
+  const header = 1 + 4 + 44 + 2; // divider, padding, toolbar and gap
   return { card, height: header + rows * card + (rows - 1) * 8 + (selected ? 58 + 6 : 0) };
 }
 

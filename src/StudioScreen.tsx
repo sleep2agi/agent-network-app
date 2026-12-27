@@ -23,7 +23,7 @@ import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
 import { StudioOnStage } from './StudioOnStage';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
-import ProjectBoard from './StudioProjectBoard';
+import ProjectBoard, { BoardBack } from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
 import { StudioCallLauncher } from './StudioCallLauncher';
 import { StudioNodeCallPanel } from './StudioNodeCallPanel';
@@ -141,6 +141,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // Keep the selected item (or the first one on a new page) in view even
   // when a pane unmounts or a resize changes the column count.
   const [boardAnchor, setBoardAnchor] = useState(0);
+  const boardFilterOffset = useRef(0);
   const [panoramaRows, setPanoramaRows] = useState<1 | 2>(1);
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -221,6 +222,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     setSelectedMemberId(null);
     setSelectedCardId(null);
     setBoardFilter('all');
+    boardFilterOffset.current = 0;
     setPreviewPageId(null);
     setTopSearch('');
     if (!mobileVisit) setPane('map');
@@ -1357,6 +1359,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
               {(wide || pane === 'map') && (
                 <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, backgroundColor: P.canvasBg }}>
+                  {!wide && selectedCard && <BoardBack item={selectedCard} onPress={() => {
+                    handleSelectBoardCard(null);
+                    setPane('board');
+                  }} />}
                   {(!wide || (!inlineMapControls && mapControls)) && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingHorizontal: 12, paddingTop: 6 }}>
                       {!wide && allViewToggle}
@@ -1474,6 +1480,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                   overview={desktopMap ? { pct } : undefined}
                   onLocate={boardOwner ? () => chooseNode(boardOwner) : undefined}
                   anchor={boardAnchor}
+                  filterOffset={boardFilterOffset}
                   onPageChange={setBoardAnchor}
                   width={size.width - side}
                   rows={showPanorama ? Math.min(boardRows, panoramaRows) : boardRows}
