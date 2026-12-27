@@ -15,6 +15,7 @@ import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueueBarCapsule } from './CallTaskQueueViews';
 import { CallVoicePickerPanel, useCallVoicePickerState } from './CallVoicePicker';
 import AgentCallFullscreen from './AgentCallFullscreen';
+import { CallCaption, canTalkNow } from './CallCaption';
 import { HeldMic, PickupSwitch } from './CallPickup';
 import { controlVoiceTask, createDashboardRequestId, fetchTaskInspection, recallTask } from './api';
 import { getHubVoiceSnapshot } from './hub-voice';
@@ -55,20 +56,19 @@ function PhoneTaskSummary({ title, status, caption, onPress }: {
   const { t } = useTranslation();
   const detail = caption === status ? '' : caption;
   return (
-    <Pressable accessibilityRole="button" testID="call-task" onPress={onPress}
-      accessibilityLabel={[title, status, detail, t('call.details')].filter(Boolean).join(', ')}
-      style={({ pressed }) => [s.tight, s.phoneTask, { backgroundColor: pressed ? colors.rowActive : colors.subtleFill }]}>
-      <View style={[s.fill, s.summary]}>
-        <View style={s.tight}>
+    <View style={[s.phoneTask, s.summary, { backgroundColor: colors.subtleFill }]}>
+      <Pressable accessibilityRole="button" testID="call-task" onPress={onPress}
+        accessibilityLabel={[title, status, t('call.details')].filter(Boolean).join(', ')}
+        style={({ pressed }) => [s.tight, { minHeight: 44, backgroundColor: pressed ? colors.rowActive : 'transparent' }]}>
+        <View style={[s.fill, s.tight]}>
           {!!title && <Text testID="call-task-subject" numberOfLines={2}
             style={[s.fill, s.phoneSubject, { color: colors.text }]}>{title}</Text>}
           <Text numberOfLines={2} style={[s.meta, { color: colors.accent }, title ? s.phoneStatus : s.fill]}>{status}</Text>
         </View>
-        {!!detail && <Text testID="call-caption" accessibilityLiveRegion="polite" numberOfLines={2}
-          style={[s.meta, { color: colors.textSecondary }]}>{detail}</Text>}
-      </View>
-      <Ionicons name="chevron-forward" size={13} color={colors.textSecondary} />
-    </Pressable>
+        <Ionicons name="chevron-forward" size={13} color={colors.textSecondary} />
+      </Pressable>
+      <CallCaption text={detail} style={[s.meta, { color: colors.textSecondary }]} />
+    </View>
   );
 }
 
@@ -284,7 +284,7 @@ export default function AgentCall(props: CallProps & {
   const speaking = live.output === 'speaking';
   const thinking = !!live.thinking && !playing && live.input === 'listening';
   const motion = useCallMotion(speaking);
-  const canTalk = playing && !live.muted && live.input === 'listening';
+  const canTalk = canTalkNow(live);
   const smallCut = !wide || collapsed || uiScale().fontMultiplier > 1.2;
   const level = live.input === 'capturing' && !live.muted && !playing && !motion.reduced ? c.level : 0;
   const micStatus = live.muted ? 'chat.call.muted' : live.holding ? 'call.capturing' :
@@ -387,8 +387,7 @@ export default function AgentCall(props: CallProps & {
       }}
     />
   </> : null;
-  const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
-    style={[s.body, foreground, inlineHint && s.fill]}>{captionText}</Text>;
+  const caption = <CallCaption text={captionText} fill={inlineHint} style={[s.body, foreground]} />;
   const visionNoticeText = live.visionNotice ||
     (visionState.activeKind && c.speech?.canHubVision === false && visionBridgeRef.current?.canLocalVision?.() !== true
       ? t('call.vision.hubUnsupported') : null);
@@ -663,8 +662,7 @@ export default function AgentCall(props: CallProps & {
                 <Text style={[s.meta, s.fill, { color: colors.failed }]}>{t('call.playbackError')}</Text>
               </View>
             )}
-            {concise ? !live.task && <Text testID="call-caption" accessibilityLiveRegion="polite"
-              style={[s.phoneCaption, secondary]}>{captionText}</Text> : !inlineHint && caption}
+            {concise ? !live.task && <CallCaption text={captionText} style={[s.phoneCaption, secondary]} /> : !inlineHint && caption}
           </ScrollView>
           {!concise && (stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, wide && !beside && s.detailWide, beside && s.bottom]}>
             {!beside && inlineHint && caption}
