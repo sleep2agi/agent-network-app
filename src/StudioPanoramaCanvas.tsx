@@ -863,8 +863,8 @@ const webGlassStyle = Platform.OS === 'web' ? ({ backdropFilter: 'blur(16px)', W
 
 // Panning changes the projection, never the legend. Only resize, theme,
 // locale and the placement of surrounding controls affect this subtree.
-const PanoramaLegend = memo(function PanoramaLegend({ bottom, width, inlineKey }: {
-  bottom: number | null; width: number; inlineKey: boolean;
+const PanoramaLegend = memo(function PanoramaLegend({ bottom, width, inlineKey, gradesOnly }: {
+  bottom: number | null; width: number; inlineKey: boolean; gradesOnly: boolean;
 }) {
   const P = useStudioPalette();
   const { t } = useTranslation();
@@ -874,13 +874,13 @@ const PanoramaLegend = memo(function PanoramaLegend({ bottom, width, inlineKey }
       pointerEvents="none"
       style={{
         position: 'absolute',
-        left: 16,
+        left: gradesOnly ? 10 : 16,
         bottom: bottom ?? 0,
         display: bottom === null ? 'none' : 'flex',
         maxWidth: width - 32,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: gradesOnly ? 6 : 10,
         height: 28,
         ...(inlineKey ? { paddingHorizontal: 4 } : {
           paddingHorizontal: 11, borderRadius: radius.pill,
@@ -905,15 +905,17 @@ const PanoramaLegend = memo(function PanoramaLegend({ bottom, width, inlineKey }
           </View>
         );
       })}
-      <Text style={{ fontSize: 10, color: P.borderBright }}>|</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-        <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
-        <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
-      </View>
+      {!gradesOnly && <>
+        <Text style={{ fontSize: 10, color: P.borderBright }}>|</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+          <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
+          <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
+        </View>
+      </>}
     </View>
   );
 });
@@ -998,8 +1000,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const height = Math.max(240, availableHeight);
   const docked = workspace?.docked ?? false;
   const overlay = !docked && !!activeDrawerTeamId;
-  const { wideDrawer, short, drawerHeight, hintBottom } = panoramaControls(width, availableHeight, overlay);
-  const footerCenter = compactFooterCenter(width, height);
+  const { wideDrawer, short, drawerHeight, hintBottom, compactDock } = panoramaControls(width, availableHeight, overlay, docked);
+  const footerCenter = compactDock ? 26 : compactFooterCenter(width, height);
   const drawerRight = !docked && wideDrawer ? 310 : 0;
   const drawerBottom = !docked && !wideDrawer ? drawerHeight : 0;
   const ungroupedLabel = t('studio.panoramaUngrouped');
@@ -1333,6 +1335,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       setFocusedMemberId(null);
       if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
       const targetCam = computeFlyInCameraForCluster(sceneRef.current, teamId, width, height, {
+        docked,
         drawerRightPx: drawerRight,
         drawerBottomPx: drawerBottom,
         currentYaw: cameraRef.current.yaw,
@@ -1340,7 +1343,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       });
       flyToCamera(targetCam, FLY_IN_DURATION_MS);
     },
-    [width, height, drawerRight, drawerBottom, onDismissInspector, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
+    [width, height, docked, drawerRight, drawerBottom, onDismissInspector, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
   );
 
   useImperativeHandle(navigationRef, () => ({
@@ -1357,7 +1360,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         setSelection(EMPTY_PANORAMA_SELECTION);
         setFocusedMemberId(person.nodeId);
         const camera = { ...cameraRef.current, focusTeamId: null, zoom: 1.65 };
-        flyToCamera(computeFocusCameraForStar(scene, camera, person, width, height));
+        flyToCamera(computeFocusCameraForStar(scene, camera, person, width, height, docked));
         return;
       }
       if (!departmentId) return;
@@ -1366,7 +1369,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       flyIntoDepartment(team.id, !!nodeId);
       if (nodeId && team.subtreeNodeIds.includes(nodeId)) setFocusedMemberId(nodeId);
     },
-  }), [flyIntoDepartment, activeDrawerTeamId, flyToCamera, height, width, setSelection]);
+  }), [flyIntoDepartment, activeDrawerTeamId, flyToCamera, height, width, docked, setSelection]);
 
   const fitTouch = useRef<{ x: number; y: number } | null>(null);
   const resetToFullPanorama = useCallback(() => {
@@ -1805,7 +1808,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.005
     || Math.hypot(camera.panX, camera.panY) > 12;
 
-  const inlineKey = docked && width >= (isModifiedView ? 640 : 565) && frame.zoomStage === 'out';
+  const inlineKey = compactDock || (docked && frame.zoomStage === 'out');
+  const gradesOnly = compactDock && (width < 565 || isModifiedView);
   const zoomText = String(Math.round(camera.zoom * 100));
   const zoomStageLabel =
     frame.zoomStage === 'out'
@@ -2681,7 +2685,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             left: 16,
             bottom: hintBottom ?? 0,
             display: hintBottom === null ? 'none' : 'flex',
-            maxWidth: width - 32,
+            maxWidth: compactDock ? width - (isModifiedView ? 282 : 232) : width - 32,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 6,
@@ -2695,7 +2699,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           }}
         >
           <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.cyan }} />
-          <Text style={{ fontSize: 11.5, color: P.textBright }}>
+          <Text numberOfLines={compactDock ? 1 : undefined} style={{ flexShrink: 1, fontSize: 11.5, color: P.textBright }}>
             {selectedStarA && !selection.nodeBId
               ? t('studio.pairHintSelectB', { name: selectedStarA.displayName })
               : baseFocus.matchedCount > 0
@@ -2706,7 +2710,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       ) : (
         <PanoramaLegend
           bottom={hintBottom === null ? null : footerCenter ? footerCenter - 14 : inlineKey ? 16 : hintBottom}
-          width={width} inlineKey={inlineKey}
+          width={width} inlineKey={inlineKey} gradesOnly={gradesOnly}
         />
       )}
 
@@ -2716,7 +2720,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         pointerEvents="box-none"
         style={{
           position: 'absolute',
-          right: 16,
+          right: compactDock ? 10 : 16,
           bottom: footerCenter ? footerCenter - 18 : 12,
           flexDirection: 'row',
           alignItems: 'center',
@@ -2727,6 +2731,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <Pressable
             testID="panorama-reset-view"
             accessibilityRole="button"
+            accessibilityLabel={t('studio.panoramaResetView')}
             onPress={resetToFullPanorama}
             style={{
               flexDirection: 'row',
@@ -2742,7 +2747,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             }}
           >
             <Ionicons name="scan-outline" size={16} color={P.cyan} />
-            <Text style={{ fontSize: 11.5, fontWeight: '600', color: P.cyan }}>{t('studio.panoramaResetView')}</Text>
+            {!gradesOnly && <Text style={{ fontSize: 11.5, fontWeight: '600', color: P.cyan }}>{t('studio.panoramaResetView')}</Text>}
           </Pressable>
         )}
 

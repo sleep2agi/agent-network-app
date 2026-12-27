@@ -197,6 +197,24 @@ await test('Android small-team fit separates touch targets without changing the 
   assert.deepEqual(touch.stars.map(s => s.pos), ordinary.stars.map(s => s.pos));
 });
 
+await test('foldable home camera keeps all 495 employees clear of the filters and zoom row', () => {
+  const base = build583Fixture();
+  const departments = Array.from({ length: 45 }, (_, i) => ({
+    ...base.orgData.departments[0], id: 'dept-' + i, name: 'Team ' + i, sort: i, member_count: 11,
+  }));
+  const members = base.members.slice(0, 495).map((member, i) => ({
+    ...member, departmentId: departments[i % departments.length].id,
+  }));
+  const scene = buildPanorama3DScene({ members, orgData: { ...base.orgData, departments }, touchLayout: true });
+  for (const [width, height] of [[424, 341], [500, 308], [538, 323], [660, 278]]) {
+    const frame = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA, docked: true });
+    assert.equal(frame.stars.length, members.length);
+    for (const s of frame.stars) {
+      assert(s.y > 46 && s.y < height - 46, `${width}×${height} employee at ${s.y} overlaps controls`);
+    }
+  }
+});
+
 await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D3>D2>D1 radii, 0 silent-planet lines, and homologous tints', () => {
   const { members, orgData, events } = build583Fixture();
   assert.equal(members.length, 583);

@@ -13,9 +13,9 @@ try {
   web.close();
 }
 
-async function seedStudio(page) {
+async function seedStudio(page, fold = false) {
   await page.addInitScript(initScript, { theme: 'dark' });
-  await page.addInitScript(() => {
+  await page.addInitScript(withTask => {
     if (window === window.top) {
       localStorage.setItem('theme_mode_v1', 'dark');
       localStorage.setItem('theme_style_v1', 'warm-glow');
@@ -39,6 +39,18 @@ async function seedStudio(page) {
     window.__tasksFixture = { meId: 'test', requirements: [], people: [], projects: [], capabilities: [] };
     window.teamScopes = [];
     window.liveTransfers = [];
+    if (withTask) {
+      const now = new Date().toISOString();
+      window.drawerTasks = [{
+        id: 'r120', seq: 1020, name: 'Check A17', column: 'doing', priority: 'high', assignee: 'MES-Display',
+        agent_owner: { kind: 'node', id: 'n1' }, network_id: 'net-sweep', createdAt: now, updatedAt: now,
+        owner: null, start: '', due: '', tags: [], participants: [], archived: false,
+      }];
+      window.liveTransfers = [{
+        task_id: 'fold', from_node_id: 'n1', from_name: 'MES-Display', to_node_id: 'n2', to_name: 'MES-UI',
+        status: 'created', created_at: now, message_preview: 'Check shipment', deliverables: [],
+      }];
+    }
     window.studioSends = [];
     window.__routeOverride = (url, body, method) => {
       if (url.pathname === '/api/task' && method === 'POST') {
@@ -67,7 +79,7 @@ async function seedStudio(page) {
       ] };
       if (url.pathname === '/api/org/live-flow') return { ok: true, events: window.liveTransfers, edges: [] };
     };
-  });
+  }, fold);
 }
 
 async function checkDesktop() {
@@ -382,6 +394,11 @@ async function checkDesktop() {
   assert.equal(await id('panorama-handoff-hub-earlier-2').isVisible(), true);
   // The selected team must survive resizing across the drawer breakpoint.
   await page.setViewportSize({ width: 1280, height: 580 });
+  await page.waitForFunction(() => document.querySelector('[data-testid="studio-screen"]')?.clientHeight <= 580);
+  await teamDetail.waitFor();
+  const shortMap = await id('studio-canvas-zone').boundingBox();
+  assert((await teamDetail.boundingBox()).x >= shortMap.x + shortMap.width - 1, '580px keeps team detail beside the map');
+  await page.setViewportSize({ width: 1280, height: 440 });
   await id('studio-tab-map').waitFor();
   await teamDetail.waitFor();
   assert.equal(await id('studio-canvas-zone').getByTestId('panorama-dept-drawer').count(), 1);
@@ -533,6 +550,7 @@ async function checkDesktop() {
   await id('studio-screen').evaluate(el => { el.style.maxWidth = '390px'; });
   await id('studio-tab-map').waitFor();
   await search.fill('QA');
+  await id('studio-clear-search').waitFor();
   assert((await search.boundingBox()).width >= 48, 'search needs space after team breadcrumbs and clear');
   await id('studio-clear-search').click();
   await id('studio-back-panorama').click();
@@ -589,10 +607,25 @@ async function checkFoldable() {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(8500);
-  await seedStudio(page);
+  await seedStudio(page, true);
   await page.goto(web.url + '?safeAreaSim=26,0,16,0');
   await id('nav-rail-studio').tap();
   await id('studio-panorama-canvas').waitFor();
+  await page.setViewportSize({ width: 704, height: 568 });
+  await id('studio-board-zone').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid=studio-hud-zone]')?.clientWidth <= 225);
+  const bounds = key => id(key).boundingBox();
+  const legend = await bounds('panorama-grade-legend');
+  const zoom = await bounds('panorama-zoom-controls');
+  assert(legend.x + legend.width < zoom.x && Math.abs(legend.y - zoom.y) < 10, 'foldable footer must fit in one row');
+  await id('studio-minute-trend').waitFor();
+  assert((await bounds('studio-minute-trend')).width >= 48, 'trend must have room for the full series');
+  const row = id('studio-event-hub-fold');
+  const sender = await row.getByTestId('studio-flow-sender').boundingBox();
+  const time = await row.getByTestId('studio-flow-time').boundingBox();
+  assert(time.y >= sender.y + sender.height, 'time must leave the first line for both people');
+  await page.setViewportSize({ width: 772, height: 730 });
+  await page.waitForFunction(() => document.querySelector('[data-testid=studio-hud-zone]')?.clientWidth > 225);
   const hit = id('panorama-stage-hit');
   const rect = await hit.boundingBox();
   const cdp = await page.context().newCDPSession(page);
@@ -662,6 +695,8 @@ async function checkFoldable() {
   await page.setViewportSize({ width: 390, height: 844 });
   await id('mobile-tab-org').waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid=studio-top-search]')?.value === 'MES-Display');
+  await id('studio-clear-search').waitFor();
+  assert((await search.boundingBox()).width >= 48, 'cover search stays usable with a query');
   const folded = await id('panorama-team-anchor-plant').boundingBox();
   await page.touchscreen.tap(folded.x + folded.width / 2, folded.y + folded.height / 2);
   await id('panorama-drawer-chat').filter({ hasText: 'MES-Display' }).waitFor();
@@ -669,32 +704,30 @@ async function checkFoldable() {
   assert.match(await id('panorama-drawer-chat').getAttribute('aria-label'), /MES-Lead/);
   assert.deepEqual(await page.evaluate(() => window.studioSends), []);
   await id('panorama-enter-topology').tap();
-  const selected = id('studio-org-switcher').filter({ hasText: 'MES' });
+  // Narrow covers use an icon with the same accessible name.
+  const selected = id('studio-org-switcher').and(page.getByRole('button', { name: 'MES', exact: true }));
   await selected.waitFor();
   await page.waitForFunction(() => window.teamScopes.includes('plant'));
-  await page.setViewportSize({ width: 772, height: 730 });
-  await id('nav-rail-studio').waitFor();
-  await selected.waitFor();
-  // Folding can remount the room. Check the selected pane before touching another tab.
-  for (const [pane, zone, width, height] of [['board', 'board', 365, 814], ['activity', 'hud', 830, 774]]) {
+  // The cover has three tabs. The open workspace shows all three zones
+  // simultaneously and must retain the cover selection across remounts.
+  for (const [pane, zone] of [['board', 'board'], ['activity', 'hud'], ['map', 'canvas']]) {
     await id('studio-tab-' + pane).tap();
     await id('studio-' + zone + '-zone').waitFor();
-    await page.setViewportSize({ width, height });
-    await id(width < 700 ? 'mobile-tab-org' : 'nav-rail-studio').waitFor();
-    await selected.waitFor();
-    await id('studio-' + zone + '-zone').waitFor();
-  }
-  await id('studio-tab-map').tap();
-  for (const [width, height] of [[365, 814], [700, 726], [930, 783], [772, 730]]) {
-    await page.setViewportSize({ width, height });
-    await id(width < 700 ? 'mobile-tab-org' : 'nav-rail-studio').waitFor();
-    await selected.waitFor();
-    for (const [pane, zone] of [['activity', 'hud'], ['board', 'board'], ['map', 'canvas']]) {
-      const tab = id('studio-tab-' + pane);
-      await tab.tap();
+    for (const [width, height] of [[772, 730], [365, 814], [700, 726], [830, 774], [930, 783], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await id(width < 700 ? 'mobile-tab-org' : 'nav-rail-studio').waitFor();
+      await selected.waitFor();
       await id('studio-' + zone + '-zone').waitFor();
+      if (width < 700) {
+        await id('studio-tab-' + pane).waitFor();
+        for (const part of ['canvas', 'board', 'hud']) {
+          if (part !== zone) await id('studio-' + part + '-zone').waitFor({ state: 'hidden' });
+        }
+      } else {
+        for (const part of ['canvas', 'board', 'hud']) await id('studio-' + part + '-zone').waitFor();
+        assert.equal(await id('studio-tab-board').count(), 0);
+      }
     }
-    await selected.waitFor();
   }
   await id('studio-back-panorama').tap();
   await id('studio-panorama-canvas').waitFor();

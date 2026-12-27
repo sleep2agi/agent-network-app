@@ -120,7 +120,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // Keep the call button and search usable when the desktop rail is visible.
   const tightBar = wide && size.width < 1200;
   const inlineMapControls = wide && size.width >= 1400;
-  const barInset = compactBar ? spacing.sm : compactWide ? 6 : spacing.md;
+  const barInset = compactBar ? 4 : compactWide ? 6 : spacing.md;
   const [pane, setPane] = useState<StudioPane>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | 'people' | null>(null);
   const [searchX, setSearchX] = useState(126);
@@ -788,14 +788,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               height: 34,
               flex: wide ? undefined : 1, flexShrink: 1, minWidth: compactWide ? 48 : canPresent ? 92 : wide ? 116 : compactBar ? 56 : 0,
               width: compactWide ? Math.min(180, size.width * 0.16) : wide ? Math.min(320, size.width * 0.235) : undefined,
-              paddingHorizontal: compactBar || compactWide ? 6 : 10,
+              paddingHorizontal: compactBar ? 4 : compactWide ? 6 : 10,
               borderRadius: radius.item,
               borderWidth: 1,
               borderColor: queryText.trim() || showResults ? P.cyanBorder : wide ? 'transparent' : P.border,
               backgroundColor: P.inputBg,
             }}
           >
-            <Ionicons name="search-outline" size={13} color={P.textMuted} />
+            {/* On a cover screen the clear action takes the magnifier's place in the width budget. */}
+            {(!compactBar || !queryText.length) && <Ionicons name="search-outline" size={13} color={P.textMuted} />}
             <TextInput
               testID="studio-top-search"
               value={queryText}

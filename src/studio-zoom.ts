@@ -4,15 +4,18 @@ export interface StudioPoint { x: number; y: number }
 export interface StudioPinch { center: StudioPoint; distance: number }
 
 /** Use the measured map area, after the screen's tabs and toolbar take their space. */
-export function panoramaControls(width: number, height: number, drawerOpen: boolean) {
+export function panoramaControls(width: number, height: number, drawerOpen: boolean, docked = false) {
   const wideDrawer = width >= 680;
   const short = height < 300;
   // On phones the drawer sits above the zoom row. Keep its action reachable
   // even when 46% would leave no room for a header and scrollable content.
   const drawerHeight = Math.min(Math.max(0, height - (short ? 60 : 104)), Math.max(212, Math.round(height * .46)));
-  const stacked = width < 640;
+  // The docked workspace leaves at least 396 dp beside the activity rail.
+  // Keep the key in the same 52 dp footer as zoom, clear of the last teams.
+  const compactDock = docked && width < 640;
+  const stacked = !docked && width < 640;
   const hintBottom = stacked && (drawerOpen || short) ? null : stacked ? 58 : 12;
-  return { wideDrawer, short, drawerHeight, hintBottom };
+  return { wideDrawer, short, drawerHeight, hintBottom, compactDock };
 }
 
 type Region = { left: number; top: number; width: number; height: number };

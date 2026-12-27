@@ -43,7 +43,7 @@ import { Text } from './ui-text';
 
 // A horizontal tangent at each sample keeps the path within the measured
 // range. No extra samples, timer or animation between snapshots.
-function MinuteTrend({ counts, peak, color }: { counts: readonly number[]; peak: number; color: string }) {
+function MinuteTrend({ counts, peak, color, compact }: { counts: readonly number[]; peak: number; color: string; compact: boolean }) {
   const id = 'minutes' + useId().replace(/\W/g, '');
   if (!peak || counts.length < 2) return null;
   const step = 168 / (counts.length - 1);
@@ -54,7 +54,7 @@ function MinuteTrend({ counts, peak, color }: { counts: readonly number[]; peak:
     d += ` C${mid} ${y(i - 1)} ${mid} ${y(i)} ${6 + i * step} ${y(i)}`;
   }
   return (
-    <Svg width="100%" height={44} viewBox="0 0 180 44" preserveAspectRatio="none" pointerEvents="none">
+    <Svg width="100%" height={compact ? 24 : 44} viewBox="0 0 180 44" preserveAspectRatio="none" pointerEvents="none">
       <Defs>
         <LinearGradient id={id} x1="0%" y1="0%" x2="0%" y2="100%">
           <Stop offset="0%" stopColor={color} stopOpacity={.19} />
@@ -686,7 +686,16 @@ export default function StudioRightHud({
   }
 
   // Short previews keep the work, its owners and recent handoffs together.
-  const gutter = roomy ? 22 : 16;
+  // A docked foldable rail can be only 224 dp. Give the chart the space
+  // beside the count instead of squeezing it next to the longer caption.
+  const narrowRail = readingRail && wide && width < 300;
+  const gutter = roomy ? 22 : narrowRail ? 12 : 16;
+  const trend = activity?.peak ? (
+    <View accessible testID="studio-minute-trend" style={{ flex: 1 }}
+      accessibilityLabel={t('studio.hudMinuteCounts', { counts: activity.counts.join(', ') })}>
+      <MinuteTrend counts={activity.counts} peak={activity.peak} compact={narrowRail} color={degraded ? W.attention : W.bar} />
+    </View>
+  ) : null;
   const railFont = readingRail ? studioRailFont : studioReadingFont;
   const actionStyle = { ...railFont, color: P.textSecondary, fontSize: roomy ? 13 : 12, fontWeight: '400' } as const;
   const titleStyle = { ...railFont, color: P.text, flexShrink: 1, fontSize: roomy ? 17 : readingRail ? 16 : 13, fontWeight: '600', lineHeight: 24 } as const;
@@ -817,7 +826,7 @@ export default function StudioRightHud({
                   paddingVertical: readingRail ? 0 : 8, paddingHorizontal: readingRail ? 7 : 4, minHeight: 60, borderRadius: radius.item,
                 })}>
                 <StudioHandoffLine event={ev} phase={phase} source={source} recipient={recipient}
-                  from={from} to={to} roomy={roomy} compact={!readingRail} expanded={showFeed} timeline={readingRail} />
+                  from={from} to={to} roomy={roomy} narrowRail={narrowRail} compact={!readingRail} expanded={showFeed} timeline={readingRail} />
               </Pressable>
             );
           })}
@@ -893,21 +902,20 @@ export default function StudioRightHud({
             </View>
             <View style={{ height: 36, width: 1, backgroundColor: W.line }} />
             <View testID="studio-hud-pulse" style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View testID="studio-hud-pulse-live-bar" style={{ gap: 5, flexShrink: 1 }}
-                accessible accessibilityLabel={t('studio.hudMinutes', { count: activity.counts.length }) + ' · '
-                  + (activity.total ? t('studio.hudStreamCount', { count: activity.total }) : t('studio.hudNoRecords'))}>
+              <View testID="studio-hud-pulse-live-bar" style={{ gap: 5, flexShrink: 1, flexGrow: narrowRail ? 1 : 0 }}>
                 <Text dense style={{ ...railFont, fontSize: roomy ? 13 : 12, color: P.textSecondary }}>
                   {t('studio.hudMinutes', { count: activity.counts.length })}
                 </Text>
-                <Text dense style={{ ...railFont, color: P.text, fontVariant: ['tabular-nums'],
-                  fontSize: activity.total ? (roomy ? 26 : 22) : 14, fontWeight: '500' }}>
-                  {activity.total || t('studio.hudNoRecords')}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text dense accessibilityLabel={activity.total ? t('studio.hudStreamCount', { count: activity.total }) : t('studio.hudNoRecords')}
+                    style={{ ...railFont, color: P.text, fontVariant: ['tabular-nums'],
+                      fontSize: activity.total ? (roomy ? 26 : 22) : 14, fontWeight: '500' }}>
+                    {activity.total || t('studio.hudNoRecords')}
+                  </Text>
+                  {narrowRail && trend}
+                </View>
               </View>
-              {!!activity.peak && <View accessible testID="studio-minute-trend" style={{ flex: 1 }}
-                accessibilityLabel={t('studio.hudMinuteCounts', { counts: activity.counts.join(', ') })}>
-                <MinuteTrend counts={activity.counts} peak={activity.peak} color={degraded ? W.attention : W.bar} />
-              </View>}
+              {!narrowRail && trend}
             </View>
           </View>
           {degraded && <Text style={{ color: W.attention, fontSize: 12 }}>{t('studio.hudOrgCardPartial')}</Text>}

@@ -462,10 +462,14 @@ function estimateLabelWidth(text: string, fontSize: number): number {
   return w;
 }
 
-function buildCamera3D(cam: Panorama3DCamera, width: number, height: number): Camera3D {
+function buildCamera3D(cam: Panorama3DCamera, width: number, height: number, docked = false): Camera3D {
   const w = Math.max(320, width);
   const h = Math.max(240, height);
-  const focalBase = Math.min(w * 3.92, h * 6.32);
+  // On short docked maps the roster and board leave two fixed 52 dp
+  // control rows. At home zoom the team grid spans about 1/8 of the
+  // focal length vertically. Use the same scale for drawing and targeting.
+  const gridLimit = docked ? (h - 2 * 52) * 8 : Infinity;
+  const focalBase = Math.min(w * 3.92, h * 6.32, gridLimit);
   return {
     yaw: cam.yaw,
     pitch: cam.pitch,
@@ -1569,7 +1573,7 @@ export function projectPanorama3DFrame(input: {
   const width = Math.max(320, Math.round(input.width));
   const height = Math.max(240, Math.round(input.height));
   const camera = clampPanorama3DCamera(input.camera);
-  const cam3D = buildCamera3D(camera, width, height);
+  const cam3D = buildCamera3D(camera, width, height, input.docked);
   const size = { width, height };
   const refScale = Math.min(width / 978, height / 584);
   const zoomScale = Math.max(0.76, Math.min(1.22, refScale)) * Math.pow(camera.zoom, 0.48);
@@ -2376,7 +2380,7 @@ export function computeFlyInCameraForCluster(
   teamId: string,
   width: number,
   height: number,
-  opts?: { drawerRightPx?: number; drawerBottomPx?: number; currentYaw?: number; currentPitch?: number },
+  opts?: { drawerRightPx?: number; drawerBottomPx?: number; currentYaw?: number; currentPitch?: number; docked?: boolean },
 ): Panorama3DCamera {
   const tm = scene.teams.find(t => t.id === teamId);
   if (!tm) return PANORAMA_3D_HOME_CAMERA;
@@ -2410,7 +2414,7 @@ export function computeFlyInCameraForCluster(
   const yaw = opts?.currentYaw ?? PANORAMA_3D_HOME_CAMERA.yaw;
   const pitch = opts?.currentPitch ?? PANORAMA_3D_HOME_CAMERA.pitch;
   const zeroPanCam: Panorama3DCamera = { yaw, pitch, zoom: targetZoom, panX: 0, panY: 0, focusTeamId: tm.id };
-  const pr = projectPoint3D(targetWorld, buildCamera3D(zeroPanCam, width, height), { width, height });
+  const pr = projectPoint3D(targetWorld, buildCamera3D(zeroPanCam, width, height, opts?.docked), { width, height });
   if (!pr) return zeroPanCam;
 
   const drawerRight = opts?.drawerRightPx ?? 0;
@@ -2502,9 +2506,10 @@ export function computeFocusCameraForStar(
   star: Panorama3DStar,
   width: number,
   height: number,
+  docked = false,
 ): Panorama3DCamera {
   const base = clampPanorama3DCamera({ ...camera, panX: 0, panY: 0 });
-  const cam3D = buildCamera3D(base, width, height);
+  const cam3D = buildCamera3D(base, width, height, docked);
   const pr = projectPoint3D(star.pos, cam3D, { width, height });
   if (!pr) return base;
   // A person without a team has no department drawer to point them out.
