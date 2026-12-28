@@ -98,31 +98,62 @@ check('qrToSvgData produces deterministic, valid SVG path with quiet zone and re
   assert.throws(() => encodeQrMatrix('x'.repeat(250)));
 });
 
-check('round-trip decodes unmasked QR data bits and verifies UTF-8 payload & GF(256) RS syndrome === 0', () => {
-  const uri = 'https://anet.sh/h/k9x2m7pq#pair=AbCdEf1234567890XyZ&v=1';
-  const qr = encodeQrMatrix(uri);
-  const { version, size, modules } = qr;
-  // Extract mask from format info
+// Generic ISO/IEC 18004 Byte-mode EC-M decoder for V1..V10: verifies all alignment patterns,
+// unmasks data modules, de-interleaves blocks, checks GF(256) RS syndrome === 0, and returns exact UTF-8 payload.
+const VER_M_SPEC: ReadonlyArray<readonly [number, number, number, number, number, readonly number[]]> = [
+  [10, 1, 16, 0, 0, []], [16, 1, 28, 0, 0, [6, 18]], [26, 1, 44, 0, 0, [6, 22]],
+  [18, 2, 32, 0, 0, [6, 26]], [24, 2, 43, 0, 0, [6, 30]], [16, 4, 27, 0, 0, [6, 34]],
+  [18, 4, 31, 0, 0, [6, 22, 38]], [22, 2, 38, 2, 39, [6, 24, 42]],
+  [22, 3, 36, 2, 37, [6, 26, 46]], [26, 4, 43, 1, 44, [6, 28, 50]],
+];
+
+function assertAlignmentCenters(modules: readonly (readonly boolean[])[], size: number, align: readonly number[]): Array<[number, number]> {
+  const centers: Array<[number, number]> = [];
+  for (const ar of align) {
+    for (const ac of align) {
+      const overlapsFinder = (ar <= 8 && ac <= 8) || (ar <= 8 && ac >= size - 8) || (ar >= size - 8 && ac <= 8);
+      if (overlapsFinder) continue;
+      centers.push([ar, ac]);
+      for (let dr = -2; dr <= 2; dr++) {
+        for (let dc = -2; dc <= 2; dc++) {
+          const expected = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+          assert.equal(modules[ar + dr][ac + dc], expected, `alignment mismatch at center (${ar},${ac}) offset (${dr},${dc})`);
+        }
+      }
+    }
+  }
+  const expectedCount = align.length ? align.length * align.length - 3 : 0;
+  assert.equal(centers.length, expectedCount, `expected ${expectedCount} alignment patterns`);
+  return centers;
+}
+
+function roundTripDecodeQr(uri: string) {
+  const { version, size, modules } = encodeQrMatrix(uri);
+  const [ecLen, g1B, g1D, g2B, g2D, align] = VER_M_SPEC[version - 1];
+  assertAlignmentCenters(modules, size, align);
+
   const fmtA: Array<[number, number]> = [
     [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
     [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
   ];
   let fmt = 0;
   for (let i = 0; i < 15; i++) if (modules[fmtA[i][0]][fmtA[i][1]]) fmt |= 1 << (14 - i);
-  const { mask } = decodeFormatBits(fmt);
+  const { ecLevel, mask } = decodeFormatBits(fmt);
+  assert.equal(ecLevel, 0, 'EC level M');
+
   const maskFns: Array<(r: number, c: number) => boolean> = [
     (r, c) => (r + c) % 2 === 0, r => r % 2 === 0, (_, c) => c % 3 === 0, (r, c) => (r + c) % 3 === 0,
     (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0, (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
     (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0, (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
   ];
-  // Reconstruct function-pattern map for V4 (33x33, align=[6,26])
-  assert.equal(version, 4, `expected V4 for 55-byte URI, got V${version}`);
   const isFunc = (r: number, c: number) => {
-    if (r <= 8 && c <= 8) return true;
-    if (r <= 8 && c >= size - 8) return true;
-    if (r >= size - 8 && c <= 8) return true;
+    if ((r <= 8 && c <= 8) || (r <= 8 && c >= size - 8) || (r >= size - 8 && c <= 8)) return true;
     if (r === 6 || c === 6) return true;
-    if (r >= 24 && r <= 28 && c >= 24 && c <= 28) return true; // alignment (26,26)
+    if (version >= 7 && ((r < 6 && c >= size - 11 && c < size - 8) || (c < 6 && r >= size - 11 && r < size - 8))) return true;
+    for (const ar of align) for (const ac of align) {
+      if ((ar <= 8 && ac <= 8) || (ar <= 8 && ac >= size - 8) || (ar >= size - 8 && ac <= 8)) continue;
+      if (Math.abs(r - ar) <= 2 && Math.abs(c - ac) <= 2) return true;
+    }
     return false;
   };
   const bits: number[] = [];
@@ -143,31 +174,72 @@ check('round-trip decodes unmasked QR data bits and verifies UTF-8 payload & GF(
   for (let i = 0; i + 8 <= bits.length; i += 8) {
     let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; cws.push(b);
   }
-  // V4-M: 2 blocks of 32 data + 18 EC (total 100 codewords), interleaved
-  assert.equal(cws.length, 100);
-  const b0 = [...Array.from({ length: 32 }, (_, i) => cws[i * 2]), ...Array.from({ length: 18 }, (_, i) => cws[64 + i * 2])];
-  const b1 = [...Array.from({ length: 32 }, (_, i) => cws[i * 2 + 1]), ...Array.from({ length: 18 }, (_, i) => cws[64 + i * 2 + 1])];
-  // Verify GF(256) RS syndrome at alpha^0..alpha^17 is identically 0 for both blocks!
-  const exp = new Uint8Array(512), log = new Uint8Array(256);
-  for (let x = 1, i = 0; i < 255; i++) { exp[i] = exp[i + 255] = x; log[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
-  for (const blk of [b0, b1]) {
-    for (let s = 0; s < 18; s++) {
-      let val = 0;
-      for (const cw of blk) val = (val ? exp[log[val] + s] : 0) ^ cw;
-      assert.equal(val, 0, `RS syndrome[${s}] non-zero`);
+  const totalData = g1B * g1D + g2B * g2D;
+  const totalBlocks = g1B + g2B;
+  assert.equal(cws.length, totalData + totalBlocks * ecLen, `V${version} total codeword count`);
+
+  const dBlocks: number[][] = [
+    ...Array.from({ length: g1B }, () => [] as number[]),
+    ...Array.from({ length: g2B }, () => [] as number[]),
+  ];
+  const eBlocks: number[][] = Array.from({ length: totalBlocks }, () => [] as number[]);
+  let idx = 0;
+  for (let i = 0; i < Math.max(g1D, g2D); i++) {
+    for (let b = 0; b < totalBlocks; b++) {
+      const cap = b < g1B ? g1D : g2D;
+      if (i < cap) dBlocks[b].push(cws[idx++]);
     }
   }
-  // Decode Byte mode payload from de-interleaved data stream
-  const dataBytes = [...b0.slice(0, 32), ...b1.slice(0, 32)];
+  for (let i = 0; i < ecLen; i++) for (let b = 0; b < totalBlocks; b++) eBlocks[b].push(cws[idx++]);
+
+  const exp = new Uint8Array(512), log = new Uint8Array(256);
+  for (let x = 1, i = 0; i < 255; i++) { exp[i] = exp[i + 255] = x; log[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  for (let b = 0; b < totalBlocks; b++) {
+    const full = [...dBlocks[b], ...eBlocks[b]];
+    for (let s = 0; s < ecLen; s++) {
+      let val = 0;
+      for (const cw of full) val = (val ? exp[log[val] + s] : 0) ^ cw;
+      assert.equal(val, 0, `V${version} block ${b} RS syndrome[${s}] non-zero`);
+    }
+  }
+  const dataBytes = dBlocks.flat();
   const streamBits = dataBytes.flatMap(b => Array.from({ length: 8 }, (_, k) => (b >> (7 - k)) & 1));
   const mode = (streamBits[0] << 3) | (streamBits[1] << 2) | (streamBits[2] << 1) | streamBits[3];
   assert.equal(mode, 4, 'Byte mode 0100');
-  let len = 0; for (let i = 0; i < 8; i++) len = (len << 1) | streamBits[4 + i];
+  const lenBits = version >= 10 ? 16 : 8;
+  let len = 0; for (let i = 0; i < lenBits; i++) len = (len << 1) | streamBits[4 + i];
   const out = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
-    let b = 0; for (let k = 0; k < 8; k++) b = (b << 1) | streamBits[12 + i * 8 + k]; out[i] = b;
+    let b = 0; for (let k = 0; k < 8; k++) b = (b << 1) | streamBits[4 + lenBits + i * 8 + k]; out[i] = b;
   }
-  assert.equal(new TextDecoder().decode(out), uri, 'decoded QR payload matches original qr_uri byte-for-byte');
+  assert.equal(new TextDecoder().decode(out), uri, `V${version} decoded payload matches original byte-for-byte`);
+  return version;
+}
+
+check('round-trip decodes V1..V10 (including 148 B V8 & V10 16-bit length) with all alignment centers & RS syndrome === 0', () => {
+  const cases: Array<[number, string]> = [
+    [1, 'https://a.sh/1'], // 14 B (V1-M max)
+    [2, 'https://anet.sh/h/abc#v=1'],
+    [3, 'https://anet.sh/h/k9x2m7#pair=AbCdEf&v=1'],
+    [4, 'https://anet.sh/h/k9x2m7pq#pair=AbCdEf1234567890XyZ&v=1'],
+    [5, 'https://anet.sh/h/k9x2m7pq#pair=' + 'E'.repeat(40) + '&v=1'],
+    [6, 'https://anet.sh/h/k9x2m7pq#pair=' + 'F'.repeat(60) + '&v=1'],
+    [7, 'https://anet.sh/h/my-studio-mac-07#pair=' + 'A'.repeat(72) + '&v=1'],
+    [8, 'https://my-long-workspace-slug-01.h.anet.sh#pair=' + 'B'.repeat(95) + '&v=1'], // exact 148 B
+    [9, 'https://my-long-workspace-slug-01.h.anet.sh#pair=' + 'D'.repeat(120) + '&v=1'],
+    [10, 'https://my-long-workspace-slug-01.h.anet.sh#pair=' + 'C'.repeat(145) + '&v=1'],
+  ];
+  assert.equal(cases[7][1].length, 148);
+  for (const [expectedVer, uri] of cases) {
+    assert.equal(roundTripDecodeQr(uri), expectedVer, `expected V${expectedVer} for len=${uri.length}`);
+  }
+  // Explicitly verify timing-line alignment centers for V7, V8, V10 are intact
+  const v7 = encodeQrMatrix(cases[6][1]);
+  assert.deepEqual(assertAlignmentCenters(v7.modules, v7.size, [6, 22, 38]), [[6, 22], [22, 6], [22, 22], [22, 38], [38, 22], [38, 38]]);
+  const v8 = encodeQrMatrix(cases[7][1]);
+  assert.deepEqual(assertAlignmentCenters(v8.modules, v8.size, [6, 24, 42]), [[6, 24], [24, 6], [24, 24], [24, 42], [42, 24], [42, 42]]);
+  const v10 = encodeQrMatrix(cases[9][1]);
+  assert.deepEqual(assertAlignmentCenters(v10.modules, v10.size, [6, 28, 50]), [[6, 28], [28, 6], [28, 28], [28, 50], [50, 28], [50, 50]]);
 });
 
 check('qr-svg.ts has zero external imports and zero console.*', () => {

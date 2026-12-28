@@ -40,9 +40,15 @@ const MASKS: ReadonlyArray<(r: number, c: number) => boolean> = [
 function penaltyScore(grid: boolean[][]): number {
   const n = grid.length; let score = 0, dark = 0;
   for (let r = 0; r < n; r++) {
-    let rRun = 1, cRun = 1;
+    let rRun = 1, cRun = 1, rBits = 0, cBits = 0;
     for (let c = 0; c < n; c++) {
       if (grid[r][c]) dark++;
+      rBits = ((rBits << 1) | (grid[r][c] ? 1 : 0)) & 0x7ff;
+      cBits = ((cBits << 1) | (grid[c][r] ? 1 : 0)) & 0x7ff;
+      if (c >= 10) {
+        if (rBits === 0x5d0 || rBits === 0x05d) score += 40;
+        if (cBits === 0x5d0 || cBits === 0x05d) score += 40;
+      }
       if (c > 0) { if (grid[r][c] === grid[r][c - 1]) rRun++; else { if (rRun >= 5) score += rRun - 2; rRun = 1; } }
       if (c > 0) { if (grid[c][r] === grid[c - 1][r]) cRun++; else { if (cRun >= 5) score += cRun - 2; cRun = 1; } }
       if (r + 1 < n && c + 1 < n && grid[r][c] === grid[r][c + 1] && grid[r][c] === grid[r + 1][c] && grid[r][c] === grid[r + 1][c + 1]) score += 3;
@@ -50,7 +56,7 @@ function penaltyScore(grid: boolean[][]): number {
     if (rRun >= 5) score += rRun - 2;
     if (cRun >= 5) score += cRun - 2;
   }
-  return score + Math.floor(Math.abs((dark * 20) / (n * n) - 10)) * 10;
+  return score + Math.floor(Math.abs(dark * 20 - n * n * 10) / (n * n)) * 10;
 }
 
 export type QrMatrix = { version: number; size: number; modules: boolean[][] };
@@ -96,7 +102,7 @@ export function encodeQrMatrix(text: string): QrMatrix {
   for (let i = 8; i < size - 8; i++) { setFixed(6, i, i % 2 === 0); setFixed(i, 6, i % 2 === 0); }
   setFixed(4 * version + 9, 8, true);
   for (const r of align) for (const c of align) {
-    if (fixed[r][c]) continue;
+    if ((r <= 8 && c <= 8) || (r <= 8 && c >= size - 8) || (r >= size - 8 && c <= 8)) continue;
     for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) setFixed(r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
   }
   const fmtA: Array<[number, number]> = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
