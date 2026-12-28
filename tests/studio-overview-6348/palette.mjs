@@ -59,7 +59,8 @@ try {
         return { ok: true, nodes: nodes.filter(n => url.pathname.includes('/' + n.department_id + '/')) };
       }
       if (url.pathname === '/api/nodes') return { ok: true, nodes };
-      if (url.pathname === '/api/status') return { ok: true, sessions: [] };
+      if (url.pathname === '/api/status') return { ok: true, sessions: nodes.slice(0, 6).map(({ node_id, alias }, i) =>
+        ({ node_id, alias, status: 'working', task: '[scheduled by agent scheduled-operations (n_0001)] ' + titles[i] })) };
       if (url.pathname === '/api/org/live-flow') return { ok: true, events, edges: [] };
     };
   }, process.env.DARK ? 'dark' : 'light');
@@ -119,6 +120,34 @@ try {
   await page.getByTestId('panorama-reset-view').click();
   await page.getByTestId('panorama-reset-view').waitFor({ state: 'hidden' });
   await checkRestored();
+  // The canvas owns gestures. An employee label opens the right inspector,
+  // not a team with a similar display name. Panning from it isn't a click.
+  const tasks = page.locator('[data-testid^="panorama-work-"]');
+  assert.equal(await tasks.count(), 0);
+  await page.getByTestId('panorama-filter-working').click();
+  if (skyIsLight) {
+    const task = tasks.first();
+    await task.waitFor();
+    assert((await tasks.count()) <= 6);
+    const box = await task.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 24, y + 16, { steps: 5 });
+    await page.mouse.up();
+    assert.equal(await item('inspector-drawer').count(), 0);
+    const current = await task.boundingBox();
+    const text = await task.innerText();
+    assert.doesNotMatch(text, /scheduled by agent/);
+    await page.mouse.click(current.x + current.width / 2, current.y + current.height / 2);
+    await item('inspector-drawer').waitFor();
+    assert(text.includes(await item('inspector-current').innerText()));
+    await item('inspector-back').click();
+    await task.waitFor();
+  } else assert.equal(await tasks.count(), 0);
+  await page.getByTestId('panorama-filter-all').click();
+  await page.getByTestId('panorama-fit').click();
+  await page.getByTestId('panorama-reset-view').waitFor({ state: 'hidden' });
   assert(!/\d+%/.test(await item('req-r0').innerText()), 'unknown progress must not be shown');
   assert.match(await item('req-r1').innerText(), /38%/);
   for (const [card, file] of [['req-r0', '08'], ['req-r1', '12']]) {
@@ -203,9 +232,12 @@ try {
   await item('board-filter-all').click();
   await item('req-r1').waitFor();
   assert.equal(await item('board-detail').count(), 0, 'changing filters clears the old selection');
-  for (const [width, height, id] of [[1192, 917, 'desktop'], [1520, 920, 'wide'], [1024, 700, 'short'], [976, 768, 'compact'], [1024, 560, 'tabs'], [900, 680, 'narrow']]) {
+  for (const [width, height, id] of [[1192, 917, 'desktop'], [1520, 920, 'wide'], [1024, 700, 'short'], [976, 768, 'compact'], [1024, 440, 'tabs'], [900, 680, 'narrow']]) {
     await page.setViewportSize({ width, height });
-    if (height < 636 || width < 912) {
+    // The wide workspace now supports unfolded devices down to 620 by
+    // 460. Constrain the actual pane to exercise narrow navigation too.
+    await item('screen').evaluate((el, narrow) => { el.style.maxWidth = narrow ? '590px' : ''; }, id === 'narrow');
+    if (id === 'tabs' || id === 'narrow') {
       await item('tab-activity').click();
       await item('hud-ledger').waitFor();
       await item('hud-pulse-live-bar').waitFor();
@@ -218,9 +250,25 @@ try {
     const count = await checkLayout();
     assert(count > 0);
     if (id === 'desktop') assert.equal(count, 10);
-    if (id === 'compact') {
+    if (id === 'compact' || id === 'desktop' || id === 'wide') {
+      // A narrow strip intentionally reveals half of the next chip. The last
+      // count must be reachable within the strip, never under the pager.
+      const strip = item('board-filters');
+      const overflow = await strip.evaluate(el => el.scrollWidth - el.clientWidth);
+      if (id === 'wide') assert(overflow <= 1, 'a wide board fits all counts at once');
+      if (id === 'compact') assert(overflow > 0);
+      if (overflow > 1) {
+        await strip.hover();
+        await page.mouse.wheel(overflow, 0);
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="studio-board-filters"]');
+          return el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+        });
+      }
       const lastFilter = await item('board-filter-done').boundingBox();
       const pager = await item('previous').boundingBox();
+      const viewport = await strip.boundingBox();
+      assert(lastFilter.x >= viewport.x - 1 && lastFilter.x + lastFilter.width <= viewport.x + viewport.width + 1);
       assert(lastFilter.x + lastFilter.width <= pager.x, 'the last status count fits before paging controls');
     }
     await page.screenshot({ scale: 'css', path: out + '/' + id + '.png' });
@@ -228,6 +276,7 @@ try {
   }
   // Presentation keeps the same canvas and gives it the full workspace.
   assert.equal(await item('present').count(), 0, 'narrow tab navigation is unchanged');
+  await item('screen').evaluate(el => { el.style.maxWidth = ''; });
   await page.setViewportSize({ width: 1440, height: 880 });
   await item('board-zone').waitFor();
   const map = await sky.elementHandle();

@@ -80,7 +80,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           ...(ticket && { width: span, left: position.left + (width - span) / 2,
             height: Math.min(height, 82), bottom: position.bottom + (height - Math.min(height, 82)) / 2,
             backgroundColor: pressed || hovered ? STUDIO_DAY.blueSoft : P.cardBg, borderColor: focused || hovered ? accent : STUDIO_DAY.blueBorder,
-            borderRadius: 16, boxShadow: '0 4px 14px rgba(32,76,130,.12)', gap: 2 }),
+            boxShadow: '0 4px 14px rgba(32,76,130,.12)', gap: 2 }),
         } : {
           backgroundColor: P.cardBg, flexDirection: 'row' as const,
           paddingHorizontal: compact ? 11 : 16, alignItems: 'center' as const, gap: compact ? 8 : 12,

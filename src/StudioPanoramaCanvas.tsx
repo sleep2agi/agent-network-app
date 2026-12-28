@@ -647,7 +647,8 @@ function renderObservatoryCanvas2D(
 
     // Precision reticle ring ONLY on explicitly selected A/B star or clicked drawer member
     if (focus) {
-      ctx.strokeStyle = endpoint ? (route?.kind === 'delivery' ? P.amber : P.cyan) : isSelB ? P.amber : P.cyan;
+      const routeInk = day ? STUDIO_DAY : P;
+      ctx.strokeStyle = endpoint ? (route?.kind === 'delivery' ? routeInk.amber : routeInk.cyan) : isSelB ? P.amber : P.cyan;
       ctx.lineWidth = 1.45;
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR + 3.4, 0, Math.PI * 2);
@@ -1139,8 +1140,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const zoomedRoutes = useMemo(() => P.mode === 'light' && frame.zoomStage !== 'out' && !paused
     && !activeDrawerTeamId && !hasSearchOrFilter && (!selection.nodeAId || pairSelected)
     ? visibleExchangeRoutes(frame) : [], [P.mode, frame, paused, activeDrawerTeamId, hasSearchOrFilter, selection.nodeAId, pairSelected]);
-  const zoomedEdge = useMemo(() => zoomedRoutes.length
-    ? featuredExchange({ stars: frame.stars, arcs: zoomedRoutes.filter(arc => !stopped.has(arc.id)) }, mapEvents, Date.now())?.edgeId
+  const zoomedExchange = useMemo(() => zoomedRoutes.length
+    ? featuredExchange({ stars: frame.stars, arcs: zoomedRoutes.filter(arc => !stopped.has(arc.id)) }, mapEvents, Date.now())
     : undefined, [zoomedRoutes, stopped, frame.stars, mapEvents, currentMinute]);
   const routes = useMemo(() => !activeDrawerTeamId && !selection.nodeAId && !hasSearchOrFilter
     ? inspectableRoutes(frame.zoomStage === 'out' ? frame : { arcs: zoomedRoutes }, mapEvents) : [],
@@ -1166,7 +1167,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   // A transient label must never intercept the click that opens the line.
   const labels = useMemo(() => exchange && !preview ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
     [exchange, frame, headline, height, preview]);
-  const featuredEdgeId = exchange?.edgeId ?? zoomedEdge;
+  const featuredEdgeId = exchange?.edgeId ?? zoomedExchange?.edgeId;
   const svgRoute = Platform.OS !== 'web' && featuredEdgeId
     ? frame.arcs.find(a => a.id === featuredEdgeId && !stopped.has(a.id)) : undefined;
   const routeRef = useRef({ routes, featuredEdgeId });
@@ -1858,6 +1859,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   ];
 
   const compactBar = width < 820;
+  // Reuse the scope pill's reserved space at zoom. Clicking the handoff
+  // opens this record even if the same two people collaborated several times.
+  const zoomAction = !compactBar && !selection.nodeAId && !focusedMemberId && navigationRef ? zoomedExchange : undefined;
   const isModifiedView =
     Boolean(activeDrawerTeamId)
     || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.005
@@ -2095,7 +2099,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         {frame.memberLabels.map(m => m.liveTask && m.alpha > .04 && (
           <View key={m.nodeId} testID={`panorama-work-${m.nodeId}`} pointerEvents="none"
             style={{ position: 'absolute', left: m.x - m.w / 2, top: m.y - m.h / 2, width: m.w, height: m.h,
-              opacity: m.alpha, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 9,
+              opacity: m.alpha, borderRadius: radius.control, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 9,
               backgroundColor: overWork === m.nodeId ? '#EBFFF7' : '#FFFFFF', borderWidth: 1,
               borderColor: overWork === m.nodeId ? '#078264' : '#8BCDBB',
               boxShadow: '0 3px 9px rgba(29,75,84,.12)' }}>
@@ -2104,7 +2108,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             )}
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                {frame.zoomStage !== 'out' && <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: P.emeraldStrong }} />}
+                {frame.zoomStage !== 'out' && <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: P.emeraldStrong }} />}
                 <Text numberOfLines={1} fixedSize style={{ ...studioReadingFont, fontSize: 13, lineHeight: 19, fontWeight: '600',
                   flex: 1, color: '#123F39' }}>{m.nameText}</Text>
                 <Ionicons name="chevron-forward" size={13} color={P.emerald} />
@@ -2147,7 +2151,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         style={{
           display: short && overlay ? 'none' : 'flex',
           position: 'absolute',
-          top: 12,
+          top: zoomAction ? 6 : 12,
           left: 16,
           right: 16,
           flexDirection: 'row',
@@ -2236,7 +2240,28 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           })}
         </View>
 
-        {!compactBar && !(headline && exchange) && (
+        {zoomAction ? (
+          <Pressable testID="panorama-zoom-exchange" accessibilityRole="button"
+            accessibilityLabel={`${zoomAction.from.displayName} → ${zoomAction.to.displayName} · ${zoomAction.item.summary}`}
+            onPress={() => {
+              openExchange(zoomAction.from.nodeId, zoomAction.to.nodeId);
+              setRecordId(zoomAction.edgeId);
+            }}
+            style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+              width: 176, height: 44, borderRadius: radius.control, paddingHorizontal: 9,
+              backgroundColor: pressed || hovered ? STUDIO_DAY.blueSoft : P.cardBg,
+              borderWidth: 1, borderColor: focused || hovered ? routeInk.blue : routeInk.blueBorder,
+              justifyContent: 'center',
+            })}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color: routeInk.blue, fontSize: 12, flexShrink: 1 }}>{zoomAction.from.displayName}</Text>
+              <Ionicons name="arrow-forward" size={13} color={routeInk.cyan} />
+              <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color: routeInk.blue, fontSize: 12, flexShrink: 1 }}>{zoomAction.to.displayName}</Text>
+              <Ionicons name="chevron-forward" size={12} color={routeInk.cyan} />
+            </View>
+            <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color: routeInk.text, fontSize: 12, lineHeight: 18 }}>{zoomAction.item.summary}</Text>
+          </Pressable>
+        ) : !compactBar && !(headline && exchange) && (
           <View
             testID="panorama-scope-pill"
             style={{
