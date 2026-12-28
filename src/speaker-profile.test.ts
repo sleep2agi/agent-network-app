@@ -9,6 +9,7 @@ import {
   SPEAKER_SAMPLE_RATE,
   SpeakerVerifier,
   analyzeAudioFrame,
+  estimatePitchHz,
   enrollSpeakerProfile,
   parseSpeakerProfile,
 } from './speaker-profile';
@@ -192,6 +193,43 @@ async function run() {
       `score=${resOtherEnv.score}`);
 
     const verify = (pcm: Int16Array) => { const v = new SpeakerVerifier(); v.push(pcm); return v.evaluate(parsed!); };
+    // Two vowel nuclei, pitch inflection and additive white noise scaled by RMS (15 dB SNR).
+    const noisyPhrase = (shift: number, other: boolean) => {
+      const f = 130 * 2 ** (shift / 12);
+      const a = makeVoicedSpeaker(36, f, other ? [760, 1670, 2950] : [582, 1298, 2585]);
+      const b = makeVoicedSpeaker(24, f, other ? [690, 1820, 2780] : [458, 1062, 2092]);
+      const signal = new Int16Array([...a, ...b]);
+      const noise = makeWhiteNoise(60);
+      const energy = (x: Int16Array) => x.reduce((s, v) => s + v * v, 0);
+      const gain = Math.sqrt(energy(signal) / energy(noise)) * 10 ** (-15 / 20);
+      return signal.map((v, i) => Math.round(v + gain * noise[i]));
+    };
+    for (const shift of [-2, -1.5, 1.5, 2]) {
+      const same = verify(noisyPhrase(shift, false)), other = verify(noisyPhrase(shift, true));
+      ck(`双元音 15dB ${shift} 半音：本人 ${same.score} / 同频旁人 ${other.score}`,
+        same.verified && other.reason === 'mismatch' && same.score > other.score);
+    }
+    // Band-limited aperiodic noise models an unvoiced fricative inside the speech band.
+    const white = makeWhiteNoise(40, 8000);
+    let y1 = 0, y2 = 0;
+    const hiss = white.map(v => {
+      const y = 0.16 * v + 2 * 0.90 * Math.cos(2 * Math.PI * 1500 / SPEAKER_SAMPLE_RATE) * y1 - 0.90 ** 2 * y2;
+      y2 = y1; y1 = y; return Math.round(y);
+    });
+    // Keep speech-band frames with no detectable F0, so VAD rejection cannot mask the pitch gate.
+    const unpitched: number[] = [];
+    for (let i = 0; i < hiss.length; i += SPEAKER_FRAME_SAMPLES) {
+      const frame = hiss.subarray(i, i + SPEAKER_FRAME_SAMPLES), stats = analyzeAudioFrame(frame);
+      if (stats.speechBandRatio >= 0.32 && stats.spectralFlatness <= 0.64 && !estimatePitchHz(frame)) unpitched.push(...frame);
+    }
+    for (const pitched of [3, 6, 7, 9]) {
+      const mixed = verify(new Int16Array([...enrollA.slice(0, pitched * SPEAKER_FRAME_SAMPLES),
+        ...unpitched.slice(0, (20 - pitched) * SPEAKER_FRAME_SAMPLES)]));
+      ck(`${pitched}/20 有基频：${mixed.reason} ${mixed.score}`, mixed.voicedFrames === 20 &&
+        mixed.reason === (pitched >= 7 ? 'verified' : 'missing_pitch'));
+    }
+    ck('无基频清擦音及宽带噪拒绝', verify(new Int16Array(unpitched)).reason === 'missing_pitch' &&
+      verify(makeWhiteNoise(20)).reason === 'missing_pitch');
     for (const f0 of [128, 130, 134]) {
       const r = verify(makeVoicedSpeaker(80, f0, [700, 1610, 2700]));
       ck(`相近基频 ${f0}Hz 不同共振峰被拒绝`, !r.verified && r.reason === 'mismatch');

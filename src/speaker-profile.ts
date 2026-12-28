@@ -324,6 +324,7 @@ export class SpeakerVerifier {
   private centroidSum = 0;
   private slopeSum = 0;
   private voicedFrames = 0;
+  private activeFrames = 0;
   private f0Values: number[] = [];
 
   reset() {
@@ -333,6 +334,7 @@ export class SpeakerVerifier {
     this.mfccM2.fill(0);
     this.centroidSum = this.slopeSum = 0;
     this.voicedFrames = 0;
+    this.activeFrames = 0;
     this.f0Values = [];
   }
 
@@ -357,11 +359,17 @@ export class SpeakerVerifier {
 
   private pushFrame(frame: Int16Array) {
     const stats = analyzeAudioFrame(frame);
-    if (!stats.hasAc || stats.rms < 240 || stats.speechBandRatio < 0.32 || stats.spectralFlatness > 0.64) return;
+    if (!stats.hasAc || stats.rms < 240) return;
+    this.activeFrames++;
+    if (stats.speechBandRatio < 0.32 || stats.spectralFlatness > 0.64) return;
     const mel = extractNormalizedMelFromBuf();
     if (!mel) return;
-    for (let m = 0; m < SPEAKER_MEL_BANDS; m++) this.melSum[m] += mel[m];
     this.voicedFrames++;
+    const f0 = estimatePitchHz(frame);
+    if (f0 < F0_MIN_HZ || f0 > F0_MAX_HZ) return;
+    // Count unpitched speech for coverage, not for the vocal-tract template.
+    this.f0Values.push(f0);
+    for (let m = 0; m < SPEAKER_MEL_BANDS; m++) this.melSum[m] += mel[m];
     // DCT-II of log powers. Omit c0 so changing gain does not shift the template.
     let slope = 0;
     for (let m = 0; m < SPEAKER_MEL_BANDS; m++) {
@@ -378,11 +386,9 @@ export class SpeakerVerifier {
       let c = 0;
       for (let m = 0; m < SPEAKER_MEL_BANDS; m++) c += melEnergyBuf[m] * dct[k * SPEAKER_MEL_BANDS + m];
       const delta = c - this.mfccMean[k];
-      this.mfccMean[k] += delta / this.voicedFrames;
+      this.mfccMean[k] += delta / this.f0Values.length;
       this.mfccM2[k] += delta * (c - this.mfccMean[k]);
     }
-    const f0 = estimatePitchHz(frame);
-    if (f0 >= F0_MIN_HZ && f0 <= F0_MAX_HZ) this.f0Values.push(f0);
   }
 
   buildProfile(now = Date.now()): SpeakerProfile | null {
@@ -393,9 +399,9 @@ export class SpeakerVerifier {
     return {
       version: 2,
       mfccMean: Array.from(this.mfccMean, v => +v.toFixed(4)),
-      mfccStd: Array.from(this.mfccM2, v => +Math.sqrt(Math.max(0, v / this.voicedFrames)).toFixed(4)),
-      centroidHz: Math.round(this.centroidSum / this.voicedFrames),
-      slope: +(this.slopeSum / this.voicedFrames).toFixed(4),
+      mfccStd: Array.from(this.mfccM2, v => +Math.sqrt(Math.max(0, v / this.f0Values.length)).toFixed(4)),
+      centroidHz: Math.round(this.centroidSum / this.f0Values.length),
+      slope: +(this.slopeSum / this.f0Values.length).toFixed(4),
       createdAt: now,
       sampleFrames: this.voicedFrames,
       f0Mean: Math.round(f0.mean * 10) / 10,
@@ -404,9 +410,12 @@ export class SpeakerVerifier {
     };
   }
 
-  private hasPitch() { return this.f0Values.length >= Math.ceil(this.voicedFrames / 2); }
+  private hasPitch() { return this.f0Values.length >= Math.max(4, Math.ceil(this.voicedFrames * 0.35)); }
 
   evaluate(profile: SpeakerProfile, threshold = DEFAULT_SPEAKER_VERIFY_THRESHOLD): SpeakerVerifyResult {
+    if (this.activeFrames >= MIN_VERIFY_VOICED_FRAMES && !this.hasPitch()) {
+      return { verified: false, reason: 'missing_pitch', score: 0, voicedFrames: this.voicedFrames, f0Mean: 0 };
+    }
     if (this.voicedFrames < MIN_VERIFY_VOICED_FRAMES) {
       return { verified: false, reason: 'too_short', score: 0, voicedFrames: this.voicedFrames, f0Mean: 0 };
     }
@@ -424,9 +433,9 @@ export class SpeakerVerifier {
         dist += ((a - b) / Math.max(1, Math.min(4, profile.mfccStd[k]))) ** 2;
         dot += a * b; aa += a * a; bb += b * b;
       }
-      const shape = Math.exp(-0.5 * (dist / N + ((this.centroidSum / this.voicedFrames - profile.centroidHz) / 400) ** 2
-        + ((this.slopeSum / this.voicedFrames - profile.slope) / 0.5) ** 2));
-      score *= 0.55 * shape + 0.45 * clamp01(dot / Math.sqrt(aa * bb));
+      const shape = Math.exp(-0.5 * (dist / N + ((this.centroidSum / this.f0Values.length - profile.centroidHz) / 400) ** 2
+        + ((this.slopeSum / this.f0Values.length - profile.slope) / 0.5) ** 2));
+      if (pitchOk) score = 0.45 * score + 0.35 * shape + 0.20 * clamp01(dot / Math.sqrt(aa * bb));
     }
     const verified = pitchOk && score >= Math.max(threshold, profile.version === 1 ? 0.90 : 0);
     return {
