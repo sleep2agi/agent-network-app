@@ -1,4 +1,6 @@
-// #6929 (parent #6926 / #6925) — First-run Hub choice state machine & v1 contract error copy mapper.
+// #6929 / #6938 (parent #6926 / #6927 / #6925) — First-run Hub choice state machine, v1 error mapper & cloud onboarding API.
+import { parseRetryAfterMs } from './login-flow';
+import { validateNewUser } from './user-admin';
 export const CLOUD_HUB_URL = 'https://cloud.anet.sh';
 export const CLOUD_HUB_HOST = 'cloud.anet.sh';
 
@@ -88,11 +90,15 @@ export function classifyPairRedeemError(status: number, errorCode?: string | nul
 export function classifyCloudRegisterError(status: number, errorCode?: string | null): OnboardingErrorCode {
   const c = (errorCode ?? '').trim().toLowerCase();
   if (status === 0) return 'network_unreachable';
-  if (c === 'username_taken' || status === 409) return 'username_taken';
-  if (c === 'weak_password' || status === 400) return 'weak_password';
   if (c === 'quota_exceeded') return 'quota_exceeded';
-  if (c === 'rate_limited' || status === 429) return 'rate_limited';
-  if (c === 'registration_closed' || status === 403) return 'registration_closed';
+  if (c === 'username_taken') return 'username_taken';
+  if (c === 'weak_password') return 'weak_password';
+  if (c === 'rate_limited') return 'rate_limited';
+  if (c === 'registration_closed') return 'registration_closed';
+  if (status === 409) return 'username_taken';
+  if (status === 429) return 'rate_limited';
+  if (status === 403) return 'registration_closed';
+  if (status === 400) return 'weak_password';
   return 'unknown';
 }
 
@@ -124,4 +130,62 @@ export function describeOnboardingError(
     guidance = lang === 'en' ? `Please wait about ${secs}s and try again.` : `请等待约 ${secs} 秒后再试。`;
   }
   return { code, title, guidance, retryable: entry.retryable };
+}
+
+export type CloudFetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+  ok: boolean; status: number; headers?: { get?: (k: string) => string | null }; text: () => Promise<string>;
+}>;
+
+export type CloudRegisterResult =
+  | { ok: true; cfg: { serverUrl: string; token: string; username: string; networkId?: string } }
+  | { ok: false; code: OnboardingErrorCode; retryAfterMs?: number; validationKey?: string; detail?: string };
+
+const FALLBACK_CAPS: HubCapabilities = { ok: true, cloud_mode: true, self_register: true, turnstile_required: false, plan_upsell_url: null };
+
+export async function probeCloudCapabilities(hubUrl: string = CLOUD_HUB_URL, fetcher: CloudFetchLike = globalThis.fetch): Promise<HubCapabilities | null> {
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 6_000);
+  try {
+    const res = await fetcher(`${hubUrl}/api/hub/capabilities`, { method: 'GET', signal: ctrl.signal });
+    if (res.status === 404 || res.status === 405) return { ...FALLBACK_CAPS };
+    if (!res.ok) return null;
+    const text = await res.text();
+    const d = text ? JSON.parse(text) as Record<string, unknown> : null;
+    if (!d || typeof d !== 'object') return null;
+    return {
+      ok: true, cloud_mode: Boolean(d.cloud_mode), self_register: d.self_register !== false,
+      turnstile_required: Boolean(d.turnstile_required), plan_upsell_url: typeof d.plan_upsell_url === 'string' ? d.plan_upsell_url : null,
+    };
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+export async function submitCloudRegister(input: {
+  username: string; password: string; clientLabel?: string; hubUrl?: string;
+  fetcher?: CloudFetchLike; resolveNetworkId?: (cfg: { serverUrl: string; token: string }) => Promise<string | undefined>;
+}): Promise<CloudRegisterResult> {
+  const hubUrl = input.hubUrl ?? CLOUD_HUB_URL, u = input.username.trim();
+  const problem = validateNewUser({ username: u, password: input.password });
+  if (problem === 'password') return { ok: false, code: 'weak_password' };
+  if (problem) return { ok: false, code: 'unknown', validationKey: `users.err.${problem}` };
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 12_000);
+  try {
+    const res = await (input.fetcher ?? globalThis.fetch)(`${hubUrl}/api/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+      body: JSON.stringify({ username: u, password: input.password, ...(input.clientLabel ? { client_label: input.clientLabel } : {}) }),
+    });
+    const retryHeader = res.headers?.get?.('retry-after') ?? res.headers?.get?.('Retry-After') ?? null;
+    const text = await res.text();
+    let data: Record<string, unknown> | null = null;
+    try { data = text ? JSON.parse(text) as Record<string, unknown> : null; } catch { data = null; }
+    if (!res.ok || data?.ok === false) {
+      const errorCode = typeof data?.error === 'string' ? data.error : undefined;
+      return { ok: false, code: classifyCloudRegisterError(res.status, errorCode), retryAfterMs: parseRetryAfterMs(data?.retry_after_ms, retryHeader), detail: errorCode };
+    }
+    const token = String(data?.token ?? data?.user_token ?? data?.access_token ?? '');
+    if (!token) return { ok: false, code: 'unknown' };
+    const inlineNet = typeof data?.default_network_id === 'string' ? data.default_network_id
+      : typeof data?.network_id === 'string' ? data.network_id : undefined;
+    const cfg = { serverUrl: hubUrl, token, username: u, ...(inlineNet ? { networkId: inlineNet } : {}) };
+    if (!cfg.networkId && input.resolveNetworkId) cfg.networkId = await input.resolveNetworkId(cfg).catch(() => undefined);
+    return { ok: true, cfg };
+  } catch { return { ok: false, code: 'network_unreachable' }; } finally { clearTimeout(timer); }
 }

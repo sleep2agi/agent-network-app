@@ -65,8 +65,14 @@ check('rejects non-HTTPS, custom ports, embedded credentials and untrusted hosts
 check('rejects pair code in query string so tickets never leak into server/CDN logs', () => {
   const q1 = parseQrPairUri('https://anet.sh/h/k9x2m7pq?pair=AbCdEf123456#v=1');
   const q2 = parseQrPairUri('https://k9x2m7pq.h.anet.sh?pair_code=AbCdEf123456#pair=AbCdEf123456&v=1');
+  const q3 = parseQrPairUri('https://anet.sh/h/k9x2m7pq?PAIR=AbCdEf123456#pair=AbCdEf123456&v=1');
+  const q4 = parseQrPairUri('https://anet.sh/h/k9x2m7pq?Pair_Code=AbCdEf123456#pair=AbCdEf123456&v=1');
+  const q5 = parseQrPairUri('https://anet.sh/h/k9x2m7pq?TICKET=AbCdEf123456#pair=AbCdEf123456&v=1');
   assert.deepEqual(q1, { ok: false, reason: 'pair_in_query' });
   assert.deepEqual(q2, { ok: false, reason: 'pair_in_query' });
+  assert.deepEqual(q3, { ok: false, reason: 'pair_in_query' });
+  assert.deepEqual(q4, { ok: false, reason: 'pair_in_query' });
+  assert.deepEqual(q5, { ok: false, reason: 'pair_in_query' });
 });
 
 check('rejects any URI containing long-lived utok_ or ntok_ tokens', () => {

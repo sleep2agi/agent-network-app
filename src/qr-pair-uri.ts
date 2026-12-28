@@ -31,8 +31,9 @@ export function parseQrPairUri(raw: string): QrPairParseResult {
   if (url.protocol !== 'https:') return { ok: false, reason: 'non_https' };
   if (url.username || url.password) return { ok: false, reason: 'invalid_url' };
   if (url.port) return { ok: false, reason: 'untrusted_host' };
-  if (url.searchParams.has('pair') || url.searchParams.has('pair_code') || url.searchParams.has('ticket')) {
-    return { ok: false, reason: 'pair_in_query' };
+  for (const key of url.searchParams.keys()) {
+    const k = key.toLowerCase();
+    if (k === 'pair' || k === 'pair_code' || k === 'ticket') return { ok: false, reason: 'pair_in_query' };
   }
 
   const host = url.hostname.toLowerCase();

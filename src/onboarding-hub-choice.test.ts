@@ -80,6 +80,9 @@ check('classifies all v1 pair-redeem and cloud-register error codes accurately',
   assert.equal(classifyCloudRegisterError(429, 'rate_limited'), 'rate_limited');
   assert.equal(classifyCloudRegisterError(403, 'registration_closed'), 'registration_closed');
   assert.equal(classifyCloudRegisterError(403, 'quota_exceeded'), 'quota_exceeded');
+  assert.equal(classifyCloudRegisterError(400, 'quota_exceeded'), 'quota_exceeded');
+  assert.equal(classifyCloudRegisterError(400, 'registration_closed'), 'registration_closed');
+  assert.equal(classifyCloudRegisterError(400, 'rate_limited'), 'rate_limited');
   assert.equal(classifyCloudRegisterError(0, undefined), 'network_unreachable');
 });
 

@@ -140,6 +140,8 @@ export function encodeQrMatrix(text: string): QrMatrix {
   return { version, size, modules: bestGrid };
 }
 
+const escSvgAttr = (v: string): string => v.replace(/[&"'<>]/g, ch => ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' }[ch]!));
+
 export function qrToSvgData(text: string, opts: { quietZone?: number; fg?: string; bg?: string } = {}): QrSvgData {
   const { version, size, modules } = encodeQrMatrix(text);
   const quietZone = Math.max(0, Math.floor(opts.quietZone ?? 4));
@@ -154,7 +156,7 @@ export function qrToSvgData(text: string, opts: { quietZone?: number; fg?: strin
       segs.push(`M${start + quietZone} ${r + quietZone}h${run}v1h-${run}Z`);
     }
   }
-  const path = segs.join(''), fg = opts.fg ?? '#000', bg = opts.bg ?? '#fff';
+  const path = segs.join(''), fg = escSvgAttr(opts.fg ?? '#000'), bg = escSvgAttr(opts.bg ?? '#fff');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewBoxSize} ${viewBoxSize}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="${bg}"/><path d="${path}" fill="${fg}"/></svg>`;
   return { version, size, quietZone, viewBoxSize, path, svg };
 }

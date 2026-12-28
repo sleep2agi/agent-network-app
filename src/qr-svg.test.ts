@@ -242,7 +242,10 @@ check('round-trip decodes V1..V10 (including 148 B V8 & V10 16-bit length) with 
   assert.deepEqual(assertAlignmentCenters(v10.modules, v10.size, [6, 28, 50]), [[6, 28], [28, 6], [28, 28], [28, 50], [50, 28], [50, 50]]);
 });
 
-check('qr-svg.ts has zero external imports and zero console.*', () => {
+check('qr-svg.ts escapes fg/bg SVG attributes and has zero external imports or console.*', () => {
+  const escaped = qrToSvgData('https://anet.sh/h/k9x2m7pq#pair=AbCdEf123456&v=1', { fg: '#111" onclick="alert(1)', bg: '<script>&' });
+  assert.ok(escaped.svg.includes('fill="#111&quot; onclick=&quot;alert(1)"'));
+  assert.ok(escaped.svg.includes('fill="&lt;script&gt;&amp;"'));
   const src = readFileSync(new URL('./qr-svg.ts', import.meta.url), 'utf8');
   assert.ok(!/^\s*import\s+/m.test(src), 'zero external imports');
   assert.ok(!/\bconsole\.(log|info|warn|error|debug)\b/.test(src), 'no console.*');

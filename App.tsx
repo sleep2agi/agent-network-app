@@ -66,6 +66,7 @@ import { hubSectionForScreen, screenForHubSection, type HubSection } from './src
 import GuidedSetupScreen from './src/GuidedSetupScreen';
 import { DesktopTour } from './src/DesktopTour';
 import { AddressGuide, EntryFrame, EntryOption, useEntryLayout } from './src/EntryGuide';
+import CloudQuickEntry from './src/CloudQuickEntry';
 import { FirstMessageRoute } from './src/GuidedSetupControls';
 import HostSupervisorPickerScreen from './src/HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './src/CreateNodeWizardScreen';
@@ -1257,12 +1258,13 @@ function AppRoot() {
       {/* 0.2.107 手机系统通知:登出(cfg=null)也要挂着,好让运行时停掉轮询和前台服务。 */}
       {Platform.OS === 'android' || Platform.OS === 'ios' ? <MobileNotifier cfg={cfg} onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} onOpenRequirement={(requirementId, networkId) => openTaskRef(requirementId, networkId, cfg, setScreen)} /> : null}
       {screen.name === 'login' || !cfg ? (
-        tauriDesktop && !reauthProfile && !showRemoteLogin && !(cfg && screen.name === 'login' && screen.fromQuickCreate) ? (
-          <FirstRunScreen
-            busy={localHubStarting}
-            stage={localHubStage}
-            error={localHubError}
-            onStartLocal={async () => {
+        !cfg && !reauthProfile && !showRemoteLogin ? (
+          <CloudQuickEntry
+            platform={tauriDesktop ? 'desktop' : Platform.OS === 'web' ? 'web' : 'mobile'}
+            localBusy={localHubStarting}
+            localStage={localHubStage}
+            localError={localHubError}
+            onStartLocal={tauriDesktop ? async () => {
               setLocalHubStarting(true);
               setLocalHubStage('preparing');
               setLocalHubError(null);
@@ -1296,8 +1298,24 @@ function AppRoot() {
                 setLocalHubStarting(false);
                 setLocalHubStage(null);
               }
+            } : undefined}
+            onCloudLogin={async c => {
+              clearConditionalReads();
+              clearSwrMemoryCaches();
+              clearWarmResumeState();
+              const saved = await saveConfig(c);
+              clearProfileUnauthorized(sessionIdOf(saved));
+              setReauthProfile(null);
+              setShowRemoteLogin(false);
+              setLocalDaemonFailure(null);
+              await hydrateProfileLocalState(saved);
+              setCfg(saved);
+              setScreen(initialChat ? { name: 'chat', alias: initialChat } : { name: 'agents' });
+              if (requestedSettingsWindow() || trayWindow) {
+                void notifySessionChanged(requestedSettingsWindow() ? SETTINGS_WINDOW_LABEL : 'main');
+              }
             }}
-            onRemote={() => setShowRemoteLogin(true)}
+            onOpenCustomLogin={() => setShowRemoteLogin(true)}
           />
         ) : (
         <LoginScreen
@@ -1316,13 +1334,13 @@ function AppRoot() {
               ? { name: 'quickCreate', draft: screen.fromQuickCreate }
               : { name: 'settings' },
           ) : undefined}
-          // #6241: 首次桌面端误选「使用已有 Hub 登录」后，提供一键返回「本机试用 / 本地模式」入口。
+          // #6241 / #6938: 首次误选「连接已有私有 Hub（高级）」后，提供一键返回首启选择页入口。
           onBackToLocal={canReturnToLocalFromLogin({
             isDesktop: tauriDesktop,
             hasActiveProfile: Boolean(cfg),
             isReauth: Boolean(reauthProfile),
             showRemoteLogin,
-          }) ? () => {
+          }) || (!cfg && !reauthProfile && showRemoteLogin) ? () => {
             setLocalHubError(null);
             setShowRemoteLogin(false);
           } : undefined}
