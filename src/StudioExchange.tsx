@@ -6,6 +6,7 @@ import { useTranslation } from './i18n-react';
 import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
+import { STUDIO_DAY } from './studio-palette';
 import { compactHeadlineScale, headlineScale, type FeaturedExchange, type exchangePosition, type exchangeLabels } from './studio-exchange';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { Text } from './ui-text';
@@ -27,7 +28,8 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const singleLine = height < 40;
   const phase = (reviewing ? t('studio.pairReview') + ' · ' : '') + t(FLOW_LABELS[item.phase]);
   const actionIcon = reviewing ? 'return-up-back' : selected ? 'close' : 'chevron-forward';
-  const color = item.phase === 'delivery' ? P.amber : item.phase === 'failed' ? P.rose : item.phase === 'reply' ? P.emerald : P.cyan;
+  const accent = P.mode === 'light' ? STUDIO_DAY.cyan : P.cyan;
+  const color = item.phase === 'delivery' ? P.amber : item.phase === 'failed' ? P.rose : item.phase === 'reply' ? P.emerald : accent;
   const ink = item.phase === 'failed' ? P.workspace.accent : color;
   const fontSize = compact ? 12 : 14;
   const names = [from, to];
@@ -37,6 +39,12 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const showPortraits = !selected && !labels.length && (!short || width >= 360);
   const scale = headlineScale(width, height, item.summary) ?? compactHeadlineScale(width, height);
   const arrowWidth = width < 360 ? 14 : 19;
+  // Reserve the stronger treatment for a short result in a roomy desktop
+  // header. Long instructions and smaller windows keep both lines of text.
+  const summaryWidth = Array.from(item.summary).length * scale.size;
+  const ticket = P.mode === 'light' && headline && !scale.wrap && height >= 58 && width >= 460
+    && summaryWidth < width - 70;
+  const span = ticket ? Math.min(width, Math.max(410, 80 + summaryWidth)) : width;
   return <>
     {!selected && labels.map(({ left, top, width: w, x, y, end, name, segments, iconOnly }, i) => {
       const lineLeft = Math.min(x, end) - 2;
@@ -69,6 +77,10 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           paddingHorizontal: 6, alignItems: 'center' as const,
           backgroundColor: hovered || focused || pressed ? P.floatingPillBg : 'transparent',
           borderWidth: 1, borderColor: focused ? P.workspace.activeBorder : 'transparent',
+          ...(ticket && { width: span, left: position.left + (width - span) / 2,
+            height: Math.min(height, 82), bottom: position.bottom + (height - Math.min(height, 82)) / 2,
+            backgroundColor: pressed || hovered ? STUDIO_DAY.blueSoft : P.cardBg, borderColor: focused || hovered ? accent : STUDIO_DAY.blueBorder,
+            borderRadius: 16, boxShadow: '0 4px 14px rgba(32,76,130,.12)', gap: 2 }),
         } : {
           backgroundColor: P.cardBg, flexDirection: 'row' as const,
           paddingHorizontal: compact ? 11 : 16, alignItems: 'center' as const, gap: compact ? 8 : 12,
@@ -82,18 +94,18 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
             <View key={n.nodeId} style={{ flexDirection: 'row', minWidth: 0, flexShrink: 1, alignItems: 'center', gap: width < 360 ? 4 : 6 }}>
               {i === 1 && (
                 <Svg width={arrowWidth} height={short ? 14 : 18} viewBox={`0 0 ${arrowWidth} 18`}>
-                  <Path d={`M1 9 H${arrowWidth - 2} m-4 -3.5 l4 3.5 -4 3.5`} stroke={P.textMuted}
+                  <Path d={`M1 9 H${arrowWidth - 2} m-4 -3.5 l4 3.5 -4 3.5`} stroke={ticket ? accent : P.textMuted}
                     strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" fill="none" />
                 </Svg>
               )}
               {showPortraits && <StudioPortrait alias={n.alias} avatarUrl={n.avatarUrl} size={scale.portrait} />}
-              <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, flexShrink: 1, color: P.workspace.label, fontSize: scale.name,
+              <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, flexShrink: 1, color: ticket ? STUDIO_DAY.blue : P.workspace.label, fontSize: scale.name,
                 lineHeight: short ? 14 : scale.name + 4, fontWeight: '500' }}>
                 {n.displayName}
               </Text>
             </View>
           ))}
-          <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color, maxWidth: '42%', fontSize: Math.max(12, scale.name - 1),
+          <Text fixedSize numberOfLines={1} style={{ ...studioReadingFont, color: color, maxWidth: '42%', fontSize: Math.max(12, scale.name - 1),
             lineHeight: short ? 14 : scale.name + 3, fontWeight: '500' }}>
             {phase}
             {!!item.timeLabel && <Text fixedSize style={{ color: P.textMuted, fontWeight: '400', fontVariant: ['tabular-nums'] }}> · {item.timeLabel}</Text>}
@@ -101,7 +113,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
           <Ionicons name={actionIcon} size={scale.name} color={P.textMuted} />
         </View>
         <Text fixedSize testID="panorama-exchange-outcome" numberOfLines={scale.wrap ? 2 : 1} textBreakStrategy="balanced"
-          style={{ ...studioReadingFont, width: '100%', textAlign: 'center', color: P.text, fontSize: scale.size,
+          style={{ ...studioReadingFont, width: '100%', textAlign: 'center', color: ticket ? STUDIO_DAY.textBright : P.text, fontSize: scale.size,
             lineHeight: scale.size + scale.leading, fontWeight: scale.weight,
             ...(scale.wrap && Platform.OS === 'web' ? { textWrap: 'balance' } : {}) }}>
           {item.summary}

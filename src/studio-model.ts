@@ -11,6 +11,7 @@ import type { HubConfig, HubNode, Session } from './api';
 import { pathTo, type Department, type OrgData } from './org-model';
 import type { Requirement } from './requirements-model';
 import { studioOwnerLookup } from './studio-owner';
+import { plainTextForNotification } from './notify-text';
 
 export const STUDIO_ALL_ORG_ID = '__all__';
 
@@ -51,6 +52,7 @@ export interface StudioMember {
   groupId?: string | null;
   groupName?: string | null;
   statusDetail?: string | null;
+  scheduled?: boolean;
   commits?: number;
   artifactCount?: number;
   faultReason?: string | null;
@@ -363,6 +365,18 @@ export function studioDisplayMembers(members: StudioMember[], showModelInfo: boo
   return showModelInfo ? members : members.map(member => ({ ...member, model: null }));
 }
 
+// A scheduler header alone can exceed the entire caption. Strip it before
+// shortening the task, including when the Hub has clipped the header itself.
+export function studioTaskPreview(task?: string | null) {
+  const raw = task?.trim() ?? '';
+  const header = /^\[scheduled by agent\b[^\]]*(?:\]|$)\s*/i;
+  const body = raw.replace(header, '');
+  return {
+    scheduled: body !== raw,
+    statusDetail: body ? plainTextForNotification(body.slice(0, 320), 80) || null : null,
+  };
+}
+
 /** Merge Hub nodes + live status sessions and filter by the selected organization subtree. */
 export function normalizeStudioMembers(
   nodes: readonly HubNode[],
@@ -424,7 +438,7 @@ export function normalizeStudioMembers(
       grade: extractAuthorizedGrade(n),
       ownerUserId: n.owner_user_id ?? null,
       avatarUrl: n.avatar_url ?? null,
-      statusDetail: sess?.task?.trim() ? sess.task.trim().slice(0, 32) : null,
+      ...studioTaskPreview(sess?.task),
       faultReason,
     });
   }
@@ -450,7 +464,7 @@ export function normalizeStudioMembers(
         model: s.model ?? null,
         progressPct,
         role: s.agent ?? null,
-        statusDetail: s.task?.trim() ? s.task.trim().slice(0, 32) : null,
+        ...studioTaskPreview(s.task),
         faultReason,
       });
     }

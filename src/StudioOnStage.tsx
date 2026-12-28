@@ -50,7 +50,7 @@ export function StudioOnStage({ members, width, online, total, onLocate }: {
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 15, fontWeight: '600' }}>{m.displayName}</Text>
             <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 14 }}>
-              {m.statusDetail?.trim() || t('studio.workNoTask')}
+              {m.statusDetail?.trim() || t(m.scheduled ? 'studio.orgScheduled' : 'studio.workNoTask')}
             </Text>
           </View>
         </Pressable>

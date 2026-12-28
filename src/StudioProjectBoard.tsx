@@ -1,7 +1,7 @@
 // The panorama previews one row. Its expanded grid shares the same task selection.
 import { studioReadingFont } from './studio-typography';
 import { useStudioPalette } from './studio-appearance';
-import type { StudioPalette } from './studio-palette';
+import { STUDIO_DAY, type StudioPalette } from './studio-palette';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { boardFilterMinWidth, boardReturnLabel, filterOffsetReached, filterRestoreReady } from './studio-board-return';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -98,7 +98,7 @@ const BoardCard = memo(function BoardCard({
   onPress: () => void;
 }) {
   const P = useStudioPalette();
-  const W = P.workspace;
+  const W = preview && P.mode === 'light' ? STUDIO_DAY.workspace : P.workspace;
   const { t } = useTranslation();
   const spacious = height >= 140;
   const detail = height >= 158 ? item.groupName || (item.ownerLabel ? item.evidence : null) : null;
@@ -133,7 +133,7 @@ const BoardCard = memo(function BoardCard({
         <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', paddingHorizontal: preview ? 13 : 8,
           paddingVertical: preview ? 10 : 5 }}>
           <Text fixedSize numberOfLines={preview ? 2 : 1}
-            style={{ ...studioReadingFont, color: P.textBright, fontSize: preview && width >= 265 ? 15 : preview ? 14 : 13, lineHeight: preview ? 20 : 18, fontWeight: '400',
+            style={{ ...studioReadingFont, color: preview && P.mode === 'light' ? STUDIO_DAY.text : P.textBright, fontSize: preview && width >= 265 ? 15 : preview ? 14 : 13, lineHeight: preview ? 20 : 18, fontWeight: '400',
               ...(preview && studioReadingFont ? { textWrap: 'balance' } : {}) }}>
             {item.title}
           </Text>
@@ -255,7 +255,7 @@ export default function StudioProjectBoard({
   filterOffset,
 }: StudioProjectBoardProps) {
   const P = useStudioPalette();
-  const W = P.workspace;
+  const W = overview && P.mode === 'light' ? STUDIO_DAY.workspace : P.workspace;
   const { t } = useTranslation();
   const byId = useMemo(() => new Map(members.map(member => [member.nodeId, member])), [members]);
   const ownerFor = (item: StudioRequirementItem) => item.ownerNodeId ? byId.get(item.ownerNodeId) : undefined;

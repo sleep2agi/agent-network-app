@@ -7,6 +7,7 @@ import type { PanoramaPairSelection } from './studio-panorama-interaction';
 // Only a detailed task with verified endpoints can open a record. Never
 // infer an employee identity from an aggregate line or a shared alias.
 export function inspectableRoutes(frame: Pick<ProjectedPanorama3DFrame, 'arcs'>, events: readonly OrgLiveFlowEvent[]) {
+  if (!frame.arcs.length || !events.length) return [];
   const records = new Map(events.map(ev => [ev.task_id, ev]));
   return frame.arcs.filter(arc => {
     const ev = records.get(arc.id);
@@ -14,6 +15,16 @@ export function inspectableRoutes(frame: Pick<ProjectedPanorama3DFrame, 'arcs'>,
     const { fromId, toId } = hubHandoff(ev);
     return fromId === arc.fromNodeId && toId === arc.toNodeId;
   });
+}
+
+// Past the overview, highlight a handoff that can be followed end to end.
+// A line just crossing the screen or ending under the controls is not enough.
+export function visibleExchangeRoutes(frame: ProjectedPanorama3DFrame) {
+  const inside = ({ x, y }: { x: number; y: number }) =>
+    x >= 12 && x <= frame.width - 12 && y >= 12 && y <= frame.height - 58
+      && !(x > frame.width - 398 && y < 50);
+  return frame.arcs.filter(({ points }) =>
+    points.length >= 2 && inside(points[0]) && inside(points[points.length - 1]));
 }
 
 // Match the actual rendered polyline in logical pixels. The caller has
@@ -68,7 +79,7 @@ export function featuredExchange(
   const lines = new Map(frame.arcs.map(edge => ['hub-' + edge.id, edge]));
   // Hover must describe that specific task, even with other handoffs between
   // the same employees. Both the preview and the default use the checks below.
-  const liveFlowEvents = taskId === undefined ? events : events.filter(ev => ev.task_id === taskId);
+  const liveFlowEvents = events.filter(ev => (taskId === undefined || ev.task_id === taskId) && lines.has('hub-' + ev.task_id));
   const feed = buildStudioHandoffFeed({ liveFlowEvents, limit: liveFlowEvents.length });
   let nearby: FeaturedExchange | undefined;
   for (const item of feed) {

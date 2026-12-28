@@ -1,7 +1,6 @@
-import { plainTextForNotification } from './notify-text';
 import { placeStudioSiblings, studioGatewayPair } from './studio-team-presentation';
 import type { OrgData } from './org-model';
-import { compareStudioMembersByGrade, type StudioMember } from './studio-model';
+import { compareStudioMembersByGrade, studioTaskPreview, type StudioMember } from './studio-model';
 
 export interface StudioTeam {
   id: string | null;
@@ -203,16 +202,14 @@ export function describeTeamHierarchyMeta(team: StudioTeam): StudioTeamHierarchy
     ?? team.people.find(m => m.status === 'working');
   // A supervisor can be idle while someone else is handling a task. Keep
   // the name, avatar and task together, even when the Hub clipped a prefix.
-  const raw = workingMember?.statusDetail?.trim() ?? '';
-  const prefix = /^\[scheduled by agent\b[^\]]*(?:\]|$)\s*/i;
-  const detail = plainTextForNotification(raw.replace(prefix, ''), 80);
+  const preview = studioTaskPreview(workingMember?.statusDetail);
   return {
     ...counts,
     directCount: team.direct.length,
     subteamCount: team.children.length,
     activeMember: workingMember ?? null,
-    scheduled: prefix.test(raw),
-    activeTaskPreview: detail ? detail : null,
+    scheduled: !!workingMember?.scheduled || preview.scheduled,
+    activeTaskPreview: preview.statusDetail,
   };
 }
 

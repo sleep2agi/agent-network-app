@@ -20,7 +20,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
-import { compactHeadlineScale, exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers } from './studio-exchange';
+import { compactHeadlineScale, exchangeHeadline, exchangeLabels, exchangePosition, featuredExchange, headlineScale, inspectableRoutes, pairFrame, routeAt, stoppedTransfers, visibleExchangeRoutes } from './studio-exchange';
 import { placePortraits } from './studio-panorama-portraits';
 import { lightPhase, tracePhase, tracePoint } from './studio-starlight';
 
@@ -662,6 +662,11 @@ await test('only an actual transfer with matching endpoint IDs opens a task from
   assert.equal(routeAt([line], -1, 24), undefined);
   assert.equal(routeAt([line, crossing], 34, 13, 'other'), crossing);
   assert.equal(routeAt([line, crossing], 34, 16, 'other'), line);
+  const visible = { ...arc, points: [{ x: 100, y: 100 }, { x: 200, y: 300 }] };
+  const clipped = { ...arc, points: [{ x: -10, y: 100 }, { x: 200, y: 300 }] };
+  const underFilter = { ...arc, points: [{ x: 100, y: 100 }, { x: 910, y: 25 }] };
+  const underZoom = { ...arc, points: [{ x: 100, y: 100 }, { x: 920, y: 570 }] };
+  assert.deepEqual(visibleExchangeRoutes({ ...frame, arcs: [clipped, visible, underFilter, underZoom] }), [visible]);
 });
 
 await test('hover reuses only the same stationary terrain, never a travel pass or a restored bitmap', () => {
@@ -889,6 +894,7 @@ await test('light team footprints follow only their own members and survive zoom
   assert(areas.length > 2);
   assert.equal(areas.length, new Set(areas.map(a => a.id)).size);
   for (const a of areas) {
+    assert.equal(a.working, frame.stars.some(s => s.star.teamId === a.id && s.star.visualStatus === 'working'));
     assert.match(a.path, /^M[Q0-9. -]+Z$/);
     assert(frame.stars.filter(s => s.star.teamId === a.id && !s.star.isUngrouped).length > 1);
   }
@@ -897,6 +903,38 @@ await test('light team footprints follow only their own members and survive zoom
   const zoomed = projectPanorama3DFrame({ scene, paper: true, width: 1240, height: 790, camera: { ...frame.camera, zoom: 1.63 } });
   assert(paperTeams(zoomed).some(a => areas.some(b => a.id === b.id && a.path !== b.path)));
   assert.deepEqual(paperTeams({ ...frame, stars: [frame.stars[0]] }), []);
+});
+
+await test('working filter and zoom offer bounded, clickable live tasks without moving the roster', () => {
+  const { members, orgData, events, requirements } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  // Include obsolete descriptions too. The projected status must win.
+  const liveTasks = new Map(members.map(m => [m.nodeId, '核对班次 ' + m.nodeId]));
+  const base = { scene, camera: PANORAMA_3D_HOME_CAMERA, width: 1350, height: 780, requirements, paper: true };
+  const idle = projectPanorama3DFrame(base);
+  assert.deepEqual(projectPanorama3DFrame({ ...base, liveTasks }).memberLabels, []);
+  assert.deepEqual(projectPanorama3DFrame({ ...base, workOnly: true, liveTasks, paper: false }).memberLabels, []);
+  assert.deepEqual(projectPanorama3DFrame({ ...base, workOnly: true }).memberLabels, []);
+  for (const [zoom, workOnly] of [[1, true], [2.67, false]] as const) {
+    const frame = projectPanorama3DFrame({ ...base, camera: { ...base.camera, zoom }, workOnly, liveTasks });
+    if (workOnly) assert.deepEqual(frame.stars, idle.stars);
+    const cards = frame.memberLabels.filter(m => m.liveTask);
+    assert(cards.length > 0 && cards.length <= 6);
+    for (const card of cards) {
+      assert.equal(card.status, 'working');
+      assert.equal(card.taskChip, liveTasks.get(card.nodeId));
+      assert(card.y + card.h / 2 <= base.height - 58);
+      const hit = hitTestPanorama3D(frame, card.x, card.y);
+      assert(hit.kind === 'star' && hit.liveTask && hit.star.star.nodeId === card.nodeId);
+      for (const other of frame.memberLabels) {
+        if (other === card) continue;
+        assert(Math.abs(other.x - card.x) * 2 >= card.w + other.w || Math.abs(other.y - card.y) * 2 >= card.h + other.h);
+      }
+      for (const [point, radius] of frame.portraits ?? []) {
+        assert(Math.abs(point.x - card.x) >= card.w / 2 + radius || Math.abs(point.y - card.y) >= card.h / 2 + radius);
+      }
+    }
+  }
 });
 
 await test('588 employees start as points, then bounded photos share the map hit test on both themes', () => {

@@ -293,6 +293,8 @@ export interface ProjectedMemberLabel3D {
   nameText: string;
   badgeText: string;
   taskChip: string | null;
+  /** A reported current task opens the worker. A board title alone never does. */
+  liveTask?: Panorama3DStar;
   x: number;
   y: number;
   w: number;
@@ -331,7 +333,7 @@ export interface ProjectedPanorama3DFrame {
 
 export type Panorama3DHitResult =
   | { kind: 'team'; team: ProjectedTeamCluster3D }
-  | { kind: 'star'; star: ProjectedStar3D }
+  | { kind: 'star'; star: ProjectedStar3D; liveTask?: boolean }
   | null;
 
 export interface Panorama3DFocusResult {
@@ -1567,6 +1569,8 @@ export function projectPanorama3DFrame(input: {
   pulsePhase?: number;
   paper?: boolean;
   portraitPriority?: ReadonlySet<string>;
+  liveTasks?: ReadonlyMap<string, string>;
+  workOnly?: boolean;
   docked?: boolean;
   requirements?: readonly StudioRequirementItem[];
 }): ProjectedPanorama3DFrame {
@@ -1784,6 +1788,7 @@ export function projectPanorama3DFrame(input: {
     });
   }
   const paper = input.paper;
+  const workOnly = paper && input.workOnly && !!input.liveTasks?.size;
   // A shared scene can also be used by the night map. Never mutate its names.
   if (paper) {
     for (const td of rawTeams) {
@@ -1801,9 +1806,12 @@ export function projectPanorama3DFrame(input: {
   // just people eligible for a name at this zoom. Reserve the whole bottom
   // strip: the legend and reset/zoom buttons can meet on narrow windows.
   const labelBoxes: LabelBox[] | undefined = paper ? [] : undefined;
-  const paperObstacles: LabelBox[] = paper ? [
+  const paperControls: LabelBox[] = paper ? [
     { x: width / 2, y: height - 29, w: width, h: 58 },
     { x: width - 199, y: 25, w: 398, h: 50 },
+  ] : [];
+  const paperObstacles: LabelBox[] = paper ? [
+    ...paperControls,
     ...stars.map(s => {
       const pad = s.star.visualStatus === 'working' || s.star.isInteracting ? 5 : 1.5;
       const size = 2 * (s.r + pad);
@@ -1828,6 +1836,10 @@ export function projectPanorama3DFrame(input: {
   const priority = (d: ProjectedDomainHeader3D) => d.domain.teamIds.some(id => focusedSubtreeTeamIds.has(id)) ? 1 : 0;
   const ranked = [...domains].sort((a, b) => priority(b) - priority(a) || b.domain.count - a.domain.count);
   for (const d of ranked) {
+    if (workOnly && !d.domain.workingCount) {
+      d.showLabel = false;
+      continue;
+    }
     if (d.domain.coreTeamId) {
       const core = rawTeams.find(t => t.team.id === d.domain.coreTeamId);
       if (core) d.labelY = d.sunY - core.r * 0.76 - 14;
@@ -1917,6 +1929,7 @@ export function projectPanorama3DFrame(input: {
   });
 
   for (const td of labelCandidates) {
+    if (workOnly && !td.team.workingCount) continue;
     if (td.team.isDomainCore && td.team.domainId) {
       // L1 Domain Core is already titled cleanly by the L1 Domain Header right above its D4 Sun!
       td.showLabel = false;
@@ -1969,7 +1982,9 @@ export function projectPanorama3DFrame(input: {
   // 6. Progressive Semantic Zoom Member & Active-Task Labels (Stage 'mid' & 'in'!)
   const memberLabels: ProjectedMemberLabel3D[] = [];
   let portraits: ProjectedPanorama3DFrame['portraits'];
-  if (zoomStage !== 'out') {
+  // In the Working filter the presenter can inspect work without losing
+  // the full map. Keep the regular overview free of member names and photos.
+  if (zoomStage !== 'out' || workOnly) {
     const taskByOwner = new Map<string, string>();
     for (const req of input.requirements ?? []) {
       if (req.ownerNodeId && req.column !== 'done' && !taskByOwner.has(req.ownerNodeId)) {
@@ -1980,7 +1995,10 @@ export function projectPanorama3DFrame(input: {
 
     const candidateStars = stars
       .filter(ps => {
-        if (ps.star.isUngrouped) return false;
+        if (workOnly) return ps.star.visualStatus === 'working' && input.liveTasks?.has(ps.star.nodeId)
+          && (!focusedSubtreeTeamIds.size || focusedSubtreeTeamIds.has(ps.star.teamId))
+          && ps.x >= 8 && ps.x <= width - 8 && ps.y >= 8 && ps.y <= height - 8;
+        if (ps.star.isUngrouped && !(paper && input.liveTasks?.has(ps.star.nodeId))) return false;
         if (focusedSubtreeTeamIds.size > 0) return focusedSubtreeTeamIds.has(ps.star.teamId);
         return ps.x >= 40 && ps.x <= width - 40 && ps.y >= 46 && ps.y <= height - 46;
       })
@@ -1990,6 +2008,10 @@ export function projectPanorama3DFrame(input: {
         return ps.star.gradeRank >= 2 || ps.star.isInteracting || ps.star.visualStatus === 'working';
       })
       .sort((a, b) => {
+        if (paper) {
+          const busy = Number(b.star.visualStatus === 'working') - Number(a.star.visualStatus === 'working');
+          if (busy) return busy;
+        }
         const ga = a.star.gradeRank;
         const gb = b.star.gradeRank;
         if (gb !== ga) return gb - ga;
@@ -2030,7 +2052,16 @@ export function projectPanorama3DFrame(input: {
     }
     // Team titles and active-task labels take precedence over photos.
     const portraitObstacles = [...memberOccupied];
-    if (paper) {
+    if (workOnly) {
+      // A dimmed, idle dot can sit behind a card. Preserve all live people,
+      // handoff endpoints, titles and controls, even in the full-company view.
+      memberOccupied.push(...paperControls);
+      for (const ps of stars) {
+        if (ps.star.visualStatus !== 'working' && !ps.star.isInteracting && ps.star.visualStatus !== 'fault') continue;
+        const size = 2 * (ps.r + 6);
+        memberOccupied.push({ x: ps.x, y: ps.y, w: size, h: size });
+      }
+    } else if (paper) {
       memberOccupied.push(...paperObstacles);
     } else {
       for (const ps of candidateStars) {
@@ -2051,23 +2082,29 @@ export function projectPanorama3DFrame(input: {
 
     const maxExtent = maxPortraitRadius(camera.zoom);
     const maxMemberLabels = zoomStage === 'in' ? 38 : 20;
-    const labelAlpha = smoothstep((camera.zoom - 1.30) / 0.35);
+    const labelAlpha = workOnly ? 1 : smoothstep((camera.zoom - 1.30) / 0.35);
+    let workLabels = 0;
 
     for (const ps of candidateStars) {
       if (memberLabels.length >= maxMemberLabels) break;
       const rawName = ps.star.displayName || ps.star.alias;
       const nameText = rawName.length > 11 ? `${rawName.slice(0, 10)}…` : rawName;
       const badgeText = ps.star.gradeLabel;
-      const taskChip = (zoomStage === 'in' || ps.star.gradeRank >= 2 || ps.star.visualStatus === 'working')
+      const reporting = paper && ps.star.visualStatus === 'working' ? input.liveTasks?.get(ps.star.nodeId) : undefined;
+      const live = reporting && workLabels < 6 ? reporting : null;
+      const taskChip = reporting ? live : (zoomStage === 'in' || ps.star.gradeRank >= 2 || ps.star.visualStatus === 'working')
         ? (taskByOwner.get(ps.star.nodeId) ?? null)
         : null;
       const mainW = Math.ceil(estimateLabelWidth(`${nameText} ${badgeText}`, paper ? 11.2 : 10.2) + 14);
-      const chipW = taskChip ? Math.ceil(estimateLabelWidth(taskChip, paper ? 10.2 : 9.2) + 12) : 0;
+      const chipW = taskChip ? Math.ceil(estimateLabelWidth(taskChip, live ? 12 : paper ? 10.2 : 9.2) + 12) : 0;
       // A short name is more useful than dropping a busy employee just
       // because their second line would overlap a neighbour.
       const tryPlace = (chip: string | null, extent: number) => {
-        const w = Math.max(mainW, chip ? chipW : 0) + (paper ? 9 : 0);
-        const h = paper ? (chip ? 36 : 18) : (chip ? 25 : 14);
+        const badge = !!live && !!chip;
+        const withPortrait = badge && zoomStage === 'out';
+        const w = badge ? Math.min(186, Math.max(132, chipW + 25)) + (withPortrait ? 40 : 0)
+          : Math.max(mainW, chip ? chipW : 0) + (paper ? 9 : 0);
+        const h = badge ? (withPortrait ? 54 : 48) : paper ? (chip ? 36 : 18) : (chip ? 25 : 14);
 
         const cands = [
           { x: ps.x, y: ps.y + extent + h * 0.5 + 5 },
@@ -2098,7 +2135,7 @@ export function projectPanorama3DFrame(input: {
         }
         for (const [index, c] of cands.entries()) {
           if (!overlapsMemberBox(c.x, c.y, w + 4, h + 2)) {
-            const leader = index >= near ? {
+            const leader = index >= near || badge ? {
               x: ps.x, y: ps.y,
               toX: Math.max(c.x - w / 2, Math.min(c.x + w / 2, ps.x)),
               toY: Math.max(c.y - h / 2, Math.min(c.y + h / 2, ps.y)),
@@ -2106,6 +2143,7 @@ export function projectPanorama3DFrame(input: {
             if (leader && labelBoxes?.some(b => Math.abs(b.x - (ps.x + leader.toX) / 2) < (b.w + Math.abs(ps.x - leader.toX)) / 2
               && Math.abs(b.y - (ps.y + leader.toY) / 2) < (b.h + Math.abs(ps.y - leader.toY)) / 2)) continue;
             memberLabels.push({
+              ...(badge ? { liveTask: ps.star } : {}),
               ...(leader ? { leader } : {}),
               nodeId: ps.star.nodeId,
               teamId: ps.star.teamId,
@@ -2123,6 +2161,7 @@ export function projectPanorama3DFrame(input: {
             const rect = { x: c.x, y: c.y, w: w + 4, h: h + 2 };
             memberOccupied.push(rect);
             labelBoxes?.push(rect);
+            if (badge) workLabels++;
             return true;
           }
         }
@@ -2131,7 +2170,9 @@ export function projectPanorama3DFrame(input: {
       if (!tryPlace(taskChip, maxExtent) && !tryPlace(taskChip, ps.r) && paper && taskChip) tryPlace(null, ps.r);
     }
     for (const label of memberLabels) portraitObstacles.push(label);
-    portraits = placePortraits(stars, width, height, camera.zoom, focusedSubtreeTeamIds, portraitObstacles, input.portraitPriority);
+    if (zoomStage !== 'out') {
+      portraits = placePortraits(stars, width, height, camera.zoom, focusedSubtreeTeamIds, portraitObstacles, input.portraitPriority);
+    }
   }
 
   // 7. Project actual handoffs, including a reply to the next seat.
@@ -2260,12 +2301,12 @@ export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y:
       if (Math.abs(t.labelX - x) <= width / 2 + 3) return { kind: 'team', team: t };
     }
   }
+  if (frame.labelBoxes) {
+    const name = frame.memberLabels.find(m => m.alpha > .04 && Math.abs(m.x - x) < m.w / 2 && Math.abs(m.y - y) < m.h / 2);
+    const star = name && frame.stars.find(s => s.star.nodeId === name.nodeId);
+    if (name && star) return name.liveTask ? { kind: 'star', star, liveTask: true } : { kind: 'star', star };
+  }
   if (frame.zoomStage !== 'out') {
-    if (frame.labelBoxes) {
-      const name = frame.memberLabels.find(m => m.alpha > .04 && Math.abs(m.x - x) < m.w / 2 && Math.abs(m.y - y) < m.h / 2);
-      const star = name && frame.stars.find(s => s.star.nodeId === name.nodeId);
-      if (star) return { kind: 'star', star };
-    }
     let bestStar: ProjectedStar3D | null = null;
     let bestDist = Infinity;
     for (const ps of frame.stars) {

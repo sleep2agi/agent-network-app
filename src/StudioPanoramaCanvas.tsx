@@ -8,7 +8,7 @@ import { studioCardContacts } from './studio-chat';
 import { STUDIO_CALL_ACTION_GAP, STUDIO_CALL_TOUCH_TARGET } from './studio-layout';
 import { isAndroidLike } from './wide-layout';
 import { useStudioPalette } from './studio-appearance';
-import type { StudioPalette } from './studio-palette';
+import { STUDIO_DAY, type StudioPalette } from './studio-palette';
 import { headingToTeamCard, panoramaControls, teamCardPosition, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -17,13 +17,14 @@ import { Ionicons } from './icons';
 import { studioEscape } from './studio-focus';
 import { StudioMiniPortrait, StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { StudioHandoffLine } from './StudioHandoffLine';
+import { studioReadingFont } from './studio-typography';
 import { useTranslation } from './i18n-react';
 import { buildStudioHandoffFeed, FLOW_LABELS } from './studio-hud-board-model';
 import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
-import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels, inspectableRoutes, routeAt, pairFrame, stoppedTransfers } from './studio-exchange';
+import { compactFooterCenter, featuredExchange, exchangeHeadline, exchangePosition, exchangeLabels, inspectableRoutes, visibleExchangeRoutes, routeAt, pairFrame, stoppedTransfers } from './studio-exchange';
 import { StudioExchange } from './StudioExchange';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
@@ -65,7 +66,7 @@ import {
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
-import { NIGHT_SKY, PAPER_SKY, STAGE_SKY, stageOpacity, PAPER_DOMAINS, paintBackdrop, paperTeams } from './studio-panorama-atlas';
+import { NIGHT_SKY, PAPER_SKY, STAGE_SKY, stageOpacity, PAPER_DOMAINS, paintBackdrop, paperGrid, paperTeams } from './studio-panorama-atlas';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -466,12 +467,13 @@ function renderObservatoryCanvas2D(
     const secondary = opts.featuredEdgeId && !featured;
     if (secondary) mult *= pairActive ? .38 : day ? .58 : .76;
     const hot = featured || involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? (day ? '185, 92, 29' : '255, 170, 82') : (day ? '23, 108, 160' : onStage ? '74, 221, 255' : '93, 161, 255');
+    const rgb = arc.kind === 'delivery' ? (day ? '200, 86, 9' : '255, 170, 82') : (day ? '22, 93, 215' : onStage ? '74, 221, 255' : '93, 161, 255');
 
     if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
-    ctx.strokeStyle = stopped ? P.rose : `rgba(${rgb}, ${((featured ? .85 : hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
-    ctx.lineWidth = featured ? 2 : hot ? 1.15 : 0.85;
+    const opacity = day ? (featured ? 1 : hot ? .7 : .54) : (featured ? .85 : hot ? .55 : .36);
+    ctx.strokeStyle = stopped ? P.rose : `rgba(${rgb}, ${(opacity * mult).toFixed(3)})`;
+    ctx.lineWidth = day ? (featured ? 2.6 : 1.25) : featured ? 2 : hot ? 1.15 : 0.85;
     if (stopped) {
       ctx.globalAlpha = mult * (featured ? .8 : .45);
       ctx.setLineDash([5, 5]);
@@ -480,6 +482,13 @@ function renderObservatoryCanvas2D(
     ctx.moveTo(arc.points[0].x, arc.points[0].y);
     for (let i = 1; i < arc.points.length; i++) {
       ctx.lineTo(arc.points[i].x, arc.points[i].y);
+    }
+    if (featured && !stopped && !opts.moving && day) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,.93)';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.restore();
     }
     if (featured && !stopped && !opts.moving && !day) {
       ctx.save();
@@ -516,8 +525,10 @@ function renderObservatoryCanvas2D(
   if (mask) {
     ctx.strokeStyle = '#789B96';
     ctx.lineWidth = .9;
-    for (const { leader, alpha } of frame.memberLabels) {
+    for (const { leader, alpha, liveTask } of frame.memberLabels) {
       if (!leader) continue;
+      ctx.strokeStyle = liveTask ? '#067C67' : '#789B96';
+      ctx.lineWidth = liveTask ? 1.35 : .9;
       ctx.globalAlpha = alpha * .8;
       ctx.beginPath();
       ctx.moveTo(leader.x, leader.y);
@@ -558,6 +569,16 @@ function renderObservatoryCanvas2D(
 
     // Reserve the brighter glow for the handoff and explicit selection.
     const focus = endpoint || isSelA || isSelB || isFocusedMember;
+    if (day && s.visualStatus === 'working' && !opts.moving) {
+      // Reuse the existing overlay clock. Status remains visible without motion.
+      ctx.globalAlpha = effAlpha * .18;
+      ctx.fillStyle = P.emeraldStrong;
+      ctx.beginPath();
+      ctx.arc(ps.x, ps.y, drawR + 7, 0, Math.PI * 2);
+      ctx.fill();
+      if (!opts.reviewing && effAlpha > .5) lights.push({ x: ps.x, y: ps.y, r: drawR + 11,
+        phase: lightPhase(s.nodeId), color: P.emeraldStrong, alpha: effAlpha, work: true });
+    }
     const lead = s.gradeRank >= 3;
     if (sprites && s.visualStatus !== 'offline' && (focus || (!opts.moving && (lead || isHot || overview)))) {
       const spriteKey: GlowSpriteKind =
@@ -603,7 +624,7 @@ function renderObservatoryCanvas2D(
         ctx.stroke();
       }
     }
-    if (s.gradeRank >= 3 && s.visualStatus !== 'offline') {
+    if (s.gradeRank >= 3 && s.visualStatus !== 'offline' && !(day && s.visualStatus === 'working')) {
       ctx.fillStyle = '#fff';
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR * 0.65, 0, 2 * Math.PI);
@@ -652,7 +673,7 @@ function renderObservatoryCanvas2D(
     if ((selActive || isFilterHighlight) && !domHot) alpha = pairActive ? .9 : day ? .55 : .34;
     else if (frame.focusedSubtreeTeamIds.size > 0 && !domHot) alpha = 1 - 0.66 * frame.lodT;
 
-    const nameFont = frame.domains.length > 6 && !domHot
+    const nameFont = frame.domains.length > 6 && !domHot && !day
       ? '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
       : '600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const nameStr = d.domain.name;
@@ -665,7 +686,7 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = Math.max(0.08, alpha);
     ctx.font = nameFont;
-    ctx.fillStyle = onStage ? '#F6FAFF' : P.sky ? P.text : day ? '#172F46' : domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.fillStyle = onStage ? '#F6FAFF' : day ? '#142F4E' : P.sky ? P.text : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     if (!opts.moving) ctx.strokeText(nameStr, startX, d.labelY);
     ctx.fillText(nameStr, startX, d.labelY);
@@ -693,15 +714,15 @@ function renderObservatoryCanvas2D(
     if (alpha <= 0.08) continue;
 
     const fs = tm.orgLevel === 3 ? 11.2 : 12.5;
-    const weight = hot ? '600' : '500';
+    const weight = hot || (day && tm.workingCount) ? '600' : '500';
     const namePart = tm.cleanName;
     const countPart = ` ${tm.displayCount}`;
 
     ctx.globalAlpha = alpha;
     ctx.font = `${weight} ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
     ctx.fillStyle = onStage ? (hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#B8D4F3' : '#F0F7FF')
-      : P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text)
-      : day ? (hot ? P.blue : tm.orgLevel === 3 ? '#475F73' : '#253F55') : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+      : day ? (hot ? '#104FB0' : tm.workingCount ? '#006550' : tm.orgLevel === 3 ? '#475F73' : '#253F55')
+      : P.sky ? (hot ? P.cyan : tm.orgLevel === 3 ? P.textSecondary : P.text) : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
     // Avoid measuring and laying out two separate fonts per visible
     // team on every wheel tick. Restore the styled count at rest.
     if (opts.moving) {
@@ -736,7 +757,7 @@ function renderObservatoryCanvas2D(
 
   // 8. Semantic Zoom Stage 'mid' & 'in': Collision-Free Member Names + Grade Badges + Active Task Chips
   for (const ml of frame.memberLabels) {
-    if (ml.alpha <= 0.04) continue;
+    if (ml.alpha <= 0.04 || ml.liveTask) continue;
     if (opts.moving && !ml.taskChip) {
       ctx.globalAlpha = ml.alpha;
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -748,10 +769,10 @@ function renderObservatoryCanvas2D(
     if (day) {
       const y = ml.y - (ml.taskChip ? 7 : 0);
       ctx.globalAlpha = ml.alpha;
-      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       const nameWidth = ctx.measureText(ml.nameText).width;
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#1E3F56';
+      ctx.fillStyle = '#3C566F';
       ctx.fillText(ml.nameText, ml.x - nameWidth / 2 - 8, y);
       ctx.font = '500 9px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.fillStyle = '#556B6E';
@@ -912,7 +933,7 @@ const PanoramaLegend = memo(function PanoramaLegend({ bottom, width, inlineKey, 
           <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
+          <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.mode === 'light' ? STUDIO_DAY.cyan : P.cyan }} />
           <Text style={{ fontSize: inlineKey ? 11.5 : 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
         </View>
       </>}
@@ -945,6 +966,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   onInspectMember, chatAliases, onChat, canCallNode, activeCallNodeId, onCallNode, onDismissInspector, workspace, paused = false, presenting = false,
 }: StudioPanoramaCanvasProps) {
   const P = useStudioPalette();
+  const routeInk = P.mode === 'light' ? STUDIO_DAY : P;
   const sky = presenting && P.mode === 'dark' ? STAGE_SKY : P.sky ?? (P.mode === 'light' ? PAPER_SKY : NIGHT_SKY);
   const W = P.workspace;
   const { t } = useTranslation();
@@ -1064,6 +1086,20 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     return baseFocus.active && !baseFocus.isHoverOnly ? baseFocus.highlightedNodeIds : undefined;
   }, [selection, focusedMemberId, baseFocus]);
 
+  // Derive once per status update, not on every wheel event. Do not promote
+  // a board assignment, a stale snapshot or a previous task to live work.
+  const liveTasks = useMemo(() => {
+    if (P.mode !== 'light' || !onInspectMember || paused || selection.nodeAId || searchQuery.trim()
+      || statusFilter === 'fault' || (!docked && activeDrawerTeamId)) return;
+    const tasks = new Map<string, string>();
+    for (const person of members) {
+      if (person.status !== 'working' || person.faultReason) continue;
+      const detail = person.statusDetail || (person.scheduled ? t('studio.orgScheduled')
+        : statusFilter === 'working' ? t('studio.nodeWorkingLive') : '');
+      if (detail) tasks.set(person.nodeId, detail);
+    }
+    return tasks;
+  }, [P.mode, onInspectMember, paused, selection.nodeAId, searchQuery, statusFilter, docked, activeDrawerTeamId, members, t]);
   const projected = useMemo(
     () =>
       projectPanorama3DFrame({
@@ -1075,9 +1111,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         docked,
         requirements,
         paper: P.mode === 'light',
+        liveTasks,
+        workOnly: statusFilter === 'working',
         portraitPriority,
       }),
-    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode, portraitPriority],
+    [scene, camera, width, height, pulsePhase, docked, requirements, P.mode, portraitPriority, liveTasks, statusFilter],
   );
 
   const frame = useMemo(() => pairFrame(projected, selection), [projected, selection]);
@@ -1098,8 +1136,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const currentMinute = Math.floor(Date.now() / 60_000);
   const latest = useMemo(() => position && featuredExchange(frame, mapEvents, Date.now()),
     [position, frame, mapEvents, currentMinute]);
-  const routes = useMemo(() => !activeDrawerTeamId && !selection.nodeAId && !hasSearchOrFilter && frame.zoomStage === 'out'
-    ? inspectableRoutes(frame, mapEvents) : [], [activeDrawerTeamId, selection.nodeAId, hasSearchOrFilter, frame, mapEvents]);
+  const zoomedRoutes = useMemo(() => P.mode === 'light' && frame.zoomStage !== 'out' && !paused
+    && !activeDrawerTeamId && !hasSearchOrFilter && (!selection.nodeAId || pairSelected)
+    ? visibleExchangeRoutes(frame) : [], [P.mode, frame, paused, activeDrawerTeamId, hasSearchOrFilter, selection.nodeAId, pairSelected]);
+  const zoomedEdge = useMemo(() => zoomedRoutes.length
+    ? featuredExchange({ stars: frame.stars, arcs: zoomedRoutes.filter(arc => !stopped.has(arc.id)) }, mapEvents, Date.now())?.edgeId
+    : undefined, [zoomedRoutes, stopped, frame.stars, mapEvents, currentMinute]);
+  const routes = useMemo(() => !activeDrawerTeamId && !selection.nodeAId && !hasSearchOrFilter
+    ? inspectableRoutes(frame.zoomStage === 'out' ? frame : { arcs: zoomedRoutes }, mapEvents) : [],
+  [activeDrawerTeamId, selection.nodeAId, hasSearchOrFilter, frame, zoomedRoutes, mapEvents]);
   const [overRoute, setOverRoute] = useState<string | null>(null);
   const [previewRoute, setPreviewRoute] = useState<string | null>(null);
   // Let the pointer cross a busy map without turning the headline into a ticker.
@@ -1121,7 +1166,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   // A transient label must never intercept the click that opens the line.
   const labels = useMemo(() => exchange && !preview ? exchangeLabels(frame, exchange, headline ? height - headline.bottom : 0) : [],
     [exchange, frame, headline, height, preview]);
-  const featuredEdgeId = exchange?.edgeId;
+  const featuredEdgeId = exchange?.edgeId ?? zoomedEdge;
   const svgRoute = Platform.OS !== 'web' && featuredEdgeId
     ? frame.arcs.find(a => a.id === featuredEdgeId && !stopped.has(a.id)) : undefined;
   const routeRef = useRef({ routes, featuredEdgeId });
@@ -1390,6 +1435,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       }
       if (hit?.kind === 'star') {
         const star = hit.star.star;
+        if (hit.liveTask && onInspectMember) {
+          setHoveredTeamId(null);
+          onInspectMember(star.nodeId);
+          return;
+        }
         // At macro Zoom Out, clicking a grouped star still smoothly enters its star-system
         if (!star.isUngrouped && frameRef.current.zoomStage === 'out') {
           flyIntoDepartment(star.teamId);
@@ -1420,10 +1470,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [flyIntoDepartment, activeDrawerTeamId, onInspectMember, selection, setSelection, resetToFullPanorama, routes, featuredEdgeId, openExchange],
   );
 
+  const [overWork, setOverWork] = useState<string | null>(null);
   const teamAt = useCallback((x: number, y: number, mouse = false) => {
     const hit = hitTestPanorama3D(frameRef.current, x, y);
+    const work = hit?.kind === 'star' && hit.liveTask ? hit.star.star.nodeId : null;
+    setOverWork(mouse ? work : null);
     const { routes, featuredEdgeId } = routeRef.current;
     setOverRoute(!hit && mouse ? routeAt(routes, x, y, featuredEdgeId)?.id ?? null : null);
+    if (work) return null;
     if (hit?.kind === 'team') return hit.team.team.id;
     return hit?.kind === 'star' && !hit.star.star.isUngrouped ? hit.star.star.teamId : null;
   }, []);
@@ -1625,6 +1679,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     const onPointerLeave = (ev: PointerEvent) => {
       cancelPreview();
+      setOverWork(null);
       setOverRoute(null);
       hoverOrigin = null;
       if (pointers.size || ev.pointerType === 'touch') return;
@@ -1850,7 +1905,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
   const stageCursor =
     Platform.OS === 'web'
-      ? ({ cursor: hoveredTeamId || (overRoute && routes.length) ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
+      ? ({ cursor: hoveredTeamId || overWork || (overRoute && routes.length) ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
       : null;
 
   const stage = (
@@ -1909,8 +1964,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               )}
             </Defs>
             <Rect x={0} y={0} width={width} height={height} fill="url(#v4-bg)" />
+            {P.mode === 'light' && <Path d={paperGrid(width, height)} fill="none" stroke="#3D6397" strokeOpacity={.16} strokeWidth={.85} />}
             {P.mode === 'light' ? paperTeams(frame).map(area => (
-              <Path key={area.id} d={area.path} fill={area.fill} stroke={area.rim} strokeWidth={.8} opacity={.72} />
+              <Path key={area.id} d={area.path} fill={area.fill} stroke={area.rim} strokeWidth={area.working ? 1.5 : .85} opacity={area.working ? .91 : .84} />
             )) : <Path d={frame.ambientDust.map(p => `M${p.x.toFixed(1)} ${p.y.toFixed(1)}h0.6`).join(' ')}
               stroke={P.blue} strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />}
             {P.mode !== 'light' && frame.hierarchyEdges.map((he, idx) => (
@@ -1929,11 +1985,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   <Path
                     d={`M${sp.x1.toFixed(1)},${sp.y1.toFixed(1)} Q${sp.cx.toFixed(1)},${sp.cy.toFixed(1)} ${sp.x2.toFixed(1)},${sp.y2.toFixed(1)}`}
                     fill="none"
-                    stroke={sp.kind === 'delivery' ? P.amber : P.cyan}
+                    stroke={sp.kind === 'delivery' ? routeInk.amber : routeInk.cyan}
                     strokeWidth={0.9}
                     opacity={0.48}
                   />
-                  <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? P.amber : P.cyan} />
+                  <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? routeInk.amber : routeInk.cyan} />
                 </G>
               ))}
               {frame.arcs.map(arc => stopped.has(arc.id) ? (
@@ -1943,17 +1999,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   <Path
                     d={arc.pathD}
                     fill="none"
-                    stroke={arc.kind === 'delivery' ? P.amber : P.cyan}
+                    stroke={arc.kind === 'delivery' ? routeInk.amber : routeInk.cyan}
                     strokeWidth={arc === svgRoute ? 2 : 1}
                     opacity={arc === svgRoute ? .86 : .38}
                   />
                   <Path d={arc.tailPoints.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}
-                    fill="none" stroke={arc.kind === 'delivery' ? P.amber : P.cyan} strokeWidth={1.6} opacity={0.85} />
+                    fill="none" stroke={arc.kind === 'delivery' ? routeInk.amber : routeInk.cyan} strokeWidth={1.6} opacity={0.85} />
                   <Circle cx={arc.headX} cy={arc.headY} r={7} fill="url(#star-light)" />
-                  <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? P.amber : P.cyan} />
+                  <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? routeInk.amber : routeInk.cyan} />
                 </G>
               ))}
-              {frame.labelBoxes && frame.memberLabels.map(({ leader, alpha, nodeId }) => leader && (
+              {frame.labelBoxes && frame.memberLabels.map(({ liveTask, leader, alpha, nodeId }) => !liveTask && leader && (
                 <Line key={`guide-${nodeId}`} x1={leader.x} y1={leader.y} x2={leader.toX} y2={leader.toY}
                   stroke="#789B96" strokeWidth={.9} opacity={alpha * .8} />
               ))}
@@ -1972,7 +2028,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               return (
                 <G key={ps.star.nodeId}>
                 {endpoint ? (
-                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 3.4} stroke={svgRoute?.kind === 'delivery' ? P.amber : P.cyan}
+                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 3.4} stroke={svgRoute?.kind === 'delivery' ? routeInk.amber : routeInk.cyan}
                     strokeWidth={1.45} fill="none" />
                 ) : ps.star.visualStatus === 'working' && (
                   <Circle cx={ps.x} cy={ps.y} r={ps.r + 2} stroke={P.emerald} strokeWidth={1} fill="none" opacity={ps.alpha * dimMult * .45} />
@@ -2015,7 +2071,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   {td.team.displayLabel}
                 </SvgText>
               ))}
-            {frame.labelBoxes && frame.memberLabels.map(m => (
+            {frame.memberLabels.map(({ liveTask, leader, alpha, nodeId }) => liveTask && leader && (
+              <Line key={`work-${nodeId}`} x1={leader.x} y1={leader.y} x2={leader.toX} y2={leader.toY}
+                stroke="#067C67" strokeWidth={1.35} opacity={alpha * .8} />
+            ))}
+            {frame.labelBoxes && frame.memberLabels.filter(m => !m.liveTask).map(m => (
               <G key={`name-${m.nodeId}`} opacity={m.alpha}>
                 <SvgText x={m.x} y={m.y + (m.taskChip ? -3 : 4)} textAnchor="middle" fontSize={11}
                   fontWeight="500" fill={P.textBright}>{`${m.nameText} ${m.badgeText}`}</SvgText>
@@ -2029,6 +2089,30 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
       {/* Zero-footprint non-interactive anchor markers for accessibility & E2E coordinate resolution */}
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height }}>
+        {/* Let the underlying map own drags, taps and pinches, including on
+            the caption. The same projected rectangles reserve space for text,
+            portraits, route clipping and the inspector tap target. */}
+        {frame.memberLabels.map(m => m.liveTask && m.alpha > .04 && (
+          <View key={m.nodeId} testID={`panorama-work-${m.nodeId}`} pointerEvents="none"
+            style={{ position: 'absolute', left: m.x - m.w / 2, top: m.y - m.h / 2, width: m.w, height: m.h,
+              opacity: m.alpha, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 9,
+              backgroundColor: overWork === m.nodeId ? '#EBFFF7' : '#FFFFFF', borderWidth: 1,
+              borderColor: overWork === m.nodeId ? '#078264' : '#8BCDBB',
+              boxShadow: '0 3px 9px rgba(29,75,84,.12)' }}>
+            {frame.zoomStage === 'out' && (
+              <StudioPersonMark alias={m.liveTask.alias} avatarUrl={m.liveTask.avatarUrl} size={32} working />
+            )}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {frame.zoomStage !== 'out' && <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: P.emeraldStrong }} />}
+                <Text numberOfLines={1} fixedSize style={{ ...studioReadingFont, fontSize: 13, lineHeight: 19, fontWeight: '600',
+                  flex: 1, color: '#123F39' }}>{m.nameText}</Text>
+                <Ionicons name="chevron-forward" size={13} color={P.emerald} />
+              </View>
+              <Text numberOfLines={1} fixedSize style={{ ...studioReadingFont, fontSize: 12, lineHeight: 18, color: '#38596A' }}>{m.taskChip}</Text>
+            </View>
+          </View>
+        ))}
         {frame.portraits?.size ? (
           <PanoramaPortraits portraits={frame.portraits}
             selected={selection.nodeAId || focusedMemberId ? portraitPriority : undefined}
@@ -2123,6 +2207,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         >
           {filters.map(f => {
             const active = statusFilter === f.id;
+            const work = active && f.id === 'working' && P.mode === 'light';
             return (
               <Pressable
                 key={f.id}
@@ -2137,9 +2222,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   height: 24,
                   paddingHorizontal: 9,
                   borderRadius: radius.pill,
-                  backgroundColor: active ? P.cyanSoft : 'transparent',
+                  backgroundColor: work ? P.emeraldSoft : active ? P.cyanSoft : 'transparent',
                   borderWidth: active ? 1 : 0,
-                  borderColor: active ? P.cyanBorder : 'transparent',
+                  borderColor: work ? P.emeraldBorder : active ? P.cyanBorder : 'transparent',
                 }}
               >
                 {f.dot && <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: f.dot }} />}

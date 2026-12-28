@@ -2,7 +2,7 @@
 // only paints light over their current positions, without reprojecting the graph.
 import type { ProjectedArc3D } from './studio-panorama-3d';
 
-export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number }
+export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number; work?: boolean }
 export interface Trace {
   arc: ProjectedArc3D; alpha: number; day?: boolean; featured?: boolean;
   headings?: { x: number; y: number; half: number; halfHeight?: number }[];
@@ -41,7 +41,7 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 }
 
 function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured, headings }: Trace, phase: number) {
-  const color = arc.kind === 'delivery' ? (day ? '#B95C1D' : '#FFAA52') : (day ? '#176CA0' : '#5DA1FF');
+  const color = arc.kind === 'delivery' ? (day ? '#C85609' : '#FFAA52') : (day ? '#165DD7' : '#5DA1FF');
   const { x, y } = tracePoint(arc.points, phase);
   const a = arc.points[0], b = arc.points[arc.points.length - 1];
   const span = Math.hypot(b.x - a.x, b.y - a.y);
@@ -165,6 +165,17 @@ export function illuminate(
       ctx.clip(mask, 'evenodd');
     }
     for (const s of sparkle) {
+      if (s.work) {
+        if (seconds === null) continue;
+        const phase = (seconds * .38 + s.phase) % 1;
+        ctx.globalAlpha = s.alpha * (1 - phase) * .7;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r - 8 + phase * 11, 0, Math.PI * 2);
+        ctx.stroke();
+        continue;
+      }
       const wave = Math.sin(seconds === null ? 0 : seconds * (0.85 + s.phase) + s.phase * 6.28);
       const peak = Math.pow(0.5 + wave * 0.5, 6);
       ctx.globalAlpha = s.alpha * (0.15 + 0.85 * peak);

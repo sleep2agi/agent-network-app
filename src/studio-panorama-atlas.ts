@@ -169,13 +169,22 @@ function contours(frame: ProjectedPanorama3DFrame) {
   return paths;
 }
 
-// A quiet wash for each actual group, using the same geometry for Canvas
-// and Android SVG. Tints identify the domain. Status remains on the person.
+// The map keeps the client's white point. A sparse plotting grid and a
+// raised edge distinguish the teams from the space between them.
+export function paperGrid(width: number, height: number) {
+  let path = '';
+  for (let y = 28; y < height; y += 56) {
+    for (let x = 28; x < width; x += 56) path += `M${x - 2} ${y}h4m-2 -2v4`;
+  }
+  return path;
+}
+
 export const PAPER_DOMAINS = {
-  ice: { ink: '#537590', fill: '#E4EFF6', rim: '#CBDDEB' },
-  champagne: { ink: '#746D99', fill: '#ECE9F5', rim: '#D8D3E9' },
-  periwinkle: { ink: '#517D79', fill: '#E3F1ED', rim: '#C8E2DC' },
+  ice: { ink: '#456C9E', fill: '#E4EFFF', rim: '#B4CDEA' },
+  champagne: { ink: '#6368A0', fill: '#EDEDFB', rim: '#C6CAF0' },
+  periwinkle: { ink: '#427489', fill: '#DFEFF6', rim: '#B7D9E6' },
 } as const;
+const workingTeam = { fill: '#CEF3EA', rim: '#61BBA6' };
 
 const directions = Array.from({ length: 20 }, (_, i) => {
   const bearing = Math.PI * i / 10;
@@ -218,7 +227,9 @@ export function paperTeams(frame: ProjectedPanorama3DFrame) {
     for (const [i, p] of curve.entries()) {
       path += `Q${p.x.toFixed(1)} ${p.y.toFixed(1)} ${halfway(p, curve[(i + 1) % curve.length])}`;
     }
-    areas.push({ id, path: path + 'Z', ...PAPER_DOMAINS[people[0].star.domainTint] });
+    // Count direct workers here. A busy child must not light every parent.
+    const working = people.some(p => p.star.visualStatus === 'working');
+    areas.push({ id, path: path + 'Z', working, ...PAPER_DOMAINS[people[0].star.domainTint], ...(working ? workingTeam : {}) });
   }
   return areas;
 }
@@ -227,14 +238,30 @@ export function drawRelief(ctx: CanvasRenderingContext2D, frame: ProjectedPanora
   if (day) {
     if (!frame.teams.length || typeof Path2D === 'undefined') return;
     ctx.save();
+    if (!moving) {
+      ctx.strokeStyle = 'rgba(61,99,151,.16)';
+      ctx.lineWidth = .85;
+      ctx.stroke(new Path2D(paperGrid(frame.width, frame.height)));
+    }
     for (const area of paperTeams(frame)) {
       const path = new Path2D(area.path);
-      ctx.globalAlpha = .72;
+      if (!moving) {
+        ctx.save();
+        ctx.translate(0, area.working ? 4 : 2);
+        ctx.fillStyle = area.rim;
+        ctx.globalAlpha = .44;
+        ctx.fill(path);
+        ctx.restore();
+      }
+      ctx.globalAlpha = area.working ? .91 : .84;
       ctx.fillStyle = area.fill;
       ctx.fill(path);
       if (!moving) {
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 4;
+        ctx.stroke(path);
         ctx.strokeStyle = area.rim;
-        ctx.lineWidth = .8;
+        ctx.lineWidth = area.working ? 1.5 : .85;
         ctx.stroke(path);
       }
     }

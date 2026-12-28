@@ -112,6 +112,23 @@ test('org switcher builds All Networks + hierarchical paths including TMAI / MES
   assert.equal(filterStudioOrgOptions(options, 'ANet').map(o => o.id).join(','), 'dept_anet,dept_client');
 });
 
+test('Studio removes long scheduler headers before shortening either kind of working session', () => {
+  const header = '[scheduled by agent schedule-owner (n_1234567890)]';
+  for (const nodes of [[sampleNodes[0]], []]) {
+    const worker = (task: string) =>
+      normalizeStudioMembers(nodes, [{ ...sampleSessions[0], task }], sampleOrg, STUDIO_ALL_ORG_ID)[0];
+    const active = worker(header + '  **核对夜班产能**');
+    assert.equal(active.scheduled, true);
+    assert.equal(active.statusDetail, '核对夜班产能');
+    const clipped = worker(header.slice(0, 32));
+    assert.equal(clipped.scheduled, true);
+    assert.equal(clipped.statusDetail, null);
+    assert.equal(worker('[A17] 检查首件').statusDetail, '[A17] 检查首件');
+    assert.equal(worker('交付结果 ' + header).scheduled, false);
+    assert.equal(worker('好'.repeat(100)).statusDetail, '好'.repeat(80) + '…');
+  }
+});
+
 test('registered stars reflect the task stream even while heartbeats report idle', () => {
   const n = sampleNodes[0];
   const down: Session = {

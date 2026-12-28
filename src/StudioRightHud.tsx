@@ -4,6 +4,7 @@ import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { studioRailFont, studioReadingFont } from './studio-typography';
 import { formatRuntimeBrandLabel } from './runtime-brand';
 import { useStudioPalette } from './studio-appearance';
+import { STUDIO_DAY } from './studio-palette';
 import { createElement, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { scrollFeed, updateFeed, type FeedAnchor } from './studio-feed-anchor';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -352,6 +353,8 @@ export default function StudioRightHud({
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const readingRail = !externalSnapshot && !inspector;
+  const daylight = !externalSnapshot && P.mode === 'light';
+  const ink = daylight ? STUDIO_DAY : P;
   const roomy = readingRail && width >= 380;
   const active = useMemo(() => topology.allNodes.filter(node => node.member.status === 'working'), [topology.allNodes]);
   const byId = useMemo(() => new Map(topology.allNodes.map(node => [node.nodeId, node])), [topology.allNodes]);
@@ -411,7 +414,7 @@ export default function StudioRightHud({
     borderLeftWidth: wide ? 1 : 0,
     borderTopWidth: wide ? 0 : 1,
     borderColor: P.border,
-    backgroundColor: readingRail ? P.railBg : W.surface,
+    backgroundColor: daylight ? P.cardBg : readingRail ? P.railBg : W.surface,
   };
 
   const workTeam = (id: string | null) => id ? teamNames?.get(id) : t('studio.panoramaUngrouped');
@@ -435,16 +438,16 @@ export default function StudioRightHud({
     const brand = formatRuntimeBrandLabel(runtime);
     const teamAndRole = [affiliation, node.member.role].filter(Boolean).join(' · ')
       || (!brand && node.alias !== node.displayName ? node.alias : '');
-    const font = studioRailFont;
-    const heading = { ...font, color: P.textBright, fontSize: 15, lineHeight: 22, fontWeight: '600' } as const;
+    const font = daylight ? studioReadingFont : studioRailFont;
+    const heading = { ...font, color: ink.textBright, fontSize: 15, lineHeight: 22, fontWeight: '600' } as const;
     const note = { ...font, color: W.secondary, fontSize: 13, lineHeight: 19 } as const;
     const section = { borderTopWidth: 1, borderColor: P.border, paddingTop: 15, gap: 8 };
     const statusBadgeColor = node.isFaulted ? P.fault : node.isWorkingLive ? W.success : W.secondary;
     const current = node.member.statusDetail?.trim();
-    const primaryInk = P.railBg;
+    const primaryInk = daylight ? STUDIO_DAY.cardBg : P.railBg;
 
     return (
-      <View testID={testID} style={[hudContainerStyle, { backgroundColor: P.railBg }]}>
+      <View testID={testID} style={[hudContainerStyle, { backgroundColor: daylight ? P.cardBg : P.railBg }]}>
         <ScrollView key={node.nodeId} style={{ flex: 1 }}
           contentContainerStyle={{ paddingHorizontal: wide && width >= 380 ? 22 : 16, paddingBottom: 24 }}>
         <View testID="studio-inspector-drawer" accessibilityLabel={t('studio.inspectorTitle')} style={{ gap: 16 }}>
@@ -501,8 +504,8 @@ export default function StudioRightHud({
           </View>
 
           {!externalSnapshot && node.member.status === 'working' && (
-            <Text testID="studio-inspector-current" style={{ ...font, color: current ? P.text : W.secondary, fontSize: 15, lineHeight: 23 }}>
-              {current || t('studio.workNoTask')}
+            <Text testID="studio-inspector-current" style={{ ...font, color: current ? ink.text : W.secondary, fontSize: 15, lineHeight: 23 }}>
+              {current || t(node.member.scheduled ? 'studio.orgScheduled' : 'studio.workNoTask')}
             </Text>
           )}
           {(onChat || onCall || onOpenFullChat) && !externalSnapshot && (() => {
@@ -516,7 +519,7 @@ export default function StudioRightHud({
                         accessibilityLabel={t('studio.dispatchTo', { name: node.member.alias })} onPress={onChat}
                         style={({ pressed, hovered, focused }: InspectorInteraction) => ({
                           flex: 1, minWidth: 0, borderRadius: radius.control, minHeight: 44, paddingHorizontal: tightActions ? 8 : 12,
-                          backgroundColor: P.textBright, opacity: pressed ? .72 : hovered || focused ? .9 : 1,
+                          backgroundColor: daylight ? ink.blue : P.textBright, opacity: pressed ? .72 : hovered || focused ? .9 : 1,
                           flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: tightActions ? 5 : 7,
                         })}>
                         <Ionicons name="chatbubble-outline" size={16} color={primaryInk} />
@@ -531,8 +534,8 @@ export default function StudioRightHud({
                       const isConnected = callStatus === 'connected';
                       const isDialing = callStatus === 'dialing';
                       const isFailed = callStatus === 'failed';
-                      const bg = isConnected ? P.emeraldSoft : isFailed ? P.amberSoft : isDialing ? P.inputBg : P.cardElevatedBg;
-                      const fg = isConnected ? W.success : isFailed ? W.attention : isDialing ? P.textSecondary : P.text;
+                      const bg = isConnected ? P.emeraldSoft : isFailed ? P.amberSoft : isDialing ? P.inputBg : daylight ? ink.blueSoft : P.cardElevatedBg;
+                      const fg = isConnected ? W.success : isFailed ? W.attention : isDialing ? P.textSecondary : daylight ? ink.blue : P.text;
                       const iconName = isConnected ? 'call' : isFailed ? 'refresh-outline' : 'call-outline';
                       const labelKey = isConnected ? 'studio.call.connected' : isDialing ? 'studio.call.calling' : isFailed ? 'studio.call.retry' : 'studio.call.voiceCall';
                       return (
@@ -693,12 +696,12 @@ export default function StudioRightHud({
   const trend = activity?.peak ? (
     <View accessible testID="studio-minute-trend" style={{ flex: 1 }}
       accessibilityLabel={t('studio.hudMinuteCounts', { counts: activity.counts.join(', ') })}>
-      <MinuteTrend counts={activity.counts} peak={activity.peak} compact={narrowRail} color={degraded ? W.attention : W.bar} />
+      <MinuteTrend counts={activity.counts} peak={activity.peak} compact={narrowRail} color={degraded ? W.attention : daylight ? ink.cyan : W.bar} />
     </View>
   ) : null;
-  const railFont = readingRail ? studioRailFont : studioReadingFont;
+  const railFont = readingRail && !daylight ? studioRailFont : studioReadingFont;
   const actionStyle = { ...railFont, color: P.textSecondary, fontSize: roomy ? 13 : 12, fontWeight: '400' } as const;
-  const titleStyle = { ...railFont, color: P.text, flexShrink: 1, fontSize: roomy ? 17 : readingRail ? 16 : 13, fontWeight: '600', lineHeight: 24 } as const;
+  const titleStyle = { ...railFont, color: ink.text, flexShrink: 1, fontSize: roomy ? 17 : readingRail ? 16 : 13, fontWeight: '600', lineHeight: 24 } as const;
   const compactCard = readingRail
     ? { paddingTop: roomy ? 20 : 15, paddingBottom: roomy ? 14 : 10, gap: 8, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }
     : { ...glassCardStyle, paddingVertical: 12, gap: 8 };
@@ -734,7 +737,8 @@ export default function StudioRightHud({
     <View testID="studio-working-now" style={compactCard}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
         <Text style={titleStyle}>{t(degraded ? 'studio.lastWorking' : 'studio.workNow')}</Text>
-        <Text dense style={{ ...railFont, color: degraded ? W.attention : P.textSecondary, fontWeight: '500',
+        <Text dense style={{ ...railFont, color: degraded ? W.attention : daylight ? W.success : P.textSecondary, fontWeight: '500',
+          ...(daylight && !degraded && { backgroundColor: P.emeraldSoft, borderRadius: radius.item, paddingHorizontal: 7 }),
           fontSize: 14, lineHeight: 22, fontVariant: ['tabular-nums'] }}>{active.length}</Text>
         <View style={{ flex: 1 }} />
         {active.length > previewSize ? (
@@ -749,7 +753,7 @@ export default function StudioRightHud({
       <View>
         {(showRoster ? active : active.slice(0, previewSize)).map(({ member, nodeId }, index) => {
           const group = workTeam(member.departmentId);
-          const detail = member.statusDetail?.trim() || t('studio.workNoTask');
+          const detail = member.statusDetail?.trim() || t(member.scheduled ? 'studio.orgScheduled' : 'studio.workNoTask');
           return (
             <Pressable key={nodeId} testID={`studio-working-${nodeId}`} accessibilityRole="button"
               onPress={() => onLocateMember(nodeId)}
@@ -767,13 +771,13 @@ export default function StudioRightHud({
               ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={roomy ? 38 : readingRail ? 34 : 30} working />}
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text dense numberOfLines={1} style={{ ...railFont, color: P.text, fontSize: roomy ? 15 : 14, lineHeight: 21,
+                  <Text dense numberOfLines={1} style={{ ...railFont, color: ink.text, fontSize: roomy ? 15 : 14, lineHeight: 21,
                     fontWeight: '500', flex: 1 }}>{member.displayName}</Text>
                   {group && !member.displayName.startsWith(group + '·') ? (
                     <Text dense numberOfLines={1} style={{ ...railFont, maxWidth: '43%', color: P.textMuted, fontSize: 12, lineHeight: 18 }}>{group}</Text>
                   ) : null}
                 </View>
-                <Text dense numberOfLines={showRoster ? 3 : 1} style={{ ...railFont, color: member.statusDetail?.trim() ? P.textSecondary : P.textMuted, fontWeight: '400', fontSize: roomy ? 14 : 13, lineHeight: 21 }}>{detail}</Text>
+                <Text dense numberOfLines={showRoster ? 3 : 1} style={{ ...railFont, color: member.statusDetail?.trim() ? ink.textSecondary : ink.textMuted, fontWeight: '400', fontSize: roomy ? 14 : 13, lineHeight: 21 }}>{detail}</Text>
               </View>
             </Pressable>
           );
@@ -895,7 +899,7 @@ export default function StudioRightHud({
               <Text dense style={{ ...railFont, fontSize: roomy ? 13 : 12, color: P.textSecondary }}>{t('studio.hudStaffOnline')}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5 }}>
                 <Text dense style={{ ...railFont, fontSize: roomy ? 26 : 22, color: P.text,
-                  fontVariant: ['tabular-nums'], fontWeight: '500' }}>{metrics.onlineCount}</Text>
+                  fontVariant: ['tabular-nums'], fontWeight: '500', ...(daylight && { color: ink.text }) }}>{metrics.onlineCount}</Text>
                 <Text dense style={{ ...railFont, fontSize: 13, color: P.textSecondary,
                   fontVariant: ['tabular-nums'] }}>/ {metrics.totalMembers}</Text>
               </View>
@@ -908,7 +912,7 @@ export default function StudioRightHud({
                 </Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text dense accessibilityLabel={activity.total ? t('studio.hudStreamCount', { count: activity.total }) : t('studio.hudNoRecords')}
-                    style={{ ...railFont, color: P.text, fontVariant: ['tabular-nums'],
+                    style={{ ...railFont, color: daylight && activity.total && !degraded ? ink.blue : P.text, fontVariant: ['tabular-nums'],
                       fontSize: activity.total ? (roomy ? 26 : 22) : 14, fontWeight: '500' }}>
                     {activity.total || t('studio.hudNoRecords')}
                   </Text>
