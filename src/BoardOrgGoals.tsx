@@ -33,6 +33,7 @@ export default function BoardOrgGoals({ cfg, catalog, project, narrow, children 
   cfg: HubConfig; catalog: Catalog; project?: RequirementProject; narrow: boolean; children?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const styles = makeStyles();
   const network = cfg.networkId;
   const [data, setData] = useState<BoardGoals | null>(catalog?.goals ?? null);
   const [error, setError] = useState(false);
@@ -123,6 +124,7 @@ export default function BoardOrgGoals({ cfg, catalog, project, narrow, children 
 
 function GoalDetail({ cfg, network, entry, name }: { cfg: HubConfig; network: string; entry: BoardGoal; name: string }) {
   const { t } = useTranslation();
+  const styles = makeStyles();
   const [detail, setDetail] = useState<OrgGoalDetail | null>();
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -148,7 +150,7 @@ function GoalDetail({ cfg, network, entry, name }: { cfg: HubConfig; network: st
   </View>;
 }
 
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   bar: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, marginBottom: spacing.sm },
   summary: { flex: 1, minWidth: 0, gap: 3 },
