@@ -397,8 +397,8 @@ export default function AgentCall(props: CallProps & {
       label={props.desktop && (stage === 'live' ? width >= 720 : width >= 380) && t('voice.expand')}
       title={t('call.fullscreen.expand')} onPress={() => switchViewMode('fullscreen')} />
   );
-  const stopQueueTask = async (item: CallQueueItem) => {
-    if (item.direction !== 'inbound' || !item.taskId) return;
+  const stopQueueTask = async (item: CallQueueItem): Promise<boolean> => {
+    if (item.direction !== 'inbound' || !item.taskId) return false;
     let stopped = false;
     if (item.status === 'working' && c.nodeId) {
       const inspected = await fetchTaskInspection(props.cfg, item.taskId).catch(() => ({ task: null, diagnostic: null }));
@@ -422,10 +422,11 @@ export default function AgentCall(props: CallProps & {
       if (recalled.ok) stopped = true;
     }
     if (stopped) {
-      session?.taskQueue.ingestTaskCompleted(item.taskId, 'error');
+      session?.taskQueue.ingestTaskCompleted(item.taskId, 'cancelled');
       props.onRefresh();
     }
     void session?.taskQueue.reconcileNow();
+    return stopped;
   };
   const locateQueueTask = (taskId: string) => {
     switchViewMode('bar');

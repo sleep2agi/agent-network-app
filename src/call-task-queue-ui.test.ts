@@ -4,9 +4,11 @@ import { CallSession, type LiveView } from './call-session';
 import type { CallSpeech } from './call-media';
 import type { CallTarget, CallTransport } from './call-tasks';
 import {
+  CallTaskQueue,
   formatQueueTiming,
   formatQueueActivity,
   groupCallQueueItems,
+  isCancelledCallTask,
   isInboundStoppable,
   resolveCallQueueLayout,
   type CallQueueItem,
@@ -58,6 +60,8 @@ check('call activity keeps counts and real progress without raw tool output or r
   const active = { ...baseItem, stageDetail: 'File ../../.gemini/example.txt', stepCount: 19 };
   assert.equal(formatQueueActivity(active), '已调用工具 19 次');
   assert.equal(formatQueueActivity({ ...active, progress: 0 }, 'en'), 'Tool calls: 19 · 0%');
+  assert.equal(formatQueueActivity({ ...active, progress: 62 }, 'zh', 'compact'), '工具 19 次 · 62%');
+  assert.equal(formatQueueActivity({ ...active, progress: 0 }, 'en', 'compact'), 'Tool calls: 19 · 0%');
   assert.equal(formatQueueActivity({ ...active, stage: 'responding', progress: 68 }), '正在回复 · 68%');
   assert.equal(formatQueueActivity({ ...active, status: 'queued', stepCount: null }), '');
   assert.equal(formatQueueActivity({ ...active, status: 'done' }), '');
@@ -82,6 +86,31 @@ check('formatQueueTiming distinguishes started elapsed vs queued wait vs complet
   const doneItem: CallQueueItem = { ...baseItem, taskId: 't_d', status: 'done', completedAtMs: baseItem.startedAtMs! + 45_000 };
   const dZh = formatQueueTiming(doneItem, now, 'zh');
   assert.ok(dZh.includes('结束 · 用时 00:45'), `expected done duration 00:45, got: ${dZh}`);
+  const undated = { ...doneItem, completedAtMs: null };
+  assert.equal(formatQueueTiming(undated, now), formatQueueTiming(undated, now + 60_000));
+  assert.match(formatQueueTiming(undated, now), /创建$/);
+  assert.match(formatQueueTiming({ ...baseItem, startedAtMs: null }, now, 'en'), /created$/);
+});
+
+check('stopping one task keeps its history separate from failures, even before a Hub refresh', () => {
+  const queue = new CallTaskQueue({ target: {
+    cfg: { networkId: 'net_1', serverUrl: 'https://hub.example', token: 'test', username: 'admin' },
+    nodeId: 'n_pigeon', alias: '通信鸽',
+  } });
+  queue.ingestLocalSubmit('first', 'Check the plan', false);
+  queue.ingestLocalSubmit('next', 'Check inventory', true);
+  queue.ingestTaskCompleted('first', 'cancelled');
+  queue.ingestTaskCompleted('first', 'error');
+  const { inboundActive, recentDone } = groupCallQueueItems(queue.getSnapshot().items);
+  assert.deepEqual(inboundActive.map(item => item.taskId), ['next']);
+  assert.equal(recentDone.length, 1);
+  assert.ok(isCancelledCallTask(recentDone[0]));
+  assert.ok(isCancelledCallTask({ ...recentDone[0], rawStatus: 'canceled' }));
+  assert.ok(!isInboundStoppable(recentDone[0]));
+  queue.ingestTaskCompleted('next', 'error');
+  const ended = groupCallQueueItems(queue.getSnapshot().items).recentDone;
+  assert.deepEqual(ended.filter(item => !isCancelledCallTask(item)).map(item => item.taskId), ['next']);
+  queue.close();
 });
 
 // 2. Grouping & tiered action boundary (outbound is strictly read-only)

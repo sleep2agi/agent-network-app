@@ -5,12 +5,15 @@
 // Zero console.*, zero fontWeight > '600', zero raw Modal overlay.
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import AliasAvatar from './AliasAvatar';
 import {
+  formatQueueClock,
   formatQueueDuration,
   formatQueueActivity,
   formatQueueTiming,
   groupCallQueueItems,
   isInboundStoppable,
+  isCancelledCallTask,
   type CallQueueItem,
   type CallTaskQueueSnapshot,
 } from './call-task-queue';
@@ -18,14 +21,23 @@ import { fullTextTitleRef } from './full-text-title';
 import { registerTranslations } from './i18n';
 import { useTranslation } from './i18n-react';
 import { Ionicons } from './icons';
+import { stripInlineMarkdown } from './notify-text';
 import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
 
 registerTranslations({
   'call.queue.title': ['通话任务', 'Tasks'],
+  'call.queue.fallbackTitle': ['后台任务', 'Background task'],
   'call.queue.empty': ['当前没有后台任务', 'No background tasks yet'],
   'call.queue.selfNode': ['本节点', 'This node'],
-  'call.queue.groupOutbound': ['外派至其他节点', 'Dispatched to other nodes'],
+  'call.queue.sentTo': ['转交给 {name}', 'Assigned to {name}'],
+  'call.queue.runningNow': ['{n} 项执行中', '{n} running'],
+  'call.queue.waitingNow': ['{n} 项排队', '{n} queued'],
+  'call.queue.startAt': ['{time} 开始', 'Started {time}'],
+  'call.queue.enterAt': ['{time} 入队', 'Queued {time}'],
+  'call.queue.createdAt': ['{time} 创建', 'Created {time}'],
+  'call.queue.failedCount': ['失败 {n}', '{n} failed'],
+  'call.queue.openSource': ['查看原消息', 'View source'],
   'call.queue.groupDone': ['最近结束', 'Recently finished'],
   'call.queue.legacyNotice': ['仅显示本次通话', 'This call only'],
   'call.queue.summaryPrefix': ['后台队列 {n}', 'Queue {n}'],
@@ -42,6 +54,7 @@ registerTranslations({
   'call.queue.stopConfirmTitle': ['确认停止该任务？', 'Stop this task?'],
   'call.queue.stopConfirm': ['确认停止', 'Confirm stop'],
   'call.queue.stopCancel': ['取消', 'Cancel'],
+  'call.queue.stopUnconfirmed': ['未能确认停止，请查看最新状态。', 'Stop unconfirmed. Check the current status.'],
   'call.queue.stopping': ['正在停止…', 'Stopping…'],
   'call.queue.originMsg': ['原消息', 'Source'],
   'call.queue.openChat': ['查看会话', 'Open chat'],
@@ -63,14 +76,13 @@ function useSecondTick(active: boolean): number {
 }
 
 function statusMeta(item: CallQueueItem, t: (k: string, p?: Record<string, string | number>) => string) {
-  const cancelled = item.status === 'error' && (item.rawStatus === 'cancelled' || item.rawStatus === 'canceled');
   if (item.status === 'working') return { color: colors.running, label: t('call.queue.statusWorking'), icon: 'ellipse' as const };
   if (item.status === 'queued') {
     const label = item.queuePosition ? t('call.queue.statusQueuedPos', { pos: item.queuePosition }) : t('call.queue.statusQueued');
     return { color: colors.blocked, label, icon: 'time-outline' as const };
   }
   if (item.status === 'done') return { color: colors.running, label: t('call.queue.statusDone'), icon: 'checkmark-circle' as const };
-  if (cancelled) return { color: colors.textMuted, label: t('call.queue.statusCancelled'), icon: 'ban-outline' as const };
+  if (isCancelledCallTask(item)) return { color: colors.textMuted, label: t('call.queue.statusCancelled'), icon: 'ban-outline' as const };
   return { color: colors.failed, label: t('call.queue.statusError'), icon: 'alert-circle-outline' as const };
 }
 
@@ -178,7 +190,12 @@ export function CallSpotlightCard({
   );
 }
 
-/** Grouped 5-element queue board used in phone drawer and desktop/landscape right pane. */
+// React Native Web also reports pointer and keyboard focus on Pressable.
+function highlighted({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) {
+  return pressed || hovered || focused;
+}
+
+/** The phone drawer and the desktop rail share one queue and the same controls. */
 export function CallQueuePanel({
   snapshot,
   onClose,
@@ -188,125 +205,190 @@ export function CallQueuePanel({
 }: {
   snapshot?: CallTaskQueueSnapshot;
   onClose(): void;
-  onStopTask(item: CallQueueItem): Promise<void> | void;
+  onStopTask(item: CallQueueItem): Promise<boolean>;
   onLocateTask(taskId: string): void;
   onOpenTargetChat(targetAlias: string): void;
 }) {
   const { t, language } = useTranslation();
+  const lang = language === 'en' ? 'en' : 'zh';
   const [confirmStopId, setConfirmStopId] = useState<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(true);
   const items = snapshot?.items ?? [];
-  const hasActive = (snapshot?.summary.activeCount ?? 0) > 0;
-  const now = useSecondTick(items.length > 0 && hasActive);
-  const groups = groupCallQueueItems(items);
-  const sections: { key: string; title: string; rows: CallQueueItem[] }[] = [
-    { key: 'inbound', title: '', rows: groups.inboundActive },
-    { key: 'outbound', title: t('call.queue.groupOutbound'), rows: groups.outboundActive },
-    { key: 'done', title: t('call.queue.groupDone'), rows: groups.recentDone },
-  ].filter(sec => sec.rows.length > 0);
+  const summary = snapshot?.summary;
+  const now = useSecondTick(!!summary?.activeCount);
+  const { inboundActive, outboundActive, recentDone } = groupCallQueueItems(items);
+  const failed = recentDone.filter(row => row.status === 'error' && !isCancelledCallTask(row)).length;
+  const counts = [
+    summary?.workingCount ? t('call.queue.runningNow', { n: summary.workingCount }) : '',
+    summary?.queuedCount ? t('call.queue.waitingNow', { n: summary.queuedCount }) : '',
+  ].filter(Boolean).join(' · ');
 
   const handleConfirmStop = async (item: CallQueueItem) => {
+    if (stoppingId || !isInboundStoppable(item)) return;
     setStoppingId(item.taskId);
-    try { await onStopTask(item); }
-    finally {
+    setUnconfirmedId(null);
+    try {
+      if (!await onStopTask(item)) setUnconfirmedId(item.taskId);
+    } catch {
+      setUnconfirmedId(item.taskId);
+    } finally {
       setStoppingId(cur => (cur === item.taskId ? null : cur));
       setConfirmStopId(cur => (cur === item.taskId ? null : cur));
     }
   };
 
+  const row = (item: CallQueueItem) => {
+    const meta = statusMeta(item, t);
+    const outbound = item.direction === 'outbound';
+    const target = outbound ? t('call.queue.sentTo', { name: item.targetAlias }) : item.targetAlias || t('call.queue.selfNode');
+    const title = stripInlineMarkdown(item.title) || t('call.queue.fallbackTitle');
+    const timing = formatQueueTiming(item, now, lang);
+    const open = () => outbound ? onOpenTargetChat(item.targetAlias) : onLocateTask(item.taskId);
+    const action = t(outbound ? 'call.queue.openChat' : 'call.queue.openSource');
+    const actionId = outbound ? `call-queue-chat-${item.taskId}` : `call-queue-locate-${item.taskId}`;
+    const recent = item.status === 'done' || item.status === 'error';
+    const avatar = <AliasAvatar alias={item.targetAlias} size={recent ? 24 : 30} borderless fixedSize />;
+    const label = [action, target, title].join(' · ');
+
+    if (recent) {
+      const stateColor = item.status === 'done' ? colors.textSecondary : meta.color;
+      return (
+        <View key={item.taskId} testID={`call-queue-row-${item.taskId}`}>
+          <Pressable testID={actionId} accessibilityRole="button" onPress={open}
+            accessibilityLabel={[label, meta.label, timing].join(' · ')} ref={fullTextTitleRef(label)}
+            style={state => [st.historyRow, highlighted(state) && { backgroundColor: colors.rowHover }]}>
+            {avatar}
+            <View style={st.historyBody}>
+              <View style={st.rowTop}>
+                <Text dense numberOfLines={1} style={[st.historyTitle, { color: colors.text }]}>{title}</Text>
+                <View style={st.state}>
+                  <Ionicons name={meta.icon} size={14} color={stateColor} />
+                  <Text dense style={[st.stateText, { color: stateColor }]}>{meta.label}</Text>
+                </View>
+              </View>
+              <View style={st.historyMeta}>
+                <Text dense numberOfLines={1} style={[st.historyOwner, { color: colors.textSecondary }]}>{target}</Text>
+                <Text dense style={[st.taskTime, { color: colors.textMuted }]}>{timing}</Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      );
+    }
+
+    const detail = formatQueueActivity(item, lang, 'compact');
+    const start = item.startedAtMs ?? item.createdAtMs;
+    const stamp = t(item.status === 'queued' ? 'call.queue.enterAt'
+      : item.startedAtMs != null ? 'call.queue.startAt' : 'call.queue.createdAt', { time: formatQueueClock(start).slice(0, 5) });
+    const stoppable = isInboundStoppable(item);
+    const confirming = confirmStopId === item.taskId && stoppable;
+    const isStopping = stoppingId === item.taskId;
+    return (
+      <View key={item.taskId} testID={`call-queue-row-${item.taskId}`}
+        style={[st.taskRow, { borderBottomColor: colors.border }]}>
+        <View style={st.rowTop}>
+          {avatar}
+          <Text testID={outbound ? 'call-queue-target-outbound' : 'call-queue-target-self'} dense
+            numberOfLines={1} ref={fullTextTitleRef(target)}
+            style={[st.destination, { color: colors.text }]}>{target}</Text>
+          <View style={st.state} ref={fullTextTitleRef(timing)}>
+            <Ionicons name={meta.icon} size={item.status === 'working' ? 8 : 14} color={meta.color} />
+            <Text dense style={[st.stateText, { color: meta.color }]}>{meta.label}</Text>
+            <Text dense testID={`call-queue-duration-${item.taskId}`} style={[st.elapsed, { color: colors.textSecondary }]}>
+              {formatQueueDuration(now - start)}
+            </Text>
+          </View>
+        </View>
+        <Text style={[st.taskTitle, { color: colors.text }]}>{title}</Text>
+        <ProgressStrip item={item} />
+        {stoppable && !confirming && unconfirmedId === item.taskId && (
+          <Text dense accessibilityRole="alert" style={[st.taskDetail, { color: colors.failed }]}>
+            {t('call.queue.stopUnconfirmed')}
+          </Text>
+        )}
+        {confirming ? (
+          <View testID={`call-queue-stop-confirm-${item.taskId}`} style={st.rowFoot}>
+            <Text dense style={[st.confirmText, { color: colors.text }]}>{t('call.queue.stopConfirmTitle')}</Text>
+            <View style={st.rowActions}>
+              <Pressable testID={`call-queue-stop-cancel-${item.taskId}`} accessibilityRole="button" disabled={isStopping}
+                onPress={() => setConfirmStopId(null)} style={st.rowBtn}>
+                <Text dense style={[st.rowBtnText, { color: colors.text }]}>{t('call.queue.stopCancel')}</Text>
+              </Pressable>
+              <Pressable testID={`call-queue-stop-ok-${item.taskId}`} accessibilityRole="button" disabled={isStopping}
+                onPress={() => void handleConfirmStop(item)} style={[st.rowBtn, { backgroundColor: colors.failed }]}>
+                <Text dense style={[st.rowBtnText, { color: colors.onSolid }]}>{t(isStopping ? 'call.queue.stopping' : 'call.queue.stopConfirm')}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <View style={st.rowFoot}>
+            <View style={st.activity}>
+              <Text dense style={[st.taskTime, { color: colors.textMuted }]}>{stamp}</Text>
+              {!!detail && <Text dense style={[st.taskDetail, { color: colors.textSecondary }]}>{detail}</Text>}
+            </View>
+            <View style={st.rowActions}>
+              {stoppable && (
+                <Pressable testID={`call-queue-stop-${item.taskId}`} accessibilityRole="button"
+                  accessibilityLabel={t('call.queue.stopOne') + ' · ' + title}
+                  disabled={!!stoppingId} onPress={() => setConfirmStopId(item.taskId)}
+                  style={state => [st.rowBtn, highlighted(state) && { backgroundColor: colors.rowHover }]}>
+                  <Ionicons name="stop-circle-outline" size={15} color={colors.textSecondary} />
+                  <Text dense style={[st.rowBtnText, { color: colors.textSecondary }]}>{t('call.queue.stopOne')}</Text>
+                </Pressable>
+              )}
+              <Pressable testID={actionId} accessibilityRole="button" onPress={open} accessibilityLabel={label}
+                style={state => [st.openAction, highlighted(state) && { opacity: 0.75 }]}>
+                <View style={[st.openLabel, { backgroundColor: colors.tonalBg }]}>
+                  <Text dense style={[st.rowBtnText, { color: colors.accent }]}>{t(outbound ? 'call.queue.openChat' : 'call.queue.originMsg')}</Text>
+                  <Ionicons name="arrow-forward" size={14} color={colors.accent} />
+                </View>
+              </Pressable>
+            </View>
+          </View>
+        )}
+      </View>
+    );
+  };
+
   return (
     <View testID="call-queue-panel" style={[st.panel, { backgroundColor: colors.card, borderColor: colors.border }]}>
       <View style={[st.panelHeader, { borderBottomColor: colors.border }]}>
-        <Text style={[st.panelTitle, { color: colors.text }]}>{t('call.queue.title')}</Text>
-        {hasActive && (
-          <View style={[st.countChip, { backgroundColor: colors.subtleFill }]}>
-            <Text style={[st.countChipText, { color: colors.textSecondary }]}>{snapshot?.summary.activeCount}</Text>
-          </View>
-        )}
-        {snapshot?.endpointUnsupported && (
-          <Text testID="call-queue-legacy-notice" style={[st.scope, { color: colors.textSecondary }]}>{t('call.queue.legacyNotice')}</Text>
-        )}
-        <View style={{ flex: 1 }} />
+        <View style={st.headings}>
+          <Text dense style={[st.panelTitle, { color: colors.text }]}>{t('call.queue.title')}</Text>
+          {!!counts && <Text dense style={[st.scope, { color: colors.textSecondary }]}>{counts}</Text>}
+          {snapshot?.endpointUnsupported && (
+            <Text dense testID="call-queue-legacy-notice" style={[st.scope, { color: colors.textSecondary }]}>{t('call.queue.legacyNotice')}</Text>
+          )}
+        </View>
         <Pressable testID="call-queue-close" accessibilityRole="button" accessibilityLabel={t('chat.call.close')}
-          onPress={onClose} style={({ pressed }) => [st.closeBtn, pressed && { backgroundColor: colors.subtleFill }]}>
+          onPress={onClose} style={state => [st.closeBtn, highlighted(state) && { backgroundColor: colors.subtleFill }]}>
           <Ionicons name="close" size={20} color={colors.textSecondary} />
         </Pressable>
       </View>
-
       <ScrollView testID="call-queue-scroll" style={st.panelScroll} contentContainerStyle={st.panelBody}>
-        {sections.length === 0 ? (
-          <Text testID="call-queue-empty" style={[st.emptyText, { color: colors.textMuted }]}>{t('call.queue.empty')}</Text>
-        ) : sections.map(sec => (
-          <View key={sec.key} testID={`call-queue-group-${sec.key}`}>
-            {sec.key !== 'inbound' && <Text style={[st.groupLabel, { color: colors.textSecondary }]}>{sec.title} · {sec.rows.length}</Text>}
-            {sec.rows.map((item, index) => {
-              const meta = statusMeta(item, t);
-              const stoppable = isInboundStoppable(item);
-              const confirming = confirmStopId === item.taskId && stoppable;
-              const isStopping = stoppingId === item.taskId;
-              const outbound = item.direction === 'outbound';
-              const detail = formatQueueActivity(item, language === 'en' ? 'en' : 'zh');
-              const timing = formatQueueTiming(item, now, language === 'en' ? 'en' : 'zh');
-              return (
-                <View key={item.taskId} testID={`call-queue-row-${item.taskId}`}
-                  style={[st.taskRow, index > 0 && { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
-                  <View style={st.rowTop}>
-                    <Text numberOfLines={2} ref={fullTextTitleRef(item.title)} style={[st.taskTitle, { color: colors.text }]}>{item.title}</Text>
-                    <View style={st.state}>
-                      <Ionicons name={meta.icon} size={item.status === 'working' ? 9 : 14} color={meta.color} />
-                      <Text style={[st.stateText, { color: meta.color }]}>{meta.label}</Text>
-                    </View>
-                  </View>
-                  <View style={st.detailLine}>
-                    <Text testID={outbound ? 'call-queue-target-outbound' : 'call-queue-target-self'}
-                      numberOfLines={1} style={[st.destination, { color: outbound ? colors.accent : colors.textSecondary }]}>
-                      {outbound ? '→ ' + item.targetAlias : item.targetAlias || t('call.queue.selfNode')}
-                    </Text>
-                    {!!detail && (
-                      <Text numberOfLines={1} style={[st.taskDetail, { color: colors.textSecondary }]}>{' · ' + detail}</Text>
-                    )}
-                  </View>
-                  <ProgressStrip item={item} />
-                  {confirming ? (
-                    <View testID={`call-queue-stop-confirm-${item.taskId}`} style={st.rowFoot}>
-                      <Text style={[st.confirmText, { color: colors.text }]}>{t('call.queue.stopConfirmTitle')}</Text>
-                      <View style={st.rowActions}>
-                        <Pressable testID={`call-queue-stop-cancel-${item.taskId}`} accessibilityRole="button" disabled={isStopping}
-                          onPress={() => setConfirmStopId(null)} style={st.rowBtn}>
-                          <Text style={[st.rowBtnText, { color: colors.text }]}>{t('call.queue.stopCancel')}</Text>
-                        </Pressable>
-                        <Pressable testID={`call-queue-stop-ok-${item.taskId}`} accessibilityRole="button" disabled={isStopping}
-                          onPress={() => void handleConfirmStop(item)} style={[st.rowBtn, { backgroundColor: colors.failed }]}>
-                          <Text style={[st.rowBtnText, { color: colors.onSolid }]}>{t(isStopping ? 'call.queue.stopping' : 'call.queue.stopConfirm')}</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={st.rowFoot}>
-                      <Text style={[st.taskTime, { color: colors.textMuted }]}>{timing}</Text>
-                      <View style={st.rowActions}>
-                        {stoppable && (
-                          <Pressable testID={`call-queue-stop-${item.taskId}`} accessibilityRole="button"
-                            disabled={!!stoppingId} onPress={() => setConfirmStopId(item.taskId)}
-                            style={({ pressed }) => [st.rowBtn, pressed && { backgroundColor: colors.subtleFill }]}>
-                            <Ionicons name="stop-circle-outline" size={15} color={colors.textSecondary} />
-                            <Text style={[st.rowBtnText, { color: colors.textSecondary }]}>{t('call.queue.stopOne')}</Text>
-                          </Pressable>
-                        )}
-                        <Pressable testID={outbound ? `call-queue-chat-${item.taskId}` : `call-queue-locate-${item.taskId}`} accessibilityRole="button"
-                          onPress={() => outbound ? onOpenTargetChat(item.targetAlias) : onLocateTask(item.taskId)}
-                          style={({ pressed }) => [st.rowBtn, pressed && { backgroundColor: colors.tonalBg }]}>
-                          <Text style={[st.rowBtnText, { color: colors.accent }]}>{t(outbound ? 'call.queue.openChat' : 'call.queue.originMsg')}</Text>
-                          <Ionicons name="arrow-forward" size={14} color={colors.accent} />
-                        </Pressable>
-                      </View>
-                    </View>
-                  )}
-                </View>
-              );
-            })}
+        {!items.length && (
+          <View style={st.empty}>
+            <Ionicons name="layers-outline" size={24} color={colors.textMuted} />
+            <Text testID="call-queue-empty" style={[st.emptyText, { color: colors.textSecondary }]}>{t('call.queue.empty')}</Text>
           </View>
-        ))}
+        )}
+        {!!inboundActive.length && <View testID="call-queue-group-inbound">{inboundActive.map(row)}</View>}
+        {!!outboundActive.length && <View testID="call-queue-group-outbound">{outboundActive.map(row)}</View>}
+        {!!recentDone.length && (
+          <View testID="call-queue-group-done" style={{ backgroundColor: colors.listBg }}>
+            <Pressable testID="call-queue-history" accessibilityRole="button" accessibilityState={{ expanded: showHistory }} aria-expanded={showHistory}
+              onPress={() => setShowHistory(value => !value)}
+              style={state => [st.historyHeader, highlighted(state) && { backgroundColor: colors.rowHover }]}>
+              <Text dense style={[st.groupLabel, { color: colors.textSecondary }]}>{t('call.queue.groupDone')} {recentDone.length}</Text>
+              {!!failed && <Text dense style={[st.scope, { color: colors.failed }]}>{t('call.queue.failedCount', { n: failed })}</Text>}
+              <Ionicons name={showHistory ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
+            </Pressable>
+            {showHistory && recentDone.map(row)}
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -359,7 +441,6 @@ const makeStyles = () => StyleSheet.create({
   spotBody: { paddingHorizontal: 12, paddingVertical: 10, gap: 5 },
   rowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   rowMid: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  rowFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   itemTitle: { fontSize: 14, fontWeight: '600', flex: 1, minWidth: 0 },
   statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill },
   statusText: { fontSize: 11, fontWeight: '600' },
@@ -385,22 +466,34 @@ const makeStyles = () => StyleSheet.create({
   closeBtn: { width: 44, height: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   scope: { fontSize: 12, flexShrink: 1 },
   panelScroll: { flex: 1, minHeight: 0 },
-  panelBody: { paddingHorizontal: 16, paddingBottom: 4 },
-  emptyText: { fontSize: 14, textAlign: 'center', paddingVertical: 28 },
-  groupLabel: { fontSize: 13, fontWeight: '500', marginTop: 14 },
-  taskRow: { paddingTop: 12, paddingBottom: 3 },
-  taskTitle: { flex: 1, minWidth: 0, fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  panelBody: { flexGrow: 1 },
+  openAction: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
+  openLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: radius.item, minHeight: 32, paddingHorizontal: 10, gap: 5 },
+  elapsed: { fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'], marginLeft: 3 },
+  headings: { flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 3, paddingVertical: 6 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 18, gap: 8 },
+  emptyText: { fontSize: 14, textAlign: 'center' },
+  historyHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, minHeight: 44, gap: 10 },
+  groupLabel: { flex: 1, fontSize: 13, fontWeight: '600' },
+  historyRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 4, minHeight: 49 },
+  historyBody: { flex: 1, minWidth: 0, gap: 2 },
+  historyTitle: { fontSize: 14, flex: 1, minWidth: 0, lineHeight: 20 },
+  historyOwner: { fontSize: 12, flexShrink: 1 },
+  historyMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10 },
+  taskRow: { paddingTop: 10, paddingBottom: 4, marginHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  taskTitle: { fontSize: 15, lineHeight: 21, marginTop: 5 },
   state: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   stateText: { fontSize: 12, fontWeight: '500' },
-  detailLine: { flexDirection: 'row', alignItems: 'center', marginTop: 5 },
-  destination: { maxWidth: '55%', fontSize: 13, lineHeight: 19 },
-  taskDetail: { fontSize: 13, lineHeight: 19, flexShrink: 1 },
-  taskTime: { fontSize: 12, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  rowActions: { flexDirection: 'row', alignItems: 'center', marginRight: -8 },
+  destination: { flex: 1, minWidth: 0, fontSize: 14, fontWeight: '600' },
+  rowFoot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 3, columnGap: 4 },
+  activity: { flex: 1, minWidth: 94, flexDirection: 'row', columnGap: 10, flexWrap: 'wrap', alignItems: 'center' },
+  taskDetail: { fontSize: 12, lineHeight: 18, maxWidth: '100%' },
+  taskTime: { fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  rowActions: { flexDirection: 'row', marginLeft: 'auto', gap: 6 },
   rowBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', minWidth: 44, minHeight: 44,
     paddingHorizontal: 8, borderRadius: radius.item, gap: 4 },
   rowBtnText: { fontSize: 13, fontWeight: '500' },
-  confirmText: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  confirmText: { fontSize: 13, fontWeight: '500', flexGrow: 1 },
 });
 let st = makeStyles();
 onThemeChange(() => { st = makeStyles(); });

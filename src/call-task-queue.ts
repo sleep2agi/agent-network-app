@@ -15,6 +15,7 @@ import type { VoiceRealtimeDispatchedEvent } from './voice-realtime-client';
 export const CALL_QUEUE_RECONCILE_INTERVAL_MS = 8_000;
 const MAX_RECENT_TERMINAL = 5, MAX_TITLE_CHARS = 60, OPTIMISTIC_GRACE_MS = 10_000;
 export type CallQueueStatus = 'working' | 'queued' | 'done' | 'error';
+type TaskCompletion = 'done' | 'error' | 'cancelled';
 export type CallQueueDirection = 'inbound' | 'outbound';
 export type CallQueueViewMode = 'fullscreen' | 'bar';
 
@@ -48,7 +49,7 @@ export interface HubCallQueueResponse {
 export type CallQueueFetchResult = { ok: true; data: HubCallQueueResponse } | { ok: false; unsupported: boolean; status?: number };
 export interface CallTaskQueueSources {
   fetchQueue?: (sinceIso: string, signal: AbortSignal) => Promise<CallQueueFetchResult>;
-  subscribeHubEvents?: (h: { onTaskStage: (ev: TaskStageEvent) => void; onTaskCompleted: (taskId: string, status: 'done' | 'error') => void }) => () => void;
+  subscribeHubEvents?: (h: { onTaskStage: (ev: TaskStageEvent) => void; onTaskCompleted: (taskId: string, status: TaskCompletion) => void }) => () => void;
   subscribeLocalIpc?: (onEvent: (ev: LocalIpcEvent) => void) => Promise<() => void> | (() => void);
 }
 export interface CallTaskQueueOptions {
@@ -148,7 +149,8 @@ export function createCallQueueSources(target: CallTarget): CallTaskQueueSources
       const ev = raw as Record<string, unknown>, type = str(ev?.type), taskId = str(ev?.task_id);
       if (!taskId || !type) return;
       if (type === 'new_reply' || type === 'task_completed' || type === 'task_replied') onTaskCompleted(taskId, 'done');
-      else if (type === 'task_failed' || type === 'task_cancelled') onTaskCompleted(taskId, 'error');
+      else if (type === 'task_failed') onTaskCompleted(taskId, 'error');
+      else if (type === 'task_cancelled') onTaskCompleted(taskId, 'cancelled');
     }),
     subscribeLocalIpc: onEvent => subscribeLocalIpcEvents({ nodeId: target.nodeId, onEvent }),
   };
@@ -320,9 +322,16 @@ export class CallTaskQueue {
       startedAtMs: status === 'queued' ? null : (startedMs ?? prev?.startedAtMs ?? nowMs), completedAtMs: isTerminal(status) ? nowMs : null,
     }, false);
   }
-  ingestTaskCompleted(taskId: string, status: 'done' | 'error' = 'done'): void {
+  ingestTaskCompleted(taskId: string, status: TaskCompletion = 'done'): void {
     const prev = this.items.get(taskId);
-    if (!this.closed && prev && !isTerminal(prev.status)) { const nowMs = this.now(); this.upsertItem(taskId, { status, queuePosition: null, stage: null, completedAtMs: nowMs, stageUpdatedAtMs: nowMs }, false); }
+    if (this.closed || !prev || isTerminal(prev.status)) return;
+    const nowMs = this.now();
+    this.upsertItem(taskId, {
+      // The queue groups cancellations with errors. Preserve the reason until the next Hub snapshot.
+      status: status === 'cancelled' ? 'error' : status,
+      rawStatus: status === 'cancelled' ? 'cancelled' : undefined,
+      queuePosition: null, stage: null, completedAtMs: nowMs, stageUpdatedAtMs: nowMs,
+    }, false);
   }
   ingestLocalIpcEvent(ev: LocalIpcEvent): void {
     if (this.closed) return;
@@ -404,16 +413,20 @@ export function formatQueueDuration(ms: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+export function isCancelledCallTask(item: CallQueueItem): boolean {
+  return item.status === 'error' && (item.rawStatus === 'cancelled' || item.rawStatus === 'canceled');
+}
+
 /** Keep the call surface free of raw tool output, file paths and repeated status labels. */
-export function formatQueueActivity(item: CallQueueItem, lang: 'zh' | 'en' = 'zh'): string {
+export function formatQueueActivity(item: CallQueueItem, lang: 'zh' | 'en' = 'zh', mode: 'full' | 'compact' = 'full'): string {
   const en = lang === 'en';
   let stage = '';
   if (item.status === 'working') {
     switch (item.stage) {
       case 'tool':
-        stage = item.stepCount && item.stepCount > 0
-          ? en ? `Tool calls: ${item.stepCount}` : `已调用工具 ${item.stepCount} 次`
-          : en ? 'Using tools' : '正在使用工具';
+        if (!item.stepCount || item.stepCount < 1) stage = en ? 'Using tools' : '正在使用工具';
+        else if (mode === 'compact' && !en) stage = `工具 ${item.stepCount} 次`;
+        else stage = en ? `Tool calls: ${item.stepCount}` : `已调用工具 ${item.stepCount} 次`;
         break;
       case 'thinking': stage = en ? 'Thinking' : '正在分析'; break;
       case 'responding': stage = en ? 'Replying' : '正在回复'; break;
@@ -423,17 +436,21 @@ export function formatQueueActivity(item: CallQueueItem, lang: 'zh' | 'en' = 'zh
   return [stage, item.progress != null ? `${item.progress}%` : ''].filter(Boolean).join(' · ');
 }
 
-/** Build honest timing copy: `startedAtMs != null` -> started/elapsed; `null` -> queued/waited. */
+/** Never invent a start or a moving end time when a Hub omitted the real timestamp. */
 export function formatQueueTiming(item: CallQueueItem, nowMs: number, lang: 'zh' | 'en' = 'zh'): string {
-  if (isTerminal(item.status)) {
-    const end = item.completedAtMs ?? nowMs;
+  if (isTerminal(item.status) && item.completedAtMs != null) {
+    const end = item.completedAtMs;
     const base = item.startedAtMs ?? item.createdAtMs;
     const dur = formatQueueDuration(end - base);
     return lang === 'en' ? `${formatQueueClock(end)} done · ${dur}` : `${formatQueueClock(end)} 结束 · 用时 ${dur}`;
   }
-  if (item.startedAtMs != null) {
+  if (item.status === 'working' && item.startedAtMs != null) {
     const dur = formatQueueDuration(nowMs - item.startedAtMs);
     return lang === 'en' ? `${formatQueueClock(item.startedAtMs)} started · ${dur}` : `${formatQueueClock(item.startedAtMs)} 开始 · 已用 ${dur}`;
+  }
+  if (item.status !== 'queued') {
+    const created = formatQueueClock(item.createdAtMs);
+    return lang === 'en' ? `${created} created` : `${created} 创建`;
   }
   const wait = formatQueueDuration(nowMs - item.createdAtMs);
   return lang === 'en' ? `${formatQueueClock(item.createdAtMs)} queued · ${wait}` : `${formatQueueClock(item.createdAtMs)} 入队 · 已等 ${wait}`;

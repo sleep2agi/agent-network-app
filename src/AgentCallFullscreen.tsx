@@ -90,7 +90,7 @@ export interface AgentCallFullscreenProps {
   onSettings(): void;
   onToggleManual(): void;
   onEditDraft(): void;
-  onStopTask(item: CallQueueItem): Promise<void> | void;
+  onStopTask(item: CallQueueItem): Promise<boolean>;
   onLocateTask(taskId: string): void;
   onOpenTargetChat(targetAlias: string): void;
   voicePicker: CallVoicePickerState;
