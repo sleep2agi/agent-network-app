@@ -7,7 +7,7 @@
 //
 // 做法:保存 / 清除之后发一条跨窗口广播(桌面 = Tauri 全局事件);每个窗口收到就丢掉缓存、
 // 通知订阅者,订阅者重新 load() → 从钥匙串重读(钥匙串是唯一事实来源,广播不带凭据内容)。
-// 兜底:窗口重新获得焦点时同样失效一次(广播丢了 / 监听还没挂上的窗口)。
+// 兜底:窗口重新获得焦点时重读,只有实际变化才通知。否则切回窗口会误挂断通话。
 
 import { parseVoiceCredentials, type VoiceCredentials } from './voice-credentials-model';
 
@@ -33,7 +33,7 @@ export type VoiceCredentialsStore = {
   save(creds: VoiceCredentials): Promise<void>;
   clear(): Promise<void>;
   subscribe(listener: () => void): () => void;
-  /** 丢掉缓存并通知订阅者(收到别的窗口的广播 / 窗口重新获得焦点)。 */
+  /** 丢掉缓存并通知订阅者(收到别的窗口的变更广播)。 */
   invalidate(): void;
   /** 测试用:只丢缓存,不通知。 */
   reset(): void;
@@ -41,16 +41,40 @@ export type VoiceCredentialsStore = {
 
 let realmSeq = 0;
 
+function sameCredentials(a: VoiceCredentials | null, b: VoiceCredentials | null) {
+  return a?.appId === b?.appId && a?.accessToken === b?.accessToken && a?.endpoint === b?.endpoint &&
+    a?.streamEndpoint === b?.streamEndpoint && a?.streamResourceId === b?.streamResourceId;
+}
+
 export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): VoiceCredentialsStore {
   const origin = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${++realmSeq}`;
   let cache: VoiceCredentials | null | undefined;
+  let reading: Promise<VoiceCredentials | null> | undefined;
   // 读的过程中缓存被失效了(别的窗口刚保存):这次读出来的值不能写回缓存。
   let generation = 0;
   const listeners = new Set<() => void>();
   const notify = () => { for (const l of [...listeners]) l(); };
   let wired = false;
 
-  const invalidate = () => { cache = undefined; generation++; notify(); };
+  const replace = (value: VoiceCredentials | null | undefined) => {
+    generation++;
+    reading = undefined;
+    cache = value;
+  };
+  const invalidate = () => { replace(undefined); notify(); };
+
+  // 获焦期间新开的通话也必须等钥匙串读完，不能拿上次缓存的旧 Key。
+  const read = async (gen: number): Promise<VoiceCredentials | null> => {
+    let raw: string | null;
+    try { raw = await deps.readRaw(); } catch { raw = null; } // 读失败仍按未配置处理
+    if (gen !== generation) return reading ?? cache ?? null;
+    const creds = parseVoiceCredentials(raw);
+    const changed = cache !== undefined && !sameCredentials(cache, creds);
+    replace(creds);
+    deps.afterLoad?.(creds, raw);
+    if (changed) notify();
+    return creds;
+  };
 
   // 跨窗口监听 / 焦点兜底:第一次有人订阅时才挂(不 import 就不挂,测试和纯网页都安全)。
   const wire = () => {
@@ -59,7 +83,11 @@ export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): Vo
     try {
       void Promise.resolve(deps.bus?.listen(from => { if (from !== origin) invalidate(); })).catch(() => {});
     } catch { /* 没有跨窗口通道:只剩焦点兜底 */ }
-    try { deps.onFocus?.(() => { if (listeners.size > 0) invalidate(); }); } catch { /* 无窗口 */ }
+    try {
+      deps.onFocus?.(() => {
+        if (listeners.size > 0) reading = read(++generation);
+      });
+    } catch { /* 无窗口 */ }
   };
 
   const broadcast = () => {
@@ -68,26 +96,20 @@ export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): Vo
 
   return {
     async load() {
+      if (reading) return reading;
       if (cache !== undefined) return cache;
-      const gen = generation;
-      let raw: string | null = null;
-      try { raw = await deps.readRaw(); } catch { raw = null; } // 读失败 = 当作未配置;不把异常透给界面
-      const creds = parseVoiceCredentials(raw);
-      if (gen === generation) cache = creds;
-      deps.afterLoad?.(creds, raw);
-      return creds;
+      reading = read(generation);
+      return reading;
     },
     async save(creds) {
       await deps.writeRaw(JSON.stringify(creds));
-      cache = creds;
-      generation++;
+      replace(creds);
       notify();
       broadcast();
     },
     async clear() {
       await deps.deleteRaw();
-      cache = null;
-      generation++;
+      replace(null);
       notify();
       broadcast();
     },
@@ -97,6 +119,6 @@ export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): Vo
       return () => { listeners.delete(listener); };
     },
     invalidate,
-    reset() { cache = undefined; generation++; },
+    reset() { replace(undefined); },
   };
 }

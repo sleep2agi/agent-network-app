@@ -103,6 +103,72 @@ const CREDS: VoiceCredentials = { appId: '', accessToken: 'fake-test-key-0000000
     ck('窗口重新获得焦点 → 重读后变成已配置', h.configured === true);
   }
 
+  // useAgentCall 收到凭据变化就结束通话。切回主窗口本身不能触发挂断。
+  {
+    keychain.raw = null;
+    const call = openWindow(false);
+    let ended = 0;
+    call.store.subscribe(() => { ended++; });
+    await call.store.load();
+    call.focus();
+    await tick();
+    ck('Hub 语音切回窗口：仍未配置个人凭据，不挂断', ended === 0);
+    keychain.raw = JSON.stringify(CREDS);
+    call.focus();
+    await tick();
+    ck('漏收设置窗口保存事件：重新获焦时通知一次', ended === 1);
+    keychain.raw = JSON.stringify({ endpoint: '', accessToken: CREDS.accessToken, appId: '' }, null, 2);
+    call.focus(); call.focus();
+    await tick();
+    ck('个人语音连续获焦：值不变、格式变化不挂断', ended === 1);
+    keychain.raw = JSON.stringify({ ...CREDS, accessToken: 'fake-other-000000003ced' });
+    call.focus();
+    await tick();
+    ck('尾号相同但实际密钥已换，通知一次', ended === 2);
+    keychain.raw = JSON.stringify({ ...JSON.parse(keychain.raw), streamEndpoint: 'wss://example.test/stream' });
+    call.focus();
+    await tick();
+    ck('只改流式地址也必须停止旧通话', ended === 3);
+    keychain.raw = null;
+    call.focus();
+    await tick();
+    ck('漏收清除广播：获焦后停止旧通话并丢弃原值', ended === 4 && await call.store.load() === null);
+  }
+
+  {
+    let focus = () => {};
+    const replies: ((raw: string | null) => void)[] = [];
+    let notifications = 0, migrations = 0;
+    const store = createVoiceCredentialsStore({
+      readRaw: () => new Promise(resolve => { replies.push(resolve); }),
+      async writeRaw() {}, async deleteRaw() {},
+      onFocus: cb => { focus = cb; }, afterLoad: () => { migrations++; },
+    });
+    const unsubscribe = store.subscribe(() => { notifications++; });
+    await store.save(CREDS);
+    focus();
+    const nextCall = store.load();
+    focus();
+    replies[1](null);
+    await tick();
+    replies[0](JSON.stringify(CREDS));
+    ck('两次回焦乱序，新通话也只拿到最后一次重读的结果', await nextCall === null && await store.load() === null);
+    ck('过期读取不重复通知或触发旧存档迁移', notifications === 2 && migrations === 1);
+    focus();
+    await store.save(CREDS);
+    replies[2](null);
+    await tick();
+    ck('读到一半保存，不覆盖新值', notifications === 3 && (await store.load())?.accessToken === CREDS.accessToken);
+    focus();
+    await store.clear();
+    replies[3](JSON.stringify(CREDS));
+    await tick();
+    ck('读到一半清除，不恢复旧值', notifications === 4 && await store.load() === null);
+    unsubscribe();
+    focus();
+    ck('没有订阅者时不访问钥匙串', replies.length === 4);
+  }
+
   // ── 读的过程中被失效:旧读数不能写回缓存 ──
   {
     keychain.raw = null;
