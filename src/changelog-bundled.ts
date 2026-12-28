@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.819:",
+  "- 作战室深色对话配色修复：作战室切换到深色或浅色时，右侧内嵌对话、消息气泡、工具步骤卡、时间戳胶囊、进行中条、输入框与模型浮层跟随作战室主题，不再出现亮白或暗色失配；离开作战室后全局主题保持原状。 / Studio docked chat theme fix: switching Studio between dark and light now applies the Studio palette to the right-hand chat, message bubbles, tool-step cards, timestamp pills, running strips, composer and model overlays with no bright patches; leaving Studio keeps the global app theme unchanged.",
+  "- 组织页近期大目标更快展开：进入有重点方向的部门时按需预读，展开、编辑与同步复用同一读取结果，减少重复请求和等待；保存时只提交实际改动的标题或正文，避免旧草稿覆盖他人更新，显式清空才清除对应内容。 / Faster organization goal details: entering a department with focus notes prefetches them, and expand, edit and sync share one read to reduce duplicate requests and waiting; saving sends only fields you changed so stale drafts cannot overwrite updates, while explicit clearing still clears that field.",
+  "- 实时通话显式追加与停止：配合 Hub 0.9.21 的 `voice_control_v1` 能力，活跃的直接派单通话任务可以在确认后追加指令或停止，连续免提对话仍按原方式继续，不会自动被改成追加；旧版 Hub 下这些控制会优雅隐藏。 / Explicit steer and stop in voice calls: with Hub 0.9.21 `voice_control_v1` support, active direct-dispatched call tasks offer explicit steer and confirm-stop controls while continuous hands-free conversation stays unchanged; older Hubs hide these controls cleanly.",
+  "- 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.",
+  "",
   "What's new in 0.2.818:",
   "- 桌面聊天顶栏更简洁。点「用量」查看可用额度、本轮上下文、会话累计及近 24 小时或 7 天的用量。筛选和语音通话仍能直接点，统计加载完成时消息不会下跳。 / The desktop chat header is cleaner. Open Usage to check available quota, context, session totals and usage over 24 hours or 7 days. Filters and calls stay within reach, and messages stay put as usage loads.",
   "- 在协同作战台打开「组织近期大目标」，可切换查看组织与部门的目标和重点方向。有编辑权限的成员可以直接更新目标。 / Open Organization goals in the collaboration workspace to switch between organization and department priorities. Members with edit access can update goals there.",
@@ -3524,6 +3530,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.818": "2026-12-28T04:47:52Z",
   "0.2.817": "2026-12-28T03:17:08Z",
   "0.2.816": "2026-12-28T02:15:24Z",
   "0.2.815": "2026-12-27T06:12:03Z",
