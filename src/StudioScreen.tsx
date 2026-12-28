@@ -17,6 +17,7 @@ import {
 } from './window-fullscreen';
 import { useShowModelInfo } from './model-display-prefs';
 import './i18n-studio';
+import StudioOrgGoals from './StudioOrgGoals';
 import ChatScreen from './ChatScreen';
 import { StudioThemeControl } from './StudioThemeControl';
 import { StudioExecutionCount } from './StudioExecutionCount';
@@ -1625,4 +1626,3 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     );
   }
 }
-import StudioOrgGoals from './StudioOrgGoals';
