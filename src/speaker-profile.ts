@@ -319,6 +319,7 @@ export function compareSpeakerFeatures(
 
 /** Incrementally collects voiced frames during an utterance and verifies against an enrolled SpeakerProfile. */
 export class SpeakerVerifier {
+  constructor(private readonly enrollmentFrame?: (pcm: Int16Array, hz: number) => void) {}
   static windowed(profile: SpeakerProfile) {
     const score = (pcm: Int16Array, minFrames: number) => {
       const verifier = new SpeakerVerifier(); verifier.push(pcm);
@@ -378,6 +379,7 @@ export class SpeakerVerifier {
     if (f0 < F0_MIN_HZ || f0 > F0_MAX_HZ) return;
     // Count unpitched speech for coverage, not for the vocal-tract template.
     this.f0Values.push(f0);
+    this.enrollmentFrame?.(frame, f0);
     for (let m = 0; m < SPEAKER_MEL_BANDS; m++) this.melSum[m] += mel[m];
     // DCT-II of log powers. Omit c0 so changing gain does not shift the template.
     let slope = 0;
@@ -568,20 +570,45 @@ class WindowedSpeakerVerifier {
 }
 
 /** Enroll a local SpeakerProfile from 3-5s of recorded PCM chunks (raw audio is discarded immediately). */
-export function enrollSpeakerProfile(
+export function assessEnrollmentQuality(
   chunks: readonly Int16Array[],
   sampleRate = SPEAKER_SAMPLE_RATE,
   channels = 1,
-): SpeakerProfile | null {
-  const verifier = new SpeakerVerifier();
+) {
+  let pitchedFrames = 0, samples = 0, signal = 0, residual = 0;
+  const pitches: number[] = [];
+  const verifier = new SpeakerVerifier((frame, hz) => {
+    pitchedFrames++;
+    pitches.push(12 * Math.log2(hz));
+    const lag = Math.round(SPEAKER_SAMPLE_RATE / hz);
+    for (let i = lag; i < frame.length; i++) {
+      const a = frame[i], b = frame[i - lag];
+      signal += a * a + b * b;
+      residual += (a - b) ** 2;
+    }
+  });
   for (const chunk of chunks) {
     if (!chunk.length) continue;
     const mono16k = sampleRate === SPEAKER_SAMPLE_RATE && channels === 1
       ? chunk
       : toStreamPcm(chunk, sampleRate, channels);
     verifier.push(mono16k);
+    samples += mono16k.length;
   }
-  return verifier.buildProfile();
+  // Periodic energy / one-period difference energy: a voicing quality proxy,
+  // not a calibrated measurement of ambient sound pressure.
+  const estimatedSnrDb = pitchedFrames ? 10 * Math.log10(Math.max(1e-6, signal / Math.max(1, residual) - 1)) : null;
+  const pitchSpreadSemitones = robustF0Stats(pitches).std;
+  const candidate = verifier.buildProfile();
+  const reason = samples < MIN_ENROLL_VOICED_FRAMES * SPEAKER_FRAME_SAMPLES ? 'too_short'
+    : !pitchedFrames ? 'missing_pitch' : pitchedFrames < MIN_ENROLL_VOICED_FRAMES ? 'insufficient_voicing'
+    : estimatedSnrDb !== null && estimatedSnrDb < 6 ? 'too_noisy'
+    : pitchSpreadSemitones > 4 ? 'unstable_pitch' : !candidate ? 'insufficient_voicing' : 'ok';
+  return { reason, pitchedFrames, estimatedSnrDb, pitchSpreadSemitones, profile: reason === 'ok' ? candidate : null };
+}
+
+export function enrollSpeakerProfile(chunks: readonly Int16Array[], sampleRate = SPEAKER_SAMPLE_RATE, channels = 1): SpeakerProfile | null {
+  return assessEnrollmentQuality(chunks, sampleRate, channels).profile;
 }
 
 export function parseSpeakerProfile(raw: string | null | undefined): SpeakerProfile | null {
