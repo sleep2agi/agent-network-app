@@ -54,7 +54,7 @@ export default function StudioOrgGoals({ cfg, network, wide, tint }: { cfg: HubC
       <Ionicons name="flag-outline" size={16} color={tint} />
       {wide && <Text numberOfLines={1} style={{ color: tint, flexShrink: 1, fontSize: 12 }}>{note}</Text>}
     </Pressable>
-    {scope && snapshot && selected && <DialogFrame title={label} closeLabel={t('agentOrg.close')} onClose={() => setScope(null)} maxWidth={560}>
+    {scope && snapshot && selected && <DialogFrame testID="studio-org-goals-dialog" title={label} closeLabel={t('agentOrg.close')} onClose={() => setScope(null)} maxWidth={560}>
       {scopes.length > 1 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {scopes.map(id => <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: id === selected }} onPress={() => setScope(id)}
           style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: id === selected ? colors.accent : colors.textSecondary }}>{name(id)}</Text></Pressable>)}
