@@ -7,7 +7,6 @@ mock.module('react-native', () => ({ View: host('View') }));
 mock.module('./src/ui-text', () => ({ Text: host('Text') }));
 mock.module('./src/icons', () => ({ Ionicons: host('Icon') }));
 mock.module('./src/i18n-react', () => ({ useTranslation: () => {} }));
-mock.module('./src/theme', () => ({ colors: {}, spacing: { xs: 4 } }));
 const { default: Notice } = await import('./src/TaskExecutionNotice');
 const { setLanguagePreference } = await import('./src/i18n');
 setLanguagePreference('zh');
