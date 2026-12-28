@@ -10,9 +10,9 @@ import { toStreamPcm } from './voice-utterance';
 export const SPEAKER_SAMPLE_RATE = 16000;
 export const SPEAKER_FRAME_SAMPLES = 320; // 20 ms @ 16 kHz
 export const SPEAKER_MEL_BANDS = 13;
-export const DEFAULT_SPEAKER_VERIFY_THRESHOLD = 0.62;
+export const DEFAULT_SPEAKER_VERIFY_THRESHOLD = 0.82;
 export const MIN_ENROLL_VOICED_FRAMES = 20; // >= 400 ms effective speech during 3-5s enrollment
-export const MIN_VERIFY_VOICED_FRAMES = 3;
+export const MIN_VERIFY_VOICED_FRAMES = 8;
 
 const FFT_SIZE = 256;
 const HALF_FFT = FFT_SIZE >> 1;
@@ -23,8 +23,9 @@ const F0_MAX_HZ = 420;
 const F0_LAG_MIN = Math.floor(SPEAKER_SAMPLE_RATE / F0_MAX_HZ); // 38
 const F0_LAG_MAX = Math.ceil(SPEAKER_SAMPLE_RATE / F0_MIN_HZ); // 214
 
-export type SpeakerProfile = {
-  version: 1;
+export type SpeakerProfile = ({ version: 1; legacyV1?: true } | {
+  version: 2; mfccMean: number[]; mfccStd: number[]; centroidHz: number; slope: number;
+}) & {
   createdAt: number;
   sampleFrames: number;
   f0Mean: number;
@@ -43,6 +44,7 @@ export type FrameAcousticStats = {
 };
 
 export type SpeakerVerifyResult = {
+  reason: 'verified' | 'too_short' | 'missing_pitch' | 'mismatch';
   verified: boolean;
   score: number;
   voicedFrames: number;
@@ -112,6 +114,10 @@ const fftRe = new Float64Array(FFT_SIZE);
 const fftIm = new Float64Array(FFT_SIZE);
 const powerSpec = new Float64Array(HALF_FFT + 1);
 const melEnergyBuf = new Float64Array(SPEAKER_MEL_BANDS);
+const N = SPEAKER_MEL_BANDS - 1;
+const dct = Float64Array.from({ length: N * SPEAKER_MEL_BANDS }, (_, i) =>
+  Math.sqrt(2 / SPEAKER_MEL_BANDS) * Math.cos(Math.PI / SPEAKER_MEL_BANDS *
+    (1 + Math.floor(i / SPEAKER_MEL_BANDS)) * (0.5 + i % SPEAKER_MEL_BANDS)));
 
 function runFft256(frame: Int16Array, offset: number, mean: number) {
   for (let i = 0; i < FFT_SIZE; i++) {
@@ -301,24 +307,31 @@ export function compareSpeakerFeatures(
     const semitoneDiff = 12 * Math.abs(Math.log2(f0Mean / profile.f0Mean));
     const profileStdSemitones = profile.f0Std > 0
       ? (12 * profile.f0Std) / (profile.f0Mean * Math.LN2)
-      : 1.8;
-    const sigma = Math.max(3.8, Math.min(6.5, profileStdSemitones * 2.2));
+      : 1.5;
+    const sigma = Math.max(1.5, Math.min(2.5, profileStdSemitones * 1.5));
     const f0Sim = Math.exp(-0.5 * (semitoneDiff / sigma) ** 2);
     return clamp01(0.65 * melSim + 0.35 * f0Sim);
   }
-  return melSim;
+  return 0.5 * melSim;
 }
 
 /** Incrementally collects voiced frames during an utterance and verifies against an enrolled SpeakerProfile. */
 export class SpeakerVerifier {
   private pending = new Int16Array(0);
   private melSum = new Float64Array(SPEAKER_MEL_BANDS);
+  private mfccMean = new Float64Array(N);
+  private mfccM2 = new Float64Array(N);
+  private centroidSum = 0;
+  private slopeSum = 0;
   private voicedFrames = 0;
   private f0Values: number[] = [];
 
   reset() {
     this.pending = new Int16Array(0);
     this.melSum.fill(0);
+    this.mfccMean.fill(0);
+    this.mfccM2.fill(0);
+    this.centroidSum = this.slopeSum = 0;
     this.voicedFrames = 0;
     this.f0Values = [];
   }
@@ -349,17 +362,40 @@ export class SpeakerVerifier {
     if (!mel) return;
     for (let m = 0; m < SPEAKER_MEL_BANDS; m++) this.melSum[m] += mel[m];
     this.voicedFrames++;
+    // DCT-II of log powers. Omit c0 so changing gain does not shift the template.
+    let slope = 0;
+    for (let m = 0; m < SPEAKER_MEL_BANDS; m++) {
+      melEnergyBuf[m] = Math.log(1 + melEnergyBuf[m]);
+      slope += (m - 6) * melEnergyBuf[m];
+    }
+    this.slopeSum += slope / 182; // regression slope per mel band; sum((m-6)^2) = 182
+    let energy = 0, moment = 0;
+    for (let k = SPEECH_BIN_LO; k <= SPEECH_BIN_HI; k++) {
+      energy += powerSpec[k]; moment += k * powerSpec[k];
+    }
+    this.centroidSum += (moment / energy) * SPEAKER_SAMPLE_RATE / FFT_SIZE;
+    for (let k = 0; k < N; k++) {
+      let c = 0;
+      for (let m = 0; m < SPEAKER_MEL_BANDS; m++) c += melEnergyBuf[m] * dct[k * SPEAKER_MEL_BANDS + m];
+      const delta = c - this.mfccMean[k];
+      this.mfccMean[k] += delta / this.voicedFrames;
+      this.mfccM2[k] += delta * (c - this.mfccMean[k]);
+    }
     const f0 = estimatePitchHz(frame);
     if (f0 >= F0_MIN_HZ && f0 <= F0_MAX_HZ) this.f0Values.push(f0);
   }
 
   buildProfile(now = Date.now()): SpeakerProfile | null {
-    if (this.voicedFrames < MIN_ENROLL_VOICED_FRAMES) return null;
+    if (this.voicedFrames < MIN_ENROLL_VOICED_FRAMES || !this.hasPitch()) return null;
     const melMean = l2Normalize(Array.from(this.melSum));
     if (!melMean) return null;
     const f0 = robustF0Stats(this.f0Values);
     return {
-      version: 1,
+      version: 2,
+      mfccMean: Array.from(this.mfccMean, v => +v.toFixed(4)),
+      mfccStd: Array.from(this.mfccM2, v => +Math.sqrt(Math.max(0, v / this.voicedFrames)).toFixed(4)),
+      centroidHz: Math.round(this.centroidSum / this.voicedFrames),
+      slope: +(this.slopeSum / this.voicedFrames).toFixed(4),
       createdAt: now,
       sampleFrames: this.voicedFrames,
       f0Mean: Math.round(f0.mean * 10) / 10,
@@ -368,19 +404,35 @@ export class SpeakerVerifier {
     };
   }
 
+  private hasPitch() { return this.f0Values.length >= Math.ceil(this.voicedFrames / 2); }
+
   evaluate(profile: SpeakerProfile, threshold = DEFAULT_SPEAKER_VERIFY_THRESHOLD): SpeakerVerifyResult {
     if (this.voicedFrames < MIN_VERIFY_VOICED_FRAMES) {
-      return { verified: false, score: 0, voicedFrames: this.voicedFrames, f0Mean: 0 };
+      return { verified: false, reason: 'too_short', score: 0, voicedFrames: this.voicedFrames, f0Mean: 0 };
     }
     const melUnit = l2Normalize(Array.from(this.melSum));
     if (!melUnit) {
-      return { verified: false, score: 0, voicedFrames: this.voicedFrames, f0Mean: 0 };
+      return { verified: false, reason: 'mismatch', score: 0, voicedFrames: this.voicedFrames, f0Mean: 0 };
     }
     const f0 = robustF0Stats(this.f0Values);
-    const score = Math.round(compareSpeakerFeatures(profile, melUnit, f0.mean) * 1000) / 1000;
+    const pitchOk = this.hasPitch() && profile.f0Mean >= F0_MIN_HZ && profile.f0Mean <= F0_MAX_HZ;
+    let score = compareSpeakerFeatures(profile, melUnit, pitchOk ? f0.mean : 0);
+    if (profile.version === 2) {
+      let dist = 0, dot = 0, aa = 0, bb = 0;
+      for (let k = 0; k < N; k++) {
+        const a = this.mfccMean[k], b = profile.mfccMean[k];
+        dist += ((a - b) / Math.max(1, Math.min(4, profile.mfccStd[k]))) ** 2;
+        dot += a * b; aa += a * a; bb += b * b;
+      }
+      const shape = Math.exp(-0.5 * (dist / N + ((this.centroidSum / this.voicedFrames - profile.centroidHz) / 400) ** 2
+        + ((this.slopeSum / this.voicedFrames - profile.slope) / 0.5) ** 2));
+      score *= 0.55 * shape + 0.45 * clamp01(dot / Math.sqrt(aa * bb));
+    }
+    const verified = pitchOk && score >= Math.max(threshold, profile.version === 1 ? 0.90 : 0);
     return {
-      verified: score >= threshold,
-      score,
+      verified,
+      reason: verified ? 'verified' : !pitchOk ? 'missing_pitch' : 'mismatch',
+      score: Math.round(score * 1000) / 1000,
       voicedFrames: this.voicedFrames,
       f0Mean: Math.round(f0.mean * 10) / 10,
     };
@@ -408,7 +460,7 @@ export function parseSpeakerProfile(raw: string | null | undefined): SpeakerProf
   if (!raw) return null;
   try {
     const v = JSON.parse(raw);
-    if (!v || typeof v !== 'object' || v.version !== 1) return null;
+    if (!v || typeof v !== 'object' || (v.version !== 1 && v.version !== 2)) return null;
     if (!Array.isArray(v.melMean) || v.melMean.length !== SPEAKER_MEL_BANDS) return null;
     const mel = v.melMean.map((x: unknown) => Number(x));
     if (mel.some((x: number) => !Number.isFinite(x))) return null;
@@ -418,7 +470,13 @@ export function parseSpeakerProfile(raw: string | null | undefined): SpeakerProf
     const f0Std = typeof v.f0Std === 'number' && Number.isFinite(v.f0Std) && v.f0Std >= 0 && v.f0Std <= 200 ? v.f0Std : 0;
     const sampleFrames = typeof v.sampleFrames === 'number' && Number.isFinite(v.sampleFrames) && v.sampleFrames > 0 ? Math.floor(v.sampleFrames) : MIN_ENROLL_VOICED_FRAMES;
     const createdAt = typeof v.createdAt === 'number' && Number.isFinite(v.createdAt) ? v.createdAt : 0;
-    return { version: 1, createdAt, sampleFrames, f0Mean, f0Std, melMean: norm };
+    const common = { createdAt, sampleFrames, f0Mean, f0Std, melMean: norm };
+    if (v.version === 1) return { version: 1, legacyV1: true, ...common };
+    const validVector = (a: unknown, min: number) => Array.isArray(a) && a.length === N
+      && a.every(x => Number.isFinite(x) && x >= min && x <= 200);
+    if (!validVector(v.mfccMean, -200) || !validVector(v.mfccStd, 0) ||
+      !Number.isFinite(v.centroidHz) || v.centroidHz < 0 || v.centroidHz > 4000 || !Number.isFinite(v.slope)) return null;
+    return { version: 2, ...common, mfccMean: v.mfccMean, mfccStd: v.mfccStd, centroidHz: v.centroidHz, slope: v.slope };
   } catch {
     return null;
   }

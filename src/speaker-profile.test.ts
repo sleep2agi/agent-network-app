@@ -158,14 +158,14 @@ async function run() {
     const enrollA = makeVoicedSpeaker(150, 130, [520, 1180, 2350], 3200);
     const profile = enrollSpeakerProfile([enrollA], SPEAKER_SAMPLE_RATE, 1);
     ck('3 秒本人清晰语音成功录入 13 维声纹特征',
-      !!profile && profile.version === 1 && profile.melMean.length === SPEAKER_MEL_BANDS &&
+      !!profile && profile.version === 2 && profile.mfccMean.length === 12 && profile.mfccStd.length === 12 &&
       profile.f0Mean >= 120 && profile.f0Mean <= 140,
       profile ? `f0=${profile.f0Mean}` : 'null');
 
     const serialized = JSON.stringify(profile);
     const parsed = parseSpeakerProfile(serialized);
-    ck('声纹仅存紧凑特征向量（<400B，无原始音频）且反序列化完整',
-      serialized.length < 400 && !!parsed && parsed.melMean.length === SPEAKER_MEL_BANDS);
+    ck('v2 特征模板小于 1 KiB 且反序列化完整',
+      serialized.length < 1024 && parsed?.version === 2 && parsed.melMean.length === SPEAKER_MEL_BANDS);
 
     // Same speaker at lower volume + slight pitch inflection (138Hz).
     const vSameQuiet = new SpeakerVerifier();
@@ -190,6 +190,23 @@ async function run() {
     ck('同基频但异共振峰包络的旁人语音同样被拦截',
       !resOtherEnv.verified && resOtherEnv.score < DEFAULT_SPEAKER_VERIFY_THRESHOLD,
       `score=${resOtherEnv.score}`);
+
+    const verify = (pcm: Int16Array) => { const v = new SpeakerVerifier(); v.push(pcm); return v.evaluate(parsed!); };
+    for (const f0 of [128, 130, 134]) {
+      const r = verify(makeVoicedSpeaker(80, f0, [700, 1610, 2700]));
+      ck(`相近基频 ${f0}Hz 不同共振峰被拒绝`, !r.verified && r.reason === 'mismatch');
+    }
+    const short = verify(enrollA.slice(0, 7 * SPEAKER_FRAME_SAMPLES));
+    ck('7 帧本人短音拒绝，8 帧本人通过', short.reason === 'too_short' && short.voicedFrames === 7 &&
+      verify(enrollA.slice(0, 8 * SPEAKER_FRAME_SAMPLES)).verified);
+    ck('短噪拒绝', verify(makeWhiteNoise(6)).reason === 'too_short');
+    const legacy = parseSpeakerProfile(JSON.stringify({ version: 1, melMean: profile!.melMean,
+      f0Mean: profile!.f0Mean, f0Std: profile!.f0Std, createdAt: 1, sampleFrames: 150 }));
+    const exact = new SpeakerVerifier(); exact.push(enrollA);
+    ck('旧模板带 legacyV1 标记，可靠的本人语音仍可通过', legacy?.version === 1 && legacy.legacyV1 === true && exact.evaluate(legacy).verified);
+    const noPitch = exact.evaluate({ ...parsed!, f0Mean: 0 }, 0.1);
+    ck('缺 F0 时即使频谱吻合也不能放行', !noPitch.verified && noPitch.reason === 'missing_pitch' && noPitch.score <= 0.5);
+    ck('损坏 v2 不降级为旧模板', parseSpeakerProfile(JSON.stringify({ ...parsed, mfccStd: [] })) === null);
   }
 
   console.log('# 3 性能预算验证：单帧 DSP + 声纹特征提取 < 0.5ms');
