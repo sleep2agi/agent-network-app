@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.823:",
+  "- **#2547 设置中的账号切换**：当前账号置顶，主机信息分层、脱敏展示；「添加账号」入口位置固定，登录失效时可从对应账号重新登录。",
+  "- **#2546 macOS 构建**：将 CI 类型检查的 Node.js 堆内存上限调整为 4096 MiB，修复构建期间因内存不足导致的类型检查失败。",
+  "",
   "What's new in 0.2.822:",
   "- **#6920 桌面语音通话**：通话中切到其他应用再切回 ANet，窗口重新获得焦点时不会再把未变更的个人语音凭据误判为已更换而挂断。实际更换或清除凭据时，仍会结束当前通话。",
   "- **#6971 文件中转**：可配置 ModelScope 私有仓库，并识别 Hub 返回的相对上传地址。流式代传需要支持该功能的 Hub（#4686）；旧 Hub 沿用原有上传路径，不支持的中转请求会被拒绝。",
@@ -3546,6 +3550,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.822": "2026-12-28T18:43:37Z",
   "0.2.821": "2026-12-28T15:22:09Z",
   "0.2.820": "2026-12-28T11:10:49Z",
   "0.2.819": "2026-12-28T09:57:25Z",
