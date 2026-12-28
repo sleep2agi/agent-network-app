@@ -106,26 +106,27 @@ export function shouldLoadOrgGoalDocForEditor(input: {
   return freshDetail.doc === null;
 }
 
+type OrgGoalChanges = { goal?: string | null; doc?: string | null };
+
 export type OrgGoalSaveResolution =
-  | { ok: true; goal: string | null; doc: string | null }
+  | { ok: true; changes: OrgGoalChanges }
   | { ok: false; error: 'doc_not_ready' | 'goal_too_long' | 'doc_too_long' };
 
-/** 将「尚未读取完成 / 读取失败」与「用户明确清空正文」严格分离：未就绪拒绝提交；未改正文保留已加载原文。 */
+/** Hub 保留未传的字段。不要把预读的旧正文或标题写回，只有主动清空才传 null。 */
 export function resolveOrgGoalSavePayload(input: {
   goalDraft: string;
   docDraft: string;
   docState: OrgGoalEditorDocState;
-  loadedDoc: string | null;
+  goalTouched: boolean;
   docTouched: boolean;
 }): OrgGoalSaveResolution {
   if (input.docState !== 'ready') return { ok: false, error: 'doc_not_ready' };
-  const goal = normalizeOrgGoalText(input.goalDraft);
-  if (goal && charCount(goal) > ORG_GOAL_MAX_CHARS) return { ok: false, error: 'goal_too_long' };
-  const doc = !input.docTouched && input.loadedDoc !== null
-    ? input.loadedDoc
-    : normalizeOrgGoalDoc(input.docDraft);
-  if (doc && charCount(doc) > ORG_GOAL_DOC_MAX_CHARS) return { ok: false, error: 'doc_too_long' };
-  return { ok: true, goal, doc };
+  const valid = validateOrgGoalInput(input.goalTouched ? input.goalDraft : '', input.docTouched ? input.docDraft : '');
+  if (!valid.ok) return valid;
+  const changes: OrgGoalChanges = {};
+  if (input.goalTouched) changes.goal = valid.goal;
+  if (input.docTouched) changes.doc = valid.doc;
+  return { ok: true, changes };
 }
 
 export function isOrgGoalForbiddenError(err: unknown): boolean {
@@ -426,7 +427,7 @@ export async function putOrgGoal(
   cfg: HubConfig,
   networkId: string,
   scopeId: string,
-  body: { goal: string | null; doc: string | null },
+  body: OrgGoalChanges,
 ): Promise<OrgGoalDetail> {
   const { status, ok, data } = await fetchJson(
     cfg,
@@ -442,7 +443,7 @@ export async function putOrgGoal(
   const detail: OrgGoalDetail = {
     ...summary,
     network_id: networkId,
-    doc: typeof data.doc === 'string' ? data.doc : body.doc,
+    doc: typeof data.doc === 'string' ? data.doc : data.doc === null ? null : body.doc ?? null,
     ancestors,
   };
   updateCachedOrgGoal(cfg, networkId, detail);

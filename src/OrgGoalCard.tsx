@@ -96,7 +96,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const handledSeq = useRef(0);
   const editEpochRef = useRef(0);
   const editorOpenRef = useRef(false);
-  const loadedDocRef = useRef<string | null>(null);
+  const initialFields = useRef({ goal: '', doc: '' });
   const goalTouchedRef = useRef(false);
   const docTouchedRef = useRef(false);
 
@@ -112,7 +112,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   useEffect(() => {
     editEpochRef.current += 1;
     editorOpenRef.current = false;
-    loadedDocRef.current = null;
+    initialFields.current = { goal: '', doc: '' };
     goalTouchedRef.current = false;
     docTouchedRef.current = false;
     setLoaded(null);
@@ -157,7 +157,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
         return;
       }
       setLoaded({ scopeKey, value: full });
-      loadedDocRef.current = full.doc;
+      initialFields.current = { goal: full.goal ?? '', doc: full.doc ?? '' };
       if (!goalTouchedRef.current) setGoalDraft(full.goal ?? '');
       setDocDraft(full.doc ?? '');
       docTouchedRef.current = false;
@@ -179,9 +179,11 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     const freshDetail = !needsDoc ? scopeDetail : null;
     goalTouchedRef.current = false;
     docTouchedRef.current = false;
-    loadedDocRef.current = needsDoc ? null : (freshDetail?.doc ?? null);
-    setGoalDraft(freshDetail?.goal ?? summary?.goal ?? '');
-    setDocDraft(needsDoc ? '' : (freshDetail?.doc ?? ''));
+    const goal = (freshDetail ? freshDetail.goal : summary?.goal) ?? '';
+    const doc = freshDetail?.doc ?? '';
+    initialFields.current = { goal, doc };
+    setGoalDraft(goal);
+    setDocDraft(doc);
     setSaveErr('');
     setEditorDocState(needsDoc ? 'loading' : 'ready');
     editorOpenRef.current = true;
@@ -234,7 +236,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const activeTargets = syncMode === 'direct' && !isRoot ? directTargets : inclusiveTargets;
   const hasChildren = !isRoot && p.departments.some(d => d.parent_id === p.scopeId);
 
-  const goalText = scopeDetail?.goal ?? summary?.goal ?? null;
+  const goalText = (scopeDetail ? scopeDetail.goal : summary?.goal) ?? null;
   const hasGoal = Boolean(goalText && goalText.trim());
   const hasDoc = Boolean(scopeDetail?.has_doc ?? summary?.has_doc);
   if (!hasGoal && !hasDoc && !canEdit && ancestors.length === 0) return null;
@@ -269,23 +271,23 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
       goalDraft,
       docDraft,
       docState: editorDocState,
-      loadedDoc: loadedDocRef.current,
-      docTouched: docTouchedRef.current,
+      goalTouched: goalTouchedRef.current && goalDraft !== initialFields.current.goal,
+      docTouched: docTouchedRef.current && docDraft !== initialFields.current.doc,
     });
     if (!check.ok) {
       if (check.error === 'doc_not_ready') return;
       setSaveErr(t(check.error === 'goal_too_long' ? 'orgGoal.goalTooLong' : 'orgGoal.docTooLong', { max: check.error === 'goal_too_long' ? ORG_GOAL_MAX_CHARS : ORG_GOAL_DOC_MAX_CHARS }));
       return;
     }
+    if (!Object.keys(check.changes).length) { closeEditor(); return; }
     const session: OrgGoalEditorSession = { scopeKey, epoch: editEpochRef.current };
     setSaving(true);
     setSaveErr('');
     try {
-      const saved = await putOrgGoal(p.cfg, p.networkId, p.scopeId, { goal: check.goal, doc: check.doc });
+      const saved = await putOrgGoal(p.cfg, p.networkId, p.scopeId, check.changes);
       if (!isSameOrgGoalSession(session, { scopeKey: scopeKeyRef.current, epoch: editEpochRef.current })) return;
       reader.cancel();
       setLoaded({ scopeKey, value: saved });
-      loadedDocRef.current = saved.doc;
       docTouchedRef.current = false;
       p.onSaved(saved);
       editorOpenRef.current = false;
@@ -313,7 +315,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     const text = buildOrgGoalBroadcast({
       scopeId: p.scopeId,
       scopeName: p.scopeName,
-      goal: full?.goal ?? goalText,
+      goal: full ? full.goal : goalText,
       doc: full?.doc ?? null,
       ancestors,
     });

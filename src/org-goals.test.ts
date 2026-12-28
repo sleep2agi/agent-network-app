@@ -324,36 +324,36 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     goalDraft: '测试新目标',
     docDraft: '',
     docState: 'loading',
-    loadedDoc: null,
+    goalTouched: true,
     docTouched: false,
   });
   const blockedError = resolveOrgGoalSavePayload({
     goalDraft: '测试新目标',
     docDraft: '',
     docState: 'error',
-    loadedDoc: null,
+    goalTouched: true,
     docTouched: false,
   });
   const goalOnlyKeepDoc = resolveOrgGoalSavePayload({
     goalDraft: '测试新目标',
     docDraft: loadedDetail.doc,
     docState: 'ready',
-    loadedDoc: loadedDetail.doc,
+    goalTouched: true,
     docTouched: false,
   });
   const explicitClearDoc = resolveOrgGoalSavePayload({
     goalDraft: '测试新目标',
     docDraft: '   \n  ',
     docState: 'ready',
-    loadedDoc: loadedDetail.doc,
+    goalTouched: true,
     docTouched: true,
   });
 
-  ck('P1-1 慢加载/读取失败期间禁止保存；加载后仅改一句话原样保留旧 doc；用户主动删空正文才提交 doc: null',
+  ck('P1-1 慢加载/读取失败期间禁止保存；加载后仅改一句话省略 doc 以保留服务端最新值；用户主动删空正文才提交 doc: null',
     !blockedLoading.ok && blockedLoading.error === 'doc_not_ready'
     && !blockedError.ok && blockedError.error === 'doc_not_ready'
-    && goalOnlyKeepDoc.ok && goalOnlyKeepDoc.goal === '测试新目标' && goalOnlyKeepDoc.doc === loadedDetail.doc
-    && explicitClearDoc.ok && explicitClearDoc.goal === '测试新目标' && explicitClearDoc.doc === null);
+    && goalOnlyKeepDoc.ok && goalOnlyKeepDoc.changes.goal === '测试新目标' && !('doc' in goalOnlyKeepDoc.changes)
+    && explicitClearDoc.ok && explicitClearDoc.changes.goal === '测试新目标' && explicitClearDoc.changes.doc === null);
 
   ck('P1-1 异步回包绑定 [scopeKey, epoch]，切范围或新编辑轮次自动丢弃旧回包',
     isSameOrgGoalSession({ scopeKey: 's1', epoch: 2 }, { scopeKey: 's1', epoch: 2 }) === true
@@ -498,7 +498,7 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
 
   // Full v2 -> v3 -> 503 locked -> retry success -> goal-only PUT retains v3 doc verbatim
   const prevFetch = globalThis.fetch;
-  const puts: Array<{ goal: string | null; doc: string | null }> = [];
+  const puts: Array<{ goal?: string | null; doc?: string | null }> = [];
   let getAttempt = 0;
   try {
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
@@ -510,8 +510,8 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
           network_id: 'net_1',
           scope_id: 'dept_tmai',
           goal: body.goal,
-          doc: body.doc,
-          has_doc: Boolean(body.doc),
+          doc: 'doc' in body ? body.doc : detailV3.doc,
+          has_doc: Boolean('doc' in body ? body.doc : detailV3.doc),
           updated_at: '2026-12-26T02:10:00Z',
           ancestors: [],
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -524,20 +524,18 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     }) as any;
 
     const needsReload = shouldLoadOrgGoalDocForEditor({ scopeId: 'dept_tmai', summary: summaryV3, detail: detailV2 });
-    const blockedDuringLoading = resolveOrgGoalSavePayload({ goalDraft: 'only-goal', docDraft: '', docState: 'loading', loadedDoc: null, docTouched: false });
+    const blockedDuringLoading = resolveOrgGoalSavePayload({ goalDraft: 'only-goal', docDraft: '', docState: 'loading', goalTouched: true, docTouched: false });
     const firstGet = await fetchOrgGoalDetail(cfgA, 'net_1', 'dept_tmai');
-    const blockedAfter503 = resolveOrgGoalSavePayload({ goalDraft: 'only-goal', docDraft: '', docState: firstGet ? 'ready' : 'error', loadedDoc: null, docTouched: false });
+    const blockedAfter503 = resolveOrgGoalSavePayload({ goalDraft: 'only-goal', docDraft: '', docState: firstGet ? 'ready' : 'error', goalTouched: true, docTouched: false });
     const retryGet = await fetchOrgGoalDetail(cfgA, 'net_1', 'dept_tmai');
     const finalPayload = resolveOrgGoalSavePayload({
       goalDraft: 'only-goal',
       docDraft: retryGet?.doc ?? '',
       docState: retryGet ? 'ready' : 'error',
-      loadedDoc: retryGet?.doc ?? null,
+      goalTouched: true,
       docTouched: false,
     });
-    if (finalPayload.ok) {
-      await putOrgGoal(cfgA, 'net_1', 'dept_tmai', { goal: finalPayload.goal, doc: finalPayload.doc });
-    }
+    const saved = finalPayload.ok && await putOrgGoal(cfgA, 'net_1', 'dept_tmai', finalPayload.changes);
 
     const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
     ck('#94046 v2->v3 慢读/503 期间零 PUT，重试拉回 v3 后仅改 goal 只提交一次并原样保留 v3 纲领',
@@ -548,7 +546,7 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
       && retryGet?.doc === detailV3.doc
       && puts.length === 1
       && puts[0].goal === 'only-goal'
-      && puts[0].doc === detailV3.doc
+      && !('doc' in puts[0]) && saved.doc === detailV3.doc
       && cardSrc.includes('resolveFreshOrgGoalDetail({ scopeId: p.scopeId, summary, detail })'));
   } finally {
     globalThis.fetch = prevFetch;
@@ -612,6 +610,41 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     reader.cancel();
   } finally {
     globalThis.fetch = prevFetch;
+  }
+}
+
+// 12. A second editor may change or clear either field while a preview is on screen.
+{
+  const prevFetch = globalThis.fetch;
+  const writes = [];
+  try {
+    let remote = { goal: '新标题', doc: '他人已更新的正文' };
+    globalThis.fetch = async (_url, init) => {
+      const delta = JSON.parse(init.body);
+      writes.push(delta);
+      remote = { ...remote, ...delta };
+      return Response.json({ ok: true, network_id: 'net_1', scope_id: 'plant', ...remote, has_doc: !!remote.doc });
+    };
+    const draft = { goalDraft: '本次标题', docDraft: '之前读到的正文', docState: 'ready', goalTouched: true, docTouched: false };
+    const titleOnly = resolveOrgGoalSavePayload(draft);
+    const kept = await putOrgGoal(cfgA, 'net_1', 'plant', titleOnly.changes);
+    remote.doc = null;
+    const cleared = await putOrgGoal(cfgA, 'net_1', 'plant', titleOnly.changes);
+    ck('#6909 只改标题不会回滚他人更新或恢复已删除的正文',
+      writes.every(w => !('doc' in w)) && kept.doc === '他人已更新的正文' && cleared.doc === null);
+    remote.goal = '他人已更新的标题';
+    const docOnly = resolveOrgGoalSavePayload({ ...draft, goalTouched: false, docTouched: true, docDraft: '新正文' });
+    const edited = await putOrgGoal(cfgA, 'net_1', 'plant', docOnly.changes);
+    const clear = resolveOrgGoalSavePayload({ ...draft, goalTouched: false, docTouched: true, docDraft: '' });
+    const removed = await putOrgGoal(cfgA, 'net_1', 'plant', clear.changes);
+    ck('#6909 只改正文保留最新标题，显式清空传 null',
+      !('goal' in writes[2]) && edited.goal === '他人已更新的标题' && edited.doc === '新正文'
+      && !('goal' in writes[3]) && writes[3].doc === null && removed.doc === null);
+    ck('#6909 未更改任何字段无需提交',
+      Object.keys(resolveOrgGoalSavePayload({ ...draft, goalTouched: false }).changes).length === 0);
+  } finally {
+    globalThis.fetch = prevFetch;
+    clearOrgGoalsCache();
   }
 }
 
