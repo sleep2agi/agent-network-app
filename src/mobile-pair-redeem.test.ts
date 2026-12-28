@@ -173,6 +173,12 @@ async function main() {
       assert.ok(contrastRatio(p.text, p.card) >= 4.5 && contrastRatio(p.textSecondary, p.card) >= 4.5, `${mode} card contrast >= 4.5`);
     }
     assert.ok(quickSrc.includes("import MobilePairModal from './MobilePairModal'") && quickSrc.includes('<MobilePairModal'), 'CloudQuickEntry wires MobilePairModal');
+
+    // #95484: app.json expo-camera plugin must enable barcode scanning for native QR pairing on iOS & Android
+    const appJson = JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')) as { expo?: { plugins?: unknown[] } };
+    const cameraPlugin = (appJson.expo?.plugins ?? []).find(p => Array.isArray(p) && p[0] === 'expo-camera') as [string, Record<string, unknown>] | undefined;
+    assert.ok(cameraPlugin && cameraPlugin[1]?.barcodeScannerEnabled !== false && cameraPlugin[1]?.barcodeScannerEnabled === true,
+      'app.json expo-camera plugin must set barcodeScannerEnabled: true');
   });
 
   console.log(`mobile-pair-redeem: ${passed}/${total} passed`);

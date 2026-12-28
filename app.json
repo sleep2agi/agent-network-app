@@ -50,7 +50,7 @@
           "cameraPermission": "ANet 使用相机拍照，或在你开启视频通话后随每句话发送一张画面。",
           "microphonePermission": "ANet 使用麦克风进行语音输入和通话。所选语音服务会处理你的语音。标准通话可自动发送指令，Grok Voice 通话需点按确认。",
           "recordAudioAndroid": false,
-          "barcodeScannerEnabled": false
+          "barcodeScannerEnabled": true
         }
       ],
       "expo-sharing",

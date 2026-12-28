@@ -43,12 +43,11 @@ const plugins: unknown[] = appJson?.expo?.plugins ?? [];
 ck('app.json keeps with-user-hub-transport first', plugins[0] === './plugins/with-user-hub-transport');
 ck('app.json registers with-android-lifecycle-and-memory plugin', plugins.includes('./plugins/with-android-lifecycle-and-memory'));
 
-// The precompiled SDK 56 camera includes a portrait-only barcode scanner
-// even when the app disables it. Build that module with our Gradle property.
+// #6946: QR pairing enables expo-camera barcode scanning while keeping buildFromSource for SDK 56.
 const camera = plugins.find(item => Array.isArray(item) && item[0] === 'expo-camera');
 const androidModules = JSON.parse(read('../package.json')).expo?.autolinking?.android;
-ck('camera honours the Android barcode opt-out on foldable displays',
-  Array.isArray(camera) && camera[1]?.barcodeScannerEnabled === false &&
+ck('camera enables barcode scanning for QR pairing and stays built from source on Android',
+  Array.isArray(camera) && camera[1]?.barcodeScannerEnabled === true &&
   androidModules?.buildFromSource?.includes('expo-camera'));
 
 const sampleManifest = {
