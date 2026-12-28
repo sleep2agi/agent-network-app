@@ -13,7 +13,8 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { harmonyKv, isHarmonyShell } from './harmony-bridge';
 import { needsScrub, type VoiceCredentials } from './voice-credentials-model';
-import { createVoiceCredentialsStore, type VoiceCredentialsBus } from './voice-credentials-store';
+import { createVoiceCredentialsStore, sameVoiceCredentials, type VoiceCredentialsBus } from './voice-credentials-store';
+export { sameVoiceCredentials };
 
 const KEY = 'voice_asr_v1';
 
@@ -95,6 +96,10 @@ export function subscribeVoiceCredentials(listener: () => void): () => void {
 
 export function loadVoiceCredentials(): Promise<VoiceCredentials | null> {
   return store.load();
+}
+
+export function peekVoiceCredentials(): VoiceCredentials | null | undefined {
+  return store.peek();
 }
 
 export function saveVoiceCredentials(creds: VoiceCredentials): Promise<void> {

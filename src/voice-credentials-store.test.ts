@@ -135,6 +135,25 @@ const CREDS: VoiceCredentials = { appId: '', accessToken: 'fake-test-key-0000000
     ck('漏收清除广播：获焦后停止旧通话并丢弃原值', ended === 4 && await call.store.load() === null);
   }
 
+  // #6920: 焦点刷新若遇钥匙串瞬时读取异常，保留已有缓存且不误通知挂断活跃通话。
+  {
+    let fail = false;
+    let focus = () => {};
+    let ended = 0;
+    const store = createVoiceCredentialsStore({
+      async readRaw() { if (fail) throw new Error('keychain locked'); return JSON.stringify(CREDS); },
+      async writeRaw() {},
+      async deleteRaw() {},
+      onFocus: cb => { focus = cb; },
+    });
+    store.subscribe(() => { ended++; });
+    await store.load();
+    fail = true;
+    focus();
+    await tick();
+    ck('#6920 焦点刷新遇钥匙串瞬时读错：保留缓存且不通知挂断', ended === 0 && store.peek()?.accessToken === CREDS.accessToken);
+  }
+
   {
     let focus = () => {};
     const replies: ((raw: string | null) => void)[] = [];

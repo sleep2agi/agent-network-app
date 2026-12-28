@@ -30,6 +30,8 @@ export type VoiceCredentialsStoreDeps = {
 
 export type VoiceCredentialsStore = {
   load(): Promise<VoiceCredentials | null>;
+  /** 同步读取内存缓存快照(undefined = 尚未加载或刚被跨窗口失效)。 */
+  peek(): VoiceCredentials | null | undefined;
   save(creds: VoiceCredentials): Promise<void>;
   clear(): Promise<void>;
   subscribe(listener: () => void): () => void;
@@ -41,7 +43,7 @@ export type VoiceCredentialsStore = {
 
 let realmSeq = 0;
 
-function sameCredentials(a: VoiceCredentials | null, b: VoiceCredentials | null) {
+export function sameVoiceCredentials(a: VoiceCredentials | null, b: VoiceCredentials | null): boolean {
   return a?.appId === b?.appId && a?.accessToken === b?.accessToken && a?.endpoint === b?.endpoint &&
     a?.streamEndpoint === b?.streamEndpoint && a?.streamResourceId === b?.streamResourceId;
 }
@@ -64,12 +66,21 @@ export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): Vo
   const invalidate = () => { replace(undefined); notify(); };
 
   // 获焦期间新开的通话也必须等钥匙串读完，不能拿上次缓存的旧 Key。
-  const read = async (gen: number): Promise<VoiceCredentials | null> => {
+  const read = async (gen: number, fromFocus = false): Promise<VoiceCredentials | null> => {
     let raw: string | null;
-    try { raw = await deps.readRaw(); } catch { raw = null; } // 读失败仍按未配置处理
+    try {
+      raw = await deps.readRaw();
+    } catch {
+      // #6920: 切回窗口触发焦点刷新时，若钥匙串/IPC 瞬时读取失败，保留已有缓存且不误广播挂断通话。
+      if (fromFocus && cache !== undefined) {
+        if (gen === generation) reading = undefined;
+        return cache;
+      }
+      raw = null;
+    }
     if (gen !== generation) return reading ?? cache ?? null;
     const creds = parseVoiceCredentials(raw);
-    const changed = cache !== undefined && !sameCredentials(cache, creds);
+    const changed = cache !== undefined && !sameVoiceCredentials(cache, creds);
     replace(creds);
     deps.afterLoad?.(creds, raw);
     if (changed) notify();
@@ -85,7 +96,7 @@ export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): Vo
     } catch { /* 没有跨窗口通道:只剩焦点兜底 */ }
     try {
       deps.onFocus?.(() => {
-        if (listeners.size > 0) reading = read(++generation);
+        if (listeners.size > 0) reading = read(++generation, true);
       });
     } catch { /* 无窗口 */ }
   };
@@ -100,6 +111,9 @@ export function createVoiceCredentialsStore(deps: VoiceCredentialsStoreDeps): Vo
       if (cache !== undefined) return cache;
       reading = read(generation);
       return reading;
+    },
+    peek() {
+      return cache;
     },
     async save(creds) {
       await deps.writeRaw(JSON.stringify(creds));

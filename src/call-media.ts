@@ -8,7 +8,8 @@ import { runSpeechModel, type SpeechAsrOptions, type SpeechUse } from './hub-spe
 import { retryTransientAsrOnce } from './doubao-asr';
 import { SpeakerVerifier } from './speaker-profile';
 import { currentPersonalDoubaoVoiceId, currentPrimarySpeakerOnly, currentSpeakerProfile, loadPersonalDoubaoVoiceId } from './voice-prefs';
-import { loadVoiceCredentials } from './voice-credentials';
+import * as voiceCredentials from './voice-credentials';
+import { sameVoiceCredentials } from './voice-credentials-store';
 import type { VoiceCredentials } from './voice-credentials-model';
 import { currentRoute, nativeWsFactory, transcribeCaptured } from './useVoiceInput';
 import { createAutoFallbackStreamSession } from './doubao-sauc-fallback';
@@ -28,6 +29,10 @@ export type CallSpeech = {
   canSend: boolean;
   input: string;
   output: string;
+  /** Whether this call depends on personal voice credentials (false for Hub-only ASR/TTS). */
+  usesPersonalCredentials?: boolean;
+  /** Synchronously verifies the personal credentials bound to this call have not changed (#6920). */
+  personalCredentialsCurrent?(): boolean;
   current(): boolean;
   listen(interim: (text: string) => void): CallRecognition;
   speak(text: string, signal: AbortSignal, playing: () => void): Promise<void>;
@@ -46,7 +51,7 @@ export type CallRecognition = {
 // Resolve once, *before* opening the microphone. A permission change must never
 // redirect audio to a different provider. Only the resulting labels reach JSX.
 export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> {
-  const personal = await loadVoiceCredentials();
+  const personal = await voiceCredentials.loadVoiceCredentials();
   const delegated = speechForAccount(cfg);
   const asr = !personal && delegated ? captureSpeech('asr') : null;
   const tts = delegated ? captureSpeech('tts') : null;
@@ -70,11 +75,20 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
   }
   const personalTts = !tts && personal && canUsePersonalDoubaoTts(personal) ? personal : null;
   const resolvedSystem = tts || personalTts ? null : await resolveSystemVoice(language).catch(() => null);
+  const usesPersonalCredentials = Boolean(personal);
+  const personalCredentialsCurrent = () => {
+    if (!usesPersonalCredentials) return true;
+    if (typeof voiceCredentials.peekVoiceCredentials !== 'function') return false;
+    const latest = voiceCredentials.peekVoiceCredentials();
+    return latest !== undefined && sameVoiceCredentials(personal, latest);
+  };
   return {
     canSend,
     input: personal ? t('call.personal') : (asr?.grant.label || t('call.network')),
     output: tts?.grant.label
       || (personalTts ? t('speech.personalDoubaoOutput') : formatCallSystemOutputLabel(resolvedSystem?.voice, t('call.system'), uiLang)),
+    usesPersonalCredentials,
+    personalCredentialsCurrent,
     current,
     listen(interim) {
       const stop = new AbortController();

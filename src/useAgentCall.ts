@@ -74,6 +74,15 @@ export function releaseUnclaimedCall() {
   if (pending) release(pending.call);
 }
 
+export function shouldEndCallOnVoiceCredentialsEvent(
+  speech: Pick<CallSpeech, 'usesPersonalCredentials' | 'personalCredentialsCurrent'> | null | undefined,
+): boolean {
+  if (!speech) return false;
+  if (speech.usesPersonalCredentials === false) return false;
+  if (typeof speech.personalCredentialsCurrent === 'function') return !speech.personalCredentialsCurrent();
+  return true;
+}
+
 function parkCall(call: Connection, layout: number, desktop: boolean, collapsed: boolean) {
   releaseUnclaimedCall();
   // A second handoff can involve the very same Connection. Only callbacks
@@ -82,7 +91,9 @@ function parkCall(call: Connection, layout: number, desktop: boolean, collapsed:
   const timer = setTimeout(expire, HANDOFF_MS);
   const offForeground = subscribeChatForeground(() => { if (!chatForeground()) expire(); });
   const offVoice = subscribeHubVoice(() => { if (!call.ready.speech.current()) expire(); });
-  const offCredentials = subscribeVoiceCredentials(expire);
+  const offCredentials = subscribeVoiceCredentials(() => {
+    if (shouldEndCallOnVoiceCredentialsEvent(call.ready.speech)) expire();
+  });
   const pending = {
     call, layout, desktop, collapsed, expires: Date.now() + HANDOFF_MS,
     dispose() { clearTimeout(timer); offForeground(); offVoice(); offCredentials(); },
@@ -428,7 +439,9 @@ export function useAgentCall(props: CallProps) {
       if (!ready.current || ready.current.speech.current()) return;
       end();
     });
-    const personal = subscribeVoiceCredentials(() => { if (ready.current) end(); });
+    const personal = subscribeVoiceCredentials(() => {
+      if (ready.current && shouldEndCallOnVoiceCredentialsEvent(ready.current.speech)) end();
+    });
     return () => {
       off();
       personal();
