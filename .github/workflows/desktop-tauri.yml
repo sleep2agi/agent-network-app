@@ -29,9 +29,13 @@ jobs:
       - run: npm ci
 
       - name: Typecheck app sources
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run typecheck
 
       - name: Export RN web bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx expo export -p web
 
       # cargo 1.100 的新 build-dir 布局让 tauri-build 2.6.3 把 externalBin 拷到 target/release/build/（0.2.529 Windows smoke 两次红）。固定到 1.99.1，tauri-build 适配后再放开。
@@ -112,9 +116,13 @@ jobs:
       - run: npm ci
 
       - name: Typecheck app sources
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run typecheck
 
       - name: Export RN web bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx expo export -p web
 
       # cargo 1.100 的新 build-dir 布局让 tauri-build 2.6.3 把 externalBin 拷到 target/release/build/（0.2.529 Windows smoke 两次红）。固定到 1.99.1，tauri-build 适配后再放开。

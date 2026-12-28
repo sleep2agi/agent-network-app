@@ -106,6 +106,8 @@ jobs:
       #    这一步把同一个判据前移到 PR 期 —— 复用仓里既有的 `npm run typecheck`
       #    (tsconfig.build.json),不另造一套;本 job 已经 npm ci 过,几乎不增加成本。
       - name: Typecheck app sources
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run typecheck
 
       # runner 自己会在「一个测试文件都没扫到」时退非零 —— 那是这道门最该防的
@@ -132,6 +134,8 @@ jobs:
       - run: npm ci
 
       - name: Typecheck app sources
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run typecheck
 
       - run: npm test
