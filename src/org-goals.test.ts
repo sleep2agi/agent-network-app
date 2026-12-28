@@ -9,6 +9,7 @@ import {
   buildOrgGoalBroadcast,
   canEditOrgGoal,
   clearOrgGoalsCache,
+  createOrgGoalDetailReader,
   DEFAULT_ORG_GOAL_TEMPLATE,
   deriveOrgGoalAncestors,
   fetchOrgGoalDetail,
@@ -552,6 +553,65 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
   } finally {
     globalThis.fetch = prevFetch;
     clearOrgGoalsCache();
+  }
+}
+
+// 11. #6909 One visible department, one read for expand, edit and sync.
+{
+  const prevFetch = globalThis.fetch;
+  const summary = { scope_id: 'plant', goal: '齐套', has_doc: true, updated_at: '2026-12-28T00:00:00Z' };
+  const data = { ...summary, network_id: 'net_1', doc: '## 排产表' };
+  const create = () => createOrgGoalDetailReader(cfgA, 'net_1', 'plant', summary);
+  const requests: { signal: AbortSignal; reply: (data: unknown, status?: number) => void }[] = [];
+  try {
+    globalThis.fetch = (_url, opts) => new Promise(resolve => {
+      // Intentionally allow the transport to complete after cancellation.
+      requests.push({ signal: opts.signal, reply: (obj, status = 200) => resolve(Response.json(obj, { status })) });
+    });
+    const empty = createOrgGoalDetailReader(cfgA, 'net_1', 'plant', { ...summary, has_doc: false });
+    const passed = create();
+    empty.schedule();
+    passed.schedule();
+    passed.cancel();
+    const visible = create();
+    visible.schedule();
+    await new Promise(resolve => setTimeout(resolve, 160));
+    ck('#6909 仅停留的有正文部门预读，快速切走和空正文零请求', requests.length === 1);
+    const first = visible.read();
+    const next = visible.read();
+    requests[0].reply(data);
+    ck('#6909 展开、编辑、同步共享在途读取，成功后展开可直接取正文',
+      first === next && (await first)?.doc === data.doc && visible.peek()?.doc === data.doc
+      && (await visible.read())?.doc === data.doc && requests.length === 1);
+    visible.cancel();
+    ck('#6909 切走或保存清掉预读', visible.peek() === null);
+
+    const reader = create();
+    const late = reader.read();
+    reader.cancel();
+    const current = reader.read();
+    requests[1].reply({ ...data, doc: '上一轮' });
+    ck('#6909 旧响应迟到不会覆盖新一轮，也不会移除它的在途请求',
+      requests[1].signal.aborted && await late === null && !reader.peek() && current === reader.read());
+    requests[2].reply(data);
+    ck('#6909 取消后新请求正常读取', (await current)?.doc === data.doc);
+    reader.cancel();
+
+    for (const [name, answer, status] of [
+      ['无权访问', {}, 403], ['服务失败', {}, 503],
+      ['跨网络', { ...data, network_id: 'net_2' }], ['跨部门', { ...data, scope_id: 'qa' }],
+      ['缺正文', { ...data, doc: null }], ['旧版本', { ...data, updated_at: '2026-12-20T00:00:00Z' }],
+    ]) {
+      const attempt = reader.read();
+      requests.at(-1)!.reply(answer, status);
+      ck('#6909 ' + name + ' 不缓存，可再次读取', await attempt === null && reader.peek() === null);
+    }
+    const retry = reader.read();
+    requests.at(-1)!.reply(data);
+    ck('#6909 重试成功', (await retry)?.doc === data.doc);
+    reader.cancel();
+  } finally {
+    globalThis.fetch = prevFetch;
   }
 }
 

@@ -21,7 +21,7 @@ import {
   charCount,
   DEFAULT_ORG_GOAL_TEMPLATE,
   deriveOrgGoalAncestors,
-  fetchOrgGoalDetail,
+  createOrgGoalDetailReader,
   isOrgGoalForbiddenError,
   isSameOrgGoalSession,
   ORG_GOAL_DOC_MAX_CHARS,
@@ -61,7 +61,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const scopeKey = `${p.cfg.serverUrl}|${p.cfg.token}|${p.networkId}|${p.scopeId}`;
+  const scopeKey = JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId, p.scopeId]);
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
 
@@ -70,9 +70,16 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const canEdit = canEditOrgGoal({ scopeId: p.scopeId, summary, dept, canManageStructure: p.canManageStructure });
   const isRoot = p.scopeId === ORG_ROOT_SCOPE_ID;
 
-  const [detail, setDetail] = useState<OrgGoalDetail | null>(null);
+  const reader = useMemo(
+    () => createOrgGoalDetailReader(p.cfg, p.networkId, p.scopeId, summary),
+    // Retain a pending read when a new snapshot carries the same summary.
+    [scopeKey, summary?.updated_at, summary?.has_doc, summary?.goal, summary?.viewer_can?.edit],
+  );
+  const currentReader = useRef(reader);
+  currentReader.current = reader;
+  const [loaded, setLoaded] = useState<{ scopeKey: string; value: OrgGoalDetail } | null>(null);
+  const detail = loaded?.scopeKey === scopeKey ? loaded.value : null;
   const [docExpanded, setDocExpanded] = useState(false);
-  const [docLoading, setDocLoading] = useState(false);
   const [docLoadFailed, setDocLoadFailed] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorDocState, setEditorDocState] = useState<OrgGoalEditorDocState>('ready');
@@ -99,7 +106,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   );
 
   useEffect(() => {
-    if (detail && !scopeDetail) setDetail(null);
+    if (detail && !scopeDetail) setLoaded(null);
   }, [detail, scopeDetail]);
 
   useEffect(() => {
@@ -108,9 +115,8 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     loadedDocRef.current = null;
     goalTouchedRef.current = false;
     docTouchedRef.current = false;
-    setDetail(null);
+    setLoaded(null);
     setDocExpanded(false);
-    setDocLoading(false);
     setDocLoadFailed(false);
     setEditorDocState('ready');
     setEditorOpen(false);
@@ -121,39 +127,36 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
 
   const loadDetail = async (): Promise<OrgGoalDetail | null> => {
     if (scopeDetail) return scopeDetail;
-    const capturedScope = scopeKey;
-    setDocLoading(true);
     setDocLoadFailed(false);
-    try {
-      const full = await fetchOrgGoalDetail(p.cfg, p.networkId, p.scopeId);
-      if (scopeKeyRef.current !== capturedScope) return null;
-      if (full && full.scope_id === p.scopeId) {
-        setDetail(full);
-        return full;
-      }
-      setDocLoadFailed(true);
-      return null;
-    } catch {
-      if (scopeKeyRef.current === capturedScope) setDocLoadFailed(true);
-      return null;
-    } finally {
-      if (scopeKeyRef.current === capturedScope) setDocLoading(false);
-    }
+    const full = reader.peek() ?? await reader.read();
+    if (currentReader.current !== reader) return null;
+    if (full) setLoaded({ scopeKey, value: full });
+    else setDocLoadFailed(true);
+    return full;
   };
+
+  useEffect(() => {
+    if (!scopeDetail) reader.schedule();
+    return reader.cancel;
+  }, [reader, scopeDetail]);
+
+  useEffect(() => {
+    if (docExpanded && summary?.has_doc && !scopeDetail) void loadDetail();
+  }, [reader, docExpanded, scopeDetail]);
 
   const loadEditorDoc = async (session: OrgGoalEditorSession) => {
     setEditorDocState('loading');
     setSaveErr('');
     try {
-      const full = await fetchOrgGoalDetail(p.cfg, p.networkId, p.scopeId);
+      const full = reader.peek() ?? await reader.read();
       if (!editorOpenRef.current || !isSameOrgGoalSession(session, { scopeKey: scopeKeyRef.current, epoch: editEpochRef.current })) {
         return;
       }
-      if (!full || full.scope_id !== p.scopeId || (full.has_doc && full.doc === null)) {
+      if (!full || currentReader.current !== reader) {
         setEditorDocState('error');
         return;
       }
-      setDetail(full);
+      setLoaded({ scopeKey, value: full });
       loadedDocRef.current = full.doc;
       if (!goalTouchedRef.current) setGoalDraft(full.goal ?? '');
       setDocDraft(full.doc ?? '');
@@ -238,8 +241,10 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
 
   const toggleDoc = () => {
     if (docExpanded) { setDocExpanded(false); return; }
+    const ready = reader.peek();
+    if (!scopeDetail && ready) setLoaded({ scopeKey, value: ready });
+    setDocLoadFailed(false);
     setDocExpanded(true);
-    if (!scopeDetail) void loadDetail();
   };
 
   const openSync = () => {
@@ -278,7 +283,8 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     try {
       const saved = await putOrgGoal(p.cfg, p.networkId, p.scopeId, { goal: check.goal, doc: check.doc });
       if (!isSameOrgGoalSession(session, { scopeKey: scopeKeyRef.current, epoch: editEpochRef.current })) return;
-      setDetail(saved);
+      reader.cancel();
+      setLoaded({ scopeKey, value: saved });
       loadedDocRef.current = saved.doc;
       docTouchedRef.current = false;
       p.onSaved(saved);
@@ -299,6 +305,11 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     setSyncing(true);
     setSyncNote('');
     const full = hasDoc && !scopeDetail ? await loadDetail() : scopeDetail;
+    if (currentReader.current !== reader || (hasDoc && !full)) {
+      setSyncing(false);
+      if (currentReader.current === reader) setSyncNote(t('orgGoal.docExpandFailed'));
+      return;
+    }
     const text = buildOrgGoalBroadcast({
       scopeId: p.scopeId,
       scopeName: p.scopeName,
@@ -359,11 +370,9 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
           {hasGoal ? (
             <Text testID="org-goal-text" style={[styles.goalText, { color: colors.text }]}>{goalText}</Text>
           ) : null}
-          {docExpanded ? (
+          {docExpanded && hasDoc ? (
             <View testID="org-goal-doc-body" style={[styles.docBox, { borderTopColor: colors.border }]}>
-              {docLoading ? (
-                <ActivityIndicator size="small" color={colors.accent} />
-              ) : scopeDetail?.doc ? (
+              {scopeDetail?.doc ? (
                 <MarkdownMessage>{scopeDetail.doc}</MarkdownMessage>
               ) : docLoadFailed ? (
                 <View style={styles.docStatusRow}>
@@ -373,7 +382,12 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
                     <Text dense style={[styles.actionText, { color: colors.accent }]}>{t('orgGoal.retry')}</Text>
                   </Pressable>
                 </View>
-              ) : null}
+              ) : (
+                <View testID="org-goal-expand-loading" style={styles.docPending} accessibilityLiveRegion="polite">
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={[styles.statusText, { color: colors.textSecondary }]}>{t('orgGoal.docLoading')}</Text>
+                </View>
+              )}
             </View>
           ) : null}
         </View>
@@ -556,6 +570,7 @@ const makeStyles = () => StyleSheet.create({
   actionText: { fontSize: typeScale.caption, fontWeight: weight.strong },
   goalText: { fontSize: typeScale.body, lineHeight: 20, fontWeight: weight.medium },
   docBox: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.sm, marginTop: 2 },
+  docPending: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
   docStatusRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.item, borderWidth: 1 },
   statusText: { fontSize: typeScale.small, flexShrink: 1 },
   emptyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

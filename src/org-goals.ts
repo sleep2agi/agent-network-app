@@ -10,6 +10,9 @@ export const ORG_ROOT_SCOPE_ID = 'root';
 export const ORG_GOAL_MAX_CHARS = 200;
 export const ORG_GOAL_DOC_MAX_CHARS = 20_000;
 const TIMEOUT_MS = 12_000;
+// Leave room for appFetch to fall back to a fresh connection on a stalled desktop GET.
+const DETAIL_POOL_MS = 2_500;
+const CARD_READ_MS = 6_000;
 
 export const DEFAULT_ORG_GOAL_TEMPLATE = [
   '## 1. 近期核心目标',
@@ -298,15 +301,17 @@ export function updateCachedOrgGoal(cfg: Pick<HubConfig, 'serverUrl' | 'token'>,
 
 const net = (id: string) => encodeURIComponent(id);
 
-async function fetchJson(cfg: HubConfig, path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; ok: boolean; data: any }> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+async function fetchJson(cfg: HubConfig, path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; poolMs?: number } = {}): Promise<{ status: number; ok: boolean; data: any }> {
+  // The card owns its abort signal and deadline. Other callers keep the original timeout.
+  const ctrl = init.signal ? null : new AbortController();
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : undefined;
   try {
     const res = await appFetch(`${cfg.serverUrl}${path}`, {
       method: init.method ?? 'GET',
       headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      signal: ctrl.signal,
+      signal: init.signal ?? ctrl?.signal,
+      timeoutMs: init.poolMs,
     });
     const text = await res.text();
     let data: any = null;
@@ -342,9 +347,9 @@ export async function fetchOrgGoals(cfg: HubConfig, networkId: string, strict = 
 
 export const loadOrgGoals = fetchOrgGoals;
 
-export async function fetchOrgGoalDetail(cfg: HubConfig, networkId: string, scopeId: string): Promise<OrgGoalDetail | null> {
+export async function fetchOrgGoalDetail(cfg: HubConfig, networkId: string, scopeId: string, signal?: AbortSignal): Promise<OrgGoalDetail | null> {
   if (!networkId || !scopeId) return null;
-  const { status, ok, data } = await fetchJson(cfg, `/api/networks/${net(networkId)}/org-goals/${encodeURIComponent(scopeId)}`);
+  const { status, ok, data } = await fetchJson(cfg, `/api/networks/${net(networkId)}/org-goals/${encodeURIComponent(scopeId)}`, { signal, poolMs: DETAIL_POOL_MS });
   if (status === 404 || status === 405 || !data || typeof data !== 'object' || !ok || data.ok === false) return null;
   if (data.network_id !== networkId || data.scope_id !== scopeId) return null;
   const summary = normalizeSummary(data, scopeId);
@@ -354,6 +359,61 @@ export async function fetchOrgGoalDetail(cfg: HubConfig, networkId: string, scop
         .map((a: any) => ({ scope_id: a.scope_id, name: a.name, goal: typeof a.goal === 'string' ? a.goal : null, ...(typeof a.has_doc === 'boolean' ? { has_doc: a.has_doc } : {}) }))
     : [];
   return { ...summary, network_id: networkId, doc: typeof data.doc === 'string' ? data.doc : null, ancestors };
+}
+
+// #6909 One reader per visible card and summary revision. No shared or persisted document cache.
+export function createOrgGoalDetailReader(
+  cfg: HubConfig, networkId: string, scopeId: string, summary?: OrgGoalSummary,
+) {
+  let active: { controller: AbortController; result: Promise<OrgGoalDetail | null> } | null = null;
+  let warm: { detail: OrgGoalDetail; until: number } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const peek = () => warm && Date.now() < warm.until ? warm.detail : null;
+  const read = (): Promise<OrgGoalDetail | null> => {
+    clearTimeout(timer);
+    const ready = peek();
+    if (ready) return Promise.resolve(ready);
+    if (active) return active.result;
+    const controller = new AbortController();
+    // A late native bridge reply must not block a retry or repopulate the selected card.
+    const timerId = setTimeout(() => controller.abort(), CARD_READ_MS);
+    const cancelled = new Promise<null>(resolve => {
+      controller.signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+    const result = Promise.race([fetchOrgGoalDetail(cfg, networkId, scopeId, controller.signal), cancelled])
+      .then(detail => {
+        if (controller.signal.aborted) return null;
+        const fresh = resolveFreshOrgGoalDetail({ scopeId, summary, detail });
+        if (!fresh || (fresh.has_doc && !fresh.doc?.trim())) return null;
+        warm = { detail: fresh, until: Date.now() + 20_000 };
+        return fresh;
+      })
+      .catch(() => null)
+      .finally(() => {
+        clearTimeout(timerId);
+        if (active?.controller === controller) active = null;
+      });
+    active = { controller, result };
+    return result;
+  };
+  return {
+    read,
+    peek,
+    schedule() {
+      // Skip departments passed through quickly. A direct tap always starts the read immediately.
+      if (summary?.has_doc && !active && !peek()) {
+        clearTimeout(timer);
+        timer = setTimeout(() => { void read(); }, 120);
+      }
+    },
+    cancel() {
+      clearTimeout(timer);
+      active?.controller.abort();
+      active = null;
+      warm = null;
+    },
+  };
 }
 
 const savedListeners = new Set<(key: string) => void>();
