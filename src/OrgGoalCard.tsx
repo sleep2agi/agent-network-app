@@ -472,6 +472,9 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
               style={[styles.textarea, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border, opacity: editorDocLocked ? 0.6 : 1 }]}
             />
           </View>
+          <Text testID="org-goal-visibility" style={[styles.statusText, { color: colors.textSecondary }]}>
+            {t('orgGoal.boardVisibility')}
+          </Text>
           {saveErr ? <Text testID="org-goal-save-error" style={[styles.errText, { color: colors.failed }]}>{saveErr}</Text> : null}
         </DialogFrame>
       ) : null}

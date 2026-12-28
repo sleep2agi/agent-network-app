@@ -259,6 +259,7 @@ export const agentOrgTranslations = {
   'orgGoal.docExpandFailed': ['重点方向读取失败，请重试', 'Could not load details. Please retry.'],
   'orgGoal.retry': ['重试', 'Retry'],
   'orgGoal.fillTemplate': ['填入方向模板', 'Insert template'],
+  'orgGoal.boardVisibility': ['保存后，本网络所有成员都能在「任务」页查看目标和重点方向。无需逐个发消息。', 'Everyone in this network can read the goal and priorities in Tasks after you save. No individual messages are needed.'],
   'orgGoal.save': ['保存', 'Save'],
   'orgGoal.cancel': ['取消', 'Cancel'],
   'orgGoal.goalTooLong': ['一句话目标最多 {max} 个字', 'Core goal must be {max} characters or fewer'],
