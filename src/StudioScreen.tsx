@@ -686,6 +686,32 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     </View>
   ) : null;
 
+  // Keep the search field and its clear button usable beside the team
+  // breadcrumb and voice call. Reuse the tab row on narrow cover screens.
+  const controlsBesideTabs = compactBar && !wide && !empty;
+  const displayControls = <>
+    {onToggleAppearance && (
+      <StudioThemeControl onToggle={onToggleAppearance} showName={wide && size.width >= 1260} />
+    )}
+    {fullscreenSupported && (
+      <Pressable
+        testID="studio-fullscreen"
+        accessibilityRole="button"
+        accessibilityLabel={fullscreenLabel}
+        aria-pressed={fullscreen}
+        {...(Platform.OS === 'web' ? { title: fullscreenLabel } : {})}
+        onPress={() => { void toggleWindowFullscreen(Platform.OS); }}
+        style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+          width: 44, height: 44, borderRadius: radius.item,
+          alignItems: 'center', justifyContent: 'center',
+          backgroundColor: pressed || hovered || focused ? P.cardHoverBg : fullscreen ? P.cyanSoft : wide ? 'transparent' : P.insetBg,
+        })}
+      >
+        <Ionicons name={fullscreen ? 'contract-outline' : 'expand-outline'} size={17} color={fullscreen ? P.workspace.accent : P.text} />
+      </Pressable>
+    )}
+  </>;
+
   const deptCount = Math.max(0, data.orgOptions.length - 1);
   const hasProgress = boardItems.length > 0 || data.externalSnapshot?.overallProgressPct != null;
   const pct = Math.max(0, Math.min(100, data.metrics.overallProgressPct));
@@ -747,7 +773,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               flexDirection: 'row',
               alignItems: 'center',
               gap: compactWide ? 3 : compactBar ? 4 : 7,
-              flexShrink: compactBar ? 1 : 0,
+              flexShrink: compactBar && !orgIconOnly ? 1 : 0,
               minHeight: 32,
               paddingHorizontal: compactWide ? 4 : compactBar ? 6 : 10,
               paddingVertical: 5,
@@ -793,7 +819,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               alignItems: 'center',
               gap: compactBar || compactWide ? 4 : 6,
               height: 34,
-              flex: wide ? undefined : 1, flexShrink: 1, minWidth: compactWide ? 48 : canPresent ? 92 : wide ? 116 : compactBar ? 56 : 0,
+              flex: wide ? undefined : 1, flexShrink: 1, minWidth: compactWide ? 48 : canPresent ? 92 : wide ? 116 : controlsBesideTabs ? 76 : compactBar ? 56 : 0,
               width: compactWide ? Math.min(180, size.width * 0.16) : wide ? Math.min(320, size.width * 0.235) : undefined,
               paddingHorizontal: compactBar ? 4 : compactWide ? 6 : 10,
               borderRadius: radius.item,
@@ -862,26 +888,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               </Text>}
             </Pressable>
           )}
-          {onToggleAppearance && (
-            <StudioThemeControl onToggle={onToggleAppearance} showName={wide && size.width >= 1260} />
-          )}
-          {fullscreenSupported && (
-            <Pressable
-              testID="studio-fullscreen"
-              accessibilityRole="button"
-              accessibilityLabel={fullscreenLabel}
-              aria-pressed={fullscreen}
-              {...(Platform.OS === 'web' ? { title: fullscreenLabel } : {})}
-              onPress={() => { void toggleWindowFullscreen(Platform.OS); }}
-              style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                width: 44, height: 44, borderRadius: radius.item,
-                alignItems: 'center', justifyContent: 'center',
-                backgroundColor: pressed || hovered || focused ? P.cardHoverBg : fullscreen ? P.cyanSoft : wide ? 'transparent' : P.insetBg,
-              })}
-            >
-              <Ionicons name={fullscreen ? 'contract-outline' : 'expand-outline'} size={17} color={fullscreen ? P.workspace.accent : P.text} />
-            </Pressable>
-          )}
+          {!controlsBesideTabs && displayControls}
           <Pressable
             testID="studio-refresh"
             accessibilityRole="button"
@@ -1205,7 +1212,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
         </View>
       )}
       {!empty && !wide && (
-        <View style={{ flexDirection: 'row', paddingHorizontal: 5, paddingVertical: 1, gap: 5 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 5, paddingVertical: 1, gap: 5 }}>
           {tabs.map(section => (
             <Pressable key={section.id} testID={`studio-tab-${section.id}`} accessibilityRole="tab"
               accessibilityState={{ selected: pane === section.id }} onPress={() => setPane(section.id)}
@@ -1214,6 +1221,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
               <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: pane === section.id ? P.cyan : P.textSecondary }}>{section.label}</Text>
             </Pressable>
           ))}
+          {controlsBesideTabs && displayControls}
         </View>
       )}
       {data.error && !empty ? (
