@@ -79,6 +79,22 @@ ck('manifest adds all required foldable/Android-17 configChanges without duplica
 ck('manifest preserves unspecified screenOrientation and never sets resizeableActivity=false',
   actAttrs['android:screenOrientation'] === 'unspecified' && actAttrs['android:resizeableActivity'] !== 'false');
 
+const manifestRootAttrs = patchedManifest.manifest.$ ?? {};
+const patchedActivities = patchedManifest.manifest.application[0].activity;
+const gmsRemoved = patchedActivities.filter(a => a?.$?.['android:name'] === plugin.GMS_BARCODE_SCANNER_ACTIVITY);
+ck('#6946 manifest declares xmlns:tools and strips portrait-locked GmsBarcodeScanningDelegateActivity via tools:node="remove"',
+  manifestRootAttrs['xmlns:tools'] === 'http://schemas.android.com/tools'
+  && gmsRemoved.length === 1
+  && gmsRemoved[0].$['tools:node'] === 'remove'
+  && !patchedActivities.some(a => a?.$?.['android:screenOrientation'] === 'portrait'));
+
+const patchedTwice = plugin.applyAndroidManifestLifecycle(structuredClone(patchedManifest));
+const gmsRemovedTwice = patchedTwice.manifest.application[0].activity.filter(a => a?.$?.['android:name'] === plugin.GMS_BARCODE_SCANNER_ACTIVITY);
+ck('#6946 manifest strip of GmsBarcodeScanningDelegateActivity is idempotent (no duplicate activity nodes)',
+  gmsRemovedTwice.length === 1
+  && gmsRemovedTwice[0].$['tools:node'] === 'remove'
+  && patchedTwice.manifest.$['xmlns:tools'] === 'http://schemas.android.com/tools');
+
 const sampleMainActivity = `package com.anonymous.agentnetworkapp
 class MainActivity : ReactActivity() {
   override fun invokeDefaultOnBackPressed() {

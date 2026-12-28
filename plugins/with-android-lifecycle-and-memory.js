@@ -47,15 +47,49 @@ function mergeConfigChanges(existing) {
   return parts.join('|');
 }
 
+const GMS_BARCODE_SCANNER_ACTIVITY =
+  'com.google.mlkit.vision.codescanner.internal.GmsBarcodeScanningDelegateActivity';
+const TOOLS_XMLNS = 'http://schemas.android.com/tools';
+
+function getMainApplication(androidManifest) {
+  const apps = androidManifest?.manifest?.application;
+  return Array.isArray(apps) ? apps[0] : apps || null;
+}
+
 function findMainActivity(androidManifest) {
   try {
     return AndroidConfig.Manifest.getMainActivityOrThrow(androidManifest);
   } catch {
-    const apps = androidManifest?.manifest?.application;
-    const app = Array.isArray(apps) ? apps[0] : apps;
+    const app = getMainApplication(androidManifest);
     const activities = Array.isArray(app?.activity) ? app.activity : [];
     return activities.find(a => a?.$?.['android:name'] === '.MainActivity') || activities[0] || null;
   }
+}
+
+function stripPortraitGmsBarcodeActivity(androidManifest) {
+  const manifest = androidManifest?.manifest;
+  const app = getMainApplication(androidManifest);
+  if (!manifest || !app) return androidManifest;
+  manifest.$ = manifest.$ || {};
+  if (!manifest.$['xmlns:tools']) {
+    manifest.$['xmlns:tools'] = TOOLS_XMLNS;
+  }
+  app.activity = Array.isArray(app.activity) ? app.activity : [];
+  const existing = app.activity.find(a => a?.$?.['android:name'] === GMS_BARCODE_SCANNER_ACTIVITY);
+  if (existing) {
+    existing.$ = {
+      'android:name': GMS_BARCODE_SCANNER_ACTIVITY,
+      'tools:node': 'remove',
+    };
+  } else {
+    app.activity.push({
+      $: {
+        'android:name': GMS_BARCODE_SCANNER_ACTIVITY,
+        'tools:node': 'remove',
+      },
+    });
+  }
+  return androidManifest;
 }
 
 function applyAndroidManifestLifecycle(androidManifest) {
@@ -65,7 +99,10 @@ function applyAndroidManifestLifecycle(androidManifest) {
   activity.$['android:launchMode'] = 'singleTask';
   activity.$['android:alwaysRetainTaskState'] = 'true';
   activity.$['android:configChanges'] = mergeConfigChanges(activity.$['android:configChanges']);
-  return androidManifest;
+  // #6946: barcodeScannerEnabled=true pulls play-services-code-scanner's portrait-locked
+  // GmsBarcodeScanningDelegateActivity into the merged APK; we only use inline CameraView QR
+  // scanning (never launchScanner), so strip that Activity to keep foldable/aapt2 orientation gates green.
+  return stripPortraitGmsBarcodeActivity(androidManifest);
 }
 
 const BACK_OVERRIDE_MARKER = 'Keep MainActivity + Fabric root surface alive when back exits the root screen';
@@ -179,6 +216,8 @@ function withAndroidLifecycleAndMemory(config) {
 module.exports = withAndroidLifecycleAndMemory;
 module.exports.REQUIRED_CONFIG_CHANGES = REQUIRED_CONFIG_CHANGES;
 module.exports.mergeConfigChanges = mergeConfigChanges;
+module.exports.GMS_BARCODE_SCANNER_ACTIVITY = GMS_BARCODE_SCANNER_ACTIVITY;
+module.exports.stripPortraitGmsBarcodeActivity = stripPortraitGmsBarcodeActivity;
 module.exports.applyAndroidManifestLifecycle = applyAndroidManifestLifecycle;
 module.exports.patchMainActivityBackBehavior = patchMainActivityBackBehavior;
 module.exports.patchMainApplicationMemoryTrim = patchMainApplicationMemoryTrim;
