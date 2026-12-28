@@ -1,5 +1,6 @@
 // 需求池走 Hub。手机和电脑读同一份。Hub 还没有这个接口时不要退回本机列表。
 import { ACCEPT_COLUMNS_HEADERS } from './requirement-columns';
+import { boardGoalsFromCatalog, type BoardGoals } from './board-org-goals';
 import { editFieldsFromHub, readOnlyFromHub } from './task-access';
 import { appFetch } from './app-fetch';
 import { clearConditionalReads, conditionalHeaders, readConditionalText } from './conditional-get';
@@ -590,10 +591,18 @@ const projectError = (status: number, error?: string): RequirementsHubError =>
 
 /** 项目列表;旧 Hub(没有项目)返回 null。 */
 export async function listProjects(cfg: HubConfig): Promise<RequirementProject[] | null> {
+  return (await listProjectCatalog(cfg))?.projects ?? null;
+}
+
+/** The original parallel first-paint read. Keep goals out of the persisted task snapshot. */
+export async function listProjectCatalog(cfg: HubConfig): Promise<{ projects: RequirementProject[]; goals?: BoardGoals } | null> {
   const { status, data } = await projectCall(cfg, '/api/requirements/projects');
   if (status === 404) return null;
   if (status < 200 || status >= 300 || !Array.isArray(data?.projects)) throw projectError(status, data?.error);
-  return data.projects.map(projectFromHub).filter((p: RequirementProject | null): p is RequirementProject => !!p);
+  if (cfg.networkId && data.network_id != null && data.network_id !== cfg.networkId) throw projectError(403);
+  const projects = data.projects.map(projectFromHub).filter((p: RequirementProject | null): p is RequirementProject => !!p);
+  return { projects, goals: cfg.networkId && data.network_id === cfg.networkId
+    ? boardGoalsFromCatalog(data.org_goals, data.projects) : undefined };
 }
 
 /** 读单个项目的完整详情（含完整 Markdown doc 与父项目大目标）。 */

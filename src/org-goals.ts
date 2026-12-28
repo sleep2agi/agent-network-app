@@ -262,7 +262,7 @@ export function buildOrgGoalBroadcast(input: {
   if (input.goal && input.goal.trim()) lines.push(`近期大目标：${input.goal.trim()}`);
   const body = (input.doc ?? '').trim();
   if (body) {
-    const clipped = body.length > maxDoc ? `${body.slice(0, maxDoc)}\n…（正文较长已截断，完整内容请调用 org_whoami 查看）` : body;
+    const clipped = body.length > maxDoc ? `${body.slice(0, maxDoc)}\n…（正文较长已截断，完整方向请调用 projects_list({goal_scope_id: "${input.scopeId}"}) 查看，旧版 Hub 可在组织页查阅）` : body;
     lines.push('', '近期重点方向：', clipped);
   }
   lines.push('', `说明：此消息用于对齐「${input.scopeName}」的近期大目标与重点方向，无需立即改码；后续执行相关任务请以此为准（随时可调 org_whoami 查阅最新目标链）。读完简短回复「收到」即可。`);
@@ -318,11 +318,12 @@ async function fetchJson(cfg: HubConfig, path: string, init: { method?: string; 
 }
 
 /** 老 Hub 返回 404 / 405 / 非 JSON 时优雅返回 null（supported = false），零报错。 */
-export async function fetchOrgGoals(cfg: HubConfig, networkId: string): Promise<OrgGoalsSnapshot | null> {
+export async function fetchOrgGoals(cfg: HubConfig, networkId: string, strict = false): Promise<OrgGoalsSnapshot | null> {
   if (!networkId) return null;
   const { status, ok, data } = await fetchJson(cfg, `/api/networks/${net(networkId)}/org-goals`);
-  if (status === 404 || status === 405 || !data || typeof data !== 'object') return null;
-  if (!ok || data.ok === false) return null;
+  if (status === 404 || status === 405 || (ok && (!data || typeof data !== 'object'))) return null;
+  if (strict && (!ok || data?.ok === false || data?.network_id !== networkId)) throw new Error('org_goals_unavailable');
+  if (!data || typeof data !== 'object' || !ok || data.ok === false) return null;
   if (data.network_id != null && data.network_id !== networkId) return null;
   const departments: Record<string, OrgGoalSummary> = {};
   if (data.departments && typeof data.departments === 'object') {
@@ -345,7 +346,7 @@ export async function fetchOrgGoalDetail(cfg: HubConfig, networkId: string, scop
   if (!networkId || !scopeId) return null;
   const { status, ok, data } = await fetchJson(cfg, `/api/networks/${net(networkId)}/org-goals/${encodeURIComponent(scopeId)}`);
   if (status === 404 || status === 405 || !data || typeof data !== 'object' || !ok || data.ok === false) return null;
-  if (data.network_id != null && data.network_id !== networkId) return null;
+  if (data.network_id !== networkId || data.scope_id !== scopeId) return null;
   const summary = normalizeSummary(data, scopeId);
   const ancestors: OrgGoalAncestor[] = Array.isArray(data.ancestors)
     ? data.ancestors
@@ -353,6 +354,12 @@ export async function fetchOrgGoalDetail(cfg: HubConfig, networkId: string, scop
         .map((a: any) => ({ scope_id: a.scope_id, name: a.name, goal: typeof a.goal === 'string' ? a.goal : null, ...(typeof a.has_doc === 'boolean' ? { has_doc: a.has_doc } : {}) }))
     : [];
   return { ...summary, network_id: networkId, doc: typeof data.doc === 'string' ? data.doc : null, ancestors };
+}
+
+const savedListeners = new Set<(key: string) => void>();
+export function onOrgGoalSaved(listener: (key: string) => void): () => void {
+  savedListeners.add(listener);
+  return () => { savedListeners.delete(listener); };
 }
 
 export async function putOrgGoal(
@@ -379,5 +386,6 @@ export async function putOrgGoal(
     ancestors,
   };
   updateCachedOrgGoal(cfg, networkId, detail);
+  for (const listener of savedListeners) listener(orgGoalsCacheKey(cfg, networkId));
   return detail;
 }

@@ -30,7 +30,7 @@ import AliasAvatar from './AliasAvatar';
 import type { HubConfig } from './api';
 import { REQ_COLUMN_LABEL, REQ_COLUMNS, REQ_PRIORITIES, titleText, type ChecklistItem, type ReqColumn, type Requirement, type RequirementProject } from './requirements-model';
 import { readRequirements, requirementsKey, writeRequirements } from './requirements-store';
-import { createProject, createRequirementOnHub, fetchMyUserId, getRequirementOnHub, listArchivedRequirements, listProjects, listRequirementChanges, listRequirementsFull, searchRequirementsOnHub, setChecklistItemOnHub, updateProject, migrateLocalRequirements, moveRequirementOnHub, probeAgentOwnerSupport, RequirementsHubError, setRequirementArchivedOnHub, updateRequirementOnHub } from './requirements-hub';
+import { createProject, createRequirementOnHub, fetchMyUserId, getRequirementOnHub, listArchivedRequirements, listProjectCatalog, listRequirementChanges, listRequirementsFull, searchRequirementsOnHub, setChecklistItemOnHub, updateProject, migrateLocalRequirements, moveRequirementOnHub, probeAgentOwnerSupport, RequirementsHubError, setRequirementArchivedOnHub, updateRequirementOnHub } from './requirements-hub';
 import { listRequirementPeople, saveRequirementAssignments } from './requirement-people-api';
 import { applyCellEdit, cellRequest, rollbackCellEdit, type CellEdit } from './task-list-edit-model';
 import { personKey, type RequirementPerson, type RequirementPersonRef } from './requirement-people';
@@ -58,6 +58,7 @@ import TaskSwipeRow from './TaskSwipeRow';
 import { quickMenuAccess, swipeActions, UNDO_MS, type QuickUndo, type SwipeAction } from './task-quick-status';
 import TaskProjectManager from './TaskProjectManager';
 import ProjectDocPanel, { ProjectGoalBanner } from './ProjectDocView';
+import BoardOrgGoals from './BoardOrgGoals';
 import { hubSupportsProjectDoc } from './project-doc-model';
 import './i18n-project-doc';
 import TaskTagManager from './TaskTagManager';
@@ -199,6 +200,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
   const [phase, setPhase] = useState<'loading' | 'ready' | 'unsupported' | 'error'>('loading');
   const [hubError, setHubError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof listProjectCatalog>>>(null);
   const [retrying, setRetrying] = useState(false);
   const [peopleLoading, setPeopleLoading] = useState(false);
   const [peopleError, setPeopleError] = useState('');
@@ -323,7 +325,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     setRetrying(true);
     // 项目和卡片互不依赖:一起发。串着等是首屏多一个跨太平洋往返(桌面冷连接 ~0.7 s)。
     // 旧 Hub 没有这个路由 → null,界面把项目整个藏起来;读失败也按没有处理,不挡看板。
-    const projectsRead = listProjects(cfg).catch(() => null);
+    const projectsRead = listProjectCatalog(cfg).catch(() => null);
     // 冷启动先画上次的看板(swr-cache.ts,按账号 + 网络);Hub 一回来整张替换。只在这块看板本次启动里
     // 还没读到过任何东西时才用,已有的(哪怕是空的)永远不被磁盘上的旧数据盖掉。
     if (!taskBoardState().loaded && !taskBoardState().items.length) {
@@ -345,8 +347,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         // 分不分两个角色:有卡片就看行里带没带 agent_owner;一张都没有才去探 Hub。
         const roles = list.length ? list.some(hasRoles) : await probeAgentOwnerSupport(cfg);
         if (dead) return;
-        const projectList = await projectsRead;
+        const catalog = await projectsRead;
         if (dead) return;
+        setCatalog(catalog);
+        const projectList = catalog?.projects ?? null;
         lastListAt.current = Date.now();
         patchTaskBoard(scope, { items: list, loaded: true, twoRoles: roles, projects: projectList, capabilities, truncated: cut });
         if (cfg.networkId) rememberBoard(cfg.profileId, { networkId: cfg.networkId, items: list, projects: projectList, twoRoles: roles, capabilities });
@@ -1722,13 +1726,17 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         </View>
       ) : null}
       {searchBar}
-      {selectedProject && projectDocCapable && section !== 'dispatch' && section !== 'dashboard' && section !== 'activity' && section !== 'doc' && phase !== 'loading' ? (
-        <ProjectGoalBanner
-          project={selectedProject}
-          canEdit={selectedProject.canEdit !== false}
-          onOpenDoc={() => setTaskSection('doc')}
-          narrow={narrow}
-        />
+      {section !== 'dispatch' && phase === 'ready' ? (
+        <BoardOrgGoals cfg={cfg} catalog={catalog} project={selectedProject} narrow={narrow}>
+          {selectedProject && projectDocCapable && section !== 'dashboard' && section !== 'activity' && section !== 'doc' ? (
+            <ProjectGoalBanner
+              project={selectedProject}
+              canEdit={selectedProject.canEdit !== false}
+              onOpenDoc={() => setTaskSection('doc')}
+              narrow={narrow}
+            />
+          ) : null}
+        </BoardOrgGoals>
       ) : null}
       {body}
       <Text style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }} accessibilityLiveRegion="polite">{announce}</Text>

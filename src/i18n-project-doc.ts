@@ -3,6 +3,12 @@ import { registerTranslations } from './i18n';
 /** 项目大目标与方向文档（项目纲领 + 一键同步参与节点）文案。 */
 export const projectDocTranslations = {
   'projDoc.view': ['文档', 'Docs'],
+  'projDoc.orgGoals': ['组织近期大目标', 'Organization goals'],
+  'projDoc.priorities': ['近期重点方向', 'Current priorities'],
+  'projDoc.goalCount': ['共 {count} 项', '{count} goals'],
+  'projDoc.allGoals': ['查看全部组织目标', 'View all organization goals'],
+  'projDoc.retryGoals': ['目标加载失败，点击重试', 'Could not load goals. Try again'],
+  'projDoc.goalCleared': ['这个目标已清空', 'This goal was cleared'],
   'projDoc.goalLabel': ['项目大目标', 'Project goal'],
   'projDoc.parentGoalLabel': ['上级项目目标', 'Parent goal'],
   'projDoc.openDoc': ['查看文档', 'Open doc'],
