@@ -1,7 +1,24 @@
 import type { HubConfig } from './api';
 import { appFetch } from './app-fetch';
+import { readQueueReceipt, queueDisplay } from './task-queue-receipt';
 
-export type TreeRow = { id: string; depth: number; alias: string; status: string; preview: string };
+export type TreeRow = { id: string; depth: number; alias: string; status: string; preview: string;
+  node: string; recall?: boolean; retry?: string; transfer?: string };
+export const unfinished = (row: TreeRow) => ['created','delivered','acked','queued','pending','running','started'].includes(row.status);
+
+export function permissions(n: any) {
+  if (n.started_at || n.recalled_at || n.uncertain || n.stage === 'uncertain' || n.queue?.uncertain ||
+      n.execution_state === 'uncertain' || n.diagnostic?.state === 'uncertain' || n.runtime_submitted_at ||
+      n.consumed_at || n.turn_id || n.thread_id || n.late || n.queue?.outcome) return {};
+  const q = readQueueReceipt(n);
+  if (n.status === 'failed' && q?.phase === 'not_started') {
+    const revision = queueDisplay(q, Date.now()).replacement;
+    return { retry: revision, transfer: q.actions?.includes('transfer') ? revision : undefined };
+  }
+  if (!['created','queued','delivered','acked','pending'].includes(n.status) || n.result_preview ||
+      (n.queue && (!q || q.phase === 'not_started')) || ['thinking','tool','responding'].includes(n.stage)) return {};
+  return { recall: true };
+}
 export type TreeState = { kind: 'legacy' | 'hidden' | 'error' } | {
   kind: 'ready'; rows: TreeRow[]; total: number; terminal: number; truncated: boolean; etag?: string;
 };
@@ -27,7 +44,9 @@ export function parseTree(data: any, id: string, network?: string, etag?: string
     if (!node || node.depth !== depth || depth > 3 || node.network_id !== root.network_id ||
         typeof node.task_id !== 'string' || !node.task_id || seen.has(node.task_id) || typeof node.status !== 'string') return;
     seen.add(node.task_id);
-    rows.push({ id: node.task_id, depth, status: node.status, alias: preview(node.to_name),
+    rows.push({ id: node.task_id, depth, status: node.status, node: typeof node.to_node_id === 'string' ? node.to_node_id : '',
+      alias: typeof node.to_name === 'string' ? node.to_name.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0,100) : '',
+      ...permissions(node),
       preview: preview(node.result_preview) || preview(node.content_preview) });
     for (const child of children) if (child?.parent_task_id === node.task_id) append(child, depth + 1);
   }
@@ -40,8 +59,8 @@ export function parseTree(data: any, id: string, network?: string, etag?: string
 export function treeReader(cfg: HubConfig, id: string) {
   let cached: Extract<TreeState, { kind: 'ready' }> | undefined;
   let pending: Promise<TreeState> | undefined;
-  async function load(): Promise<TreeState> {
-    const abort = new AbortController();
+  let controller: AbortController | undefined;
+  async function load(abort: AbortController): Promise<TreeState> {
     const timer = setTimeout(() => abort.abort(), 12000);
     try {
       const headers: Record<string, string> = { Authorization: `Bearer ${cfg.token}` };
@@ -49,18 +68,27 @@ export function treeReader(cfg: HubConfig, id: string) {
       const res = await appFetch(`${cfg.serverUrl.replace(/\/+$/, '')}/api/tasks/${encodeURIComponent(id)}/tree`, {
         method: 'GET', headers, signal: abort.signal, timeoutMs: 12000, redirect: 'error', cache: 'no-store',
       });
+      if (abort.signal.aborted || res.status >= 500 && res.status !== 501 || [408,429].includes(res.status)) return { kind:'error' };
       if (res.status === 304 && cached?.etag) return cached;
-      cached = undefined;
+      if (res.status !== 200) cached = undefined;
       if ([401, 403].includes(res.status)) return { kind: 'hidden' };
       if ([405, 501].includes(res.status)) return { kind: 'legacy' };
-      const data = await res.json().catch(() => null);
+      const data = await res.json().catch((e) => { if (res.status === 200) throw e; return null; });
+      if (abort.signal.aborted) return { kind:'error' };
       if (res.status === 404) return { kind: data?.error === 'task_not_found' ? 'hidden' : 'legacy' };
       if (res.status !== 200) return { kind: 'error' };
       const next = parseTree(data, id, cfg.networkId, res.headers.get('etag') ?? undefined);
-      if (next.kind === 'ready') cached = next;
+      cached = next.kind === 'ready' ? next : undefined;
       return next;
     } catch { return { kind: 'error' }; }
     finally { clearTimeout(timer); }
   }
-  return () => pending ??= load().finally(() => { pending = undefined; });
+  function cancel() { controller?.abort(); pending = undefined; }
+  function read(fresh = false) {
+    if (fresh) cancel();
+    if (pending) return pending;
+    const current = controller = new AbortController();
+    return pending = load(current).finally(() => { if (controller === current) pending = undefined; });
+  }
+  return Object.assign(read, { cancel });
 }

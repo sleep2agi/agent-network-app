@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 
 // Bundle the real RN Web editor and transport; only hardware and directory reads are synthetic.
 async function build() {
+  const api = readFileSync('src/api.ts','utf8');
+  const replace = api.slice(api.indexOf('export async function replaceQueuedDelivery'),api.indexOf('export type QueueActionResult'));
   const bun = (globalThis as any).Bun;
   const result = await bun.build({ entrypoints: ['./tests/command/entry.spec.ts'], target: 'browser',
     define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false' },
@@ -22,11 +24,14 @@ async function build() {
           cfg={{ serverUrl: 'https://fixture.invalid', token: 'local', networkId: n }} />);
         window.renderNet('net');` }));
       b.onLoad({ filter: /src\/(icons|api|useVoiceInput|requirements-hub|user-admin-api)\.tsx?$/ }, () => ({ loader: 'tsx', contents: `
+        import { appFetch } from './app-fetch';
+        const withTimeout = f => f(new AbortController().signal);
+        ${replace}
         export const Ionicons = ({color, name}) => <span style={{color}}>{name === 'close' ? '×' : '◎'}</span>, createDashboardRequestId = () => String(++window.seq),
           useVoiceInput = opts => ({available:true, state:{phase:'idle'}, micHandlers:{onClick:()=>opts.onInsert('draft')}}),
           listProjects = async () => [{id:'p',name:'Project'}],
           fetchAuthMe = async () => ({networks:[{network_id:'net',member_role:window.role}]}),
-          fetchScopedStatus = async () => ({sessions:[{network_id:'net',node_id:'a',alias:'Lead'},{network_id:'other',node_id:'b',alias:'Foreign'}]});` }));
+          fetchScopedStatus = async () => ({sessions:[{network_id:'net',node_id:'a',alias:'Lead',status:'idle'},{network_id:'other',node_id:'b',alias:'Foreign',status:'idle'}]});` }));
       b.onLoad({ filter: /harmony-bridge\.ts$/ }, () => ({ loader: 'js', contents: 'export const isHarmonyShell=()=>false,harmonyFetch=fetch' }));
       b.onLoad({ filter: /safe-area-runtime\.tsx?$/ }, () => ({ loader: 'js', contents: 'export const useModalSafePadding=()=>({paddingBottom:0,paddingTop:0,paddingLeft:0,paddingRight:0})' }));
     } }],
@@ -46,6 +51,9 @@ async function run() {
         page.setDefaultTimeout(2500);
         const errors: string[] = [], posts: Record<string, any>[] = [];
         let scenario = 'risk', saves = 0, unchanged = 0;
+        const actions: string[] = [], at = new Date().toISOString();
+        const receipt_id = '00000000-1234-1234-1234-000000000000';
+        let recalled = false;
         await page.clock.install();
         page.on('pageerror', (e: Error) => errors.push(e.message));
         await page.route('**/*', (r: any) => {
@@ -59,15 +67,29 @@ async function run() {
             if (req.method() === 'PUT') { saves++; assert.deepEqual(req.postDataJSON(), {default_commander_node_id:'a'}); }
             return send(200, {ok:true,network_id:'net',default_commander_node_id:saves?'a':null});
           }
+          if (url.pathname.startsWith('/api/tasks/') && req.method()==='POST') {
+            actions.push(url.pathname);
+            if (url.pathname.endsWith('/tree/recall')) {
+              if (!studio) return send(width===390?404:width===840?405:501,{});
+              recalled=true;
+              return send(200,{ok:true,root_task_id:'root',recalled:['2'],already_recalled:[],skipped_terminal:[{task_id:'3'}],truncated:true});
+            }
+            if (url.pathname.includes('/queue/')) assert.deepEqual(req.postDataJSON(),{receipt_id,confirm:true,...(app==='dark'?{target_node_id:'a'}:{})});
+            return send(200,{ok:true,task_id:'new'});
+          }
           if (url.pathname === '/api/tasks/root/tree') {
             assert.equal(req.method(),'GET');
             if (scenario === 'ok') return send(width === 390 ? 404 : width === 840 ? 405 : 501, {});
             const headers = {'access-control-allow-origin':'*', 'access-control-expose-headers':'etag', etag:'"tree1"'};
+            if (recalled) headers.etag='"tree2"';
             if (req.headers()['if-none-match'] === headers.etag) { unchanged++; return r.fulfill({status:304,headers}); }
             const rows = ['Lead','Design','Review','Audit'].map((to_name,depth) => ({to_name,depth,network_id:'net',
               task_id:depth ? String(depth) : 'root',parent_task_id:depth===1?'root':String(depth-1),
               status:['replied','failed','running','replied'][depth],content_preview:['Plan','Draft','token=fixture','Done'][depth]}));
-            return r.fulfill({status:200,headers,json:{ok:true,root:rows[0],children:rows.slice(1),summary:{total:3,terminal:2,truncated:true}}});
+            Object.assign(rows[1],{to_node_id:'old',queue:{version:1,phase:'not_started',guarded:true,receipt_id,actions:['retry','transfer'],queued_at:at,reported_at:at,deadline_at:at}});
+            rows[2].status = recalled?'cancelled':'created';
+            const uncertain = {...rows[1],task_id:'u',uncertain:true};
+            return r.fulfill({status:200,headers,json:{ok:true,root:rows[0],children:[...rows.slice(1),uncertain],summary:{total:4,terminal:recalled?4:3,truncated:true}}});
           }
           assert.equal(url.pathname,'/api/command');
           const body = req.postDataJSON(); posts.push(body);
@@ -114,17 +136,32 @@ async function run() {
         assert.equal(posts.length,3); assert(!posts[1].confirm_token); assert.notEqual(posts[0].client_request_id,posts[1].client_request_id);
         assert.deepEqual(posts[2],{...posts[1],confirm_token:'local-confirm'}); assert.equal(await id('send').count(),0);
         const tree = page.getByTestId('task-tree'), toggle = page.getByTestId('tree-toggle');
-        await toggle.click(); await page.getByTestId('tree-depth-3').waitFor();
+        const action = (s:string)=>page.getByTestId('tree-'+s);
+        await toggle.click(); await action('depth-3-3').waitFor();
         const box = await toggle.boundingBox(); assert(box.width>=44 && box.height>=44 && box.x+box.width<=width);
         const text = await tree.innerText();
-        for (const word of ['2/3','Plan','Design','Review','Audit','Done',lang==='zh'?'部分任务':'Partial tree']) assert(text.includes(word),text);
+        for (const word of ['3/4','Plan','Design','Review','Audit','Done',lang==='zh'?'部分任务':'Partial tree']) assert(text.includes(word),text);
         assert(!text.includes('fixture'));
         const ratio = await contrast(tree); assert(Number.isFinite(ratio) && ratio>=4.5);
         const response = page.waitForResponse((r:any)=>r.url().endsWith('/tree') && r.status()===304);
         await page.clock.fastForward(8000); await response; assert(unchanged>0); assert.equal(await tree.innerText(),text);
         await tree.scrollIntoViewIfNeeded();
         if (process.env.SHOTS) await page.screenshot({path:`${process.env.SHOTS}/tree-${width}-${app}-${studio}.png`});
-        await toggle.click(); assert.equal(await page.getByTestId('tree-depth-1').count(),0);
+        for (const key of ['retry-u','transfer-u','recall-3']) assert.equal(await action(key).count(),0);
+        for (const key of ['tree-root','retry-1','transfer-1','recall-2']) {
+          const hit = await action(key).boundingBox(); assert(hit.width>=44 && hit.height>=44 && hit.x+hit.width<=width);
+        }
+        await action('tree-root').click(); await action('cancel').click(); assert.equal(actions.length,0);
+        const op = app==='dark'?'transfer':'retry';
+        await action(op+'-1').click();
+        if (op==='transfer') { await action('target-a').click(); assert.equal(await action('target-b').count(),0); }
+        await action('confirm').dblclick(); await tree.getByText(/已转交|已重新排队|Transferred|Requeued/).waitFor();
+        await action('recall-2').click(); await action('confirm').click(); await tree.getByText(/已撤回|Recalled/).waitFor();
+        await action('tree-root').click(); await action('confirm').click();
+        await tree.getByText(studio?/跳过终态 1|Skipped terminal 1/:/不支持|Unsupported/).waitFor();
+        if (studio) await action('tree-root').waitFor({state:'hidden'});
+        assert.deepEqual(actions,[`/api/tasks/1/queue/${op}`,'/api/tasks/2/recall','/api/tasks/root/tree/recall']);
+        await toggle.click(); assert.equal(await action('depth-1-1').count(),0);
         if (!studio) {
           await click('close'); scenario='missing'; await start(); await click('send');
           await page.getByText('Lead · a').click(); assert.equal(await page.getByText(/Foreign/).count(),0); await click('save');

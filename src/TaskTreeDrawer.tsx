@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Pressable, View } from 'react-native';
+import { useTreeActions } from './TreeActions';
 import type { HubConfig } from './api';
 import { useTranslation } from './i18n-react';
 import { colors, radius } from './theme';
@@ -25,9 +26,20 @@ export function TaskTreeDrawer({ cfg, taskId, status, palette: p = colors }: Pro
   const state = snapshot?.read === read ? snapshot.state : undefined;
   const tree = state?.kind === 'ready' ? state : undefined;
   const stopped = state?.kind === 'legacy' || state?.kind === 'hidden';
-  usePoll(async () => {
-    if (!stopped) set({ read, state: await read() });
-  }, 6000, [read, stopped]);
+  const [active, foreground] = useState(!AppState.currentState || AppState.currentState === 'active');
+  const seq = useRef(0);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', s => foreground(s === 'active'));
+    return () => { seq.current++; read.cancel(); sub.remove(); };
+  }, [read]);
+  async function update(fresh = false) {
+    const ticket = ++seq.current;
+    const next = await read(fresh);
+    if (ticket === seq.current) set({read,state:next});
+    return next;
+  }
+  usePoll(() => update(), 6000, [read, stopped, active], active && !stopped);
+  const {controls, message} = useTreeActions(cfg,p,zh,read,()=>update(true),tree);
 
   const root = tree?.rows[0];
   const note = !state ? (zh ? '正在读取任务树…' : 'Loading task tree…')
@@ -50,6 +62,8 @@ export function TaskTreeDrawer({ cfg, taskId, status, palette: p = colors }: Pro
     </View>
     {!!root?.preview && <Text style={ink} numberOfLines={2}>{root.preview}</Text>}
     <Text style={ink}>{note}</Text>
+    {!!message && <Text testID="tree-feedback" accessibilityLiveRegion="polite" style={ink}>{message}</Text>}
+    {root && controls(root)}
     {tree?.truncated && <Text style={{ ...ink, fontWeight: '600' }}>{zh ? '仅显示部分任务，统计范围有限' : 'Partial tree · counts cover visible tasks only'}</Text>}
     {!!tree?.total && <>
       <View style={{ height: 4, backgroundColor: p.subtleFill }}>
@@ -60,13 +74,14 @@ export function TaskTreeDrawer({ cfg, taskId, status, palette: p = colors }: Pro
         style={{ ...line, minHeight: 44, minWidth: 44, justifyContent: 'center', backgroundColor: p.subtleFill, borderRadius: radius.control }}>
         <Text style={{ ...ink, fontWeight: '600' }}>{open ? (zh ? '收起任务树  −' : 'Hide task tree  −') : (zh ? '展开任务树  +' : 'Show task tree  +')}</Text>
       </Pressable>
-      {open && tree.rows.slice(1).map(row => <View key={row.id} testID={`tree-depth-${row.depth}`}
+      {open && tree.rows.slice(1).map(row => <View key={row.id} testID={`tree-depth-${row.depth}-${row.id}`}
         style={{ marginLeft: (row.depth - 1) * 12, borderLeftWidth: 2, borderColor: p.border, paddingLeft: 10, gap: 4 }}>
         <View style={line}>
           <Text style={{ ...ink, flex: 1, fontWeight: '600' }} numberOfLines={2}>L{row.depth} · {row.alias || '—'}</Text>
           {badge(row.status)}
         </View>
         {!!row.preview && <Text style={ink} numberOfLines={3}>{row.preview}</Text>}
+        {controls(row)}
       </View>)}
     </>}
   </View>;
