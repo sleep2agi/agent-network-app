@@ -56,6 +56,7 @@ import { IOS_UPDATE_ROW, openTestFlight } from './ios-testflight';
 import { androidUpdateLastCheckedAt, androidUpdateSnapshot, checkAndroidUpdate, subscribeAndroidUpdates } from './android-updater';
 import { describeAndroidUpdateRow } from './android-update-core';
 import { backupLocalHubData, deleteLocalHubData, LOCAL_HUB_PROFILE_ID, localHubStatus, openLocalHubLogs, restartLocalHub, stopLocalHub, type LocalHubResult } from './local-hub';
+import LocalTunnelCard from './LocalTunnelCard';
 import { openWorkspaceWindow } from './desktop-chat-menu';
 import { loadNotifySettings, mutedAgents, notifyProfileKey, saveNotifySettings, subscribeNotifySettings, toggleAgentMuted, type NotifySettings } from './notify-settings';
 import { permissionOnUserAction, type PermissionStatus } from './mobile-notify-model';
@@ -1092,6 +1093,7 @@ export default function SettingsScreen({
               ) : show('account', 'addAccount') ? (
                 <SettingsGroup><SettingsRow label={tr('settings.copy.93')} tone="accent" icon="add" onPress={onAddAccount} testID="settings-add-account-row" /></SettingsGroup>
               ) : null}
+              {!localHub ? <LocalTunnelCard cfg={cfg} /> : null}
               {show('account', 'avatar') ? <UserAvatarEditor cfg={cfg} /> : null}
               {show('account', 'goals') ? <UserGoalOkrEditor cfg={cfg} networkId={me.networkId || cfg.networkId} /> : null}
               {(show('account', 'devices') && sessions.available) || show('account', 'switchAccount') || (show('account', 'changePassword') && canChangePassword) ? (
@@ -1179,6 +1181,7 @@ export default function SettingsScreen({
             // v2(#427):每一行都是设置积木(标签列 · 值 / › 列 · 52 行高);毁灭性动作单独最后一组。
             <View style={sectionStyle} testID="local-hub-settings-card">
               {heading('localHub')}
+              <LocalTunnelCard cfg={cfg} />
               <SettingsGroup footer={localHub.error || undefined} footerTone="danger" testID="local-hub-status-group">
                 {show('localHub', 'status') ? <SettingsRow label={tr('settings.copy.24')} value={localHub.state === 'running' || localHub.state === 'running_external' ? tr('settings.copy.25') : localHub.state === 'error' ? tr('settings.copy.26') : tr('settings.copy.27')} testID="local-hub-status" /> : null}
                 {show('localHub', 'endpoint') ? <SettingsRow label={tr('settings.copy.28')} value={localHub.endpoint} testID="local-hub-endpoint" /> : null}

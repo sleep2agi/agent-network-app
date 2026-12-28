@@ -1,0 +1,33 @@
+// #6945 (parent #6926 / #6925) — Bilingual copy for Desktop Local Hub Remote Tunnel & 120s QR Pairing card.
+import { registerTranslations } from './i18n';
+
+registerTranslations({
+  'localTunnel.title': ['手机远程连接本机', 'Remote access from phone'],
+  'localTunnel.switchLabel': ['允许手机远程连接本机', 'Allow phone remote access'],
+  'localTunnel.switchHint': ['开启后，手机在外面也能安全连回这台电脑的本地 Hub', 'Let your phone securely reach this computer’s local Hub from anywhere'],
+  'localTunnel.state.off': ['未开启', 'Off'],
+  'localTunnel.state.connecting': ['连接中', 'Connecting'],
+  'localTunnel.state.online': ['远程可连', 'Online'],
+  'localTunnel.state.reconnecting': ['重连中', 'Reconnecting'],
+  'localTunnel.state.sleeping': ['已休眠', 'Sleeping'],
+  'localTunnel.state.error': ['异常', 'Error'],
+  'localTunnel.publicUrlLabel': ['专属公网地址', 'Public address'],
+  'localTunnel.generatePair': ['生成手机扫码配对码', 'Generate phone pairing QR'],
+  'localTunnel.regeneratePair': ['重新生成配对码', 'Generate new QR code'],
+  'localTunnel.generating': ['正在生成配对码…', 'Generating QR code…'],
+  'localTunnel.pairHint': ['用手机端 ANet 扫一扫此二维码即可直连（120 秒一次性有效）', 'Scan with ANet on your phone to connect (one-time, valid for 120s)'],
+  'localTunnel.countdown': ['有效倒计时 {time}', 'Expires in {time}'],
+  'localTunnel.expired': ['已过期，重新生成', 'Expired — generate a new code'],
+  'localTunnel.copyShort': ['复制配对短链', 'Copy pairing link'],
+  'localTunnel.copyPublic': ['复制公网地址', 'Copy public URL'],
+  'localTunnel.copied': ['已复制', 'Copied'],
+  'localTunnel.copyFailed': ['复制失败，请手动复制', 'Copy failed — please copy manually'],
+  'localTunnel.closeQr': ['收起二维码', 'Hide QR'],
+  'localTunnel.rotateBtn': ['重置公网地址', 'Reset public address'],
+  'localTunnel.rotateTitle': ['确定重置公网地址？', 'Reset public address?'],
+  'localTunnel.rotateWarn': ['旧域名与已生成的配对码将立即失效，已配对手机需重新扫码。', 'Your old domain and active pairing codes will expire immediately. Paired phones must scan a new QR code.'],
+  'localTunnel.rotateConfirm': ['确认重置', 'Confirm reset'],
+  'localTunnel.rotating': ['正在重置…', 'Resetting…'],
+  'localTunnel.cancel': ['取消', 'Cancel'],
+  'localTunnel.actionFailed': ['操作失败，请稍后重试', 'Action failed — please try again'],
+});
