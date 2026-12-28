@@ -745,7 +745,9 @@ const ck = (name: string, ok: boolean, detail = '') => {
 
   ck('ChatScreen wires chat-level grokPendingWrite, scope-keyed grokNodeInfo + grokReqGenRef, and keeps ChatInfoPanel mounted for focus return',
     chatSrc.includes('<GrokLoginModal')
-    && chatSrc.includes('<GrokQuotaBadge')
+    && chatSrc.includes('useGrokQuotaLiveView(grokQuota, agyQuota, codexQuota, quotaLang, refreshGrokQuota)')
+    && chatSrc.includes('chatUsageQuota(codexView, grokView,')
+    && chatSrc.includes('else setGrokQuotaAutoExpand(true)')
     && chatSrc.includes('testID="chat-grok-login-banner"')
     && chatSrc.includes("case 'grokLogin':")
     && chatSrc.includes('grokPendingWrite={activeGrokPendingWrite}')

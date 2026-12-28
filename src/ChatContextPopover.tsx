@@ -1,7 +1,7 @@
 // #6163 — Unified desktop header 「上下文与用量」 entry button & redesigned Popover / Bottom Sheet.
 // Strictly implements design spec #88079:
-// - Desktop: single unified header button (28px visual pill, ≥44×44 interactive hit target,
-//   zero placeholder when empty; AGY quota stays independent; tight width collapses to 「用量 ⌄」).
+// - Desktop: one quiet Usage trigger for quota, session, context and recent usage.
+//   No placeholder when empty. AGY quota stays by the name.
 // - Phone: net header (#6149, no pill in header), opens as bottom Modal Sheet (top corners 20, max 75% height).
 // - Popover: title 「上下文与用量」, zero dashed ring / giant dash / legacy engineering copy,
 //   4px linear context bar when credible (0% shows 0% & 0px fill), single 「近 24 小时 / 近 7 天」
@@ -22,6 +22,9 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Stop } from 'react-native-svg';
 import { Text } from './ui-text';
+import { fullTextTitleRef } from './full-text-title';
+import { SessionTokenUsageStrip } from './TurnTokenUsageBar';
+import type { SessionTurnTokenUsage } from './turn-token-usage';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, weight } from './theme';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -36,6 +39,7 @@ import {
   buildChatHeaderUsageEntry,
   computeDesktopPopoverPosition,
   resolveChatContextPopoverModel,
+  type ChatUsageQuota,
   type UsagePeriodKey,
 } from './chat-context-popover-model';
 
@@ -80,30 +84,27 @@ function webSpaceKeyProps(onActivate: () => void): Record<string, unknown> {
   };
 }
 
-/**
- * Unified desktop chat header entry button (#6163 / #88079).
- * Merges the previous TokenUsageBadge and standalone context ring into one button
- * (outer ≥44×44 hit target, inner 28px pill, radius 14 via radius.pill, paddingHorizontal 10, 13/18 text).
- * Returns null when neither credible context ratio nor cumulative token usage exists.
- */
+// Use the same summary for pointer hover and assistive technology, without
+// growing the toolbar when the second time window arrives.
 export function ChatContextRingButton({
   opencodeUsage,
   tokenUsage,
   agyQuota,
-  runtime,
-  compact = false,
+  quota,
+  hasSession,
+  expanded,
   onPress,
   testID = 'chat-header-context-ring',
 }: {
   opencodeUsage?: OpencodeUsageSnapshot | null;
   tokenUsage?: NodeTokenUsageSummary | null;
   agyQuota?: AgyQuotaSnapshot | null;
-  runtime?: string | null;
-  compact?: boolean;
+  quota: ChatUsageQuota | null;
+  hasSession: boolean;
+  expanded: boolean;
   onPress: () => void;
   testID?: string;
 }) {
-  void runtime;
   const { t, language } = useTranslation();
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
@@ -114,18 +115,29 @@ export function ChatContextRingButton({
       opencodeUsage,
       tokenUsage,
       agyQuota,
-      compact,
+      compact: false,
       lang: language === 'en' ? 'en' : 'zh',
     }),
-    [opencodeUsage, tokenUsage, agyQuota, compact, language],
+    [opencodeUsage, tokenUsage, agyQuota, language],
   );
 
-  if (!entry) return null;
+  if (!entry && !quota && !hasSession) return null;
+  const label = [
+    entry?.a11yLabel ?? t('token.context.headerCompact'),
+    quota?.a11y,
+    hasSession && t('turnUsage.detailSessionTitle'),
+  ].filter(Boolean).join(' · ');
+  const tooltip = [quota?.a11y, entry?.label].filter(Boolean).join(' · ') || label;
+  const critical = quota?.exhausted || entry?.context?.tone === 'critical';
+  const iconColor = critical ? colors.failed : entry?.context?.tone === 'warning' ? colors.accent : colors.textSecondary;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={entry.a11yLabel}
+      accessibilityLabel={label}
+      accessibilityState={{ expanded }}
+      ref={fullTextTitleRef(tooltip)}
+      {...(Platform.OS === 'web' ? { 'aria-haspopup': 'dialog' as const } : {})}
       onPress={onPress}
       testID={testID}
       {...(webSpaceKeyProps(onPress) as any)}
@@ -140,41 +152,16 @@ export function ChatContextRingButton({
       {({ pressed, hovered }: any) => (
         <View
           testID={`${testID}-pill`}
-          style={[
-            styles.headerPill,
-            {
-              backgroundColor: pressed
-                ? colors.rowActive
-                : hovered
-                  ? colors.rowHover
-                  : colors.subtleFill,
-            },
-          ]}
+          style={[styles.headerPill, {
+            backgroundColor: pressed || expanded ? colors.rowActive : hovered ? colors.rowHover : 'transparent',
+          }]}
         >
-          <Text
-            selectable={false}
-            numberOfLines={1}
-            testID={`${testID}-label`}
-            style={[styles.headerPillText, { color: colors.text }]}
-          >
-            {entry.compact ? (
-              t('token.context.headerCompact')
-            ) : (
-              <>
-                {entry.context ? (
-                  <>
-                    {t('token.context.headerPrefix')}{' '}
-                    <Text testID={`${testID}-pct`} style={[styles.headerPillText, { color: colors.text }]}>
-                      {entry.context.pctText}
-                    </Text>
-                    {entry.usageText ? ' · ' : ''}
-                  </>
-                ) : null}
-                {entry.usageText ?? null}
-              </>
-            )}
+          <Ionicons testID={critical ? `${testID}-alert` : undefined} name={critical ? 'alert-circle-outline' : 'speedometer-outline'} size={16} color={iconColor} />
+          <Text selectable={false} numberOfLines={1} testID={`${testID}-label`}
+            style={[styles.headerPillText, { color: colors.textSecondary }]}>
+            {t('token.context.headerCompact')}
           </Text>
-          <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+          <Ionicons name="chevron-down" size={12} color={colors.textSecondary} />
         </View>
       )}
     </Pressable>
@@ -276,6 +263,9 @@ export default function ChatContextPopover({
   headerHeight = 56,
   desktop = false,
   anchorRect = null,
+  quota,
+  sessionUsage,
+  onOpenQuota,
   onClose,
   onDismiss,
   testID = 'chat-context-popover',
@@ -292,6 +282,9 @@ export default function ChatContextPopover({
   headerHeight?: number;
   desktop?: boolean;
   anchorRect?: PopoverAnchorRect | null;
+  quota?: ChatUsageQuota | null;
+  sessionUsage?: SessionTurnTokenUsage | null;
+  onOpenQuota?: (provider: ChatUsageQuota['provider']) => void;
   onClose: () => void;
   onDismiss?: () => void;
   testID?: string;
@@ -440,6 +433,8 @@ export default function ChatContextPopover({
       ];
 
   const padX = desktop ? 20 : 16;
+  const quotaTitle = t(quota?.provider === 'codex' ? 'token.context.codexLeft' : 'grok.quota.title');
+  const hasSummary = !!((quota && onOpenQuota) || sessionUsage?.has_turn_usage);
 
   return (
     <Modal
@@ -508,6 +503,34 @@ export default function ChatContextPopover({
             ]}
             showsVerticalScrollIndicator={false}
           >
+            {quota && onOpenQuota ? (
+              <Pressable
+                testID={`chat-header-${quota.provider}-quota`}
+                accessibilityRole="button"
+                accessibilityLabel={quota.provider === 'codex'
+                  ? t('codex.quota.headerA11y', { summary: quota.a11y })
+                  : quota.a11y}
+                onPress={() => onOpenQuota(quota.provider)}
+                {...webSpaceKeyProps(() => onOpenQuota(quota.provider))}
+                style={({ hovered, pressed, focused }: any) => [
+                  styles.quotaRow, WEB_PRESSABLE_RESET,
+                  (hovered || pressed) && { backgroundColor: colors.rowHover },
+                  focused && { borderColor: colors.accent },
+                ]}
+              >
+                <Text style={[styles.sectionHeading, { color: colors.text }]}>{quotaTitle}</Text>
+                <Text testID={`chat-header-${quota.provider}-quota-label`} style={[styles.quotaValue, { color: quota.exhausted ? colors.failed : colors.textSecondary }]}>
+                  {quota.summary}
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+              </Pressable>
+            ) : null}
+            {sessionUsage?.has_turn_usage ? (
+              <SessionTokenUsageStrip key={sessionUsage.session_key} usage={sessionUsage} embedded />
+            ) : null}
+            {hasSummary && model.panelState === 'content' ? (
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            ) : null}
             {model.panelState === 'loading' ? (
               <View style={styles.statusRow} testID={`${testID}-loading`}>
                 <ActivityIndicator size="small" color={colors.accent} />
@@ -543,7 +566,7 @@ export default function ChatContextPopover({
               </View>
             ) : null}
 
-            {model.panelState === 'empty_all' ? (
+            {model.panelState === 'empty_all' && !hasSummary ? (
               <Text
                 testID={`${testID}-empty-all`}
                 style={[styles.captionText, { color: colors.textSecondary }]}
@@ -799,8 +822,8 @@ const makeStyles = () => StyleSheet.create({
   },
   headerPill: {
     height: 28,
-    borderRadius: radius.pill,
-    paddingHorizontal: 10,
+    borderRadius: radius.item,
+    paddingHorizontal: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -865,6 +888,14 @@ const makeStyles = () => StyleSheet.create({
   scrollContent: {
     paddingTop: 4,
     gap: 16,
+  },
+  quotaRow: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6,
+    borderRadius: radius.item, borderWidth: 2, borderColor: 'transparent',
+    marginHorizontal: -8, paddingHorizontal: 6,
+  },
+  quotaValue: {
+    flex: 1, minWidth: 0, textAlign: 'right', fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'],
   },
   sectionGroup: {
     gap: 8,

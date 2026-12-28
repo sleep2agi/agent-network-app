@@ -11,6 +11,8 @@
  * - Raw-number arithmetic (`input_tokens + output_tokens` BEFORE formatting);
  *   `cache_read_tokens` is NEVER added to total or drawn as a proportion of total.
  */
+import type { CodexQuotaViewModel } from './codex-quota-model';
+import type { GrokQuotaViewModel } from './grok-quota-model';
 import type { AgyQuotaSnapshot } from './agy-quota-model';
 import {
   formatTokenCount,
@@ -43,6 +45,38 @@ export interface WindowArithmetic {
   cacheText: string;
 }
 
+export interface ChatUsageQuota {
+  provider: 'codex' | 'grok';
+  summary: string;
+  a11y: string;
+  exhausted: boolean;
+}
+
+// The live views already discard expired windows and enforce AGY → Codex → Grok
+// precedence. An official account balance does not apply to a Hub provider.
+export function chatUsageQuota(
+  codex: CodexQuotaViewModel | null,
+  grok: GrokQuotaViewModel | null,
+  usingProvider: boolean,
+): ChatUsageQuota | null {
+  if (codex) {
+    if (usingProvider) return null;
+    return {
+      provider: 'codex',
+      summary: codex.panelSummary,
+      a11y: codex.a11ySummary,
+      exhausted: !!(codex.fiveHour?.exhausted || codex.weekly?.exhausted),
+    };
+  }
+  if (!grok?.headerText) return null;
+  return {
+    provider: 'grok',
+    summary: grok.exhausted && grok.display_pct === null ? grok.panelSummary : grok.headerText,
+    a11y: grok.a11ySummary,
+    exhausted: grok.exhausted,
+  };
+}
+
 export interface ChatHeaderUsageEntryModel {
   /** Compact mode for tighter desktop headers: renders 「用量 ⌄」 so identity & More never squeeze. */
   compact: boolean;
@@ -52,7 +86,7 @@ export interface ChatHeaderUsageEntryModel {
   usageText: string | null;
   /** Context pill prefix text when credible & non-compact (e.g. `上下文 38%`). */
   contextText: string | null;
-  /** Primary display text inside the 28px header pill (excluding chevron). */
+  /** Context and recent usage summary for the header tooltip. */
   label: string;
   /** Full unabbreviated screen-reader label including exact counts and periods. */
   a11yLabel: string;
@@ -117,9 +151,9 @@ export function computeWindowArithmetic(
 }
 
 /**
- * Build the single unified desktop header usage/context entry button model (#88079).
+ * Build the context and usage part of the tooltip. Session and quota are independent.
  * Returns `null` when neither credible turn-context nor cumulative usage exists
- * (zero placeholder in header; AGY quota is independent and never impersonates context).
+ * (AGY quota is independent and never impersonates context).
  */
 export function buildChatHeaderUsageEntry(params: {
   opencodeUsage?: OpencodeUsageSnapshot | null;

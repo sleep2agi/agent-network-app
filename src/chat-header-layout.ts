@@ -6,11 +6,8 @@
  * 390px phone, unfiltered: back and more are the only fixed buttons.
  * 238px remain for the name and status after the avatar, gaps and padding.
  *
- * Desktop (1280px+):
- *   When the chat pane has room (>= 620px), preserve quota/usage badge summary,
- *   labeled Only-Me switch, and valid context ring. As width narrows, drop
- *   telemetry badges first, then the header context ring, keeping identity and
- *   primary actions intact.
+ * Desktop widths refer to the available chat pane. Hide the separate AGY
+ * badge first, then move Usage to chat info so identity and actions fit.
  */
 
 export const PHONE_HEADER_MIN_HEIGHT = 56;
@@ -55,9 +52,9 @@ export interface ChatHeaderLayoutInput {
 
 export interface ChatHeaderLayout {
   isPhone: boolean;
-  /** Show AgyQuotaBadge / TokenUsageBadge inside header title line. Never on phone. */
+  /** Show AgyQuotaBadge inside the header title line. Never on phone. */
   showTelemetryBadges: boolean;
-  /** Allow ChatContextRingButton in header (still gated on valid context ratio). Never on phone. */
+  /** Allow ChatContextRingButton in header when there is usage, context or quota data. Never on phone. */
   showContextRing: boolean;
   /** 'info' moves activation into Chat Info. Only an active filter needs a clear button. */
   onlyMeMode: ChatOnlyMeDisplayMode;

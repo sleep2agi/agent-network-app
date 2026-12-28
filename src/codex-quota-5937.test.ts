@@ -1,5 +1,5 @@
 // @ts-nocheck -- repository test scripts run directly under Bun.
-// #5937 PR 3 — Codex 5h/周额度卡片（CodexQuotaCard）+ 桌面顶栏剩余摘要（CodexQuotaBadge）
+// #5937 PR 3 — Codex 5h/周额度卡片（CodexQuotaCard）+ 桌面用量入口中的剩余额度
 // 覆盖设计师规格 #88199 全部 5 条 DoD 与 Hub 契约 #88216：
 //   DoD #1: 双端收起/展开、双窗/单窗、套餐/Credits 缺省、390 零顶栏胶囊、1280 至多一颗、#6165 同基线对齐
 //   DoD #2: used 28/59 → remaining 72/41、真实 0%/100%、坏窗丢弃、缺重置时间、跨日/倒计时、到点撤读数触发刷新、反转/混窗变异必败
@@ -7,13 +7,13 @@
 //   DoD #4: 按钮热区 ≥44×44 不叠、无嵌套按钮、Tab/Enter/Space/aria-expanded/Esc 回原入口、读屏不逐分钟打断
 //   DoD #5: 5 套主题 × 浅深 10 组 WCAG 2.1 实测（文 ≥4.5:1，徽章/箭头/2px焦点环/条填充 ≥3:1，不足回退 text）
 // run: bun src/codex-quota-5937.test.ts
+import { chatUsageQuota } from './chat-context-popover-model';
+import { resolveChatHeaderLayout } from './chat-header-layout';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CODEX_FIVE_HOUR_MINUTES,
   CODEX_WEEKLY_MINUTES,
-  DESKTOP_CODEX_QUOTA_COMPACT_MIN_WIDTH,
-  DESKTOP_CODEX_QUOTA_FULL_MIN_WIDTH,
   buildCodexQuotaViewModel,
   extractCodexQuota,
   formatCodexCreditsValue,
@@ -26,7 +26,6 @@ import {
   parseCodexQuotaSnapshot,
   pickAccessibleColor,
   pickFresherCodexQuota,
-  resolveCodexHeaderPillMode,
   wcagContrastRatio,
 } from './codex-quota-model';
 import { radius, resolvePalette, spacing, THEME_STYLE_IDS } from './theme';
@@ -95,7 +94,7 @@ const FULL_FIXTURE = {
     && parsed.plan_label === 'Plus'
     && vm?.panelSummary === '5h 72% · 周 41%'
     && vm?.headerFullText === '剩余 5h 72% · 周 41%'
-    && vm?.headerCompactText === '剩余 5h 72%');
+    && chatUsageQuota(vm, null, false)?.summary === '5h 72% · 周 41%');
 
   const usedOnly = parseCodexQuotaSnapshot({
     status: 'ok',
@@ -157,11 +156,11 @@ const FULL_FIXTURE = {
     secondary: { used_pct: 59, remaining_pct: 41, window_minutes: 10080, resets_at: RESET_WEEKLY },
   });
   const vmWeeklyOnly = buildCodexQuotaViewModel(oneBadOneGood, NOW, 'zh');
-  ck('corrupted 5h window is discarded individually while valid weekly window renders alone (compact falls back to weekly)',
+  ck('corrupted 5h window is discarded individually while valid weekly window renders alone in Usage',
     oneBadOneGood?.fiveHour === null
     && oneBadOneGood?.weekly?.display_pct === 41
     && vmWeeklyOnly?.panelSummary === '周 41%'
-    && vmWeeklyOnly?.headerCompactText === '剩余 周 41%');
+    && chatUsageQuota(vmWeeklyOnly, null, false)?.summary === '周 41%');
 
   // Unknown window_minutes (e.g. 60m) or negative/NaN pct discarded
   const badMinutes = parseCodexQuotaSnapshot({
@@ -247,17 +246,25 @@ const FULL_FIXTURE = {
     fromConfig?.fiveHour?.display_pct === 72 && fromConfig?.weekly?.display_pct === 41);
 }
 
-// ── 3. DoD #1 & #4: Header tiering (390 hidden, 1280 full/compact), #6165 alignment, a11y & no nested buttons ──
+// ── 3. Shared Usage entry: narrow widths, provider and reset boundaries, keyboard return ──
 {
-  ck('resolveCodexHeaderPillMode hides on 390px phone & popout, degrades full → compact → hidden on desktop',
-    resolveCodexHeaderPillMode({ desktop: false, paneWidth: 390, windowWidth: 390 }) === 'hidden'
-    && resolveCodexHeaderPillMode({ desktop: true, windowChrome: {}, paneWidth: 900, windowWidth: 1280 }) === 'hidden'
-    && resolveCodexHeaderPillMode({ desktop: true, paneWidth: DESKTOP_CODEX_QUOTA_FULL_MIN_WIDTH, windowWidth: 1280 }) === 'full'
-    && resolveCodexHeaderPillMode({ desktop: true, paneWidth: DESKTOP_CODEX_QUOTA_COMPACT_MIN_WIDTH, windowWidth: 1280 }) === 'compact'
-    && resolveCodexHeaderPillMode({ desktop: true, paneWidth: DESKTOP_CODEX_QUOTA_COMPACT_MIN_WIDTH - 1, windowWidth: 1280 }) === 'hidden');
+  const parsed = parseCodexQuotaSnapshot(FULL_FIXTURE);
+  const live = buildCodexQuotaViewModel(parsed, NOW, 'zh');
+  const expired = buildCodexQuotaViewModel(parsed, Date.parse(RESET_WEEKLY) + 1, 'zh');
+  const exhausted = buildCodexQuotaViewModel(parseCodexQuotaSnapshot({
+    ...FULL_FIXTURE, primary: { used_pct: 100, window_minutes: 300, resets_at: RESET_5H },
+  }), NOW, 'zh');
+  ck('Usage preserves the two live windows and exhaustion, never shows expired or global provider quota',
+    chatUsageQuota(live, null, false)?.exhausted === false
+    && chatUsageQuota(exhausted, null, false)?.exhausted === true
+    && chatUsageQuota(live, null, true) === null
+    && chatUsageQuota(expired, null, false) === null);
+  const show = (paneWidth: number, desktop = true) => resolveChatHeaderLayout({ desktop, paneWidth, windowWidth: 1280 }).showContextRing;
+  ck('One desktop entry at both 620 and 740, quiet phone and narrow panes', !show(390, false) && !show(479) && show(480) && show(620) && show(740));
 
   const dir = import.meta.dir;
   const read = (f: string) => readFileSync(join(dir, f), 'utf8').replace(/\r\n?/g, '\n');
+  const usageSrc = read('ChatContextPopover.tsx');
   const cardSrc = read('CodexQuotaCard.tsx');
   const infoSrc = read('ChatInfoPanel.tsx');
   const chatSrc = read('ChatScreen.tsx');
@@ -280,12 +287,15 @@ const FULL_FIXTURE = {
     && cardSrc.includes('height: 4'));
 
   ck('DoD #4: ≥44x44 header hit target, 28px pill, Space/Enter/aria-expanded, no aria-live spam, sibling of chat-header-identity (zero nested buttons)',
-    cardSrc.includes('minWidth: 44') && cardSrc.includes('minHeight: 44')
-    && cardSrc.includes('height: 28') && cardSrc.includes('paddingHorizontal: 10')
+    usageSrc.includes('minWidth: 44') && usageSrc.includes('minHeight: 44')
+    && usageSrc.includes('height: 28') && usageSrc.includes('styles.quotaRow')
     && cardSrc.includes('aria-expanded={panelExpanded}')
-    && cardSrc.includes('webSpaceKeyProps')
-    && !cardSrc.includes('aria-live') && !cardSrc.includes('accessibilityLiveRegion')
-    && /testID="chat-header-identity"[\s\S]*?<\/Pressable>\s*\);\s*\}\)\(\)\}\s*<CodexQuotaBadge/.test(chatSrc));
+    && usageSrc.includes('webSpaceKeyProps') && usageSrc.includes('onOpenQuota(quota.provider)')
+    && !usageSrc.includes('aria-live') && !usageSrc.includes('accessibilityLiveRegion')
+    && /testID="chat-header-identity"[\s\S]*?<\/Pressable>\s*\);\s*\}\)\(\)\}\s*\{headerLayout.showContextRing \? \(\s*<ChatContextRingButton/.test(chatSrc)
+    && chatSrc.includes('const usageQuota = desktop && !windowChrome')
+    && chatSrc.includes("codexSourceProjection.status === 'hub_provider'")
+    && chatSrc.includes('useCodexQuotaLiveView(codexQuota, agyQuota, quotaLang, refreshCodexQuota)'));
 
   ck('Provider exclusivity & domain-switch hygiene wired across ChatScreen, ChatInfoPanel, and NodeDetailScreen',
     cardSrc.includes('hasActiveAgyQuota(agyQuota)')

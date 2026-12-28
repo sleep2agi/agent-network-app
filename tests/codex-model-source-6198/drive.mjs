@@ -857,9 +857,9 @@ try {
     const fbVisible = await page.locator(tid('chat-codex-quota-fallback')).isVisible();
     ck(`${m.tag}: official 8% weekly quota shows low-quota bar above composer`, fbVisible);
 
-    const headerBadgeCount = await page.locator(tid('chat-header-codex-quota')).count();
-    ck(`${m.tag}: header quota pill matches viewport (${m.width >= 1280 ? '1 on desktop' : '0 on phone'})`,
-      m.width >= 1280 ? headerBadgeCount === 1 : headerBadgeCount === 0, `count=${headerBadgeCount}`);
+    const usageEntry = page.locator(tid('chat-header-context-ring')).first();
+    ck(`${m.tag}: official quota appears in desktop Usage only`,
+      m.width >= 1280 ? (await usageEntry.getAttribute('title'))?.includes('8%') : (await usageEntry.count()) === 0);
 
     // Entry 2 hitboxes (composer model entry + fallback bar)
     await assertHitboxes(page, `${m.tag} composer`, ['composer-model-entry', 'chat-codex-quota-fallback']);
@@ -941,8 +941,8 @@ try {
     ck(`${m.tag}: low-quota fallback bar immediately dismissed on Global Provider`,
       (await page.locator(tid('chat-codex-quota-fallback')).count()) === 0);
     if (m.width >= 1280) {
-      ck(`${m.tag}: desktop header CodexQuotaBadge hidden on Global Provider`,
-        (await page.locator(tid('chat-header-codex-quota')).count()) === 0);
+      ck(`${m.tag}: desktop Usage omits official quota on Global Provider`,
+        (await usageEntry.count()) === 0 || !(await usageEntry.getAttribute('title'))?.includes('周额度'));
     }
 
     if (m.idxBase === 1) {

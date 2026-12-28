@@ -1,4 +1,4 @@
-// #6174 (PR 3B) — Grok 诚实额度展示卡片（GrokQuotaCard）、桌面顶栏胶囊（GrokQuotaBadge）与节点页摘要胶囊（GrokQuotaSummaryPill）。
+// #6174 (PR 3B) — Grok 诚实额度展示卡片（GrokQuotaCard）、用量面板数据与节点页摘要胶囊（GrokQuotaSummaryPill）。
 //
 // 严格对齐设计师 R0 规格 #88255 与 #6165 单层圆角内嵌卡基线：
 //   - 仅当当前 Grok 节点具备有效诚实额度快照时渲染；非 Grok / 老节点 1.0.24 / needs_login / null / 空 unknown / 非法快照静默返回 null（零占位、绝不造假 0% 或 $0）；
@@ -19,7 +19,6 @@ import { type AgyQuotaSnapshot } from './agy-quota-model';
 import { hasActiveAgyQuota } from './token-usage-model';
 import {
   pickAccessibleColor,
-  type CodexHeaderPillMode,
   type ParsedCodexQuota,
   type CodexQuotaSnapshot,
 } from './codex-quota-model';
@@ -103,7 +102,7 @@ function hasDisplayableGrokContent(parsed: ParsedGrokQuota | null): parsed is Pa
   return false;
 }
 
-function useGrokQuotaLiveView(
+export function useGrokQuotaLiveView(
   quota: ParsedGrokQuota | GrokQuotaSnapshot | null | undefined,
   agyQuota: AgyQuotaSnapshot | null | undefined,
   codexQuota: ParsedCodexQuota | CodexQuotaSnapshot | null | undefined,
@@ -508,89 +507,6 @@ export default function GrokQuotaCard({
   );
 }
 
-/**
- * Single desktop chat-header capsule (`剩余 72%` / `剩余 $12.50` / `额度已用尽`).
- * Strictly hidden on phone (`mode === 'hidden'`) and mutually exclusive with AGY / Codex.
- */
-export function GrokQuotaBadge({
-  quota,
-  agyQuota,
-  codexQuota,
-  mode = 'full',
-  onPress,
-  onRefreshQuota,
-  testID = 'chat-header-grok-quota',
-}: {
-  quota: ParsedGrokQuota | GrokQuotaSnapshot | null | undefined;
-  agyQuota?: AgyQuotaSnapshot | null;
-  codexQuota?: ParsedCodexQuota | CodexQuotaSnapshot | null;
-  mode?: CodexHeaderPillMode;
-  onPress: () => void;
-  onRefreshQuota?: () => void;
-  testID?: string;
-}) {
-  const { t, language } = useTranslation();
-  const lang: GrokQuotaLang = language === 'en' ? 'en' : 'zh';
-  const [, setThemeTick] = useState(0);
-  const [kbFocused, setKbFocused] = useState(false);
-  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-
-  const { view } = useGrokQuotaLiveView(quota, agyQuota, codexQuota, lang, onRefreshQuota);
-  if (mode === 'hidden' || !view || !view.headerText) return null;
-
-  const pillText = view.exhausted && view.display_pct === null
-    ? t('grok.quota.exhausted')
-    : view.headerText;
-  const textColor = pickAccessibleColor(colors.text, colors.subtleFill, 4.5, colors.text);
-  const focusColor = pickAccessibleColor(colors.accent, colors.bg, 3, colors.text);
-  const a11yLabel = t('grok.quota.headerA11y', { summary: view.a11ySummary });
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={a11yLabel}
-      onPress={onPress}
-      onFocus={(e: any) => setKbFocused(isKeyboardFocusEvent(e))}
-      onBlur={() => setKbFocused(false)}
-      testID={testID}
-      ref={fullTextTitleRef(view.a11ySummary) as any}
-      {...(webSpaceKeyProps(onPress) as any)}
-      style={({ pressed, hovered }: any) => [
-        styles.headerHitTarget,
-        WEB_PRESSABLE_RESET,
-        kbFocused && { borderColor: focusColor },
-        pressed && { opacity: 0.78 },
-        hovered && { opacity: 0.95 },
-      ]}
-    >
-      {({ pressed, hovered }: any) => (
-        <View
-          testID={`${testID}-pill`}
-          style={[
-            styles.headerPill,
-            {
-              backgroundColor: pressed
-                ? colors.rowActive
-                : hovered
-                  ? colors.rowHover
-                  : colors.subtleFill,
-            },
-          ]}
-        >
-          <Text
-            selectable={false}
-            numberOfLines={1}
-            testID={`${testID}-label`}
-            style={[styles.headerPillText, { color: textColor }]}
-          >
-            {pillText}
-          </Text>
-        </View>
-      )}
-    </Pressable>
-  );
-}
-
 /** First-screen read-only summary pill for `NodeDetailScreen`'s header chip bar. */
 export function GrokQuotaSummaryPill({
   quota,
@@ -760,16 +676,6 @@ const makeStyles = () => StyleSheet.create({
   resetText: {
     fontSize: 12,
     lineHeight: 16,
-  },
-  headerHitTarget: {
-    minHeight: 44,
-    minWidth: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: radius.pill,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    paddingHorizontal: 2,
   },
   headerPill: {
     height: 28,

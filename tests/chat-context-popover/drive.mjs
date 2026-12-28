@@ -96,6 +96,7 @@ const fixtureInit = ({ scenario = 'ratio_both', themeStyle = 'neutral', themeMod
     if (!a) return;
     const sc = window.__ccp.scenario;
     a.runtime = sc === 'agy_only' ? 'antigravity-acp' : 'opencode-cli';
+    if (sc === 'session_only') a.session_key = a.session_id = 'demo-session';
     delete a.opencode_usage;
     delete a.agy_quota;
     if (sc === 'ratio_both' || sc === 'ratio_38_only') {
@@ -133,11 +134,21 @@ const fixtureInit = ({ scenario = 'ratio_both', themeStyle = 'neutral', themeMod
   };
 
   window.__routeOverride = (u) => {
-    if (u.pathname !== '/api/token-usage') return undefined;
     const sc = window.__ccp.scenario;
+    if (sc === 'session_only' && u.pathname === '/api/sessions/token-usage') {
+      return {
+        ok: true, network_id: 'net-sweep', node_id: 'n_sweep_a', session_key: u.searchParams.get('session_key'),
+        task_count: 52, turn_count: 92, has_turn_usage: true,
+        uncached_input_tokens: 12_300_000, cache_read_tokens: 1_046_300_000, total_input_tokens: 1_058_600_000,
+        output_tokens: 3_100_000, reasoning_tokens: 800_000, reasoning_included_in_output: true,
+        total_tokens: 15_400_000, total_tokens_with_cache: 1_061_700_000, cache_hit_ratio: 0.9884,
+        pricing_status: 'unknown', priced_turn_count: 0, unpriced_turn_count: 92, by_model: [],
+      };
+    }
+    if (u.pathname !== '/api/token-usage') return undefined;
     const isSeries = u.searchParams.get('include_series') === '1';
     if (isSeries) window.__ccp.seriesHits++;
-    if (sc === 'empty_all' || sc === 'agy_only' || sc === 'ratio_0' || sc === 'ratio_38_only') {
+    if (sc === 'session_only' || sc === 'empty_all' || sc === 'agy_only' || sc === 'ratio_0' || sc === 'ratio_38_only') {
       return { ok: true, network_id: 'net-sweep', windows: { h24: [], d7: [] } };
     }
     if (sc === 'only_d7_no_daily') {
@@ -160,6 +171,8 @@ const fixtureInit = ({ scenario = 'ratio_both', themeStyle = 'neutral', themeMod
   const origInvoke = window.__TAURI_INTERNALS__?.invoke;
   if (origInvoke) {
     const ridUrl = new Map();
+    const sessionGate = scenario === 'session_only'
+      ? new Promise(resolve => { window.__ccp.releaseSession = resolve; }) : null;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
       if (cmd === 'plugin:http|fetch') {
         const id = await origInvoke(cmd, args);
@@ -168,6 +181,10 @@ const fixtureInit = ({ scenario = 'ratio_both', themeStyle = 'neutral', themeMod
       }
       if (cmd === 'plugin:http|fetch_send') {
         const rawUrl = ridUrl.get(args?.rid) || '';
+        if (sessionGate && rawUrl.includes('/api/sessions/token-usage')) {
+          window.__ccp.sessionPending = true;
+          await sessionGate;
+        }
         if (rawUrl.includes('/api/token-usage') && rawUrl.includes('include_series=1')) {
           const delay = Number(window.__ccp?.seriesDelayMs || 0);
           if (delay > 0) await new Promise(r => setTimeout(r, delay));
@@ -279,6 +296,8 @@ async function inspectPopoverGeometry(page) {
       const rBtn = btn?.getBoundingClientRect();
       const rPill = pill?.getBoundingClientRect();
       return {
+        hint: btn?.getAttribute('title') || '',
+        accessible: btn?.getAttribute('aria-label') || '',
         unifiedCount: document.querySelectorAll('[data-testid="chat-header-context-ring"]').length,
         oldBadgeCount: document.querySelectorAll('[data-testid="chat-header-token-usage"]').length,
         label: (document.querySelector('[data-testid="chat-header-context-ring-label"]')?.textContent || '').trim(),
@@ -289,10 +308,12 @@ async function inspectPopoverGeometry(page) {
       };
     });
     await page.screenshot({ path: `${OUT}/desktop-header-with-ratio.png` });
-    ck('desktop/1280 顶栏仅 1 个统一用量入口、无旧重复徽章、视觉高 28 / 触控 ≥44×44、显示上下文 38% · 24h 7M · 7d 18M',
+    ck('desktop/1280 顶栏仅 1 个统一用量入口、无旧重复徽章、视觉高 28 / 触控 ≥44×44、悬停看上下文与周期，读屏保留完整数字',
       headerInfo.unifiedCount === 1
       && headerInfo.oldBadgeCount === 0
-      && headerInfo.label === '上下文 38% · 24h 7M · 7d 18M'
+      && headerInfo.label === '用量'
+      && headerInfo.hint === '上下文 38% · 24h 7M · 7d 18M'
+      && headerInfo.accessible.includes('7,000,000') && headerInfo.accessible.includes('18,000,000')
       && headerInfo.btnW >= 44 && headerInfo.btnH >= 44
       && Math.abs(headerInfo.pillH - 28) <= 1
       && headerInfo.overflow <= 0,
@@ -415,7 +436,8 @@ async function inspectPopoverGeometry(page) {
   const { ctx, page } = await openChat({ viewport: { width: 1280, height: 900 }, scenario: 'usage_only', phone: false });
   try {
     const label = (await page.locator(tid('chat-header-context-ring-label')).first().textContent())?.trim();
-    ck('desktop/1280 仅累计态顶栏不前置「上下文」，仅显示 24h 7M · 7d 18M', label === '24h 7M · 7d 18M', label);
+    const hint = await page.locator(tid('chat-header-context-ring')).first().getAttribute('title');
+    ck('desktop/1280 仅累计态顶栏只显示用量，悬停可查两个周期', label === '用量' && hint === '24h 7M · 7d 18M', hint);
     await page.locator(tid('chat-header-context-ring')).first().click();
     await page.locator(tid('chat-context-popover')).first().waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForTimeout(300);
@@ -425,6 +447,36 @@ async function inspectPopoverGeometry(page) {
       g.trackW === null && g.text.includes('本轮上下文暂无读数') && g.text.includes('7M tokens') && !g.hasDashedCircle);
   } finally {
     await ctx.close();
+  }
+
+  // A delayed session total alone must expose the trigger without displacing chat or call.
+  const { ctx: sCtx, page: sPage } = await openChat({ viewport: { width: 1280, height: 900 }, scenario: 'session_only' });
+  try {
+    const usage = sPage.getByTestId('chat-header-context-ring');
+    const session = sPage.getByTestId('session-token-usage-bar');
+    const header = sPage.getByTestId('chat-header');
+    const call = sPage.getByTestId('chat-header-call');
+    await sPage.waitForFunction(() => window.__ccp.sessionPending);
+    await sPage.evaluate(() => document.fonts.ready);
+    const before = await header.boundingBox();
+    const callBefore = await call.boundingBox();
+    ck('desktop/1280 会话统计返回前不占位', await usage.count() === 0 && !!callBefore);
+    await sPage.evaluate(() => window.__ccp.releaseSession());
+    await usage.waitFor();
+    ck('desktop/1280 会话统计晚到，顶栏高度和通话位置不变，未预取趋势',
+      (await header.boundingBox()).height === before.height && (await call.boundingBox()).x === callBefore.x &&
+      await session.count() === 0 && await sPage.evaluate(() => window.__ccp.seriesHits === 0));
+    await usage.click();
+    await session.waitFor();
+    ck('desktop/1280 只有会话统计也能查看任务数和含缓存总量',
+      (await session.innerText()).includes('52') && (await session.innerText()).includes('含缓存'));
+    await session.click();
+    const details = sPage.getByTestId('session-token-usage-details');
+    await details.waitFor();
+    ck('desktop/1280 会话明细在浮层内展开，保留缓存命中率且无第二层对话框',
+      (await details.innerText()).includes('99%') && await sPage.getByTestId('turn-token-usage-detail-dialog').count() === 0);
+  } finally {
+    await sCtx.close();
   }
 
   // 2B: 全无态（顶栏零占位；从信息面板进入只留「暂无上下文或用量数据」）

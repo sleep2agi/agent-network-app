@@ -825,6 +825,7 @@ export const chatTranslations = {
   'chat.search.videoTag': ['视频', 'Video'],
   'token.context.button': ['查看上下文与用量', 'View context & usage'],
   'token.context.headerPrefix': ['上下文', 'Context'],
+  'token.context.codexLeft': ['Codex 剩余额度', 'Codex quota left'],
   'token.context.headerCompact': ['用量', 'Usage'],
   'token.context.details': ['上下文详情', 'Context details'],
   'token.context.popoverTitle': ['上下文与用量', 'Context & usage'],

@@ -247,8 +247,9 @@ try {
     await page.getByTestId('chat-header-title').waitFor();
     const ringBtn = page.locator('[data-testid="chat-header-context-ring"]');
     await ringBtn.waitFor({ state: 'visible', timeout: 8000 });
-    const ringPct = await page.locator('[data-testid="chat-header-context-ring-pct"]').textContent();
-    assert.equal(ringPct?.trim(), '32%', `desktop solid context ring shows 32% (${ringPct})`);
+    const hint = await ringBtn.getAttribute('title');
+    assert.equal((await page.getByTestId('chat-header-context-ring-label').textContent())?.trim(), '用量');
+    assert(hint?.includes('32%'), `desktop usage tooltip preserves context: ${hint}`);
 
     // Desktop two-step keyboard focus return: identity → drawer ChatInfoPanel → ChatContextPopover → Esc
     await verifyTwoStepFocusReturn(page, 'chat-header-identity', 'desktop identity → info → context → Esc');

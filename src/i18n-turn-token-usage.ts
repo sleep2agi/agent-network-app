@@ -3,6 +3,7 @@ import { registerTranslations } from './i18n';
 // #6721 / #6775 — 聊天单轮 Token / 三态费用与当前会话累计双语文案。
 export const turnTokenUsageTranslations = {
   'turnUsage.tokens': ['{count} tokens', '{count} tokens'],
+  'turnUsage.inclCache': ['{count} tokens（含缓存）', '{count} tokens incl. cache'],
   'turnUsage.cacheHit': ['缓存 {pct}%', 'cache {pct}%'],
   'turnUsage.cost.actual': ['实付 {amount}', '{amount} actual'],
   'turnUsage.cost.estimated': ['估算 {amount}', '{amount} est.'],

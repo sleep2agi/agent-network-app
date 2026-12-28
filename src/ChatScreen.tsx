@@ -251,8 +251,8 @@ import AgyLoginCard, { useAgyLoginDialog } from './AgyLoginCard';
 import { agyAccountView } from './agy-account';
 import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
-import { CodexQuotaBadge } from './CodexQuotaCard';
-import { extractCodexQuota, pickAccessibleColor, resolveCodexHeaderPillMode } from './codex-quota-model';
+import { useCodexQuotaLiveView } from './CodexQuotaCard';
+import { extractCodexQuota, pickAccessibleColor } from './codex-quota-model';
 import CodexComposerEffort from './CodexComposerEffort';
 import { useCodexComposerChange } from './use-codex-composer-change';
 import { isCodexModelPaletteRuntime, isCodexReasoningEffort, parseCodexModelEfforts, type CodexReasoningEffort } from './codex-reasoning-effort';
@@ -279,7 +279,7 @@ import {
 } from './codex-model-source';
 import { GrokLoginModal } from './GrokLoginCard';
 import { extractGrokLoginProjection } from './grok-login-api';
-import { GrokQuotaBadge } from './GrokQuotaCard';
+import { useGrokQuotaLiveView } from './GrokQuotaCard';
 import { extractGrokQuota } from './grok-quota-model';
 import {
   clearGrokPendingWriteGuarded,
@@ -290,6 +290,7 @@ import {
   type GrokPendingConfigWrite,
 } from './grok-model-palette';
 import { AgyQuotaBadge } from './AgyQuotaCard';
+import { chatUsageQuota } from './chat-context-popover-model';
 import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
 import { SessionTokenUsageStrip, TurnTokenUsageChip } from './TurnTokenUsageBar';
 import {
@@ -768,7 +769,7 @@ export const trimChatConversationCache = (keepConversations = 6): void => {
 };
 
 export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, studioDocked = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false, onOpenHubProviders }: Props) {
-  useTranslation();
+  const { language } = useTranslation();
   const showModelInfo = useShowModelInfo();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
@@ -1137,7 +1138,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [infoOpen, setInfoOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
   const [contextPopoverAnchor, setContextPopoverAnchor] = useState<PopoverAnchorRect | null>(null);
-  useEffect(() => { setContextPopoverOpen(false); }, [alias]);
+  useEffect(() => { setContextPopoverOpen(false); }, [alias, localChatScope]);
   // #4863 —— 聊天信息里的「所属部门」：值 + 节点/组织上下文（点开直接改，未归属也显示）。
   const [deptInfo, setDeptInfo] = useState<{ label: string; nodeId: string | null; departmentId: string | null; org: OrgLike; editable: boolean; permissionsAllowed: boolean } | null>(null);
   const [deptNote, setDeptNote] = useState<string | null>(null);
@@ -5875,7 +5876,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }),
     [codexActiveNode, controlSession, effectiveEntry?.config],
   );
-  const codexHeaderPillMode = resolveCodexHeaderPillMode({ desktop, windowChrome, paneWidth: headerContentWidth, windowWidth });
   const codexScopeRef = useRef<{ cfg: HubConfig; alias: string; nodeId: string | null }>({ cfg, alias, nodeId: null });
   const codexNodeId = (codexNodeMatchesAlias ? codexNodeInfo.node?.node_id : null) ?? chatNodeId ?? targetNode?.node_id ?? null;
   codexScopeRef.current = { cfg, alias, nodeId: codexNodeId };
@@ -6100,10 +6100,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setControlAttempt(n => n + 1);
   }, [cfg, alias]);
   codexQuotaRefreshRef.current = refreshCodexQuota;
-  const openInfoToCodexQuota = useCallback(() => {
-    setCodexQuotaAutoExpand(true);
-    setInfoOpen(true);
-  }, []);
   const codexCapable = codexProjection.isCodex && codexProjection.capable && !!codexNodeId;
   const showCodexLoginBanner = shouldShowCodexChatBanner(codexProjection, codexNodeId);
   const grokBaseNodeId = chatNodeId ?? targetNode?.node_id ?? matchedControlNodeId ?? null;
@@ -6205,10 +6201,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }).catch(() => {});
     setControlAttempt(n => n + 1);
   }, [cfg, alias]);
-  const openInfoToGrokQuota = useCallback(() => {
-    setGrokQuotaAutoExpand(true);
-    setInfoOpen(true);
-  }, []);
   const grokCapable = grokProjection.isGrok && grokProjection.capable && !!grokNodeId;
   const showGrokLoginBanner = shouldShowGrokChatBanner(grokProjection, grokNodeId);
   // 切 Hub/账号/网络/alias/node_id 时立即递增代次、撤除旧快照与弹窗，防止同 alias 跨网/跨节点污染。
@@ -6251,6 +6243,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const chatInfoProfileMeta = chatInfoRuntimeName || null;
   const chatInfoStatusTone = resolveChatInfoStatusTone(sessionStatus, processing, subtitle);
   const headerLayout = resolveChatHeaderLayout({ desktop, windowChrome, paneWidth: headerContentWidth, windowWidth });
+  // Keep the existing reset watchers alive even when the usage popover is closed.
+  const quotaLang = language === 'en' ? 'en' : 'zh';
+  const { view: codexView } = useCodexQuotaLiveView(codexQuota, agyQuota, quotaLang, refreshCodexQuota);
+  const { view: grokView } = useGrokQuotaLiveView(grokQuota, agyQuota, codexQuota, quotaLang, refreshGrokQuota);
+  const usageQuota = desktop && !windowChrome
+    ? chatUsageQuota(codexView, grokView, codexSourceProjection.status === 'hub_provider')
+    : null;
   const scrollFadeGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   // #6149 DoD #5 — Restore keyboard focus to the original trigger when ChatInfoPanel / ChatContextPopover closes,
@@ -6319,7 +6318,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   useLayoutEffect(() => {
     const doc = (globalThis as any).document;
     if (infoOpen && !prevInfoOpenRef.current) {
-      recordInfoOpenFocus(focusHandoffRef.current, activeNonBody(doc));
+      // Usage → quota details replaces the popover. Return to its persistent trigger.
+      recordInfoOpenFocus(focusHandoffRef.current, focusHandoffRef.current.contextReturn ?? activeNonBody(doc));
     } else if (!infoOpen && prevInfoOpenRef.current) {
       const target = consumeInfoCloseFocus(
         focusHandoffRef.current,
@@ -6667,6 +6667,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         {...({ dataSet: headerChrome.dataSet } as any)}
         style={[
           styles.header,
+          desktop && !windowChrome && styles.headerDesktop,
           headerLayout.isPhone && styles.headerMobile,
           headerLayout.isPhone && !hideBack && phoneCallInsets(paneWidth || windowWidth,
             Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN)), 2 + Number(onlyMe) + Number(showHeaderCall)),
@@ -6801,24 +6802,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
           );
         })()}
-        <CodexQuotaBadge
-          quota={codexQuota}
-          agyQuota={agyQuota}
-          modelSource={codexSourceProjection}
-          mode={codexHeaderPillMode}
-          onPress={openInfoToCodexQuota}
-          onRefreshQuota={refreshCodexQuota}
-          testID="chat-header-codex-quota"
-        />
-        <GrokQuotaBadge
-          quota={grokQuota}
-          agyQuota={agyQuota}
-          codexQuota={codexQuota}
-          mode={codexHeaderPillMode}
-          onPress={openInfoToGrokQuota}
-          onRefreshQuota={refreshGrokQuota}
-          testID="chat-header-grok-quota"
-        />
+        {headerLayout.showContextRing ? (
+          <ChatContextRingButton
+            opencodeUsage={chatOpencodeUsage}
+            tokenUsage={chatTokenUsage}
+            agyQuota={agyQuota}
+            quota={usageQuota}
+            hasSession={!!sessionTurnUsage?.has_turn_usage}
+            expanded={contextPopoverOpen}
+            onPress={openContextDetailsDirect}
+            testID="chat-header-context-ring"
+          />
+        ) : null}
         {!windowChrome && (headerLayout.onlyMeMode !== 'info' || onlyMe) ? (
           <ChatOnlyMeToggle
             enabled={onlyMe}
@@ -6826,17 +6821,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             iconOnly={headerLayout.onlyMeMode === 'icon'}
             compact={headerLayout.onlyMeMode === 'compact'}
             onToggle={() => toggleOnlyMe(!onlyMe)}
-          />
-        ) : null}
-        {headerLayout.showContextRing ? (
-          <ChatContextRingButton
-            opencodeUsage={chatOpencodeUsage}
-            tokenUsage={chatTokenUsage}
-            agyQuota={agyQuota}
-            runtime={targetRuntime}
-            compact={!headerLayout.showTelemetryBadges}
-            onPress={openContextDetailsDirect}
-            testID="chat-header-context-ring"
           />
         ) : null}
         {showHeaderCall ? (
@@ -6853,13 +6837,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               styles.headerMore,
               { width: callEntry.button, flexDirection: 'row', gap: 6, flexShrink: 0,
                 opacity: voiceBusy ? 0.45 : 1,
-                backgroundColor: callOpen ? colors.tonalBg : pressed ? colors.rowActive : hovered ? colors.rowHover : callEntry.labeled ? colors.inputBg : 'transparent' },
+                backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : callOpen || callEntry.labeled ? colors.tonalBg : 'transparent' },
               headerLayout.isPhone && styles.headerMoreMobile,
               focused && styles.headerFocused,
             ]}
           >
-            <Ionicons name={callOpen ? 'call' : 'call-outline'} size={18} color={callOpen ? colors.accent : colors.textSecondary} />
-            {callEntry.labeled && <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '500', fontSize: 13 }}>{t('chat.call.entry')}</Text>}
+            <Ionicons name={callOpen ? 'call' : 'call-outline'} size={18} color={callOpen || callEntry.labeled ? colors.accent : colors.textSecondary} />
+            {callEntry.labeled && <Text numberOfLines={1} style={{ color: colors.accent, fontWeight: '500', fontSize: 13 }}>{t('chat.call.entry')}</Text>}
           </Pressable>
         ) : null}
         {!moreInToolRail ? (
@@ -6918,7 +6902,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             setInputMode('keyboard'); setDraft(next); setDraftCursor(next.length);
           }} />
       )}
-      <SessionTokenUsageStrip usage={sessionTurnUsage} compact={!desktop} />
+      {!desktop && <SessionTokenUsageStrip usage={sessionTurnUsage} compact />}
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {showCodexLoginBanner ? (
         <View
@@ -8518,6 +8502,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         headerHeight={headerHeight}
         desktop={desktop}
         anchorRect={contextPopoverAnchor}
+        quota={usageQuota}
+        sessionUsage={desktop ? sessionTurnUsage : null}
+        onOpenQuota={provider => {
+          setContextPopoverOpen(false);
+          if (provider === 'codex') setCodexQuotaAutoExpand(true);
+          else setGrokQuotaAutoExpand(true);
+          setInfoOpen(true);
+        }}
         onClose={() => setContextPopoverOpen(false)}
         onDismiss={flushContextReturnFocus}
         testID="chat-context-popover"
@@ -8770,6 +8762,8 @@ const makeStyles = (B = bubbleLayout()) =>
     borderBottomColor: colors.border,
     backgroundColor: colors.bg,
   },
+  // Reserve the 44px hit target before usage data arrives, so the first message stays put.
+  headerDesktop: { paddingVertical: spacing.sm, minHeight: 44 + 2 * spacing.sm + StyleSheet.hairlineWidth },
   headerMobile: {
     minHeight: PHONE_HEADER_MIN_HEIGHT,
     gap: PHONE_HEADER_GAP,

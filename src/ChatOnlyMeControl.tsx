@@ -5,7 +5,7 @@
  *   - dismissOnly（手机）：从聊天信息开启，仅筛选时显示「只看我 ×」。
  *   - iconOnly（窄桌面）：44×44 热区，关＝线框人像（person-outline），
  *     开＝实心带勾人像（person + checkmark 角标）+ tonalBg（绝不仅靠颜色区分）。
- *   - 默认/compact（桌面宽屏）：保留图标 + 文本胶囊，开启态同样带勾 + tonalBg + 加粗。
+ *   - 默认/compact（桌面宽屏）：图标 + 文字，与「用量」并排，开启态同样带勾 + tonalBg + 加粗。
  * 桌面读屏报开关状态，手机已启用时读作「显示全部消息」。
  */
 import { useEffect, useState } from 'react';
@@ -22,7 +22,7 @@ function OnlyMeIcon({ enabled, large }: { enabled: boolean; large: boolean }) {
     return (
       <Ionicons
         name="person-outline"
-        size={large ? 20 : 13}
+        size={large ? 20 : 16}
         color={colors.textSecondary}
         testID="chat-only-me-icon-off"
       />
@@ -33,7 +33,7 @@ function OnlyMeIcon({ enabled, large }: { enabled: boolean; large: boolean }) {
       style={large ? styles.checkedIconWrapLg : styles.checkedIconWrapSm}
       testID="chat-only-me-icon-on"
     >
-      <Ionicons name="person" size={large ? 18 : 13} color={colors.accent} />
+      <Ionicons name="person" size={large ? 18 : 16} color={colors.accent} />
       <View
         style={[
           large ? styles.checkBadgeLg : styles.checkBadgeSm,
@@ -128,9 +128,8 @@ export function ChatOnlyMeToggle({
         compact && styles.toggleCompact,
         {
           backgroundColor: enabled ? colors.tonalBg : (hovered ? colors.subtleFill : 'transparent'),
-          borderColor: focused || enabled ? colors.accent : colors.border,
+          borderColor: focused ? colors.accent : 'transparent',
         },
-        focused && { borderWidth: 1.5 },
         pressed && { opacity: 0.72 },
       ]}
     >
@@ -253,9 +252,9 @@ const makeStyles = () => StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: ds(34),
+    borderRadius: radius.item,
+    borderWidth: 1.5,
     flexShrink: 0,
   },
   toggleCompact: {
@@ -263,7 +262,8 @@ const makeStyles = () => StyleSheet.create({
     paddingVertical: 3,
   },
   toggleText: {
-    fontSize: typeScale.caption,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: weight.medium,
   },
   emptyWrap: {

@@ -29,12 +29,6 @@ export type CodexQuotaWindowKind = '5h' | 'weekly';
 export const CODEX_FIVE_HOUR_MINUTES = 300;
 export const CODEX_WEEKLY_MINUTES = 10080;
 
-/** Width threshold for compacting desktop header pill to single window before hiding at DESKTOP_HEADER_TELEMETRY_MIN_WIDTH. */
-export const DESKTOP_CODEX_QUOTA_FULL_MIN_WIDTH = 740;
-export const DESKTOP_CODEX_QUOTA_COMPACT_MIN_WIDTH = 620;
-
-export type CodexHeaderPillMode = 'full' | 'compact' | 'hidden';
-
 export interface ParsedCodexQuotaWindow {
   kind: CodexQuotaWindowKind;
   used_pct: number;
@@ -85,9 +79,8 @@ export interface CodexQuotaViewModel {
   dueKey: string | null;
   /** Summary text for ChatInfoPanel collapsed header (`5h 72% · 周 41%`). */
   panelSummary: string;
-  /** Summary text for desktop header capsule (`剩余 5h 72% · 周 41%` / compact `剩余 5h 72%`). */
+  /** Summary for the node detail chip. */
   headerFullText: string;
-  headerCompactText: string;
   /** Screen reader summary (window, remaining, reset time; never per-minute live interrupted). */
   a11ySummary: string;
 }
@@ -446,7 +439,7 @@ export function formatCodexCreditsValue(
 }
 
 /**
- * Build the read-only presentation model shared by `CodexQuotaCard` and `CodexQuotaBadge`.
+ * Build the read-only presentation model shared by the Codex card and the chat usage popover.
  *
  * - Withdraws any window whose `resets_at <= nowMs` (never fake-fills to 100%) and signals `needsRefresh`.
  * - Returns `null` if zero non-expired windows remain (caller still receives `dueKey` via `inspectCodexQuotaDue`).
@@ -489,10 +482,6 @@ export function buildCodexQuotaViewModel(
 
   const prefix = lang === 'en' ? 'Left' : '剩余';
   const headerFullText = `${prefix} ${panelSummary}`;
-  // Narrow desktop prefers 5h; falls back to weekly if only weekly is valid.
-  const compactPart = short5 ?? shortW ?? '';
-  const headerCompactText = `${prefix} ${compactPart}`;
-
   const a11ySegments: string[] = [];
   if (fiveHour) {
     const reset5 = formatCodexFiveHourReset(fiveHour.resets_at, nowMs, lang);
@@ -521,23 +510,8 @@ export function buildCodexQuotaViewModel(
     dueKey: due.dueKey,
     panelSummary,
     headerFullText,
-    headerCompactText,
     a11ySummary: a11ySegments.join(lang === 'en' ? '; ' : '；'),
   };
-}
-
-/** Resolve desktop header capsule display tier (`full` / `compact` / `hidden`). Phone is ALWAYS `hidden`. */
-export function resolveCodexHeaderPillMode(input: {
-  desktop: boolean;
-  windowChrome?: unknown;
-  paneWidth: number;
-  windowWidth: number;
-}): CodexHeaderPillMode {
-  if (!input.desktop || input.windowChrome) return 'hidden';
-  const effectiveWidth = input.paneWidth > 0 ? input.paneWidth : input.windowWidth;
-  if (effectiveWidth >= DESKTOP_CODEX_QUOTA_FULL_MIN_WIDTH) return 'full';
-  if (effectiveWidth >= DESKTOP_CODEX_QUOTA_COMPACT_MIN_WIDTH) return 'compact';
-  return 'hidden';
 }
 
 // ── WCAG 2.1 contrast helper (DoD #5 fallback to colors.text when < threshold) ──

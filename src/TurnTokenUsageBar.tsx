@@ -11,6 +11,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import DialogFrame from './DialogFrame';
+import { formatTokenCount } from './token-usage-model';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { useTranslation } from './i18n-react';
 import './i18n-turn-token-usage';
@@ -48,13 +49,6 @@ function TurnTokenUsageDetailDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const cost = resolveTurnCostDisplay(usage);
-  const pricingLabel = usage.pricing_status === 'known'
-    ? t('turnUsage.pricing.known')
-    : usage.pricing_status === 'partial'
-      ? t('turnUsage.pricing.partial', { priced: usage.priced_turn_count, unpriced: usage.unpriced_turn_count })
-      : t('turnUsage.pricing.unknown');
-
   return (
     <DialogFrame
       testID="turn-token-usage-detail-dialog"
@@ -64,6 +58,22 @@ function TurnTokenUsageDetailDialog({
       onClose={onClose}
       compact
     >
+      <TurnTokenUsageDetails usage={usage} />
+    </DialogFrame>
+  );
+}
+
+function TurnTokenUsageDetails({ usage }: { usage: TurnTokenUsageSummary }) {
+  const { t } = useTranslation();
+  const cost = resolveTurnCostDisplay(usage);
+  const pricingLabel = usage.pricing_status === 'known'
+    ? t('turnUsage.pricing.known')
+    : usage.pricing_status === 'partial'
+      ? t('turnUsage.pricing.partial', { priced: usage.priced_turn_count, unpriced: usage.unpriced_turn_count })
+      : t('turnUsage.pricing.unknown');
+
+  return (
+    <>
       <View style={[styles.sectionCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
         <DetailRow label={t('turnUsage.row.totalWithCache')} value={formatCompactTokenCount(usage.total_tokens_with_cache)} />
         <DetailRow label={t('turnUsage.row.uncachedInput')} value={formatCompactTokenCount(usage.uncached_input_tokens)} />
@@ -115,7 +125,7 @@ function TurnTokenUsageDetailDialog({
           })}
         </View>
       ) : null}
-    </DialogFrame>
+    </>
   );
 }
 
@@ -172,8 +182,10 @@ export function TurnTokenUsageChip({
 export function SessionTokenUsageStrip({
   usage,
   compact = false,
+  embedded = false,
 }: {
   usage: SessionTurnTokenUsage | null | undefined;
+  embedded?: boolean;
   compact?: boolean;
 }) {
   const { t } = useTranslation();
@@ -186,6 +198,45 @@ export function SessionTokenUsageStrip({
     ? t('turnUsage.sessionPrefix', { tasks: usage.task_count })
     : t('turnUsage.sessionPrefixNoCount');
   const { tokens, fee } = formatTurnUsageParts(usage, t);
+
+  // Keep details inline inside the desktop popover: two modal focus traps would
+  // compete for Escape and return focus. The phone strip retains its own dialog.
+  if (embedded) {
+    const total = usage.total_tokens_with_cache > 0
+      ? t('turnUsage.inclCache', { count: formatTokenCount(usage.total_tokens_with_cache) })
+      : t('turnUsage.tokens', { count: formatTokenCount(usage.total_tokens) });
+    const summary = usage.cache_hit_ratio === null ? total
+      : `${total} · ${t('turnUsage.cacheHit', { pct: Math.round(usage.cache_hit_ratio * 100) })}`;
+    return (
+      <View style={styles.embedded}>
+        <Pressable
+          testID="session-token-usage-bar"
+          accessibilityRole="button"
+          accessibilityLabel={[prefix, tokens, fee].join(' · ')}
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen(value => !value)}
+          style={({ hovered, pressed }: any) => [styles.embeddedButton, (hovered || pressed) && { backgroundColor: colors.rowHover }]}
+        >
+          <View style={styles.compactSummary}>
+            <View style={styles.compactMeta}>
+              <Text style={[styles.embeddedText, { color: colors.text, fontWeight: weight.medium }]}>{prefix}</Text>
+              <Text style={[styles.embeddedText, { color: colors.textSecondary }]}>{fee}</Text>
+            </View>
+            <Text style={[styles.embeddedText, { color: colors.textSecondary }]}>{summary}</Text>
+          </View>
+          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+        </Pressable>
+        {open ? (
+          <View style={styles.embedded} testID="session-token-usage-details">
+            <Text style={[styles.embeddedText, { color: colors.textSecondary }]}>
+              {t('turnUsage.turnsMeta', { turns: usage.turn_count })}
+            </Text>
+            <TurnTokenUsageDetails usage={usage} />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.stripWrap, { borderBottomColor: colors.border }]}>
@@ -237,6 +288,12 @@ const makeStyles = () => StyleSheet.create({
   chipAmount: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
   chipBtn: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
   chipText: { flexShrink: 1, fontSize: typeScale.caption, lineHeight: 15 },
+  embedded: { gap: spacing.sm },
+  embeddedButton: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6,
+    marginHorizontal: -8, paddingHorizontal: 8, borderRadius: radius.item,
+  },
+  embeddedText: { flexShrink: 1, fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
   stripWrap: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingVertical: 3 },
   stripBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.item },
   stripBtnCompact: { paddingHorizontal: 4, alignSelf: 'stretch' },

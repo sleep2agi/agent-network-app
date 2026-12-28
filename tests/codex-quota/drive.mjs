@@ -1,7 +1,7 @@
-// #5937 PR 3 — Codex 5h/周额度卡片（CodexQuotaCard）与桌面顶栏剩余摘要（CodexQuotaBadge）真 React + Chromium 驱动：
+// #5937 PR 3 — Codex 5h/周额度卡片（CodexQuotaCard）与桌面用量面板真 React + Chromium 驱动：
 // 覆盖设计师规格 #88199 全部 5 条 DoD：
 //   - 1280×900 桌面（浅/深色）与 390×844 手机（浅/深色）收起/展开截图留证；
-//   - 1280 顶栏单颗 subtleFill 胶囊（高 28、热区 ≥44×44、剩余 5h 72% · 周 41%），点击直接打开聊天信息并自动展开额度卡，Esc 焦点回原入口；
+//   - 1280 顶栏「用量」（热区 ≥44×44）内显示剩余 5h 72% · 周 41%，点击额度打开聊天信息并自动展开额度卡，Esc 焦点回原入口；
 //   - 390 手机净顶栏（0 额度胶囊）；
 //   - 卡片左右边缘与标题基线对齐邻卡误差 ≤1px；
 //   - 夹具已用 28/59 → 剩余 72/41，条宽误差 ≤1px；
@@ -178,17 +178,20 @@ try {
       phone: false,
     });
     try {
-      const badge = page.locator(tid('chat-header-codex-quota')).first();
+      const badge = page.locator(tid('chat-header-context-ring')).first();
+      ck('desktop quota is no longer a separate button in the header',
+        await page.locator(tid('chat-header-codex-quota')).count() === 0);
       await badge.waitFor({ state: 'visible', timeout: 8000 });
       const headerMetrics = await page.evaluate(() => {
-        const hit = document.querySelector('[data-testid="chat-header-codex-quota"]');
-        const pill = document.querySelector('[data-testid="chat-header-codex-quota-pill"]');
+        const hit = document.querySelector('[data-testid="chat-header-context-ring"]');
+        const pill = document.querySelector('[data-testid="chat-header-context-ring-pill"]');
         const agy = document.querySelector('[data-testid="chat-header-agy-quota"]');
         const ident = document.querySelector('[data-testid="chat-header-identity"]');
         const hr = hit?.getBoundingClientRect();
         const pr = pill?.getBoundingClientRect();
         return {
-          text: pill?.textContent?.trim() || '',
+          text: document.querySelector('[data-testid="chat-header-context-ring-label"]')?.textContent?.trim() || '',
+          hint: hit?.getAttribute('title') || '',
           hitW: Math.round(hr?.width || 0),
           hitH: Math.round(hr?.height || 0),
           pillH: Math.round(pr?.height || 0),
@@ -197,8 +200,8 @@ try {
           overflow: document.documentElement.scrollWidth - window.innerWidth,
         };
       });
-      ck('desktop/1280 light header shows single subtleFill capsule (28px pill, ≥44px hit target, not nested, 0 AGY pill)',
-        headerMetrics.text === '剩余 5h 72% · 周 41%'
+      ck('desktop/1280 light header shows one Usage entry (28px pill, ≥44px hit target, not nested, 0 AGY pill)',
+        headerMetrics.text === '用量' && headerMetrics.hint.includes('72%') && headerMetrics.hint.includes('41%')
         && headerMetrics.pillH === 28
         && headerMetrics.hitH >= 44 && headerMetrics.hitW >= 44
         && headerMetrics.agyCount === 0
@@ -244,11 +247,18 @@ try {
         && collapsedMetrics.expandedAttr === 'false',
         JSON.stringify(collapsedMetrics));
 
-      // Close drawer via Esc, then click header capsule -> opens & auto-expands CodexQuotaCard
+      // Close drawer via Esc, then open quota in Usage -> opens & auto-expands CodexQuotaCard
       await page.keyboard.press('Escape');
       await page.locator(tid('chat-info-panel')).first().waitFor({ state: 'detached', timeout: 5000 });
       await badge.focus();
       await badge.click();
+      const row = page.locator(tid('chat-header-codex-quota')).first();
+      await row.waitFor();
+      ck('Usage opens both quota windows, not an empty state',
+        (await row.innerText()).includes('5h 72% · 周 41%')
+        && (await row.boundingBox()).height >= 44
+        && (await page.locator(tid('chat-context-popover-empty-all')).count()) === 0);
+      await row.click();
       await page.locator(tid('chat-info-codex-quota-panel-body')).first().waitFor({ state: 'visible', timeout: 6000 });
       await page.waitForTimeout(300);
 
@@ -274,7 +284,7 @@ try {
         };
       });
       await page.screenshot({ path: `${OUT}/desktop-light-expanded.png` });
-      ck('desktop/1280 clicking header capsule auto-expands CodexQuotaCard (72%/41% bar error ≤1px, Plus plan, resets, Credits)',
+      ck('desktop/1280 opening the quota row in Usage auto-expands CodexQuotaCard (72%/41% bar error ≤1px, Plus plan, resets, Credits)',
         expandedMetrics.duplicateSummaryHidden
         && expandedMetrics.plan === 'Plus'
         && expandedMetrics.p5 === '剩余 72%'
@@ -292,8 +302,8 @@ try {
       await page.locator(tid('chat-info-panel')).first().waitFor({ state: 'detached', timeout: 5000 });
       await page.waitForTimeout(150);
       const focusedTestId = await page.evaluate(() => document.activeElement?.getAttribute?.('data-testid') || '');
-      ck('desktop/1280 Esc restores focus back to chat-header-codex-quota with 0 page errors',
-        focusedTestId === 'chat-header-codex-quota' && pageErrors.length === 0,
+      ck('desktop/1280 Esc restores focus back to chat-header-context-ring with 0 page errors',
+        focusedTestId === 'chat-header-context-ring' && pageErrors.length === 0,
         JSON.stringify({ focusedTestId, pageErrors }));
     } finally {
       await ctx.close();
@@ -309,12 +319,13 @@ try {
       phone: false,
     });
     try {
+      await page.locator(tid('chat-header-context-ring')).first().click();
       await page.locator(tid('chat-header-codex-quota')).first().click();
       await page.locator(tid('chat-info-codex-quota-panel-body')).first().waitFor({ state: 'visible', timeout: 6000 });
       await page.waitForTimeout(300);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       await page.screenshot({ path: `${OUT}/desktop-dark-expanded.png` });
-      ck('desktop/1280 dark header capsule + expanded CodexQuotaCard render cleanly with 0 overflow & 0 page errors',
+      ck('desktop/1280 dark Usage entry + expanded CodexQuotaCard render cleanly with 0 overflow & 0 page errors',
         overflow <= 0 && pageErrors.length === 0);
     } finally {
       await ctx.close();
@@ -384,6 +395,7 @@ try {
       phone: false,
     });
     try {
+      await page.locator(tid('chat-header-context-ring')).first().click();
       await page.locator(tid('chat-header-codex-quota')).first().click();
       await page.locator(tid('chat-info-codex-quota-panel-body')).first().waitFor({ state: 'visible', timeout: 6000 });
       const single = await page.evaluate(() => ({
@@ -417,7 +429,7 @@ try {
     try {
       await page.locator(tid('chat-header-more')).first().click();
       await page.locator(tid('chat-info-panel')).first().waitFor({ state: 'visible', timeout: 6000 });
-      const badgeCount = await page.locator(tid('chat-header-codex-quota')).count();
+      const badgeCount = await page.locator(tid('chat-header-context-ring')).count();
       const cardCount = await page.locator(tid('chat-info-codex-quota')).count();
       ck('needs_login Codex node hides header capsule and CodexQuotaCard completely (0 placeholder)',
         badgeCount === 0 && cardCount === 0 && pageErrors.length === 0,
@@ -437,7 +449,7 @@ try {
     try {
       await page.locator(tid('chat-header-more')).first().click();
       await page.locator(tid('chat-info-panel')).first().waitFor({ state: 'visible', timeout: 6000 });
-      const badgeCount = await page.locator(tid('chat-header-codex-quota')).count();
+      const badgeCount = await page.locator(tid('chat-header-context-ring')).count();
       const cardCount = await page.locator(tid('chat-info-codex-quota')).count();
       ck('non-Codex node (claude-code-cli) hides header capsule and CodexQuotaCard completely',
         badgeCount === 0 && cardCount === 0 && pageErrors.length === 0,

@@ -426,6 +426,11 @@ const baseSummary = (over: Partial<TurnTokenUsageSummary> = {}): TurnTokenUsageS
     && unkHtml.includes('价格未知') && !unkHtml.includes('$0')
     && sessHtml.includes('本会话累计（3 次任务）') && sessHtml.includes('API 等效 ≈ $0.12'));
 
+  const embeddedHtml = renderToStaticMarkup(h(SessionTokenUsageStrip, { usage: validSession, embedded: true }));
+  ck('用量面板保留会话任务数、费用、含缓存口径，初始无第二层弹窗',
+    embeddedHtml.includes('3') && embeddedHtml.includes('0.12')
+    && /含缓存|incl. cache/.test(embeddedHtml)
+    && !embeddedHtml.includes('turn-token-usage-detail-dialog'));
   const compactHtml = renderToStaticMarkup(h(SessionTokenUsageStrip, { usage: validSession, compact: true }));
   ck('手机顶部独立显示会话费用和用量，长文本换行不省略金额',
     compactHtml.includes('本会话累计（3 次任务）') && compactHtml.includes('14.2k tokens')

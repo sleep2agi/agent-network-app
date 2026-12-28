@@ -1,4 +1,4 @@
-// #5937 / #6162 — Codex 5h/周额度苹果极简展示卡片（CodexQuotaCard）与桌面顶栏剩余摘要胶囊（CodexQuotaBadge）。
+// #5937 / #6162 — Codex 5h/周额度苹果极简展示卡片（CodexQuotaCard）与桌面用量面板共用的额度数据。
 //
 // 严格对齐设计师规格 #88199 与 #6165 单层圆角内缩卡基线：
 //   - 仅当当前 Codex 订阅节点具备合法有效窗口时渲染；非 Codex / 老节点 / API Key / 未登录 / 全无效静默返回 null。
@@ -28,7 +28,6 @@ import {
   inspectCodexQuotaDue,
   parseCodexQuotaSnapshot,
   pickAccessibleColor,
-  type CodexHeaderPillMode,
   type CodexQuotaLang,
   type CodexQuotaSnapshot,
   type CodexQuotaViewModel,
@@ -108,7 +107,7 @@ function resolveParsedInput(quota: ParsedCodexQuota | CodexQuotaSnapshot | null 
  * Shared live-view hook: recalculates countdown every 60s and immediately on foreground return,
  * withdraws expired readings at reset time, and fires `onRefreshQuota` once per expiry cycle.
  */
-function useCodexQuotaLiveView(
+export function useCodexQuotaLiveView(
   quota: ParsedCodexQuota | CodexQuotaSnapshot | null | undefined,
   agyQuota: AgyQuotaSnapshot | null | undefined,
   lang: CodexQuotaLang,
@@ -602,89 +601,6 @@ export default function CodexQuotaCard({
 }
 
 /**
- * Single desktop chat-header capsule (`剩余 5h 72% · 周 41%` / compact `剩余 5h 72%`).
- * Strictly hidden on phone (`mode === 'hidden'`) and mutually exclusive with `AgyQuotaBadge`.
- * Rendered as a sibling of `chat-header-identity` (never nested inside another button).
- */
-export function CodexQuotaBadge({
-  quota,
-  agyQuota,
-  modelSource,
-  mode = 'full',
-  onPress,
-  onRefreshQuota,
-  testID = 'chat-header-codex-quota',
-}: {
-  quota: ParsedCodexQuota | CodexQuotaSnapshot | null | undefined;
-  agyQuota?: AgyQuotaSnapshot | null;
-  /** #6198 — hidden in desktop chat header when currently on a Global Provider. */
-  modelSource?: CodexModelSourceProjection | null;
-  mode?: CodexHeaderPillMode;
-  onPress: () => void;
-  onRefreshQuota?: () => void;
-  testID?: string;
-}) {
-  const { t, language } = useTranslation();
-  const lang: CodexQuotaLang = language === 'en' ? 'en' : 'zh';
-  const [, setThemeTick] = useState(0);
-  const [kbFocused, setKbFocused] = useState(false);
-  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-
-  const { view } = useCodexQuotaLiveView(quota, agyQuota, lang, onRefreshQuota);
-  if (mode === 'hidden' || !view || modelSource?.status === 'hub_provider') return null;
-
-  const pillText = mode === 'compact' ? view.headerCompactText : view.headerFullText;
-  const textColor = pickAccessibleColor(colors.text, colors.subtleFill, 4.5, colors.text);
-  const focusColor = pickAccessibleColor(colors.accent, colors.bg, 3, colors.text);
-  const a11yLabel = t('codex.quota.headerA11y', { summary: view.a11ySummary });
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={a11yLabel}
-      onPress={onPress}
-      onFocus={(e: any) => setKbFocused(isKeyboardFocusEvent(e))}
-      onBlur={() => setKbFocused(false)}
-      testID={testID}
-      ref={fullTextTitleRef(view.a11ySummary) as any}
-      {...(webSpaceKeyProps(onPress) as any)}
-      style={({ pressed, hovered }: any) => [
-        styles.headerHitTarget,
-        WEB_PRESSABLE_RESET,
-        kbFocused && { borderColor: focusColor },
-        pressed && { opacity: 0.78 },
-        hovered && { opacity: 0.95 },
-      ]}
-    >
-      {({ pressed, hovered }: any) => (
-        <View
-          testID={`${testID}-pill`}
-          style={[
-            styles.headerPill,
-            {
-              backgroundColor: pressed
-                ? colors.rowActive
-                : hovered
-                  ? colors.rowHover
-                  : colors.subtleFill,
-            },
-          ]}
-        >
-          <Text
-            selectable={false}
-            numberOfLines={1}
-            testID={`${testID}-label`}
-            style={[styles.headerPillText, { color: textColor }]}
-          >
-            {pillText}
-          </Text>
-        </View>
-      )}
-    </Pressable>
-  );
-}
-
-/**
  * First-screen read-only summary pill for `NodeDetailScreen`'s header chip bar (mirrors `AgyQuotaSummaryPill`).
  */
 export function CodexQuotaSummaryPill({
@@ -910,17 +826,7 @@ const makeStyles = () => StyleSheet.create({
     lineHeight: 16,
     fontVariant: ['tabular-nums'],
   },
-  // Desktop header capsule (#88199 + #6163 cadence)
-  headerHitTarget: {
-    minWidth: 44,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: radius.item,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    flexShrink: 0,
-  },
+  // Node detail summary
   headerPill: {
     height: 28,
     borderRadius: radius.pill,

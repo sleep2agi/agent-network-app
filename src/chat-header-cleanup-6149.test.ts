@@ -363,7 +363,10 @@ function contrast(a: string, b: string): number {
   ck('TokenUsageCharts & ChatContextPopover：彻底清除空态虚线圈，支持 Web Esc/Tab 焦点管理与 onDismiss 归还焦点',
     charts.includes('if (!state.hasData) return null;')
     && !charts.includes('dashPattern')
-    && popover.includes('testID={`${testID}-pct`}')
+    && !popover.includes('testID={`${testID}-pct`}')
+    && popover.includes('testID={`${testID}-context-pct`}')
+    && popover.includes('ref={fullTextTitleRef(tooltip)}')
+    && popover.includes('if (!entry && !quota && !hasSession) return null;')
     && popover.includes("e.key === 'Escape'")
     && popover.includes('onDismiss={onDismiss}')
     && popover.includes("t('token.context.noReadingLine')")

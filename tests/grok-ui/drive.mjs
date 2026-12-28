@@ -1,7 +1,7 @@
 // #6174 / #6175 / #6182 (PR 3B R1) — Grok 账号三入口 + 手机 Bottom Sheet + 诚实周/月额度 + ACP 共享未确认锁与严格回执核对 Chromium 实测驱动。
 //
 // 完整覆盖 #88273、#88274 与 #6182 全部复测项（同 HEAD 全量截图，零真实授权材料）：
-//   - 01/02: 1280×900 桌面浅/深色：顶栏单颗「周 74%」胶囊（高 28、热区 ≥44×44），点击展开聊天信息 GrokQuotaCard（「周额度剩余 74%」+ 重置时间 + 74% 条宽误差 ≤1px + 卡边对齐 ≤1px），折叠/展开、Esc 回焦顶栏；NodeDetailScreen 只读视图仍可见可点并 Esc 回焦；
+//   - 01/02: 1280×900 桌面浅/深色：顶栏「用量」（热区 ≥44×44）内显示「周 74%」，点击额度展开聊天信息 GrokQuotaCard（「周额度剩余 74%」+ 重置时间 + 74% 条宽误差 ≤1px + 卡边对齐 ≤1px），折叠/展开、Esc 回焦顶栏；NodeDetailScreen 只读视图仍可见可点并 Esc 回焦；
 //   - 03/04/05/06: 390×844 手机浅/深色：净顶栏（0 额度胶囊），推页含「Grok 账号」行 + 「周额度剩余 74%」+ 0 横溢出；点账号行弹出底部 Bottom Sheet（顶角 20、内距 16、关闭键实测 ≥44×44、0 横溢出），Esc 保持信息面板挂载并可靠回焦账号行；
 //   - 07/08: 1280×900 浅/深色居中 400px 登录弹窗（内距 20、关闭键实测 ≥44×44），Tab/Shift+Tab 锁焦、关闭不 cancel、重开复用 1 次 start、超时手动刷新 A 迟到不干扰取消重开的 B、成功同步撤横幅并回焦聊天标题；
 //   - 纯 USD、真实 0%、月额度「月 62%」、仅 402 无数值静态行（0 箭头/0 条/无 0%）、过期重置撤旧数；
@@ -464,7 +464,7 @@ async function openChat({ viewport, theme, themeStyle = 'neutral', mode, phone, 
 }
 
 try {
-  // ── 1. Desktop 1280×900 Light: #6182 周 74% 顶栏胶囊 + 抽屉展开（周额度剩余 74% + 重置时间）+ 折叠切换 + Esc 回焦 + NodeDetailScreen 只读回焦 ──
+  // ── 1. Desktop 1280×900 Light: #6182 用量面板周 74% + 抽屉展开（周额度剩余 74% + 重置时间）+ 折叠切换 + Esc 回焦 + NodeDetailScreen 只读回焦 ──
   {
     const { ctx, page, pageErrors } = await openChat({
       viewport: { width: 1280, height: 900 },
@@ -473,17 +473,20 @@ try {
       phone: false,
     });
     try {
+      const usage = page.locator(tid('chat-header-context-ring')).first();
+      ck('no separate Grok button before opening Usage', await page.locator(tid('chat-header-grok-quota')).count() === 0);
+      await usage.click();
       const badge = page.locator(tid('chat-header-grok-quota')).first();
       await badge.waitFor({ state: 'visible', timeout: 8000 });
       const badgeInfo = await page.evaluate(() => {
         const hit = document.querySelector('[data-testid="chat-header-grok-quota"]');
-        const pill = document.querySelector('[data-testid="chat-header-grok-quota-pill"]');
+        const pill = document.querySelector('[data-testid="chat-header-context-ring-pill"]');
         const label = document.querySelector('[data-testid="chat-header-grok-quota-label"]')?.textContent?.trim() || '';
         const hr = hit?.getBoundingClientRect();
         const pr = pill?.getBoundingClientRect();
         return { label, hitH: hr?.height || 0, hitW: hr?.width || 0, pillH: pr?.height || 0 };
       });
-      ck('desktop/1280 light Grok header capsule renders 周 74% (#6182) with pillH=28 & hit ≥44',
+      ck('desktop/1280 light Grok quota row in Usage renders 周 74% (#6182) with pillH=28 & hit ≥44',
         badgeInfo.label === '周 74%' && Math.abs(badgeInfo.pillH - 28) <= 1 && badgeInfo.hitH >= 44 && badgeInfo.hitW >= 44,
         JSON.stringify(badgeInfo));
 
@@ -532,12 +535,12 @@ try {
       const collapsedSummary = (await page.locator(tid('chat-info-grok-quota-panel-summary')).first().textContent())?.trim() || '';
       ck('GrokQuotaCard collapsed panel summary shows 周 74%', collapsedSummary === '周 74%', `summary=${collapsedSummary}`);
 
-      // Esc restores focus back to chat-header-grok-quota
+      // Esc restores focus back to chat-header-context-ring
       await page.keyboard.press('Escape');
       await page.waitForTimeout(200);
       const focusedTestId = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') || '');
-      ck('desktop/1280 Esc restores focus back to chat-header-grok-quota',
-        focusedTestId === 'chat-header-grok-quota' && pageErrors.length === 0,
+      ck('desktop/1280 Esc restores focus back to chat-header-context-ring',
+        focusedTestId === 'chat-header-context-ring' && pageErrors.length === 0,
         `focused=${focusedTestId} errors=${pageErrors.length}`);
 
       // Entry 3: NodeDetailScreen readOnly (nodeInfo) shows weekly quota + login action + Esc returns focus to action button
@@ -569,6 +572,7 @@ try {
       phone: false,
     });
     try {
+      await page.locator(tid('chat-header-context-ring')).first().click();
       await page.locator(tid('chat-header-grok-quota')).first().click();
       await page.locator(tid('chat-info-grok-quota-panel-body')).first().waitFor({ state: 'visible', timeout: 6000 });
       await page.waitForTimeout(200);
@@ -663,7 +667,7 @@ try {
     });
     try {
       await page.locator(tid('chat-grok-login-banner')).first().waitFor({ state: 'visible', timeout: 8000 });
-      const bannerQuotaCount = await page.locator(tid('chat-header-grok-quota')).count();
+      const bannerQuotaCount = await page.locator(tid('chat-header-context-ring')).count();
       ck(`desktop/1280 ${theme} needs_login shows banner & hides quota badge (0 placeholder)`, bannerQuotaCount === 0);
 
       await page.locator(tid('chat-grok-login-banner-action')).first().focus();
@@ -836,19 +840,22 @@ try {
   // ── 5. Quota edge cases: monthly62, usd-only, real-zero, expired-reset, pure 402 static row ──
   for (const [mode, checkFn] of [
     ['monthly62', async (page) => {
+      await page.locator(tid('chat-header-context-ring')).first().click();
       const label = (await page.locator(tid('chat-header-grok-quota-label')).first().textContent())?.trim() || '';
       ck('#6182 monthly quota renders 月 62% capsule', label === '月 62%', `label=${label}`);
     }],
     ['usd-only', async (page) => {
+      await page.locator(tid('chat-header-context-ring')).first().click();
       const label = (await page.locator(tid('chat-header-grok-quota-label')).first().textContent())?.trim() || '';
       ck('pure USD quota renders 剩余 $15.70 without fabricated percentage', label === '剩余 $15.70', `label=${label}`);
     }],
     ['real-zero', async (page) => {
+      await page.locator(tid('chat-header-context-ring')).first().click();
       const label = (await page.locator(tid('chat-header-grok-quota-label')).first().textContent())?.trim() || '';
       ck('real 0% weekly quota renders 周 0% honestly', label === '周 0%', `label=${label}`);
     }],
     ['expired-reset', async (page) => {
-      const count = await page.locator(tid('chat-header-grok-quota')).count();
+      const count = await page.locator(tid('chat-header-context-ring')).count();
       ck('expired resets_at withdraws stale quota display', count === 0, `count=${count}`);
     }],
     ['exhausted-402', async (page) => {
@@ -1055,6 +1062,7 @@ try {
       await page.locator(tid('model-palette-close')).first().click();
       await page.waitForTimeout(150);
       await page.evaluate(() => { window.__grokCtrl.holdNextNodesRead = true; });
+      await page.locator(tid('chat-header-context-ring')).first().click();
       await page.locator(tid('chat-header-grok-quota')).first().click();
       await page.waitForTimeout(150);
       await page.keyboard.press('Escape');
@@ -1064,7 +1072,7 @@ try {
       await page.waitForTimeout(250);
       const bAfterLateA = await page.evaluate(() => ({
         title: document.querySelector('[data-testid="chat-header-title"]')?.textContent?.trim() || '',
-        grokCapsules: document.querySelectorAll('[data-testid="chat-header-grok-quota"]').length,
+        grokCapsules: document.querySelectorAll('[data-testid="chat-header-context-ring"]').length,
         grokBanners: document.querySelectorAll('[data-testid="chat-grok-login-banner"]').length,
       }));
       ck('#88328 late /api/nodes snapshot from A does NOT backfill Grok quota/banner onto B',
