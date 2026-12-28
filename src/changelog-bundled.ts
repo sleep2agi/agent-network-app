@@ -5,6 +5,15 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.816:",
+  "- 声纹识别加固：端侧声纹模板升级为 12 维 MFCC 与频谱特征，要求至少 8 个有效语音帧和可靠基频；实时通话按滑窗仅放行本人语音，检测到接话换人或双周期重叠时取消识别，旧版模板继续保守校验；关闭「只识别本人声音」时保持原行为。 / Stronger speaker verification: on-device voiceprints now use 12-dim MFCC and spectral features, require at least 8 voiced frames and reliable pitch, and gate live calls through sliding windows so only the enrolled speaker is forwarded, cancelling on speaker handoff or overlapping pitches; legacy templates stay on a stricter check, and behavior is unchanged when Primary speaker only is off.",
+  "- 通话与手机操作区：聊天、全屏通话和作战室通话的字幕可点击展开为可滚动弹窗，作战室播报时提供独立「打断」；手机聊天「＋」面板改为紧凑图标网格，通话与附件入口统一并适配窄屏与折叠屏。 / Calls and mobile composer: captions in chat, fullscreen calls and Studio calls expand into a scrollable dialog, with a separate Interrupt control while Studio speaks; the mobile chat plus panel uses a compact icon grid with consistent call and attachment entries for narrow and foldable screens.",
+  "- 作战室与折叠屏打磨：实时动态保留阅读位置并显示新增条数，看板筛选条露出可横滑提示且从项目详情返回保留筛选、页码与滚动位置；专注视图与窗口全屏明确区分并完善 Esc 分层退出；折叠屏下趋势图、交接人名与地图控件不再互相遮挡。 / Studio and foldable polish: live feed keeps reading position and counts new handoffs; board filters hint horizontal scrolling and returning from project details keeps filters, page and scroll position; Focus view is clearly separated from window fullscreen with layered Esc dismissal; trend charts, handoff names and map controls no longer overlap on foldables.",
+  "- 并行任务扩展：在支持附件并行的节点上，文件和图文混合消息可选择「自动」交给空闲副会话，需要延续上下文时选「主会话」；引用、旧版 Hub 或节点等场景仍走原主会话路径。 / Parallel task expansion: on nodes that support parallel attachments, files and mixed text/image messages can use Auto to run on an idle worker, while Primary keeps context; quoted messages and older Hubs or nodes keep the existing primary-session path.",
+  "- 组织页首屏提速：打开组织时先显示可用部门，成员与 Agent 名单随后补齐，等待期间可搜索、展开与切换部门，失败时按分页补读并在切换网络、账号或 Hub 时隔离状态。 / Faster Organization first paint: opening Organization shows available departments first and fills members and agents afterward, allowing search, expansion and department switching while loading, with per-page retry and state isolation across network, account or Hub changes.",
+  "- 聊天任务进度与项管表组织目标：聊天输入框上方可按任务查看进行中与排队进度并点击定位原消息，「我的任务」将任务置于并发设置前；任务页可直接查看组织近期大目标与重点方向，无项目授权成员也可只读查看，项目自有目标与文档保持独立并兼容旧版 Hub。 / Task progress in chat and organization goals on the board: the area above the composer shows active and queued tasks with tap-to-locate original messages, and My Tasks places tasks before concurrency settings; Requirements shows current organization goals and priorities read-only even without project grants, while project goals and docs stay separate and older Hubs remain supported.",
+  "- 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.",
+  "",
   "What's new in 0.2.815:",
   "- 图片任务可自动交给空闲会话：在已启用并行任务、支持图片并行的新版 Codex 节点上，聊天发送纯 PNG、JPEG 或 WebP 图片时提供「自动 / 主会话」选择。选「自动」后，主会话忙时独立图片任务会交给空闲副会话，同一条消息的多张图片交给同一个会话；需要延续上下文时选「主会话」。引用消息、混合文件、旧客户端及旧版 Hub 或节点仍走主会话。 / Image tasks can use idle sessions: with parallel tasks enabled on a compatible Codex node, chat offers Auto or Primary for pure PNG, JPEG or WebP images. Choose Auto to let an independent image task run on an idle worker while the primary is busy, with all images in one message kept together; choose Primary to keep context. Quoted messages, mixed files, older clients and older Hubs or nodes still use the primary session.",
   "- 本机工作区内置依赖升级：桌面内置本机服务升级到正式 0.9.20，本机工作区安装与修复改用 CLI 2.3.11 和 agent-node 2.5.11；配套支持独立图片任务在空闲副会话执行；安装 Codex 与登录仍需各自确认。 / Local workspace dependency upgrade: the bundled local service updates to official 0.9.20, and local workspace setup and repair use CLI 2.3.11 with agent-node 2.5.11, enabling independent image tasks on idle workers; installing Codex and signing in remain separate confirmations.",
@@ -3506,6 +3515,8 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.816": "2026-12-28T00:00:00Z",
+  "0.2.815": "2026-12-27T06:12:03Z",
   "0.2.814": "2026-12-27T00:08:01Z",
   "0.2.813": "2026-12-26T17:15:59Z",
   "0.2.812": "2026-12-26T12:11:53Z",
