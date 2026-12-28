@@ -16,12 +16,11 @@ export type HubStorageProvider = 'modelscope' | 'oss' | 's3';
 export type HubStorageRepoType = 'dataset' | 'model';
 export type HubStorageSource = 'network' | 'hub_managed' | 'none';
 
-// ModelScope lacks per-object signed URLs so it cannot be configured for private network storage;
-// only private S3 / Aliyun OSS buckets are selectable for new configs (legacy ModelScope remains readable).
-export const SELECTABLE_HUB_STORAGE_PROVIDERS: readonly HubStorageProvider[] = ['s3', 'oss'];
+// Private external storage providers supported for network config (S3/OSS direct transfer; ModelScope via Hub streaming relay).
+export const SELECTABLE_HUB_STORAGE_PROVIDERS: readonly HubStorageProvider[] = ['s3', 'oss', 'modelscope'];
 
 export function isSelectableHubStorageProvider(provider: HubStorageProvider): boolean {
-  return provider === 's3' || provider === 'oss';
+  return provider === 's3' || provider === 'oss' || provider === 'modelscope';
 }
 
 export const DEFAULT_HUB_STORAGE_MAX_BYTES = 100 * 1024 * 1024;
@@ -254,25 +253,30 @@ export function mergeHubStorageWrite(
   const prefix = form.prefix.trim().replace(/^\/+|\/+$/g, '');
 
   if (form.provider === 'modelscope') {
-    // Allow disabling an already-configured legacy ModelScope entry; block creating/enabling/testing ModelScope.
-    if (!sameProvider || form.enabled) {
-      return { ok: false, reasonKey: 'hubStorage.modelscopeDisabledHint' };
-    }
     const repoId = form.repoId.trim().replace(/^\/+|\/+$/g, '');
     if (!/^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,120}$/.test(repoId) || repoId.includes('..')) {
       return { ok: false, reasonKey: 'hubStorage.err.repoIdRequired' };
     }
+    const token = form.apiToken.trim();
+    if (!token && !sameProvider) {
+      return { ok: false, reasonKey: 'hubStorage.err.tokenRequired' };
+    }
+    if (token && /[\s\x00-\x1f\x7f]/.test(token)) {
+      return { ok: false, reasonKey: 'hubStorage.err.secretWhitespace' };
+    }
+    const repoType: HubStorageRepoType = form.repoType === 'model' ? 'model' : 'dataset';
     const body: HubStorageWriteInput = {
-      enabled: false,
+      enabled: form.enabled,
       provider: 'modelscope',
       repo_id: repoId,
-      repo_type: form.repoType,
+      repo_type: repoType,
       revision: form.revision.trim() || 'master',
       endpoint,
       prefix,
       public_base_url: publicBaseUrl,
       max_file_bytes: maxFileBytes,
     };
+    if (token) body.api_token = token;
     return { ok: true, body };
   }
 

@@ -32,7 +32,10 @@ import {
   type HubStorageAdminForm,
   type HubStorageConfigState,
   type HubStorageProvider,
+  type HubStorageRepoType,
 } from './hub-storage';
+
+const REPO_TYPES: readonly HubStorageRepoType[] = ['dataset', 'model'];
 
 function providerLabel(provider: HubStorageProvider): string {
   if (provider === 'oss') return tr('hubStorage.providerOss');
@@ -40,17 +43,8 @@ function providerLabel(provider: HubStorageProvider): string {
   return tr('hubStorage.providerModelScope');
 }
 
-function isLegacyModelscopeState(s: HubStorageConfigState): boolean {
-  return s.configured && s.provider === 'modelscope';
-}
-
 function hubStorageStatusText(s: HubStorageConfigState): string {
   if (!s.configured) return tr('hubStorage.statusUnconfigured');
-  if (isLegacyModelscopeState(s)) {
-    return s.enabled
-      ? tr('hubStorage.statusModelscopeUnsupported')
-      : tr('hubStorage.statusModelscopeDisabled');
-  }
   const p = providerLabel(s.provider);
   if (s.enabled && s.source === 'hub_managed') {
     return tr('hubStorage.statusHubManaged', { provider: p });
@@ -168,11 +162,6 @@ function useHubStorageEditor() {
     setForm(f => ({ ...f, enabled: next }));
     const cfg = getActiveHubStorageConfig();
     if (!cfg || !hub.configured || hub.source === 'hub_managed') return;
-    if (hub.provider === 'modelscope' && next) {
-      setForm(f => ({ ...f, enabled: hub.enabled }));
-      setMsg({ tone: 'err', text: tr('hubStorage.modelscopeDisabledHint') });
-      return;
-    }
     setBusy(true);
     setMsg(null);
     try {
@@ -231,7 +220,6 @@ export function HubStorageSettingsCard() {
 
   if (!hub.supported || (!hub.enabled && !hub.canManage)) return null;
   const ready = hub.enabled && hub.configured;
-  const isLegacyModelscope = isLegacyModelscopeState(hub);
   const isHubManaged = hub.source === 'hub_managed';
   const showForm = !isHubManaged || customize;
   const mb = Math.round((hub.maxFileBytes || 100 * 1024 * 1024) / (1024 * 1024));
@@ -251,7 +239,7 @@ export function HubStorageSettingsCard() {
       testID="hub-storage-group"
     >
       <SettingsControlRow label={tr('hubStorage.rowLabel')} testID="hub-storage-status-row">
-        <Text style={[styles.status, isLegacyModelscope ? styles.statusWarn : (ready && styles.statusOk)]} testID="hub-storage-status">
+        <Text style={[styles.status, ready && styles.statusOk]} testID="hub-storage-status">
           {hubStorageStatusText(hub)}
         </Text>
       </SettingsControlRow>
@@ -323,11 +311,6 @@ export function HubStorageSettingsCard() {
 
           <SettingsCardContent testID="hub-storage-admin-form">
             <View style={styles.formStack}>
-              {isLegacyModelscope ? (
-                <Text style={[styles.hint, styles.warnText]} testID="hub-storage-legacy-modelscope">
-                  {tr('hubStorage.legacyModelscopeInfo', { repo: hub.repoId || tr('hubStorage.providerModelScope') })}
-                </Text>
-              ) : null}
               <Text style={styles.fieldLabel}>{tr('hubStorage.providerLabel')}</Text>
               <View style={styles.chips}>
                 {SELECTABLE_HUB_STORAGE_PROVIDERS.map(p => (
@@ -344,79 +327,129 @@ export function HubStorageSettingsCard() {
                     </Text>
                   </Pressable>
                 ))}
-                <Pressable
-                  key="modelscope"
-                  disabled
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: false, disabled: true }} aria-checked={false}
-                  style={[styles.chip, styles.chipDisabled]}
-                  testID="hub-storage-provider-modelscope"
-                >
-                  <Text style={[styles.chipText, styles.chipTextDisabled]}>
-                    {providerLabel('modelscope')}
-                  </Text>
-                </Pressable>
               </View>
-              {!isLegacyModelscope ? (
-                <Text style={styles.hint} testID="hub-storage-modelscope-hint">
-                  {tr('hubStorage.modelscopeDisabledHint')}
-                </Text>
-              ) : null}
 
-              <Text style={styles.fieldLabel}>{tr('hubStorage.bucketLabel')}</Text>
-              <TextInput
-                testID="hub-storage-bucket"
-                accessibilityLabel={tr('hubStorage.bucketLabel')}
-                value={form.bucket}
-                onChangeText={bucket => setForm(f => ({ ...f, bucket }))}
-                placeholder={tr('hubStorage.bucketPlaceholder')}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={styles.input}
-              />
-              <Text style={styles.fieldLabel}>{tr('hubStorage.regionLabel')}</Text>
-              <TextInput
-                testID="hub-storage-region"
-                accessibilityLabel={tr('hubStorage.regionLabel')}
-                value={form.region}
-                onChangeText={region => setForm(f => ({ ...f, region }))}
-                placeholder={form.provider === 'oss' ? tr('hubStorage.regionPlaceholderOss') : tr('hubStorage.regionPlaceholderS3')}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={styles.input}
-              />
-              <Text style={styles.fieldLabel}>{tr('hubStorage.akLabel')}</Text>
-              <TextInput
-                testID="hub-storage-ak"
-                accessibilityLabel={tr('hubStorage.akLabel')}
-                value={form.accessKeyId}
-                onChangeText={accessKeyId => setForm(f => ({ ...f, accessKeyId }))}
-                placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
-                  ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
-                  : tr('hubStorage.akPlaceholder')}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={styles.input}
-              />
-              <Text style={styles.fieldLabel}>{tr('hubStorage.skLabel')}</Text>
-              <TextInput
-                testID="hub-storage-sk"
-                accessibilityLabel={tr('hubStorage.skLabel')}
-                value={form.accessKeySecret}
-                onChangeText={accessKeySecret => setForm(f => ({ ...f, accessKeySecret }))}
-                placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
-                  ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
-                  : tr('hubStorage.skPlaceholderNew')}
-                placeholderTextColor={colors.textMuted}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="password"
-                style={styles.input}
-              />
+              {form.provider === 'modelscope' ? (
+                <>
+                  <Text style={styles.hint} testID="hub-storage-modelscope-hint">
+                    {tr('hubStorage.modelscopeRelayHint')}
+                  </Text>
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.repoIdLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-repo-id"
+                    accessibilityLabel={tr('hubStorage.repoIdLabel')}
+                    value={form.repoId}
+                    onChangeText={repoId => setForm(f => ({ ...f, repoId }))}
+                    placeholder={tr('hubStorage.repoIdPlaceholder')}
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.input}
+                  />
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.repoTypeLabel')}</Text>
+                  <View style={styles.chips}>
+                    {REPO_TYPES.map(rt => (
+                      <Pressable
+                        key={rt}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: form.repoType === rt }} aria-checked={form.repoType === rt}
+                        onPress={() => setForm(f => ({ ...f, repoType: rt }))}
+                        style={[styles.chip, form.repoType === rt && styles.chipOn]}
+                        testID={`hub-storage-repotype-${rt}`}
+                      >
+                        <Text style={[styles.chipText, form.repoType === rt && styles.chipTextOn]}>
+                          {rt === 'dataset' ? tr('hubStorage.repoTypeDataset') : tr('hubStorage.repoTypeModel')}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.revisionLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-revision"
+                    accessibilityLabel={tr('hubStorage.revisionLabel')}
+                    value={form.revision}
+                    onChangeText={revision => setForm(f => ({ ...f, revision }))}
+                    placeholder="master"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.input}
+                  />
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.tokenLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-api-token"
+                    accessibilityLabel={tr('hubStorage.tokenLabel')}
+                    value={form.apiToken}
+                    onChangeText={apiToken => setForm(f => ({ ...f, apiToken }))}
+                    placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === 'modelscope'
+                      ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
+                      : tr('hubStorage.tokenPlaceholderNew')}
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType="password"
+                    style={styles.input}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.bucketLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-bucket"
+                    accessibilityLabel={tr('hubStorage.bucketLabel')}
+                    value={form.bucket}
+                    onChangeText={bucket => setForm(f => ({ ...f, bucket }))}
+                    placeholder={tr('hubStorage.bucketPlaceholder')}
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.input}
+                  />
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.regionLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-region"
+                    accessibilityLabel={tr('hubStorage.regionLabel')}
+                    value={form.region}
+                    onChangeText={region => setForm(f => ({ ...f, region }))}
+                    placeholder={form.provider === 'oss' ? tr('hubStorage.regionPlaceholderOss') : tr('hubStorage.regionPlaceholderS3')}
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.input}
+                  />
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.akLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-ak"
+                    accessibilityLabel={tr('hubStorage.akLabel')}
+                    value={form.accessKeyId}
+                    onChangeText={accessKeyId => setForm(f => ({ ...f, accessKeyId }))}
+                    placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
+                      ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
+                      : tr('hubStorage.akPlaceholder')}
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.input}
+                  />
+                  <Text style={styles.fieldLabel}>{tr('hubStorage.skLabel')}</Text>
+                  <TextInput
+                    testID="hub-storage-sk"
+                    accessibilityLabel={tr('hubStorage.skLabel')}
+                    value={form.accessKeySecret}
+                    onChangeText={accessKeySecret => setForm(f => ({ ...f, accessKeySecret }))}
+                    placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
+                      ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
+                      : tr('hubStorage.skPlaceholderNew')}
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType="password"
+                    style={styles.input}
+                  />
+                </>
+              )}
 
               <Pressable
                 accessibilityRole="button"
@@ -461,7 +494,13 @@ export function HubStorageSettingsCard() {
                     accessibilityLabel={tr('hubStorage.endpointLabel')}
                     value={form.endpoint}
                     onChangeText={endpoint => setForm(f => ({ ...f, endpoint }))}
-                    placeholder={form.provider === 'oss' ? tr('hubStorage.endpointPlaceholderOss') : tr('hubStorage.endpointPlaceholderS3')}
+                    placeholder={
+                      form.provider === 'modelscope'
+                        ? tr('hubStorage.endpointPlaceholderMs')
+                        : form.provider === 'oss'
+                          ? tr('hubStorage.endpointPlaceholderOss')
+                          : tr('hubStorage.endpointPlaceholderS3')
+                    }
                     placeholderTextColor={colors.textMuted}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -535,7 +574,6 @@ export function HubStoragePhoneGroup({ onOpenEdit }: { onOpenEdit: () => void })
   useEffect(() => { void refreshHubStorageConfig(undefined, { force: false }); }, []);
   if (!hub.supported || (!hub.enabled && !hub.canManage)) return null;
   const ready = hub.enabled && hub.configured;
-  const isLegacyModelscope = isLegacyModelscopeState(hub);
   const isHubManaged = hub.source === 'hub_managed';
   const mb = Math.round((hub.maxFileBytes || 100 * 1024 * 1024) / (1024 * 1024));
   const footer = hub.canManage
@@ -551,7 +589,7 @@ export function HubStoragePhoneGroup({ onOpenEdit }: { onOpenEdit: () => void })
         icon="cloud-upload-outline"
         label={tr('hubStorage.rowLabel')}
         value={hubStorageStatusText(hub)}
-        valueTone={isLegacyModelscope ? 'warn' : (ready ? 'accent' : undefined)}
+        valueTone={ready ? 'accent' : undefined}
         chevron={hub.canManage}
         onPress={hub.canManage ? onOpenEdit : undefined}
       />
@@ -563,7 +601,6 @@ export function HubStoragePhoneGroup({ onOpenEdit }: { onOpenEdit: () => void })
 export function HubStorageEditPage() {
   useTranslation();
   const { hub, form, setForm, customize, setCustomize, busy, testing, msg, setProvider, onSave, onTest, onToggleEnabled, onClear } = useHubStorageEditor();
-  const isLegacyModelscope = isLegacyModelscopeState(hub);
   const isHubManaged = hub.source === 'hub_managed';
   const showForm = !isHubManaged || customize;
   const mb = Math.round((hub.maxFileBytes || 100 * 1024 * 1024) / (1024 * 1024));
@@ -625,71 +662,102 @@ export function HubStorageEditPage() {
         />
       </SettingsGroup>
 
-      {isLegacyModelscope ? (
-        <SettingsGroup
-          testID="hub-storage-legacy-modelscope"
-          footer={tr('hubStorage.legacyModelscopeInfo', { repo: hub.repoId || tr('hubStorage.providerModelScope') })}
-          footerTone="warn"
-        />
-      ) : null}
-
       <SettingsGroup title={tr('hubStorage.providerLabel')}>
         {SELECTABLE_HUB_STORAGE_PROVIDERS.map(p => (
           <SettingsChoiceRow
             key={p}
             testID={`hub-storage-provider-${p}`}
             label={providerLabel(p)}
+            subtitle={p === 'modelscope' && form.provider !== 'modelscope' ? tr('hubStorage.modelscopeRelayHint') : undefined}
             selected={form.provider === p}
             onPress={() => setProvider(p)}
           />
         ))}
-        <SettingsChoiceRow
-          key="modelscope"
-          testID="hub-storage-provider-modelscope"
-          label={providerLabel('modelscope')}
-          subtitle={isLegacyModelscope ? undefined : tr('hubStorage.modelscopeDisabledHint')}
-          selected={false}
-          disabled
-          onPress={() => {}}
-        />
       </SettingsGroup>
 
-      <SettingsGroup title={providerLabel(form.provider)}>
-        <SettingsTextField
-          label={tr('hubStorage.bucketLabel')}
-          testID="hub-storage-bucket"
-          value={form.bucket}
-          onChangeText={bucket => setForm(f => ({ ...f, bucket }))}
-          placeholder={tr('hubStorage.bucketPlaceholder')}
-        />
-        <SettingsTextField
-          label={tr('hubStorage.regionLabel')}
-          testID="hub-storage-region"
-          value={form.region}
-          onChangeText={region => setForm(f => ({ ...f, region }))}
-          placeholder={form.provider === 'oss' ? tr('hubStorage.regionPlaceholderOss') : tr('hubStorage.regionPlaceholderS3')}
-        />
-        <SettingsTextField
-          label={tr('hubStorage.akLabel')}
-          testID="hub-storage-ak"
-          value={form.accessKeyId}
-          onChangeText={accessKeyId => setForm(f => ({ ...f, accessKeyId }))}
-          placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
-            ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
-            : tr('hubStorage.akPlaceholder')}
-        />
-        <SettingsTextField
-          label={tr('hubStorage.skLabel')}
-          testID="hub-storage-sk"
-          value={form.accessKeySecret}
-          onChangeText={accessKeySecret => setForm(f => ({ ...f, accessKeySecret }))}
-          placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
-            ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
-            : tr('hubStorage.skPlaceholderNew')}
-          secureTextEntry
-          textContentType="password"
-        />
-      </SettingsGroup>
+      {form.provider === 'modelscope' ? (
+        <>
+          <SettingsGroup
+            title={tr('hubStorage.providerModelScope')}
+            footer={tr('hubStorage.modelscopeRelayHint')}
+            testID="hub-storage-modelscope-hint"
+          >
+            <SettingsTextField
+              label={tr('hubStorage.repoIdLabel')}
+              testID="hub-storage-repo-id"
+              value={form.repoId}
+              onChangeText={repoId => setForm(f => ({ ...f, repoId }))}
+              placeholder={tr('hubStorage.repoIdPlaceholder')}
+            />
+            <SettingsTextField
+              label={tr('hubStorage.revisionLabel')}
+              testID="hub-storage-revision"
+              value={form.revision}
+              onChangeText={revision => setForm(f => ({ ...f, revision }))}
+              placeholder="master"
+            />
+            <SettingsTextField
+              label={tr('hubStorage.tokenLabel')}
+              testID="hub-storage-api-token"
+              value={form.apiToken}
+              onChangeText={apiToken => setForm(f => ({ ...f, apiToken }))}
+              placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === 'modelscope'
+                ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
+                : tr('hubStorage.tokenPlaceholderNew')}
+              secureTextEntry
+              textContentType="password"
+            />
+          </SettingsGroup>
+          <SettingsGroup title={tr('hubStorage.repoTypeLabel')}>
+            {REPO_TYPES.map(rt => (
+              <SettingsChoiceRow
+                key={rt}
+                testID={`hub-storage-repotype-${rt}`}
+                label={rt === 'dataset' ? tr('hubStorage.repoTypeDataset') : tr('hubStorage.repoTypeModel')}
+                selected={form.repoType === rt}
+                onPress={() => setForm(f => ({ ...f, repoType: rt }))}
+              />
+            ))}
+          </SettingsGroup>
+        </>
+      ) : (
+        <SettingsGroup title={providerLabel(form.provider)}>
+          <SettingsTextField
+            label={tr('hubStorage.bucketLabel')}
+            testID="hub-storage-bucket"
+            value={form.bucket}
+            onChangeText={bucket => setForm(f => ({ ...f, bucket }))}
+            placeholder={tr('hubStorage.bucketPlaceholder')}
+          />
+          <SettingsTextField
+            label={tr('hubStorage.regionLabel')}
+            testID="hub-storage-region"
+            value={form.region}
+            onChangeText={region => setForm(f => ({ ...f, region }))}
+            placeholder={form.provider === 'oss' ? tr('hubStorage.regionPlaceholderOss') : tr('hubStorage.regionPlaceholderS3')}
+          />
+          <SettingsTextField
+            label={tr('hubStorage.akLabel')}
+            testID="hub-storage-ak"
+            value={form.accessKeyId}
+            onChangeText={accessKeyId => setForm(f => ({ ...f, accessKeyId }))}
+            placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
+              ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
+              : tr('hubStorage.akPlaceholder')}
+          />
+          <SettingsTextField
+            label={tr('hubStorage.skLabel')}
+            testID="hub-storage-sk"
+            value={form.accessKeySecret}
+            onChangeText={accessKeySecret => setForm(f => ({ ...f, accessKeySecret }))}
+            placeholder={hub.configured && hub.source !== 'hub_managed' && hub.provider === form.provider
+              ? tr('hubStorage.secretPlaceholderSaved', { tail: hub.keyHint || '…' })
+              : tr('hubStorage.skPlaceholderNew')}
+            secureTextEntry
+            textContentType="password"
+          />
+        </SettingsGroup>
+      )}
 
       <SettingsGroup title={tr('hubStorage.maxSizeLabel')} footer={tr('hubStorage.advancedNote')}>
         <SettingsTextField
@@ -711,7 +779,13 @@ export function HubStorageEditPage() {
           testID="hub-storage-endpoint"
           value={form.endpoint}
           onChangeText={endpoint => setForm(f => ({ ...f, endpoint }))}
-          placeholder={form.provider === 'oss' ? tr('hubStorage.endpointPlaceholderOss') : tr('hubStorage.endpointPlaceholderS3')}
+          placeholder={
+            form.provider === 'modelscope'
+              ? tr('hubStorage.endpointPlaceholderMs')
+              : form.provider === 'oss'
+                ? tr('hubStorage.endpointPlaceholderOss')
+                : tr('hubStorage.endpointPlaceholderS3')
+          }
         />
       </SettingsGroup>
 
@@ -736,7 +810,6 @@ const makeStyles = () => StyleSheet.create({
   formStack: { gap: 6 },
   status: { color: colors.textMuted, fontSize: 14 },
   statusOk: { color: colors.accent, fontWeight: '600' },
-  statusWarn: { color: colors.blocked, fontWeight: '600' },
   fieldLabel: { color: colors.textSecondary, fontSize: 12, marginTop: 6 },
   input: {
     borderWidth: 1,
@@ -763,10 +836,8 @@ const makeStyles = () => StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   chip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6 },
   chipOn: { borderColor: colors.accent, backgroundColor: colors.accent },
-  chipDisabled: { opacity: 0.45 },
   chipText: { color: colors.text, fontSize: 13 },
   chipTextOn: { color: colors.bg, fontWeight: '600' },
-  chipTextDisabled: { color: colors.textMuted },
 });
 
 let styles = makeStyles();

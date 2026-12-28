@@ -398,6 +398,21 @@ function hasForbiddenBrowserHeader(headers: Record<string, string>): boolean {
 
 export const HUB_LOCAL_FALLBACK_MAX_BYTES = 12 * 1024 * 1024;
 
+/**
+ * Resolve an upload/download target URL returned by Hub presign/direct endpoints.
+ * Supports absolute http(s) URLs (S3/OSS presigned URLs) and root-relative Hub paths
+ * (e.g. `/api/uploads/relay/<ticket>` for Hub server-side ModelScope streaming relay).
+ */
+export function resolvePresignedTargetUrl(serverUrl: string, rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) return '';
+    return `${serverUrl.replace(/\/+$/, '')}${trimmed}`;
+  }
+  return trimmed;
+}
+
 /** Append `proxy=1` to a Hub `/api/files/:id` URL so Hub streams remote files instead of 302-looping back to an unreachable external URL. */
 export function appendHubProxyParam(url: string): string {
   if (/[?&]proxy=(?:1|true)(?:&|$)/i.test(url)) return url;
@@ -502,18 +517,24 @@ export async function tryDirectUploadBytes(opts: {
   if (!presignBody.skip_upload) {
     const candidates: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
     if (typeof presignBody.upload?.url === 'string' && presignBody.upload.url) {
-      candidates.push({
-        url: presignBody.upload.url,
-        method: presignBody.upload?.method || 'PUT',
-        headers: cleanHeaders(presignBody.upload?.headers),
-      });
+      const resolvedUrl = resolvePresignedTargetUrl(base, presignBody.upload.url);
+      if (resolvedUrl) {
+        candidates.push({
+          url: resolvedUrl,
+          method: presignBody.upload?.method || 'PUT',
+          headers: cleanHeaders(presignBody.upload?.headers),
+        });
+      }
     }
     if (typeof presignBody.fallback_upload?.url === 'string' && presignBody.fallback_upload.url) {
-      candidates.push({
-        url: presignBody.fallback_upload.url,
-        method: presignBody.fallback_upload?.method || 'PUT',
-        headers: cleanHeaders(presignBody.fallback_upload?.headers),
-      });
+      const resolvedUrl = resolvePresignedTargetUrl(base, presignBody.fallback_upload.url);
+      if (resolvedUrl) {
+        candidates.push({
+          url: resolvedUrl,
+          method: presignBody.fallback_upload?.method || 'PUT',
+          headers: cleanHeaders(presignBody.fallback_upload?.headers),
+        });
+      }
     }
     if (candidates.length === 0) {
       return canFallbackHub
@@ -744,16 +765,22 @@ export async function tryNativeDirectUpload(opts: {
   if (!presignBody.skip_upload) {
     const putCandidates: Array<{ url: string; headers: Record<string, string> }> = [];
     if (typeof presignBody.upload?.url === 'string' && presignBody.upload.url) {
-      putCandidates.push({
-        url: presignBody.upload.url,
-        headers: cleanHeaders(presignBody.upload.headers),
-      });
+      const resolvedUrl = resolvePresignedTargetUrl(base, presignBody.upload.url);
+      if (resolvedUrl) {
+        putCandidates.push({
+          url: resolvedUrl,
+          headers: cleanHeaders(presignBody.upload.headers),
+        });
+      }
     }
     if (typeof presignBody.fallback_upload?.url === 'string' && presignBody.fallback_upload.url) {
-      putCandidates.push({
-        url: presignBody.fallback_upload.url,
-        headers: cleanHeaders(presignBody.fallback_upload.headers),
-      });
+      const resolvedUrl = resolvePresignedTargetUrl(base, presignBody.fallback_upload.url);
+      if (resolvedUrl) {
+        putCandidates.push({
+          url: resolvedUrl,
+          headers: cleanHeaders(presignBody.fallback_upload.headers),
+        });
+      }
     }
     if (putCandidates.length === 0) {
       return canFallbackHub
@@ -888,10 +915,16 @@ export async function resolveDirectDownloadTarget(opts: {
       if (opts.isPlainBrowser && hasForbiddenBrowserHeader(headers)) {
         return { kind: 'hub' };
       }
+      const origin = (() => { try { return new URL(opts.fileUrl).origin; } catch { return ''; } })();
+      const resolvedUrl = origin ? resolvePresignedTargetUrl(origin, body.url) : body.url;
+      if (!resolvedUrl) return { kind: 'hub' };
+      const resolvedFallback = typeof body.fallback_url === 'string' && body.fallback_url
+        ? (origin ? resolvePresignedTargetUrl(origin, body.fallback_url) : body.fallback_url)
+        : '';
       return {
         kind: 'direct',
-        url: body.url,
-        ...(typeof body.fallback_url === 'string' && body.fallback_url ? { fallbackUrl: body.fallback_url } : {}),
+        url: resolvedUrl,
+        ...(resolvedFallback ? { fallbackUrl: resolvedFallback } : {}),
         headers,
         provider: typeof body.provider === 'string' ? body.provider : undefined,
       };

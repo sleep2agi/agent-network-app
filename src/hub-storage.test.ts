@@ -28,6 +28,7 @@ import {
   extractFileIdFromUrl,
   HUB_LOCAL_FALLBACK_MAX_BYTES,
   resolveDirectDownloadTarget,
+  resolvePresignedTargetUrl,
   sha256HexSync,
   tryDirectUploadBytes,
   tryNativeDirectUpload,
@@ -82,20 +83,91 @@ const run = async () => {
   console.log('# 2 Form validation & mergeHubStorageWrite');
   {
     const base = { ...EMPTY_HUB_STORAGE, supported: true, loaded: true, canManage: true };
-    ck('Default unconfigured provider is s3 (never modelscope)', base.provider === 's3' && initialHubStorageForm(base).provider === 's3');
-    ck('Selectable providers are only s3 and oss', SELECTABLE_HUB_STORAGE_PROVIDERS.join(',') === 's3,oss' && !isSelectableHubStorageProvider('modelscope') && isSelectableHubStorageProvider('s3') && isSelectableHubStorageProvider('oss'));
+    ck('Default unconfigured provider is s3', base.provider === 's3' && initialHubStorageForm(base).provider === 's3');
+    ck('Selectable providers include s3, oss, and modelscope',
+      SELECTABLE_HUB_STORAGE_PROVIDERS.join(',') === 's3,oss,modelscope'
+      && isSelectableHubStorageProvider('modelscope')
+      && isSelectableHubStorageProvider('s3')
+      && isSelectableHubStorageProvider('oss'));
 
-    const rBlockNewMs = mergeHubStorageWrite(base, { ...initialHubStorageForm(base), provider: 'modelscope', repoId: 'owner/anet-files', apiToken: 'ms_tok_12345678' });
-    ck('ModelScope: blocked for new configs with human hint', !rBlockNewMs.ok && rBlockNewMs.reasonKey === 'hubStorage.modelscopeDisabledHint');
+    const rNewMs = mergeHubStorageWrite(base, {
+      ...initialHubStorageForm(base),
+      provider: 'modelscope',
+      enabled: true,
+      repoId: 'owner/anet-files',
+      repoType: 'dataset',
+      revision: '',
+      apiToken: 'ms_tok_12345678',
+      publicBaseUrl: 'https://cdn.example.com/public',
+    });
+    ck('ModelScope: builds valid payload for new private repo config with default master revision and empty public_base_url',
+      rNewMs.ok
+      && rNewMs.body.provider === 'modelscope'
+      && rNewMs.body.enabled === true
+      && rNewMs.body.repo_id === 'owner/anet-files'
+      && rNewMs.body.repo_type === 'dataset'
+      && rNewMs.body.revision === 'master'
+      && rNewMs.body.api_token === 'ms_tok_12345678'
+      && rNewMs.body.public_base_url === '');
+
+    const rModelMs = mergeHubStorageWrite(base, {
+      ...initialHubStorageForm(base),
+      provider: 'modelscope',
+      repoId: 'org-1/private.model_repo',
+      repoType: 'model',
+      revision: 'release-v2',
+      endpoint: 'https://www.modelscope.cn',
+      apiToken: 'ms_tok_model_99',
+    });
+    ck('ModelScope: supports model repo_type, custom revision, and custom endpoint',
+      rModelMs.ok
+      && rModelMs.body.repo_type === 'model'
+      && rModelMs.body.revision === 'release-v2'
+      && rModelMs.body.endpoint === 'https://www.modelscope.cn');
+
+    const rMsNoToken = mergeHubStorageWrite(base, {
+      ...initialHubStorageForm(base),
+      provider: 'modelscope',
+      repoId: 'owner/anet-files',
+      apiToken: '',
+    });
+    ck('ModelScope: requires apiToken on first-time setup', !rMsNoToken.ok && rMsNoToken.reasonKey === 'hubStorage.err.tokenRequired');
+
+    const rMsBadRepo1 = mergeHubStorageWrite(base, { ...initialHubStorageForm(base), provider: 'modelscope', repoId: 'invalid-no-slash', apiToken: 'ms_tok_1' });
+    const rMsBadRepo2 = mergeHubStorageWrite(base, { ...initialHubStorageForm(base), provider: 'modelscope', repoId: 'owner/../escape', apiToken: 'ms_tok_1' });
+    ck('ModelScope: rejects malformed repoId or path traversal (..)',
+      !rMsBadRepo1.ok && rMsBadRepo1.reasonKey === 'hubStorage.err.repoIdRequired'
+      && !rMsBadRepo2.ok && rMsBadRepo2.reasonKey === 'hubStorage.err.repoIdRequired');
+
+    const rMsBadToken = mergeHubStorageWrite(base, { ...initialHubStorageForm(base), provider: 'modelscope', repoId: 'owner/anet-files', apiToken: 'ms tok\n123' });
+    ck('ModelScope: rejects apiToken containing whitespace or control chars', !rMsBadToken.ok && rMsBadToken.reasonKey === 'hubStorage.err.secretWhitespace');
+
+    const savedMs = { ...base, configured: true, enabled: true, source: 'network' as const, provider: 'modelscope' as const, repoId: 'owner/anet-files', repoType: 'model' as const, revision: 'main', keyHint: '…5678' };
+    ck('Saved ModelScope: editor form preserves modelscope provider, repoType, and revision',
+      initialHubStorageForm(savedMs).provider === 'modelscope'
+      && initialHubStorageForm(savedMs).repoType === 'model'
+      && initialHubStorageForm(savedMs).revision === 'main');
+    const rReuseMsToken = mergeHubStorageWrite(savedMs, { ...initialHubStorageForm(savedMs), enabled: true, apiToken: '' });
+    ck('Saved ModelScope: blank apiToken reuses stored secret for save/enable/test',
+      rReuseMsToken.ok
+      && rReuseMsToken.body.provider === 'modelscope'
+      && rReuseMsToken.body.enabled === true
+      && rReuseMsToken.body.api_token === undefined);
+    const rDisableMs = mergeHubStorageWrite(savedMs, { ...initialHubStorageForm(savedMs), enabled: false, apiToken: '' });
+    ck('Saved ModelScope: disabling existing config works without re-entering token',
+      rDisableMs.ok && rDisableMs.body.provider === 'modelscope' && rDisableMs.body.enabled === false && rDisableMs.body.api_token === undefined);
+
+    const managedMs = { ...savedMs, source: 'hub_managed' as const, hubManagedAvailable: true };
+    const rManagedMsOverride = mergeHubStorageWrite(managedMs, { ...initialHubStorageForm(managedMs), apiToken: '' });
+    ck('Hub-managed ModelScope: overriding requires own apiToken (never reuses Hub env secret)',
+      !rManagedMsOverride.ok && rManagedMsOverride.reasonKey === 'hubStorage.err.tokenRequired');
+
     setLanguagePreference('zh');
-    ck('ModelScope disabled hint matches exact plain-Chinese copy', t('hubStorage.modelscopeDisabledHint') === 'ModelScope 不能做私有存储，请用 S3 或阿里云 OSS 私有桶');
-
-    const savedMs = { ...base, configured: true, enabled: true, provider: 'modelscope' as const, repoId: 'owner/anet-files', keyHint: '…5678' };
-    ck('Legacy ModelScope: editor form defaults to s3 for migration while saved state remains readable', savedMs.provider === 'modelscope' && initialHubStorageForm(savedMs).provider === 's3');
-    const rBlockEnableMs = mergeHubStorageWrite(savedMs, { ...initialHubStorageForm(savedMs), provider: 'modelscope', enabled: true });
-    ck('Legacy ModelScope: saving/re-enabling ModelScope is blocked', !rBlockEnableMs.ok && rBlockEnableMs.reasonKey === 'hubStorage.modelscopeDisabledHint');
-    const rDisableMs = mergeHubStorageWrite(savedMs, { ...initialHubStorageForm(savedMs), provider: 'modelscope', enabled: false });
-    ck('Legacy ModelScope: disabling existing config remains allowed without token', rDisableMs.ok && rDisableMs.body.provider === 'modelscope' && rDisableMs.body.enabled === false && rDisableMs.body.api_token === undefined);
+    ck('ModelScope relay hint matches exact plain-Chinese copy',
+      t('hubStorage.modelscopeRelayHint') === '由 Hub 服务端流式代传至你的 ModelScope 私有仓库，支持大文件且 Token 永不下发给成员（仅允许私有仓库）');
+    setLanguagePreference('en');
+    ck('ModelScope relay hint has English copy', t('hubStorage.modelscopeRelayHint').toLowerCase().includes('modelscope'));
+    setLanguagePreference('zh');
 
     const rOssBad = mergeHubStorageWrite(base, { ...initialHubStorageForm(base), provider: 'oss', bucket: 'my-bucket', region: 'cn-hangzhou', accessKeyId: 'AK123', accessKeySecret: '' });
     ck('OSS: requires both AK and SK together', !rOssBad.ok && rOssBad.reasonKey === 'hubStorage.err.akSkRequired');
@@ -191,6 +263,25 @@ const run = async () => {
     const testRes = await testHubStorageConfig(cfgA, null, { fetchImpl: okFetch });
     ck('Test endpoint surfaces public_storage_forbidden hard rejection', !testRes.ok && testRes.error === 'public_storage_forbidden' && testRes.latencyMs === 42 && testRes.visibility === 'public');
 
+    let capturedDraftBody: Record<string, unknown> | null = null;
+    const msDraftOk = mergeHubStorageWrite(
+      { ...EMPTY_HUB_STORAGE, supported: true, loaded: true, canManage: true },
+      { ...initialHubStorageForm(EMPTY_HUB_STORAGE), provider: 'modelscope', repoId: 'team/private-files', repoType: 'dataset', revision: 'master', apiToken: 'ms_tok_live' },
+    );
+    const msDraftTestRes = await testHubStorageConfig(cfgA, msDraftOk.ok ? msDraftOk.body : null, {
+      fetchImpl: async (_url, init) => {
+        capturedDraftBody = JSON.parse(init.body || '{}') as Record<string, unknown>;
+        return { status: 200, ok: true, json: async () => ({ ok: true, provider: 'modelscope', latency_ms: 88, visibility: 'private', message: 'ModelScope 私有仓库连接正常' }) };
+      },
+    });
+    ck('Test endpoint supports ModelScope draft payload with private visibility check',
+      msDraftTestRes.ok
+      && msDraftTestRes.provider === 'modelscope'
+      && msDraftTestRes.visibility === 'private'
+      && capturedDraftBody?.provider === 'modelscope'
+      && capturedDraftBody?.repo_id === 'team/private-files'
+      && capturedDraftBody?.api_token === 'ms_tok_live');
+
     const cleared = await clearHubStorageConfig(cfgA, { fetchImpl: okFetch });
     ck('DELETE clears Hub storage config', cleared.ok && !getHubStorageSnapshot().configured && !getHubStorageSnapshot().enabled);
 
@@ -267,6 +358,105 @@ const run = async () => {
       fetchImpl: fetchMock,
     });
     ck('Plain web browser falls back when PUT requires forbidden Cookie header', upBrowser.kind === 'fallback_hub' && upBrowser.corsFallback === true);
+
+    // #6971: Hub streaming relay relative upload.url (`/api/uploads/relay/...`) support for Web, Desktop & Native
+    ck('resolvePresignedTargetUrl resolves root-relative Hub paths and preserves absolute URLs',
+      resolvePresignedTargetUrl('https://hub.example.com/', '/api/uploads/relay/tk_123') === 'https://hub.example.com/api/uploads/relay/tk_123'
+      && resolvePresignedTargetUrl('https://hub.example.com', 'https://b.s3.amazonaws.com/k') === 'https://b.s3.amazonaws.com/k'
+      && resolvePresignedTargetUrl('https://hub.example.com', '//evil.example/steal') === '');
+
+    const relayWebUrls: string[] = [];
+    const relayLargeBytes = new Uint8Array(HUB_LOCAL_FALLBACK_MAX_BYTES + 1024);
+    const upBrowserRelay = await tryDirectUploadBytes({
+      serverUrl: 'https://hub.example.com/',
+      token: 'utok_hub_only',
+      bytes: relayLargeBytes,
+      name: 'large-modelscope.zip',
+      mime: 'application/zip',
+      isPlainBrowser: true,
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input);
+        relayWebUrls.push(`${init?.method || 'GET'} ${u}`);
+        if (u === 'https://hub.example.com/api/uploads/presign') {
+          return Response.json({
+            ok: true,
+            mode: 'direct',
+            provider: 'modelscope',
+            file_id: 'msrelay1234567890abcdef123456789',
+            skip_upload: false,
+            upload: {
+              method: 'PUT',
+              url: '/api/uploads/relay/tk_ms_stream_1',
+              headers: { 'Content-Type': 'application/zip' },
+            },
+          });
+        }
+        if (u === 'https://hub.example.com/api/uploads/relay/tk_ms_stream_1') {
+          return new Response('', { status: 200 });
+        }
+        if (u === 'https://hub.example.com/api/uploads/complete') {
+          return Response.json({
+            ok: true,
+            file_id: 'msrelay1234567890abcdef123456789',
+            url: '/api/files/msrelay1234567890abcdef123456789',
+            size: relayLargeBytes.byteLength,
+            mime: 'application/zip',
+            storage_provider: 'modelscope',
+          });
+        }
+        return new Response('', { status: 404 });
+      }) as typeof fetch,
+    });
+    ck('#6971 Web/Desktop resolves relative /api/uploads/relay/... upload.url cleanly for >12MB ModelScope relay',
+      upBrowserRelay.kind === 'uploaded'
+      && upBrowserRelay.file.storage_provider === 'modelscope'
+      && relayWebUrls[1] === 'PUT https://hub.example.com/api/uploads/relay/tk_ms_stream_1');
+
+    const relayNativePutUrls: string[] = [];
+    const upNativeRelay = await tryNativeDirectUpload({
+      serverUrl: 'https://hub.example.com/',
+      token: 'utok_hub_only',
+      name: 'large-native.zip',
+      mime: 'application/zip',
+      size: HUB_LOCAL_FALLBACK_MAX_BYTES + 2048,
+      timeoutMessage: 'timeout',
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const u = String(input);
+        if (u === 'https://hub.example.com/api/uploads/presign') {
+          return Response.json({
+            ok: true,
+            mode: 'direct',
+            provider: 'modelscope',
+            file_id: 'msnative1234567890abcdef12345678',
+            skip_upload: false,
+            upload: {
+              method: 'PUT',
+              url: '/api/uploads/relay/tk_ms_native_1',
+              headers: { 'Content-Type': 'application/zip' },
+            },
+          });
+        }
+        if (u === 'https://hub.example.com/api/uploads/complete') {
+          return Response.json({
+            ok: true,
+            file_id: 'msnative1234567890abcdef12345678',
+            url: '/api/files/msnative1234567890abcdef12345678',
+            size: HUB_LOCAL_FALLBACK_MAX_BYTES + 2048,
+            mime: 'application/zip',
+            storage_provider: 'modelscope',
+          });
+        }
+        return new Response('', { status: 404 });
+      }) as typeof fetch,
+      putFile: async (url) => {
+        relayNativePutUrls.push(url);
+        return { status: 200 };
+      },
+    });
+    ck('#6971 Native resolves relative /api/uploads/relay/... upload.url to full Hub URL',
+      upNativeRelay.kind === 'uploaded'
+      && relayNativePutUrls.length === 1
+      && relayNativePutUrls[0] === 'https://hub.example.com/api/uploads/relay/tk_ms_native_1');
 
     // Direct download resolution
     ck('extractFileIdFromUrl extracts valid id', extractFileIdFromUrl('https://hub.test/api/files/abcdef1234567890') === 'abcdef1234567890');
@@ -672,18 +862,15 @@ const run = async () => {
     ck('SettingsPhonePages wires HubStoragePhoneGroup and HubStorageEditPage', phoneSrc.includes('<HubStoragePhoneGroup') && phoneSrc.includes('<HubStorageEditPage />'));
     const cardSrc = read('src/HubStorageSettingsCard.tsx');
     ck('HubStorageSettingsCard removes public_base_url input (strict private-only)', !cardSrc.includes('hub-storage-public-url') && !cardSrc.includes('publicUrlLabel'));
-    ck('HubStorageSettingsCard disables ModelScope selection, removes ModelScope credential inputs, and surfaces hint + legacy read-only notice without duplication',
-      cardSrc.includes('hub-storage-provider-modelscope')
-      && cardSrc.includes('hubStorage.modelscopeDisabledHint')
-      && cardSrc.includes('hub-storage-legacy-modelscope')
-      && cardSrc.includes('!isLegacyModelscope')
-      && cardSrc.includes('isLegacyModelscope ? undefined : tr(\'hubStorage.modelscopeDisabledHint\')')
-      && !cardSrc.includes('hub-storage-api-token')
-      && !cardSrc.includes('hub-storage-repo-id'));
-    ck('Legacy ModelScope status shows orange unsupported copy in Desktop & Phone',
-      cardSrc.includes('hubStorage.statusModelscopeUnsupported')
-      && cardSrc.includes('styles.statusWarn')
-      && cardSrc.includes("isLegacyModelscope ? 'warn'"));
+    ck('HubStorageSettingsCard re-enables ModelScope selection, restores ModelScope form fields, and surfaces Hub streaming relay hint',
+      cardSrc.includes('SELECTABLE_HUB_STORAGE_PROVIDERS')
+      && cardSrc.includes('hub-storage-repo-id')
+      && cardSrc.includes('hub-storage-repotype-')
+      && cardSrc.includes('hub-storage-revision')
+      && cardSrc.includes('hub-storage-api-token')
+      && cardSrc.includes('hubStorage.modelscopeRelayHint')
+      && !cardSrc.includes('hubStorage.modelscopeDisabledHint')
+      && !cardSrc.includes('hub-storage-legacy-modelscope'));
     ck('Technical encryption/acceleration details moved into Advanced options note',
       cardSrc.includes('hub-storage-advanced-note') && cardSrc.includes('hubStorage.advancedNote'));
 
@@ -691,21 +878,20 @@ const run = async () => {
     let badFooter = false;
     for (const lang of ['zh', 'en'] as const) {
       setLanguagePreference(lang);
-      for (const k of ['hubStorage.adminFooter', 'hubStorage.advancedNote', 'hubStorage.memberFooterEnabled', 'hubStorage.memberFooterDisabled', 'hubStorage.vaultMissing', 'hubStorage.phoneHint', 'hubStorage.hubManagedFooter', 'hubStorage.hubManagedSummary']) {
+      for (const k of ['hubStorage.adminFooter', 'hubStorage.advancedNote', 'hubStorage.memberFooterEnabled', 'hubStorage.memberFooterDisabled', 'hubStorage.vaultMissing', 'hubStorage.phoneHint', 'hubStorage.hubManagedFooter', 'hubStorage.hubManagedSummary', 'hubStorage.modelscopeRelayHint']) {
         if (/下面|下方|以下|below/i.test(t(k))) badFooter = true;
       }
     }
     setLanguagePreference('zh');
     ck('No footer copy uses forbidden directional words (下面/below)', !badFooter);
     ck('Main adminFooter uses plain Chinese without AES-256-GCM / s3-accelerate jargon',
-      t('hubStorage.adminFooter') === '只能用私有的 S3 或阿里云 OSS 桶，公开的会被拒绝。'
+      t('hubStorage.adminFooter').includes('私有')
+      && t('hubStorage.adminFooter').includes('ModelScope')
       && !t('hubStorage.adminFooter').includes('AES-256-GCM')
       && !t('hubStorage.adminFooter').includes('s3-accelerate'));
     ck('Advanced note holds transfer acceleration and AES-256-GCM details',
       t('hubStorage.advancedNote').includes('s3-accelerate.amazonaws.com')
       && t('hubStorage.advancedNote').includes('AES-256-GCM'));
-    ck('Legacy ModelScope status copy matches exact unsupported warning',
-      t('hubStorage.statusModelscopeUnsupported') === '已启用 · ModelScope（已不再支持，请改用 S3/OSS）');
 
     // Hub-managed default storage state parsing & override credential discipline
     const managedSnap = await refreshHubStorageConfig(
