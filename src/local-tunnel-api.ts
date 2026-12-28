@@ -6,7 +6,11 @@ export type LocalTunnelState = 'off' | 'connecting' | 'online' | 'reconnecting' 
 export type LocalTunnelTier = 'free' | 'pro' | 'team';
 export type LocalTunnelStatus =
   | { supported: false }
-  | { supported: true; enabled: boolean; state: LocalTunnelState; tier: LocalTunnelTier; slug: string | null; public_url: string | null; short_url: string | null; last_error: string | null };
+  | {
+      supported: true; enabled: boolean; state: LocalTunnelState; tier: LocalTunnelTier;
+      slug: string | null; public_url: string | null; short_url: string | null;
+      error_code: string | null; error_message: string | null; last_error: string | null;
+    };
 
 export interface LocalTunnelPairCode {
   pair_code: string; expires_at: string; expires_at_ms: number; ttl_seconds: number;
@@ -41,6 +45,73 @@ export const remainingPairSeconds = (expiresAtMs: number, nowMs: number = Date.n
 export const isPairCodeExpired = (expiresAtMs: number, nowMs: number = Date.now()): boolean => remainingPairSeconds(expiresAtMs, nowMs) <= 0;
 export const formatCountdown = (seconds: number): string => { const s = Math.max(0, Math.floor(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
+const TUNNEL_ERROR_COPY: Record<string, [string, string]> = {
+  relay_unreachable: ['无法连接中转服务，请检查网络后刷新状态。', 'Cannot reach the relay service. Check your network and refresh.'],
+  tunnel_offline: ['穿透隧道暂未在线，请稍后刷新或重新开启。', 'Tunnel is offline. Refresh or toggle remote access again.'],
+  tunnel_disconnected: ['穿透连接已断开，正在尝试恢复。', 'Tunnel disconnected. Attempting to recover.'],
+  auth_failed: ['本地 Hub 认证失效，请重新登录后再试。', 'Local Hub authentication failed. Please sign in again.'],
+  rate_limited: ['操作过于频繁，请稍后再试。', 'Too many requests. Please wait a moment and retry.'],
+  quota_exceeded: ['当前穿透配额已满，请稍后再试或升级套餐。', 'Tunnel quota reached. Try again later or upgrade your plan.'],
+  config_missing: ['本地穿透配置缺失，请重启本地 Hub 后再试。', 'Tunnel configuration is missing. Restart Local Hub and retry.'],
+};
+
+export function describeTunnelStatusError(status: LocalTunnelStatus | null, lang: 'zh' | 'en'): string | null {
+  if (!status || !status.supported) return null;
+  const msg = status.error_message?.trim() || '';
+  const code = status.error_code?.trim().toLowerCase() || '';
+  const legacy = status.last_error?.trim() || '';
+  if (msg && msg.toLowerCase() !== code) return msg;
+  if (code && TUNNEL_ERROR_COPY[code]) return lang === 'en' ? TUNNEL_ERROR_COPY[code][1] : TUNNEL_ERROR_COPY[code][0];
+  if (legacy && legacy.toLowerCase() !== code) return legacy;
+  return code || null;
+}
+
+export const shouldPollTunnelStatus = (status: LocalTunnelStatus | null): boolean =>
+  Boolean(status && status.supported && (
+    status.state === 'connecting' || status.state === 'reconnecting'
+    || (status.enabled && status.state !== 'online' && status.state !== 'error')
+  ));
+
+export function startTunnelStatusPolling(opts: {
+  poll: (signal: AbortSignal) => Promise<LocalTunnelStatus>;
+  onStatus: (next: LocalTunnelStatus) => void;
+  intervalMs?: number;
+  maxTicks?: number;
+}): () => void {
+  const intervalMs = opts.intervalMs ?? 2_000, maxTicks = opts.maxTicks ?? 30;
+  let stopped = false, inFlight = false, ticks = 0;
+  let activeCtrl: AbortController | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (timer) { clearInterval(timer); timer = null; }
+    if (activeCtrl) { activeCtrl.abort(); activeCtrl = null; }
+  };
+
+  const runTick = () => {
+    if (stopped || inFlight) return;
+    if (ticks >= maxTicks) { stop(); return; }
+    ticks++;
+    inFlight = true;
+    const ctrl = new AbortController();
+    activeCtrl = ctrl;
+    void opts.poll(ctrl.signal).then(next => {
+      if (stopped || ctrl.signal.aborted) return;
+      opts.onStatus(next);
+      if (!shouldPollTunnelStatus(next)) stop();
+    }).catch(() => { /* transient poll failure retries on next bounded tick */ }).finally(() => {
+      if (activeCtrl === ctrl) activeCtrl = null;
+      inFlight = false;
+      if (ticks >= maxTicks) stop();
+    });
+  };
+
+  timer = setInterval(runTick, intervalMs);
+  return stop;
+}
+
 export function localTunnelBadgeColors(state: LocalTunnelState, mode: 'light' | 'dark', fallback: { fg: string; bg: string }): { fg: string; bg: string } {
   if (state === 'online') return mode === 'light' ? { fg: '#15803d', bg: '#ecfdf5' } : { fg: '#4ade80', bg: '#12261a' };
   if (state === 'error') return mode === 'light' ? { fg: '#b91c1c', bg: '#fff1f2' } : { fg: '#f87171', bg: '#291417' };
@@ -54,21 +125,29 @@ function parseStatus(data: Record<string, unknown>): LocalTunnelStatus {
   const state: LocalTunnelState = VALID_STATES.has(rawState as LocalTunnelState) ? (rawState as LocalTunnelState) : 'off';
   const rawTier = typeof data.tier === 'string' ? data.tier.trim().toLowerCase() : 'free';
   const tier: LocalTunnelTier = VALID_TIERS.has(rawTier as LocalTunnelTier) ? (rawTier as LocalTunnelTier) : 'free';
+  const error_code = typeof data.error_code === 'string' && data.error_code.trim() ? data.error_code.trim() : null;
+  const error_message = typeof data.error_message === 'string' && data.error_message.trim() ? data.error_message.trim() : null;
+  const legacy_error = typeof data.last_error === 'string' && data.last_error.trim() ? data.last_error.trim() : null;
   return {
     supported: true, enabled: typeof data.enabled === 'boolean' ? data.enabled : state !== 'off', state, tier,
     slug: typeof data.slug === 'string' && data.slug ? data.slug : null,
     public_url: typeof data.public_url === 'string' && data.public_url ? data.public_url : null,
     short_url: typeof data.short_url === 'string' && data.short_url ? data.short_url : null,
-    last_error: typeof data.last_error === 'string' && data.last_error ? data.last_error : null,
+    error_code, error_message, last_error: error_message ?? legacy_error ?? error_code,
   };
 }
 
 async function tunnelRequest(
-  cfg: LocalTunnelHubRef, path: string, method: 'GET' | 'POST', fetcher: TunnelFetchLike = appFetch,
+  cfg: LocalTunnelHubRef, path: string, method: 'GET' | 'POST', fetcher: TunnelFetchLike = appFetch, externalSignal?: AbortSignal,
 ): Promise<{ unsupported: true } | { unsupported: false; data: Record<string, unknown> }> {
   if (!isLoopbackHubUrl(cfg.serverUrl)) return { unsupported: true };
   const base = cfg.serverUrl.trim().replace(/\/+$/, '');
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const onExternalAbort = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) { clearTimeout(timer); ctrl.abort(); }
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
     const res = await fetcher(`${base}${path}`, {
       method, headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, signal: ctrl.signal,
@@ -77,13 +156,16 @@ async function tunnelRequest(
     const text = await res.text();
     let data: Record<string, unknown> | null = null;
     try { data = text ? JSON.parse(text) as Record<string, unknown> : null; } catch { data = null; }
-    if (!res.ok || data?.ok === false) throw new LocalTunnelApiError(String(data?.error ?? data?.message ?? `HTTP ${res.status}`), res.status);
+    if (!res.ok || data?.ok === false) throw new LocalTunnelApiError(String(data?.error_message ?? data?.error ?? data?.message ?? `HTTP ${res.status}`), res.status);
     return { unsupported: false, data: data ?? {} };
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
 }
 
-export const fetchLocalTunnelStatus = async (cfg: LocalTunnelHubRef, fetcher?: TunnelFetchLike): Promise<LocalTunnelStatus> => {
-  const res = await tunnelRequest(cfg, '/api/local/tunnel/status', 'GET', fetcher);
+export const fetchLocalTunnelStatus = async (cfg: LocalTunnelHubRef, fetcher?: TunnelFetchLike, signal?: AbortSignal): Promise<LocalTunnelStatus> => {
+  const res = await tunnelRequest(cfg, '/api/local/tunnel/status', 'GET', fetcher, signal);
   return res.unsupported ? { supported: false } : parseStatus(res.data);
 };
 export const enableLocalTunnel = async (cfg: LocalTunnelHubRef, fetcher?: TunnelFetchLike): Promise<LocalTunnelStatus> => {

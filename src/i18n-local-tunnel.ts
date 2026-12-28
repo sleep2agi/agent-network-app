@@ -24,6 +24,8 @@ registerTranslations({
   'localTunnel.copyFailed': ['复制失败，请手动复制', 'Copy failed — please copy manually'],
   'localTunnel.closeQr': ['收起二维码', 'Hide QR'],
   'localTunnel.rotateBtn': ['重置公网地址', 'Reset public address'],
+  'localTunnel.refreshBtn': ['刷新状态', 'Refresh status'],
+  'localTunnel.refreshing': ['正在刷新…', 'Refreshing…'],
   'localTunnel.rotateTitle': ['确定重置公网地址？', 'Reset public address?'],
   'localTunnel.rotateWarn': ['旧域名与已生成的配对码将立即失效，已配对手机需重新扫码。', 'Your old domain and active pairing codes will expire immediately. Paired phones must scan a new QR code.'],
   'localTunnel.rotateConfirm': ['确认重置', 'Confirm reset'],

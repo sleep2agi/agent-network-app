@@ -6,10 +6,11 @@ import './i18n-local-tunnel';
 import { resolvePalette } from './theme';
 import { qrToSvgData } from './qr-svg';
 import {
-  createLocalTunnelPairCode, disableLocalTunnel, enableLocalTunnel, fetchLocalTunnelStatus,
-  formatCountdown, isDesktopLoopbackEligible, isLoopbackHubUrl, isPairCodeExpired,
-  localTunnelBadgeColors, remainingPairSeconds, rotateLocalTunnelSlug,
-  type LocalTunnelState, type TunnelFetchLike,
+  createLocalTunnelPairCode, describeTunnelStatusError, disableLocalTunnel, enableLocalTunnel,
+  fetchLocalTunnelStatus, formatCountdown, isDesktopLoopbackEligible, isLoopbackHubUrl,
+  isPairCodeExpired, localTunnelBadgeColors, remainingPairSeconds, rotateLocalTunnelSlug,
+  shouldPollTunnelStatus, startTunnelStatusPolling,
+  type LocalTunnelState, type LocalTunnelStatus, type TunnelFetchLike,
 } from './local-tunnel-api';
 
 let passed = 0, total = 0;
@@ -68,7 +69,7 @@ async function main() {
     };
 
     const s0 = await fetchLocalTunnelStatus(cfg, mkFetcher({ ok: true, supported: true, state: 'off', tier: 'free', slug: null }));
-    assert.deepEqual(s0, { supported: true, enabled: false, state: 'off', tier: 'free', slug: null, public_url: null, short_url: null, last_error: null });
+    assert.deepEqual(s0, { supported: true, enabled: false, state: 'off', tier: 'free', slug: null, public_url: null, short_url: null, error_code: null, error_message: null, last_error: null });
 
     const s1 = await enableLocalTunnel(cfg, mkFetcher({ ok: true, supported: true, state: 'online', tier: 'free', slug: 'k9x2m7pq', public_url: 'https://k9x2m7pq.h.anet.sh', short_url: 'https://anet.sh/h/k9x2m7pq' }));
     assert.equal(s1.supported && s1.enabled && s1.state === 'online' && s1.slug === 'k9x2m7pq', true);
@@ -159,7 +160,87 @@ async function main() {
     for (const token of ['switchHit', 'primaryBtn', 'secondaryBtn', 'ghostBtn', 'dangerBtn']) {
       assert.ok(new RegExp(`${token}:\\s*\\{[^}]*minHeight:\\s*44`).test(cardSrc), `${token} >= 44px`);
     }
+    assert.ok(cardSrc.includes('startTunnelStatusPolling({') && cardSrc.includes('testID="local-tunnel-refresh"') && cardSrc.includes('describeTunnelStatusError(status, lang)'), 'wires bounded transitional polling, refresh button, and #4672 error_code/error_message display');
     assert.ok(settingsSrc.includes("import LocalTunnelCard from './LocalTunnelCard'") && settingsSrc.includes('<LocalTunnelCard cfg={cfg} />'), 'mounted in SettingsScreen.tsx');
+  });
+
+  await check('#95475 parses #4672 error_code & error_message (and legacy last_error) with bilingual fallback', async () => {
+    const cfg = { serverUrl: 'http://127.0.0.1:9200', token: 'utok_secret_99' };
+    const withMsg = await fetchLocalTunnelStatus(cfg, async () => mockRes(200, {
+      ok: true, supported: true, enabled: true, state: 'error', tier: 'free',
+      error_code: 'relay_unreachable', error_message: 'Relay handshake timed out after 10s',
+    }));
+    assert.equal(withMsg.supported && withMsg.error_code === 'relay_unreachable' && withMsg.error_message === 'Relay handshake timed out after 10s', true);
+    assert.equal(describeTunnelStatusError(withMsg, 'zh'), 'Relay handshake timed out after 10s');
+
+    const codeOnly = await fetchLocalTunnelStatus(cfg, async () => mockRes(200, {
+      ok: true, supported: true, enabled: true, state: 'error', tier: 'free', error_code: 'relay_unreachable',
+    }));
+    assert.ok((describeTunnelStatusError(codeOnly, 'zh') ?? '').includes('中转服务'));
+    assert.ok((describeTunnelStatusError(codeOnly, 'en') ?? '').toLowerCase().includes('relay'));
+
+    const legacy = await fetchLocalTunnelStatus(cfg, async () => mockRes(200, {
+      ok: true, supported: true, enabled: true, state: 'error', tier: 'free', last_error: 'Legacy tunnel error',
+    }));
+    assert.equal(describeTunnelStatusError(legacy, 'zh'), 'Legacy tunnel error');
+  });
+
+  await check('#95475 transitional polling advances connecting -> online/error, stops automatically, and aborts on unmount', async () => {
+    const mk = (state: LocalTunnelState, extra: Partial<Extract<LocalTunnelStatus, { supported: true }>> = {}): LocalTunnelStatus => ({
+      supported: true, enabled: state !== 'off', state, tier: 'free', slug: 'k9x2m7pq',
+      public_url: 'https://k9x2m7pq.h.anet.sh', short_url: 'https://anet.sh/h/k9x2m7pq',
+      error_code: null, error_message: null, last_error: null, ...extra,
+    });
+    assert.equal(shouldPollTunnelStatus(mk('connecting')), true);
+    assert.equal(shouldPollTunnelStatus(mk('reconnecting')), true);
+    assert.equal(shouldPollTunnelStatus(mk('online')), false);
+    assert.equal(shouldPollTunnelStatus(mk('error')), false);
+    assert.equal(shouldPollTunnelStatus(mk('off')), false);
+
+    // Case 1: connecting -> online stops polling automatically
+    const seen: LocalTunnelState[] = [];
+    let pollCount = 0;
+    const stop1 = startTunnelStatusPolling({
+      intervalMs: 10,
+      maxTicks: 10,
+      poll: async () => { pollCount++; return pollCount < 2 ? mk('connecting') : mk('online'); },
+      onStatus: next => { if (next.supported) seen.push(next.state); },
+    });
+    await new Promise(r => setTimeout(r, 65));
+    stop1();
+    assert.deepEqual(seen, ['connecting', 'online']);
+    assert.equal(pollCount, 2, 'stops immediately after reaching online');
+
+    // Case 2: connecting -> error with #4672 error_code/error_message stops polling
+    const seenErr: LocalTunnelStatus[] = [];
+    let errPolls = 0;
+    const stop2 = startTunnelStatusPolling({
+      intervalMs: 10,
+      maxTicks: 10,
+      poll: async () => { errPolls++; return mk('error', { error_code: 'relay_unreachable', error_message: 'dial failed' }); },
+      onStatus: next => seenErr.push(next),
+    });
+    await new Promise(r => setTimeout(r, 50));
+    stop2();
+    assert.equal(errPolls, 1, 'stops immediately after reaching error');
+    assert.equal(describeTunnelStatusError(seenErr[0], 'zh'), 'dial failed');
+
+    // Case 3: unmount cleanup clears timer and aborts in-flight request
+    let aborted = false, deliveredAfterUnmount = false;
+    const stop3 = startTunnelStatusPolling({
+      intervalMs: 10,
+      maxTicks: 10,
+      poll: signal => new Promise<LocalTunnelStatus>(resolve => {
+        signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+        setTimeout(() => resolve(mk('online')), 80);
+      }),
+      onStatus: () => { deliveredAfterUnmount = true; },
+    });
+    await new Promise(r => setTimeout(r, 25));
+    stop3();
+    await new Promise(r => setTimeout(r, 90));
+    assert.equal(aborted, true, 'unmount aborts in-flight status fetch');
+    assert.equal(deliveredAfterUnmount, false, 'unmount drops stale response');
   });
 
   console.log(`local-tunnel: ${passed}/${total} passed`);

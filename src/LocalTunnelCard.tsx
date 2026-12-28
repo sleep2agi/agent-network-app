@@ -12,16 +12,18 @@ import { buttonStyle, buttonTextStyle } from './elevation';
 import { qrToSvgData } from './qr-svg';
 import type { HubConfig } from './api';
 import {
-  createLocalTunnelPairCode, disableLocalTunnel, enableLocalTunnel, fetchLocalTunnelStatus,
-  formatCountdown, isDesktopLoopbackEligible, isPairCodeExpired, localTunnelBadgeColors,
-  remainingPairSeconds, rotateLocalTunnelSlug, type LocalTunnelPairCode, type LocalTunnelStatus,
+  createLocalTunnelPairCode, describeTunnelStatusError, disableLocalTunnel, enableLocalTunnel,
+  fetchLocalTunnelStatus, formatCountdown, isDesktopLoopbackEligible, isPairCodeExpired,
+  localTunnelBadgeColors, remainingPairSeconds, rotateLocalTunnelSlug, shouldPollTunnelStatus,
+  startTunnelStatusPolling, type LocalTunnelPairCode, type LocalTunnelStatus,
 } from './local-tunnel-api';
 
 export function LocalTunnelCard({ cfg }: { cfg: HubConfig }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const lang: 'zh' | 'en' = language === 'en' ? 'en' : 'zh';
   const eligible = isDesktopLoopbackEligible(cfg.serverUrl, Platform.OS === 'web');
   const [status, setStatus] = useState<LocalTunnelStatus | null>(null);
-  const [busy, setBusy] = useState<'toggle' | 'pair' | 'rotate' | null>(null);
+  const [busy, setBusy] = useState<'toggle' | 'pair' | 'rotate' | 'refresh' | null>(null);
   const [pairCode, setPairCode] = useState<LocalTunnelPairCode | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [confirmRotate, setConfirmRotate] = useState(false);
@@ -36,6 +38,18 @@ export function LocalTunnelCard({ cfg }: { cfg: HubConfig }) {
     void fetchLocalTunnelStatus(cfg).then(s => { if (alive) setStatus(s); }).catch(() => { if (alive) setStatus({ supported: false }); });
     return () => { alive = false; };
   }, [eligible, cfg.serverUrl, cfg.token]);
+
+  const needsPoll = shouldPollTunnelStatus(status);
+
+  useEffect(() => {
+    if (!eligible || !needsPoll) return;
+    return startTunnelStatusPolling({
+      poll: signal => fetchLocalTunnelStatus(cfg, undefined, signal),
+      onStatus: next => setStatus(next),
+      intervalMs: 2_000,
+      maxTicks: 30,
+    });
+  }, [eligible, cfg.serverUrl, cfg.token, needsPoll]);
 
   useEffect(() => {
     if (!pairCode) return;
@@ -59,8 +73,9 @@ export function LocalTunnelCard({ cfg }: { cfg: HubConfig }) {
   const expired = Boolean(pairCode && remaining <= 0);
   const badge = localTunnelBadgeColors(status.state, themeMode(), { fg: colors.textSecondary, bg: colors.subtleFill });
   const publicUrl = status.public_url || pairCode?.public_url || '';
+  const serverError = describeTunnelStatusError(status, lang);
 
-  const runGuarded = async (kind: 'toggle' | 'pair' | 'rotate', fn: () => Promise<void>) => {
+  const runGuarded = async (kind: 'toggle' | 'pair' | 'rotate' | 'refresh', fn: () => Promise<void>) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(kind); setErrorMsg(null);
     try { await fn(); } catch { setErrorMsg(t('localTunnel.actionFailed')); } finally { busyRef.current = false; setBusy(null); }
@@ -70,6 +85,9 @@ export function LocalTunnelCard({ cfg }: { cfg: HubConfig }) {
     const next = status.enabled ? await disableLocalTunnel(cfg) : await enableLocalTunnel(cfg);
     setStatus(next);
     if (!next.supported || !next.enabled) { setPairCode(null); setConfirmRotate(false); }
+  });
+  const handleRefresh = () => void runGuarded('refresh', async () => {
+    setStatus(await fetchLocalTunnelStatus(cfg));
   });
   const handleGeneratePair = () => void runGuarded('pair', async () => {
     const issued = await createLocalTunnelPairCode(cfg);
@@ -110,14 +128,14 @@ export function LocalTunnelCard({ cfg }: { cfg: HubConfig }) {
         </Pressable>
       </View>
 
-      {errorMsg || status.last_error ? (
+      {errorMsg || serverError ? (
         <View testID="local-tunnel-error" accessibilityRole="alert" style={styles.alertBox}>
           <Ionicons name="alert-circle-outline" size={16} color={themeMode() === 'light' ? '#b91c1c' : '#f87171'} />
-          <Text style={styles.alertText}>{errorMsg ?? status.last_error}</Text>
+          <Text style={styles.alertText}>{errorMsg ?? serverError}</Text>
         </View>
       ) : null}
 
-      {status.enabled ? (
+      {status.enabled || status.state === 'error' || needsPoll ? (
         <View style={styles.body}>
           {publicUrl ? (
             <View style={styles.urlRow} testID="local-tunnel-public-url">
@@ -126,16 +144,25 @@ export function LocalTunnelCard({ cfg }: { cfg: HubConfig }) {
             </View>
           ) : null}
           <View style={styles.actionsRow}>
-            <Pressable testID="local-tunnel-generate-pair" accessibilityRole="button" disabled={busy !== null} onPress={handleGeneratePair}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed, busy !== null && styles.disabled]}>
-              {busy === 'pair' ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="qr-code-outline" size={16} color={colors.onAccent} />}
-              <Text style={styles.primaryText}>{t(busy === 'pair' ? 'localTunnel.generating' : pairCode ? 'localTunnel.regeneratePair' : 'localTunnel.generatePair')}</Text>
-            </Pressable>
-            <Pressable testID="local-tunnel-rotate-open" accessibilityRole="button" disabled={busy !== null} onPress={() => setConfirmRotate(v => !v)}
+            {status.enabled ? (
+              <Pressable testID="local-tunnel-generate-pair" accessibilityRole="button" disabled={busy !== null} onPress={handleGeneratePair}
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed, busy !== null && styles.disabled]}>
+                {busy === 'pair' ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="qr-code-outline" size={16} color={colors.onAccent} />}
+                <Text style={styles.primaryText}>{t(busy === 'pair' ? 'localTunnel.generating' : pairCode ? 'localTunnel.regeneratePair' : 'localTunnel.generatePair')}</Text>
+              </Pressable>
+            ) : null}
+            <Pressable testID="local-tunnel-refresh" accessibilityRole="button" disabled={busy !== null} onPress={handleRefresh}
               style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed, busy !== null && styles.disabled]}>
-              <Ionicons name="refresh-outline" size={16} color={colors.accent} />
-              <Text style={styles.secondaryText}>{t('localTunnel.rotateBtn')}</Text>
+              {busy === 'refresh' ? <ActivityIndicator size="small" color={colors.accent} /> : <Ionicons name="sync-outline" size={16} color={colors.accent} />}
+              <Text style={styles.secondaryText}>{t(busy === 'refresh' ? 'localTunnel.refreshing' : 'localTunnel.refreshBtn')}</Text>
             </Pressable>
+            {status.enabled ? (
+              <Pressable testID="local-tunnel-rotate-open" accessibilityRole="button" disabled={busy !== null} onPress={() => setConfirmRotate(v => !v)}
+                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed, busy !== null && styles.disabled]}>
+                <Ionicons name="refresh-outline" size={16} color={colors.accent} />
+                <Text style={styles.secondaryText}>{t('localTunnel.rotateBtn')}</Text>
+              </Pressable>
+            ) : null}
           </View>
           {confirmRotate ? (
             <View testID="local-tunnel-rotate-confirm-box" style={styles.confirmBox}>
