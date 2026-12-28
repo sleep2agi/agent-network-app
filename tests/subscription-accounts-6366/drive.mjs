@@ -28,7 +28,11 @@ function fixture({ owner, theme, en }) {
       active_group: 'Gemini Models',
       groups: [{ name: 'Gemini Models', buckets: [
         { window: 'weekly', remaining_pct: pct }, { window: '5h', remaining_pct: 94 },
-      ] }],
+      ] }, {
+        name: 'Claude and GPT models', buckets: [{ window: 'weekly', remaining_pct: 0 }, { window: '5h', remaining_pct: 100 }],
+      }, {
+        name: 'Experimental', buckets: [{ window: 'weekly', remaining_pct: 88 }],
+      }],
     },
   });
   let accounts = [
@@ -43,10 +47,13 @@ function fixture({ owner, theme, en }) {
       ok: true, user: { username: 'tester', role: 'user' }, current_network: network_id,
       networks: [{ network_id, name: 'sweep', member_role: owner ? 'owner' : 'viewer' }],
     };
-    if (url.pathname === base) return {
-      ok: true, network_id, accounts: window.__legacyOnly ? accounts.filter(item => item.is_anonymous_fallback) : accounts,
-      summary: { total_accounts: 5, low_quota_count: 2, by_provider: { antigravity: 5 } },
-    };
+    if (url.pathname === base) {
+      const visible = accounts.filter(a => (!window.__legacyOnly || a.is_anonymous_fallback) && (!window.__single || a.id !== 'named-old'));
+      return {
+        ok: true, network_id, accounts: visible,
+        summary: { total_accounts: visible.length, low_quota_count: visible.filter(a => a.low_quota).length, by_provider: { antigravity: visible.length } },
+      };
+    }
     if (method === 'DELETE' && url.pathname.startsWith(base + '/')) {
       const id = url.pathname.split('/').pop();
       window.__removed.push([id, url.searchParams.get('network_id')]);
@@ -57,10 +64,10 @@ function fixture({ owner, theme, en }) {
 }
 
 try {
-  for (const [width, theme, owner] of [[390, 'light', true], [320, 'dark', false], [1280, 'light', true]]) {
+  for (const [width, theme, owner] of [[390, 'light', true], [320, 'dark', false], [425, 'light', true], [1280, 'light', true]]) {
     const en = width === 320;
     const ctx = await browser.newContext({ locale: en ? 'en-US' : TEST_LOCALE,
-      viewport: { width, height: 915 }, colorScheme: theme });
+      viewport: { width, height: width === 425 ? 623 : 915 }, colorScheme: theme });
     const page = await ctx.newPage();
     page.setDefaultTimeout(6500);
     const errors = [];
@@ -68,7 +75,7 @@ try {
     const stub = initScript.toString().replace('http://mock-hub.invalid', 'https://hub.example.test');
     await page.addInitScript({ content: `(${stub})({theme:"${theme}"});` });
     await page.addInitScript(fixture, { owner, theme, en });
-    await page.goto(web.url + '?safeAreaSim=0,0,0,0');
+    await page.goto(web.url + '?safeAreaSim=0,0,0,0' + (en ? '&osFontScale=1.5' : ''));
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.getByText('示例-A', { exact: true }).first().waitFor();
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'hubProviders' }));
@@ -94,14 +101,53 @@ try {
     assert.match(await find('summary-low').innerText(), /1/);
     assert.equal(await section.getByText('te***@example.org', { exact: true }).count(), 1);
     assert.equal(await find('unidentified-antigravity').count(), 1);
+    const brand = find('unidentified-toggle-antigravity').getByText('Antigravity', { exact: true });
+    assert.ok(await brand.evaluate(e => e.scrollWidth <= e.clientWidth + 1
+      && e.scrollHeight < parseFloat(getComputedStyle(e).fontSize) * 1.65), 'provider name needs a complete line');
     assert.equal(await find('source-legacy-b').count(), 0);
     assert.match(await find('bar-named-weekly').innerText(), /60%/);
-    await find('nodes-toggle-named').click();
+    const active = find('group-named-0');
+    const other = find('group-named-1');
+    const missing = find('group-named-2');
+    assert.match(await active.innerText(), /Gemini Models/);
+    assert.match(await active.innerText(), en ? /Active/ : /当前/);
+    assert.match(await other.innerText(), /Claude and GPT models/);
+    // Values must be visible, in the same columns, and separate a missing window from zero.
+    const cells = [];
+    for (const [row, pair] of [[active, ['94%', '60%']], [other, ['100%', '0%']], [missing, ['—', '88%']]]) {
+      const bounds = await row.boundingBox();
+      const boxes = [];
+      for (const value of pair) {
+        const cell = row.getByText(value, { exact: true });
+        const rect = await cell.boundingBox();
+        assert.ok(rect && rect.width > 0 && rect.height > 0 && rect.x >= bounds.x - 1 && rect.x + rect.width <= bounds.x + bounds.width + 1);
+        assert.ok(await cell.evaluate(e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1));
+        boxes.push(rect);
+      }
+      assert.ok(boxes[0].x + boxes[0].width <= boxes[1].x && Math.abs(boxes[0].y - boxes[1].y) < 1);
+      cells.push(boxes);
+    }
+    for (const pair of cells.slice(1)) {
+      pair.forEach((box, i) => assert.ok(Math.abs(box.x - cells[0][i].x) < 1));
+    }
+    assert.match(await missing.getByText('—', { exact: true }).getAttribute('aria-label'), en ? /Not reported/ : /暂无数据/);
+    assert.equal(await section.locator('[data-testid^="hub-sub-delete-btn-"]').count(), 0);
+    const toggle = find('nodes-toggle-named');
+    assert.ok((await toggle.boundingBox()).height >= 44);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    if (width === 1280) await toggle.press('Enter');
+    else await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     assert.match(await find('nodes-list-named').innerText(), /开发机/);
     assert.match(await find('nodes-list-named').innerText(), /笔记本/);
-    await find('nodes-toggle-named').click();
+    assert.equal(await find('nodes-list-named').locator('[data-testid^="hub-sub-delete-btn-"]').count(), owner ? 2 : 0);
+    await toggle.click();
+    assert.equal(await find('nodes-list-named').count(), 0);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await find('filter-grok').click();
     await find('empty').waitFor();
+    assert.equal(await find('filter-grok').getAttribute('aria-pressed'), 'true');
+    assert.equal(await find('filter-all').getAttribute('aria-pressed'), 'false');
     await find('filter-antigravity').click();
     assert.equal(await find('unidentified-antigravity').count(), 1);
     assert.doesNotMatch(await find('filter-antigravity').innerText(), /[0-9]/, 'unidentified records are not account counts');
@@ -135,6 +181,22 @@ try {
     } else {
       assert.equal(await section.locator('[data-testid^="hub-sub-delete-btn-"]').count(), 0);
     }
+    // A single known account also keeps destructive cleanup behind Details and confirmation.
+    await page.evaluate(() => { window.__single = true; });
+    await find('refresh-btn').click();
+    await toggle.getByText(/1 \/ 1/).waitFor();
+    const cleanup = find('delete-btn-named');
+    assert.equal(await cleanup.count(), 0);
+    await toggle.click();
+    assert.equal(await cleanup.count(), owner ? 1 : 0);
+    if (owner) {
+      await cleanup.click();
+      assert.match(await find('delete-dialog').innerText(), /te\*\*\*@example\.org/);
+      await find('delete-cancel').click();
+      assert.deepEqual(await page.evaluate(() => window.__removed), [['legacy-b', 'net-sweep']]);
+    }
+    await toggle.click();
+    assert.equal(await cleanup.count(), 0);
     // Some older networks report no identity at all. Never invent an account count.
     await page.evaluate(() => { window.__legacyOnly = true; });
     await find('refresh-btn').click();

@@ -4,7 +4,7 @@
 // Strict theme-token styling (ZERO hardcoded hex literals), responsive desktop & mobile layout,
 // graceful silent hide when connected to an older Hub returning 404.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import RuntimeLogo from './RuntimeLogo';
@@ -15,6 +15,7 @@ import type { RuntimeBrand } from './runtime-brand';
 import { providerWriteTransportAllowed } from './daemon-provider-management-api';
 import {
   SUBSCRIPTION_PROVIDERS,
+  SUBSCRIPTION_LOW_QUOTA_THRESHOLD_PCT,
   canDeleteSubscriptionAccount,
   subscriptionAccountRows,
   type SubscriptionAccountRow,
@@ -35,6 +36,7 @@ import {
   type HubSubscriptionAccountsOutcome,
 } from './hub-subscription-accounts-api';
 import { buttonStyle, buttonTextStyle, shadowOnly } from './elevation';
+import { fs } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-provider-management';
 import { colors, mixHex, onThemeChange, radius, spacing, themeMode, type as typeScale } from './theme';
@@ -44,6 +46,13 @@ const PROVIDER_BRAND: Record<SubscriptionProvider, RuntimeBrand> = {
   grok: 'grok',
   antigravity: 'antigravity',
 };
+
+const remainingLabel = {
+  five_hour: 'hubSub.left.fiveHour',
+  weekly: 'hubSub.left.weekly',
+  monthly: 'hubSub.left.monthly',
+  cycle: 'hubSub.left.cycle',
+} as const;
 
 const FILTER_OPTIONS: readonly SubscriptionProviderFilter[] = ['all', ...SUBSCRIPTION_PROVIDERS];
 
@@ -64,6 +73,10 @@ export default function HubSubscriptionAccountsSection({
 }) {
   const { t, language } = useTranslation();
   const lang: 'zh' | 'en' = language === 'en' ? 'en' : 'zh';
+  // Measure inside the actual panel. A desktop sidebar can take most of a narrow window.
+  const [contentWidth, setContentWidth] = useState(0);
+  const pairedFilters = !wide && contentWidth < fs(322, true);
+  const stackGroups = !wide && contentWidth - 2 * spacing.md < fs(248, true);
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
@@ -79,19 +92,16 @@ export default function HubSubscriptionAccountsSection({
     return {
       okText: isLight ? mixHex(colors.running, colors.text, 0.16) : colors.running,
       okFill: colors.running,
-      okSurface: mixHex(colors.card, colors.running, isLight ? 0.09 : 0.16),
       warnText: isLight ? mixHex(colors.blocked, colors.text, 0.34) : colors.blocked,
       warnFill: colors.blocked,
       warnSurface: mixHex(colors.card, colors.blocked, isLight ? 0.1 : 0.18),
-      errorText: mixHex(colors.failed, colors.text, isLight ? 0.18 : 0.08),
+      errorText: mixHex(colors.failed, colors.text, isLight ? 0.24 : 0.22),
       errorFill: colors.failed,
       errorSurface: mixHex(colors.card, colors.failed, isLight ? 0.08 : 0.16),
       mutedSurface: colors.subtleFill,
       cardSubtle: colors.inputBg,
       trackBg: colors.subtleFill,
       activeChipBg: colors.tonalBg,
-      activeChipBorder: mixHex(colors.accent, colors.border, 0.45),
-      dangerBorder: mixHex(colors.failed, colors.border, 0.45),
       brandTint: colors.text,
       agyTint: colors.accent,
     };
@@ -205,23 +215,17 @@ export default function HubSubscriptionAccountsSection({
   const countForFilter = (f: SubscriptionProviderFilter) =>
     f === 'all' ? rows.length : rows.filter(row => row.provider === f).length;
 
-  const toneBadgeColors = (tone: ReturnType<typeof subscriptionAccountTone>) => {
-    if (tone === 'exhausted' || tone === 'error') {
-      return { bg: palette.errorSurface, text: palette.errorText };
-    }
-    if (tone === 'low') {
-      return { bg: palette.warnSurface, text: palette.warnText };
-    }
-    if (tone === 'ok') {
-      return { bg: palette.okSurface, text: palette.okText };
-    }
-    return { bg: palette.mutedSurface, text: colors.textSecondary };
+  const statusColor = (tone: ReturnType<typeof subscriptionAccountTone>) => {
+    if (tone === 'exhausted' || tone === 'error') return palette.errorText;
+    if (tone === 'low') return palette.warnText;
+    if (tone === 'ok') return palette.okText;
+    return colors.textSecondary;
   };
 
   const barFillColor = (barTone: 'ok' | 'low' | 'exhausted') => {
     if (barTone === 'exhausted') return palette.errorFill;
     if (barTone === 'low') return palette.warnFill;
-    return palette.okFill;
+    return colors.accent;
   };
 
   const barTextColor = (barTone: 'ok' | 'low' | 'exhausted') => {
@@ -233,20 +237,40 @@ export default function HubSubscriptionAccountsSection({
   const providerMark = (provider: SubscriptionProvider) => (
     <View
       style={{
-        width: 30,
-        height: 30,
-        borderRadius: radius.item,
-        backgroundColor: colors.card,
-        borderWidth: 0.5,
-        borderColor: colors.border,
+        width: 36,
+        height: 36,
+        borderRadius: radius.control,
+        backgroundColor: provider === 'antigravity' ? colors.tonalBg : palette.mutedSurface,
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
       }}
     >
-      <RuntimeLogo brand={PROVIDER_BRAND[provider]} size={16} color={provider === 'antigravity' ? palette.agyTint : palette.brandTint} />
+      <RuntimeLogo brand={PROVIDER_BRAND[provider]} size={21} color={provider === 'antigravity' ? palette.agyTint : palette.brandTint} />
     </View>
   );
+
+  const columnHeader = {
+    width: fs(46, true), textAlign: 'right', color: colors.textSecondary, fontSize: 12,
+  } as const;
+  const groupPercent = (pct: number | null, windowKey: 'hubSub.agy.fiveHour' | 'hubSub.agy.weekly') => {
+    const color = pct === null ? colors.textMuted : pct === 0 ? palette.errorText
+      : pct <= SUBSCRIPTION_LOW_QUOTA_THRESHOLD_PCT ? palette.warnText : colors.text;
+    const text = pct === null ? '—' : `${pct}%`;
+    const value = (
+      <Text dense accessibilityLabel={`${t(windowKey)}, ${pct === null ? t('hubSub.agy.unreported') : t('hubSub.remainingPct', { pct })}`}
+        style={{ ...columnHeader, color, fontSize: 13, lineHeight: 18, fontWeight: '500', fontVariant: ['tabular-nums'] }}>
+        {text}
+      </Text>
+    );
+    if (!stackGroups) return value;
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>
+        <Text dense accessible={false} style={{ fontSize: 12, color: colors.textSecondary }}>{t(windowKey)}</Text>
+        {value}
+      </View>
+    );
+  };
 
   const renderQuotaDetails = (acc: HubSubscriptionAccountItem) => {
     const bars = resolveSubscriptionQuotaBars(acc);
@@ -255,52 +279,33 @@ export default function HubSubscriptionAccountsSection({
     const limUsd = formatSubscriptionUsd(acc.quota.limit_usd);
     return (
       <>
-        {/* Quota progress bars (5h / weekly / monthly / cycle) */}
+        {/* Each window keeps its remaining percentage, track and reset time together. */}
         {bars.length > 0 ? (
-          <View style={{ gap: 8, paddingTop: 2 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.lg, rowGap: spacing.sm }}>
             {bars.map(bar => {
               const countdown = formatSubscriptionResetCountdown(bar.resetAt, nowMs, lang);
+              const label = t(bar.labelKey);
+              const remaining = t('hubSub.remainingPct', { pct: bar.remainingPct });
               return (
-                <View key={bar.id} style={{ gap: 4 }} testID={`hub-sub-bar-${acc.id}-${bar.id}`}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-                      {t(bar.labelKey)}
+                <View key={bar.id} testID={`hub-sub-bar-${acc.id}-${bar.id}`}
+                  accessible accessibilityLabel={[label, remaining, countdown].filter(Boolean).join(', ')}
+                  style={{ flexBasis: fs(131, true), flexGrow: 1, minWidth: 0, gap: 5 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 4 }}>
+                    <Text dense style={{ color: colors.textSecondary, fontSize: 12, flexShrink: 1 }}>
+                      {t(remainingLabel[bar.id])}
                     </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-                      {countdown ? (
-                        <Text style={{ color: colors.textMuted, fontSize: 11, flexShrink: 1 }}>
-                          {countdown}
-                        </Text>
-                      ) : null}
-                      <Text
-                        style={{
-                          color: barTextColor(bar.tone),
-                          fontSize: 12,
-                          fontWeight: '600',
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      >
-                        {t('hubSub.remainingPct', { pct: bar.remainingPct })}
-                      </Text>
-                    </View>
+                    <Text dense style={{ color: barTextColor(bar.tone), fontSize: 18, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+                      {t('hubSub.left.pct', { pct: bar.remainingPct })}
+                    </Text>
                   </View>
-                  <View
-                    style={{
-                      height: 6,
-                      borderRadius: radius.pill,
-                      backgroundColor: palette.trackBg,
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: `${bar.remainingPct}%`,
-                        height: '100%',
-                        borderRadius: radius.pill,
-                        backgroundColor: barFillColor(bar.tone),
-                      }}
-                    />
+                  <View style={{ height: 4, borderRadius: radius.pill, backgroundColor: palette.trackBg, overflow: 'hidden' }}>
+                    <View style={{ width: `${bar.remainingPct}%`, height: '100%', borderRadius: radius.pill, backgroundColor: barFillColor(bar.tone) }} />
                   </View>
+                  {countdown ? (
+                    <Text dense style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] }}>
+                      {countdown}
+                    </Text>
+                  ) : null}
                 </View>
               );
             })}
@@ -360,81 +365,41 @@ export default function HubSubscriptionAccountsSection({
           </View>
         ) : null}
 
-        {/* Antigravity model groups detail */}
+        {/* Align the numbers independently of localized labels and wrapping group names. */}
         {agyGroups.length > 0 ? (
-          <View
-            testID={`hub-sub-agy-groups-${acc.id}`}
-            style={{
-              gap: 4,
-              paddingTop: 4,
-              borderTopWidth: 0.5,
-              borderTopColor: colors.border,
-            }}
-          >
-            <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '600' }}>
-              {t('hubSub.agy.groupsTitle')}
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {agyGroups.map(group => {
-                const isLow = group.lowestPct !== null && group.lowestPct <= 20;
-                return (
-                  <View
-                    key={group.name}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 5,
-                      maxWidth: '100%',
-                      flexWrap: 'wrap',
-                      paddingHorizontal: 7,
-                      paddingVertical: 3,
-                      borderRadius: radius.item,
-                      backgroundColor: group.active ? colors.tonalBg : colors.card,
-                      borderWidth: 0.5,
-                      borderColor: group.active ? palette.activeChipBorder : colors.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: group.active ? colors.accent : colors.text,
-                        fontSize: 11,
-                        fontWeight: group.active ? '600' : '500',
-                        maxWidth: '100%',
-                      }}
-                    >
-                      {group.name}
-                    </Text>
-                    {group.active ? (
-                      <Text style={{ color: colors.accent, fontSize: 10 }}>
-                        · {t('hubSub.agy.activeGroup')}
-                      </Text>
-                    ) : null}
-                    {group.weeklyPct !== null ? (
-                      <Text
-                        style={{
-                          color: isLow ? palette.warnText : colors.textSecondary,
-                          fontSize: 11,
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      >
-                        {t('hubSub.agy.weeklyShort', { pct: group.weeklyPct })}
-                      </Text>
-                    ) : null}
-                    {group.fiveHourPct !== null ? (
-                      <Text
-                        style={{
-                          color: isLow ? palette.warnText : colors.textSecondary,
-                          fontSize: 11,
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      >
-                        {t('hubSub.agy.fiveHourShort', { pct: group.fiveHourPct })}
-                      </Text>
-                    ) : null}
-                  </View>
-                );
-              })}
+          <View testID={`hub-sub-agy-groups-${acc.id}`} style={{ gap: 8 }}>
+            <View style={{ flexDirection: 'row', gap: spacing.xs }}>
+              <Text dense style={{ flex: 1, color: colors.textSecondary, fontSize: 12 }}>{t('hubSub.agy.groupsTitle')}</Text>
+              {!stackGroups ? (
+                <>
+                  <Text dense style={columnHeader}>{t('hubSub.agy.fiveHour')}</Text>
+                  <Text dense style={columnHeader}>{t('hubSub.agy.weekly')}</Text>
+                </>
+              ) : null}
             </View>
+            {agyGroups.map((group, index) => (
+              <View key={`${index}:${group.name}`} testID={`hub-sub-group-${acc.id}-${index}`}
+                style={{ flexDirection: stackGroups ? 'column' : 'row', gap: spacing.xs }}>
+                <View style={{ flex: stackGroups ? undefined : 1, minWidth: 0, flexDirection: 'row',
+                  alignItems: 'center', flexWrap: 'wrap', columnGap: 6 }}>
+                  <Text dense style={{ color: group.active ? colors.accent : colors.text, fontSize: 13, lineHeight: 18,
+                    fontWeight: group.active ? '600' : '400', maxWidth: '100%' }}>
+                    {group.name}
+                  </Text>
+                  {group.active ? (
+                    <View style={{ paddingHorizontal: 5, backgroundColor: colors.tonalBg, borderRadius: radius.mark }}>
+                      <Text dense style={{ color: colors.accent, fontSize: 11, lineHeight: 17, fontWeight: '500' }}>
+                        {t('hubSub.agy.activeGroup')}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <View style={{ flexDirection: 'row', gap: spacing.xs, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  {groupPercent(group.fiveHourPct, 'hubSub.agy.fiveHour')}
+                  {groupPercent(group.weeklyPct, 'hubSub.agy.weekly')}
+                </View>
+              </View>
+            ))}
           </View>
         ) : null}
       </>
@@ -452,7 +417,7 @@ export default function HubSubscriptionAccountsSection({
         disabled={loading || deleting}
         onPress={() => openDeleteConfirm(acc, label, target !== 'account')}
         style={({ pressed }) => ({
-          flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 40, maxWidth: '100%',
+          flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, maxWidth: '100%',
           paddingHorizontal: 8, borderRadius: radius.item, alignSelf: 'flex-end',
           backgroundColor: pressed ? palette.errorSurface : 'transparent',
         })}
@@ -475,9 +440,9 @@ export default function HubSubscriptionAccountsSection({
       <View key={row.key} testID={`hub-sub-unidentified-${row.provider}`}
         style={{ flexBasis: wide ? '48.8%' : undefined, flexGrow: 1, minWidth: wide ? 320 : 0, alignSelf: 'flex-start',
           width: wide ? undefined : '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radius.control,
-          backgroundColor: palette.cardSubtle, paddingHorizontal: spacing.md }}>
+          backgroundColor: colors.card, paddingHorizontal: spacing.md }}>
         <Pressable
-          accessibilityRole="button" accessibilityState={{ expanded: open }}
+          accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
           testID={`hub-sub-unidentified-toggle-${row.provider}`}
           onPress={() => toggleNodesExpanded(row.key)}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
@@ -485,16 +450,18 @@ export default function HubSubscriptionAccountsSection({
         >
           {providerMark(row.provider)}
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t(providerNameKey(row.provider))}</Text>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-              {t('hubSub.unidentified.summary', { count: row.records.length, online })}
-            </Text>
+            <Text dense style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t(providerNameKey(row.provider))}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}>
+              <Text dense style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17, maxWidth: '100%' }}>
+                {t('hubSub.unidentified.summary', { count: row.records.length, online })}
+              </Text>
+              {row.lowQuotaCount ? (
+                <Text dense style={{ color: palette.warnText, fontSize: 11, lineHeight: 17, fontWeight: '500' }}>
+                  {t('hubSub.summary.lowQuota', { count: row.lowQuotaCount })}
+                </Text>
+              ) : null}
+            </View>
           </View>
-          {row.lowQuotaCount ? (
-            <Text style={{ color: palette.warnText, fontSize: 11, fontWeight: '500' }}>
-              {t('hubSub.summary.lowQuota', { count: row.lowQuotaCount })}
-            </Text>
-          ) : null}
           <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textSecondary} />
         </Pressable>
         {open ? (
@@ -512,7 +479,7 @@ export default function HubSubscriptionAccountsSection({
                 <View key={record.id} testID={`hub-sub-source-${record.id}`}
                   style={{ borderTopWidth: 0.5, borderTopColor: colors.border }}>
                   <Pressable
-                    accessibilityRole="button" accessibilityState={{ expanded: details }}
+                    accessibilityRole="button" accessibilityState={{ expanded: details }} aria-expanded={details}
                     testID={`hub-sub-source-toggle-${record.id}`}
                     onPress={() => toggleNodesExpanded(key)}
                     style={({ pressed }) => ({ minHeight: 48, paddingVertical: 10, opacity: pressed ? 0.7 : 1, gap: 5 })}
@@ -525,13 +492,13 @@ export default function HubSubscriptionAccountsSection({
                       </Text>
                       <Ionicons name={details ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
                     </View>
-                    <Text style={{ marginLeft: 13, fontSize: 12, lineHeight: 17, color: tone === 'ok' ? colors.textSecondary : toneBadgeColors(tone).text }}>
+                    <Text style={{ marginLeft: 13, fontSize: 12, lineHeight: 17, color: tone === 'ok' ? colors.textSecondary : statusColor(tone) }}>
                       {bars.length ? bars.map(b => t(b.labelKey) + ' ' + b.remainingPct + '%').join('   ·   ') : t(`hubSub.status.${tone}`)}
                     </Text>
                   </Pressable>
                   {details ? (
                     <View style={{ gap: 8, paddingBottom: spacing.sm }}>
-                      <Text style={{ fontSize: 12, color: toneBadgeColors(tone).text }}>
+                      <Text style={{ fontSize: 12, color: statusColor(tone) }}>
                         {[t(`hubSub.status.${tone}`), record.plan_type, ...record.nodes.map(n => t(`hubSub.loginState.${n.login_state}`))].filter(Boolean).join(' · ')}
                       </Text>
                       {renderQuotaDetails(record)}
@@ -551,9 +518,11 @@ export default function HubSubscriptionAccountsSection({
     if (!row.account) return renderUnidentified(row);
     const acc = row.account;
     const tone = subscriptionAccountTone(acc);
-    const badge = toneBadgeColors(tone);
+    const status = statusColor(tone);
     const expanded = Boolean(expandedNodes[row.key]);
     const labelText = acc.account_label || acc.account_key;
+    const nodeSummary = t('hubSub.nodesSummary', { online: acc.online_node_count, total: acc.total_node_count });
+    const action = t(expanded ? 'hubSub.collapse' : 'hubSub.details');
     return (
       <View
         key={row.key}
@@ -562,178 +531,118 @@ export default function HubSubscriptionAccountsSection({
           flexBasis: wide ? '48.8%' : undefined,
           flexGrow: 1,
           minWidth: wide ? 320 : 0,
-          backgroundColor: palette.cardSubtle,
+          backgroundColor: colors.card,
           borderRadius: radius.control,
-          padding: spacing.md,
-          gap: spacing.sm,
+          paddingHorizontal: spacing.md,
+          paddingTop: spacing.md,
+          gap: spacing.md,
           borderWidth: 1,
-          borderColor: tone === 'exhausted'
-            ? palette.dangerBorder
-            : tone === 'low'
-              ? mixHex(colors.blocked, colors.border, 0.45)
-              : colors.border,
+          borderColor: colors.border,
         }}
       >
-        {/* Top row: provider mark + masked account label + plan + status pill */}
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, minWidth: 0 }}>
-            {providerMark(acc.provider)}
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
-                  {t(providerNameKey(acc.provider))}
-                </Text>
-                {acc.plan_type ? (
-                  <View
-                    style={{
-                      paddingHorizontal: 6,
-                      paddingVertical: 1,
-                      borderRadius: radius.pill,
-                      backgroundColor: colors.tonalBg,
-                    }}
-                  >
-                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>
-                      {acc.plan_type}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={{ color: colors.textSecondary, fontSize: 12 }}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {labelText}
-              </Text>
-            </View>
-          </View>
-
-          <View
-            testID={`hub-sub-status-${acc.id}`}
-            style={{
-              paddingHorizontal: 8,
-              paddingVertical: 3,
-              borderRadius: radius.pill,
-              backgroundColor: badge.bg,
-              flexShrink: 0,
-            }}
-          >
-            <Text style={{ color: badge.text, fontSize: 11, fontWeight: '600' }}>
-              {t(`hubSub.status.${tone}`)}
+        {/* Lead with the identity: many accounts can share the same provider. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          {providerMark(acc.provider)}
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text dense style={{ color: colors.text, fontSize: stackGroups ? 13 : 15, fontWeight: '600', lineHeight: 20 }}
+              numberOfLines={2}>
+              {labelText}
             </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm }}>
+              <Text dense style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17, maxWidth: '100%' }}>
+                {[t(providerNameKey(acc.provider)), acc.plan_type].filter(Boolean).join(' · ')}
+              </Text>
+              <View testID={`hub-sub-status-${acc.id}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: status }} />
+                <Text dense style={{ color: status, fontSize: 12, lineHeight: 17, fontWeight: '500' }}>
+                  {t(`hubSub.status.${tone}`)}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
 
         {renderQuotaDetails(acc)}
 
-        {/* Footer: expandable bound nodes pill + owner/admin remove button */}
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: spacing.sm,
-            paddingTop: 4,
-            borderTopWidth: 0.5,
-            borderTopColor: colors.border,
-          }}
-        >
+        <View>
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ expanded }}
+            accessibilityState={{ expanded }} aria-expanded={expanded}
+            accessibilityLabel={`${labelText}, ${nodeSummary}, ${action}`}
             testID={`hub-sub-nodes-toggle-${acc.id}`}
             onPress={() => toggleNodesExpanded(row.key)}
             style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
-              paddingVertical: 4,
-              paddingHorizontal: 6,
-              marginLeft: -6,
-              minHeight: 40,
-              flexShrink: 1,
-              borderRadius: radius.item,
-              opacity: pressed ? 0.72 : 1,
+              flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
+              borderTopWidth: 0.5, borderTopColor: colors.border,
+              opacity: pressed ? 0.64 : 1,
             })}
           >
-            <Ionicons
-              name={expanded ? 'chevron-down' : 'chevron-forward'}
-              size={14}
-              color={colors.textSecondary}
-            />
-            <View
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: radius.pill,
-                backgroundColor: acc.online_node_count > 0 ? palette.okFill : colors.textMuted,
-              }}
-            />
-            <Text style={{ color: colors.textSecondary, fontSize: 12, flexShrink: 1 }}>
-              {t('hubSub.nodesSummary', { online: acc.online_node_count, total: acc.total_node_count })}
+            <View style={{ width: 7, height: 7, borderRadius: radius.pill,
+              backgroundColor: acc.online_node_count > 0 ? palette.okFill : colors.textMuted }} />
+            <Text dense style={{ color: colors.textSecondary, fontSize: 13, flex: 1, fontVariant: ['tabular-nums'] }}>
+              {nodeSummary}
             </Text>
+            <Text dense style={{ color: colors.textSecondary, fontSize: 12 }}>{action}</Text>
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
           </Pressable>
-
-          {row.records.length === 1 ? renderRemove(acc, labelText, 'account') : null}
-        </View>
-
-        {expanded && canDelete && row.records.length > 1 ? (
-          <View>{row.records.map((record, i) => renderRemove(record, sourceLabel(record, i), 'source'))}</View>
-        ) : null}
-        {/* Expanded mounted nodes list */}
-        {expanded ? (
-          <View
-            testID={`hub-sub-nodes-list-${acc.id}`}
-            style={{
-              gap: 6,
-              padding: spacing.sm,
-              borderRadius: radius.item,
-              backgroundColor: colors.card,
-              borderWidth: 0.5,
-              borderColor: colors.border,
-            }}
-          >
-            {acc.nodes.length === 0 ? (
-              <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubSub.nodesEmpty')}</Text>
-            ) : (
-              acc.nodes.map(node => (
-                <View
-                  key={node.node_id}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: spacing.sm,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
-                    <View
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: radius.pill,
-                        backgroundColor: node.online ? palette.okFill : colors.textMuted,
-                        flexShrink: 0,
-                      }}
-                    />
-                    <Text style={{ color: colors.text, fontSize: 12, fontWeight: '500', flexShrink: 1 }} numberOfLines={1}>
-                      {node.alias}
-                    </Text>
+          {/* Expanded mounted nodes list */}
+          {expanded ? (
+            <View
+              testID={`hub-sub-nodes-list-${acc.id}`}
+              style={{
+                gap: spacing.sm,
+                paddingTop: spacing.sm, paddingBottom: spacing.md,
+              }}
+            >
+              {acc.nodes.length === 0 ? (
+                <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubSub.nodesEmpty')}</Text>
+              ) : (
+                acc.nodes.map(node => (
+                  <View
+                    key={node.node_id}
+                    style={{
+                      flexDirection: 'row', flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: spacing.sm,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexBasis: fs(86, true), flexGrow: 1, minWidth: 0 }}>
+                      <View
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: radius.pill,
+                          backgroundColor: node.online ? palette.okFill : colors.textMuted,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <Text style={{ color: colors.text, fontSize: 12, fontWeight: '500', flexShrink: 1 }} numberOfLines={1}>
+                        {node.alias}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <Text dense style={{ color: node.online ? palette.okText : colors.textMuted, fontSize: 11 }}>
+                        {node.online ? t('hubSub.nodeOnline') : t('hubSub.nodeOffline')}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>·</Text>
+                      <Text dense style={{ color: colors.textSecondary, fontSize: 11 }}>
+                        {t(`hubSub.loginState.${node.login_state}`)}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                    <Text style={{ color: node.online ? palette.okText : colors.textMuted, fontSize: 11 }}>
-                      {node.online ? t('hubSub.nodeOnline') : t('hubSub.nodeOffline')}
-                    </Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>·</Text>
-                    <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
-                      {t(`hubSub.loginState.${node.login_state}`)}
-                    </Text>
-                  </View>
+                ))
+              )}
+              {canDelete ? (
+                <View style={{ borderTopWidth: 0.5, borderTopColor: colors.border }}>
+                  {row.records.length === 1
+                    ? renderRemove(acc, labelText, 'account')
+                    : row.records.map((record, i) => renderRemove(record, sourceLabel(record, i), 'source'))}
                 </View>
-              ))
-            )}
-          </View>
-        ) : null}
+              ) : null}
+            </View>
+          ) : null}
+        </View>
       </View>
     );
   };
@@ -785,8 +694,10 @@ export default function HubSubscriptionAccountsSection({
         ) : null}
       </View>
 
-      {/* Provider filter pills */}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} testID="hub-sub-filter-bar">
+      {/* Provider filters */}
+      <View testID="hub-sub-filter-bar"
+        onLayout={event => setContentWidth(Math.round(event.nativeEvent.layout.width))}
+        style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {FILTER_OPTIONS.map(option => {
           const active = filter === option;
           const label = option === 'all' ? t('hubSub.filter.all') : t(providerNameKey(option));
@@ -795,22 +706,21 @@ export default function HubSubscriptionAccountsSection({
             <Pressable
               key={option}
               accessibilityRole="button"
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ selected: active }} aria-pressed={active}
               testID={`hub-sub-filter-${option}`}
               onPress={() => setFilter(option)}
               style={({ pressed }) => ({
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 4,
-                minHeight: 36,
-                paddingHorizontal: wide ? 12 : 8,
+                minHeight: 44, minWidth: 44, maxWidth: '100%',
+                justifyContent: 'center',
+                ...(pairedFilters ? { flexBasis: '45%', flexGrow: 1 } : {}),
+                paddingHorizontal: wide ? 12 : 4,
                 paddingVertical: 6,
-                borderRadius: radius.pill,
-                backgroundColor: active ? palette.activeChipBg : palette.cardSubtle,
-                borderWidth: 1,
-                borderColor: active ? palette.activeChipBorder : colors.border,
+                borderRadius: radius.item,
+                backgroundColor: active ? palette.activeChipBg : 'transparent',
                 opacity: pressed ? 0.82 : 1,
-                ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null),
               })}
             >
               {option !== 'all' ? (
@@ -820,11 +730,11 @@ export default function HubSubscriptionAccountsSection({
                   color={active ? colors.accent : option === 'antigravity' ? palette.agyTint : palette.brandTint}
                 />
               ) : null}
-              <Text style={{ color: active ? colors.accent : colors.text, fontSize: 12, fontWeight: active ? '600' : '500' }}>
+              <Text dense style={{ flexShrink: 1, color: active ? colors.accent : colors.text, fontSize: 12, fontWeight: active ? '600' : '500' }}>
                 {label}
               </Text>
               {data && allIdentified ? (
-                <Text style={{ color: active ? colors.accent : colors.textMuted, fontSize: 11, fontVariant: ['tabular-nums'] }}>
+                <Text dense style={{ color: active ? colors.accent : colors.textSecondary, fontSize: 11, fontVariant: ['tabular-nums'] }}>
                   {count}
                 </Text>
               ) : null}
@@ -863,7 +773,7 @@ export default function HubSubscriptionAccountsSection({
           </Text>
         </View>
       ) : (
-        <View style={{ flexDirection: wide ? 'row' : 'column', flexWrap: wide ? 'wrap' : 'nowrap', gap: spacing.md }}>
+        <View style={{ flexDirection: wide ? 'row' : 'column', flexWrap: wide ? 'wrap' : 'nowrap', alignItems: wide ? 'flex-start' : 'stretch', gap: spacing.md }}>
           {filteredAccounts.map(renderAccountCard)}
         </View>
       )}
