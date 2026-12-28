@@ -760,6 +760,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
             </Text>}
             {!orgIconOnly && <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />}
           </Pressable>
+          {!data.externalSnapshot && data.resolvedNetworkId && cfg.serverUrl && cfg.token ? (
+            <StudioOrgGoals key={JSON.stringify([cfg.serverUrl, cfg.token, cfg.networkId, data.resolvedNetworkId])}
+              cfg={cfg} network={data.resolvedNetworkId} wide={wide && !compactWide} tint={P.cyan} />
+          ) : null}
           {compactPeer && (
             <Pressable testID="studio-compact-peer" accessibilityRole="button"
               accessibilityLabel={t('studio.enterGroup', { group: compactPeer.name })}
@@ -1621,3 +1625,4 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     );
   }
 }
+import StudioOrgGoals from './StudioOrgGoals';

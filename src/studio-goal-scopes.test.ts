@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { studioGoalScopes } from './studio-goal-scopes';
+import { ORG_ROOT_SCOPE_ID as root, type OrgGoalsSnapshot } from './org-goals';
+import type { Department } from './org-model';
+const empty = { scope_id: root, goal: null, has_doc: false, updated_at: null };
+const snapshot: OrgGoalsSnapshot = { network_id: 'n', root: empty, departments: {} };
+assert.deepEqual(studioGoalScopes(snapshot, [], false), []);
+assert.deepEqual(studioGoalScopes(snapshot, [], true), [root]);
+const dept = (id: string, manage: boolean): Department => ({ id, name: id, parent_id: null, leader_user_id: null, sort: 0, member_count: 0, viewer_can: { manage } });
+const departments = [dept('mine', true), dept('other', false)];
+assert.deepEqual(studioGoalScopes(snapshot, departments, false), ['mine']);
+assert.deepEqual(studioGoalScopes({ ...snapshot, root: { ...empty, has_doc: true } }, departments, false), [root, 'mine']);
+assert.deepEqual(studioGoalScopes({ ...snapshot, departments: { mine: { ...empty, scope_id: 'mine', viewer_can: { edit: false } } } }, departments, false), []);
+console.log('PASS Studio goal scopes: empty, admin, department lead, read-only document and explicit denial');

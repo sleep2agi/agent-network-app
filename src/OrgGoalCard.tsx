@@ -10,6 +10,7 @@ import { fetchScopedStatus, sendTask, type HubConfig } from './api';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { useTranslation } from './i18n-react';
 import './i18n-agent-org';
+import './i18n-project-doc';
 import DialogFrame from './DialogFrame';
 import MarkdownMessage from './MarkdownMessage';
 import type { Department } from './org-model';
@@ -77,6 +78,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const [editorDocState, setEditorDocState] = useState<OrgGoalEditorDocState>('ready');
   const [goalDraft, setGoalDraft] = useState('');
   const [docDraft, setDocDraft] = useState('');
+  const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState('');
   const [syncOpen, setSyncOpen] = useState(false);
@@ -166,6 +168,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   };
 
   const openEditor = () => {
+    setPreview(false);
     if (!canEdit) return;
     const epoch = ++editEpochRef.current;
     const session: OrgGoalEditorSession = { scopeKey, epoch };
@@ -455,7 +458,11 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
                 </Pressable>
               </View>
             ) : null}
-            <TextInput
+            <Pressable accessibilityRole="button" disabled={editorDocLocked} onPress={() => setPreview(v => !v)}
+              style={{ minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' }}>
+              <Text style={{ color: colors.accent }}>{t(preview ? 'projDoc.edit' : 'projDoc.preview')}</Text>
+            </Pressable>
+            {preview ? <MarkdownMessage>{docDraft}</MarkdownMessage> : <TextInput
               testID="org-goal-doc-input"
               value={docDraft}
               editable={!editorDocLocked}
@@ -470,7 +477,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
               multiline
               textAlignVertical="top"
               style={[styles.textarea, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border, opacity: editorDocLocked ? 0.6 : 1 }]}
-            />
+            />}
           </View>
           <Text testID="org-goal-visibility" style={[styles.statusText, { color: colors.textSecondary }]}>
             {t('orgGoal.boardVisibility')}
