@@ -47,6 +47,17 @@ for (let i = 0; i < 20; i++) {
   const far = voice(n, 207 + i % 15, [3, 6, 10, 14], i + 21);
   count('FAR-near', verify(near).verified); count('FAR-far', verify(far).verified);
   count('FRR-clean', !verify(own).verified); count('FRR-v1', !verify(own, legacy).verified);
+  // Real-speech surrogate: ±3.5 semitone pitch swings + multi-syllable unvoiced pause.
+  const pause = new Int16Array(320 * 4);
+  const tonal = new Int16Array([
+    ...voice(14, 150 + (i % 5), H, i + 31, 1600),
+    ...pause,
+    ...voice(14, 112 + (i % 5), H, i + 41, 1400),
+    ...pause,
+    ...voice(16, 134 + (i % 7), H, i + 51, 1800),
+  ]);
+  count('FRR-tonal-v2', !verify(tonal).verified);
+  count('FRR-tonal-v1', !verify(tonal, legacy).verified);
   // Foreigner speaks for longer, or is 3 dB louder during overlap.
   count('block-handoff', !verify(new Int16Array([...own.subarray(0, 320 * 12), ...far])).verified);
   count('block-overlap', !verify(mix(own, far, -3)).verified);
@@ -61,7 +72,7 @@ function rate(...keys: string[]) {
   return values.reduce((s,v) => s+v.hits,0) / values.reduce((s,v) => s+v.n,0);
 }
 const far = rate('FAR-near','FAR-far'), block = rate('block-handoff','block-overlap');
-const frr = rate('FRR-clean','FRR-v1','TV-20dB-reject','room-20dB-reject');
+const frr = rate('FRR-clean','FRR-v1','FRR-tonal-v2','FRR-tonal-v1','TV-20dB-reject','room-20dB-reject');
 // Median amortized process CPU time, excluding fixture construction and JIT warm-up.
 verify(clean); const times: number[] = [];
 for (let i = 0; i < 7; i++) {

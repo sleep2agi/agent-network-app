@@ -103,7 +103,11 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
           if (verifier.status.crosstalkDetected) { u.cancel(); chunks.length = 0; }
         },
         async finish() {
-          if (verifier && (stop.signal.aborted || !current())) { u.cancel(); return ''; }
+          if (verifier && (stop.signal.aborted || !current())) {
+            if (verifier.status.crosstalkDetected) verifier.finish(() => {});
+            u.cancel();
+            return '';
+          }
           const check = verifier?.finish(forward);
           if (check && !check.verified) {
             stop.abort();

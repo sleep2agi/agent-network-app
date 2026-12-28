@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { mock } from 'bun:test';
-import { enrollSpeakerProfile } from './speaker-profile';
+import { clearSpeakerVerifyDiagnostics, enrollSpeakerProfile, getSpeakerVerifyDiagnostics } from './speaker-profile';
 import type { HubConfig } from './api';
 
 // Keep the actual listen(), verifier and Utterance. Only substitute platform/provider boundaries.
@@ -35,17 +35,22 @@ const listen = async () => {
   await Promise.resolve(); await Promise.resolve();
   return session;
 };
+clearSpeakerVerifyDiagnostics();
 const own = await listen(); own.push(owner.subarray(0, 5000));
 assert.equal(pushed.length, 0); assert.equal(captions.length, 0);
 own.push(owner.subarray(5000)); assert.ok(captions.length);
 assert.equal(await own.finish(), 'final'); assert.deepEqual(pushed, [...owner]);
+assert.equal(getSpeakerVerifyDiagnostics()[0]?.verified, true);
 const foreign = await listen(); foreign.push(other);
 assert.equal(await foreign.finish(), ''); assert.equal(pushed.length, 0); assert.equal(captions.length, 0);
+assert.equal(getSpeakerVerifyDiagnostics()[0]?.reason, 'mismatch');
 const switched = await listen(); switched.push(owner); const before = captions.length; switched.push(other);
 assert.equal(await switched.finish(), ''); assert.deepEqual(pushed, [...owner]); assert.equal(captions.length, before);
+assert.equal(getSpeakerVerifyDiagnostics()[0]?.reason, 'crosstalk');
 const overlap = await listen(); overlap.push(owner.map((v, i) => (v + other[i]) / 2));
 assert.equal(await overlap.finish(), ''); assert.equal(pushed.length, 0); assert.equal(captions.length, 0);
+assert.equal(getSpeakerVerifyDiagnostics()[0]?.crosstalkDetected, true);
 only = false;
 const bypass = await listen(); bypass.push(other.subarray(0, 100)); assert.equal(pushed.length, 100);
 assert.deepEqual(captions, ['partial']); assert.equal(await bypass.finish(), 'final');
-console.log('PASS: stream prebuffer, owner, foreign, handoff, overlap and disabled bypass');
+console.log('PASS: stream prebuffer, owner, foreign, handoff, overlap, diagnostics and disabled bypass');

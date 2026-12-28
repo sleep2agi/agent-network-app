@@ -170,4 +170,13 @@ registerTranslations({
   'speech.speakerClearLabel': ['清除本机声纹', 'Clear local voiceprint'],
   'speech.speakerClear': ['清除', 'Clear'],
   'speech.speakerCleared': ['已清除本机声纹特征', 'Local voiceprint cleared'],
+  'speech.speakerV1UpgradeHint': ['当前为旧版声纹（v1），已兼容放行；建议重新录入新版声纹以提升稳健度。', 'Legacy voiceprint (v1) is active in compatibility mode. Re-enroll for better accuracy.'],
+  'speech.speakerDiagLabel': ['最近声纹判定', 'Recent speaker checks'],
+  'speech.speakerDiagSummary': ['最近 {count} 次：放行 {pass} · 拦截 {block}（仅本机脱敏摘要）', 'Last {count}: {pass} passed · {block} blocked (local summary only)'],
+  'speech.speakerDiagEmpty': ['暂无判定记录（通话中自动记录最近 20 次脱敏摘要）', 'No records yet (keeps last 20 local summaries during calls)'],
+  'speech.speakerDiagShow': ['展开', 'Show'],
+  'speech.speakerDiagCopy': ['复制诊断', 'Copy diagnostics'],
+  'speech.speakerDiagCopied': ['已复制诊断', 'Copied'],
+  'speech.speakerDiagPass': ['放行', 'Pass'],
+  'speech.speakerDiagBlock': ['拦截', 'Blocked'],
 });

@@ -4,14 +4,20 @@ import { performance } from 'node:perf_hooks';
 import { CallAudioGate } from './call-audio';
 import {
   DEFAULT_SPEAKER_VERIFY_THRESHOLD,
+  LEGACY_V1_VERIFY_THRESHOLD,
+  SPEAKER_DIAGNOSTICS_MAX,
   SPEAKER_FRAME_SAMPLES,
   SPEAKER_MEL_BANDS,
   SPEAKER_SAMPLE_RATE,
   SpeakerVerifier,
   analyzeAudioFrame,
+  clearSpeakerVerifyDiagnostics,
   estimatePitchHz,
   enrollSpeakerProfile,
+  formatSpeakerVerifyDiagnostics,
+  getSpeakerVerifyDiagnostics,
   parseSpeakerProfile,
+  subscribeSpeakerVerifyDiagnostics,
 } from './speaker-profile';
 import {
   __resetHubSpeechApiForTest,
@@ -269,6 +275,97 @@ async function run() {
     const noPitch = exact.evaluate({ ...parsed!, f0Mean: 0 }, 0.1);
     ck('缺 F0 时即使频谱吻合也不能放行', !noPitch.verified && noPitch.reason === 'missing_pitch' && noPitch.score <= 0.5);
     ck('损坏 v2 不降级为旧模板', parseSpeakerProfile(JSON.stringify({ ...parsed, mfccStd: [] })) === null);
+
+    // #6918: Realistic continuous human speech (4 tones ±4 semitones + vowel shifts + pauses + 15dB noise)
+    // must pass 100% with zero chopped PCM on both v2 and legacy v1 profiles, while distinct speakers stay blocked.
+    const makeSyllable = (frames: number, f0Start: number, f0End: number, formants: readonly [number, number, number], amp = 3200) => {
+      const out = new Int16Array(SPEAKER_FRAME_SAMPLES * frames);
+      let phase = 0;
+      for (let i = 0; i < out.length; i++) {
+        const f0 = f0Start + ((f0End - f0Start) * i) / out.length;
+        phase += (2 * Math.PI * f0) / SPEAKER_SAMPLE_RATE;
+        const maxH = Math.floor(3300 / f0);
+        let s = 0, norm = 0;
+        for (let h = 1; h <= maxH; h++) {
+          const freq = h * f0;
+          let g = 0.03;
+          for (let fi = 0; fi < 3; fi++) g += (fi === 0 ? 1 : fi === 1 ? 0.72 : 0.45) / (1 + ((freq - formants[fi]) / 150) ** 2);
+          s += g * Math.sin(h * phase); norm += g;
+        }
+        out[i] = Math.max(-32767, Math.min(32767, Math.round((s / (norm || 1)) * amp * 2.4)));
+      }
+      return out;
+    };
+    const pause = new Int16Array(SPEAKER_FRAME_SAMPLES * 4);
+    const realEnroll = new Int16Array([
+      ...makeSyllable(40, 128, 132, [520, 1180, 2350]),
+      ...makeSyllable(40, 132, 125, [560, 1240, 2400]),
+      ...makeSyllable(40, 126, 135, [490, 1120, 2300]),
+      ...makeSyllable(40, 130, 128, [530, 1200, 2360]),
+    ]);
+    const realV2 = enrollSpeakerProfile([realEnroll])!;
+    const realV1 = parseSpeakerProfile(JSON.stringify({
+      version: 1, createdAt: 1, sampleFrames: realV2.sampleFrames,
+      f0Mean: realV2.f0Mean, f0Std: realV2.f0Std, melMean: realV2.melMean,
+    }))!;
+    const realUtterance = new Int16Array([
+      ...makeSyllable(12, 145, 165, [620, 1320, 2450]),
+      ...pause,
+      ...makeSyllable(12, 160, 112, [420, 1020, 2220]),
+      ...pause,
+      ...makeSyllable(14, 122, 108, [460, 1460, 2500]),
+      ...makeSyllable(14, 138, 152, [580, 1280, 2420]),
+      ...pause,
+      ...makeSyllable(16, 150, 125, [500, 1160, 2340]),
+    ]);
+    const realNoisy = (() => {
+      const wn = makeWhiteNoise(realUtterance.length / SPEAKER_FRAME_SAMPLES);
+      const eSig = realUtterance.reduce((s, v) => s + v * v, 0);
+      const eN = wn.reduce((s, v) => s + v * v, 0) || 1;
+      const g = Math.sqrt(eSig / eN) * 10 ** (-15 / 20);
+      return realUtterance.map((v, i) => Math.max(-32767, Math.min(32767, Math.round(v + g * wn[i]))));
+    })();
+    const runWindowed = (prof: typeof realV2 | typeof realV1, pcm: Int16Array) => {
+      const g = SpeakerVerifier.windowed(prof);
+      const out: number[] = [];
+      for (let i = 0; i < pcm.length; i += 640) g.push(pcm.subarray(i, i + 640), c => out.push(...c));
+      return { res: g.finish(c => out.push(...c)), out };
+    };
+    clearSpeakerVerifyDiagnostics();
+    let diagNotified = 0;
+    const offDiag = subscribeSpeakerVerifyDiagnostics(() => { diagNotified++; });
+    try {
+      const rV2 = runWindowed(realV2, realUtterance);
+      const rV2Noisy = runWindowed(realV2, realNoisy);
+      const rV1 = runWindowed(realV1, realUtterance);
+      const rStrangerOnV1 = runWindowed(realV1, makeVoicedSpeaker(40, 245, [760, 2050, 3050]));
+      ck('#6918 真人四声变调+多元音+清辅音停顿（v2）100% 放行且音频零切碎',
+        rV2.res.verified && !rV2.res.crosstalkDetected && rV2.out.length === realUtterance.length,
+        `${JSON.stringify(rV2.res)} out=${rV2.out.length}/${realUtterance.length}`);
+      ck('#6918 真人四声变调+15dB 轻噪（v2）稳定放行且音频零切碎',
+        rV2Noisy.res.verified && !rV2Noisy.res.crosstalkDetected && rV2Noisy.out.length === realNoisy.length,
+        `${JSON.stringify(rV2Noisy.res)}`);
+      ck('#6918 老 v1 模板取消 0.90 死线，本人日常变调语音平滑放行且异人仍拦截',
+        LEGACY_V1_VERIFY_THRESHOLD <= 0.68 && rV1.res.verified && rV1.out.length === realUtterance.length && !rStrangerOnV1.res.verified,
+        `v1=${JSON.stringify(rV1.res)} stranger=${JSON.stringify(rStrangerOnV1.res)}`);
+
+      for (let i = 0; i < SPEAKER_DIAGNOSTICS_MAX + 5; i++) runWindowed(realV2, realUtterance);
+      const diags = getSpeakerVerifyDiagnostics();
+      const formatted = formatSpeakerVerifyDiagnostics(diags);
+      ck('#6918 脱敏诊断环缓冲上限 20 条、字段齐全、触发订阅且无原始音频',
+        diags.length === SPEAKER_DIAGNOSTICS_MAX &&
+        diagNotified >= SPEAKER_DIAGNOSTICS_MAX &&
+        diags[0].profileVersion === 2 &&
+        diags[0].threshold === DEFAULT_SPEAKER_VERIFY_THRESHOLD &&
+        diags[0].profileF0Mean === realV2.f0Mean &&
+        formatted.includes('PASS reason=verified v2') &&
+        !formatted.includes('pcm'),
+        `len=${diags.length} notified=${diagNotified}`);
+      clearSpeakerVerifyDiagnostics();
+      ck('#6918 清除诊断环缓冲生效', getSpeakerVerifyDiagnostics().length === 0);
+    } finally {
+      offDiag();
+    }
   }
 
   console.log('# 3 性能预算验证：单帧 DSP + 声纹特征提取 < 0.5ms');
@@ -427,10 +524,14 @@ async function run() {
       c.echoCancellation === true && c.noiseSuppression === true && c.autoGainControl === true);
 
     const settingsSrc = read('./SpeechSettings.tsx');
-    ck('SpeechSettings.tsx 提供「只识别本人声音」开关与声纹录入/重录/清除入口且走 useVoiceRecorder',
+    ck('SpeechSettings.tsx 提供「只识别本人声音」开关、声纹录入/重录/清除、v1 温和提示与脱敏诊断折叠区',
       settingsSrc.includes('testID="speech-primary-speaker-toggle"') &&
       settingsSrc.includes('testID="speech-speaker-enroll"') &&
       settingsSrc.includes('testID="speech-speaker-clear"') &&
+      settingsSrc.includes('speech.speakerV1UpgradeHint') &&
+      settingsSrc.includes('testID="speech-speaker-diagnostics-toggle"') &&
+      settingsSrc.includes('testID="speech-speaker-diagnostics-panel"') &&
+      settingsSrc.includes('testID="speech-speaker-diagnostics-copy"') &&
       settingsSrc.includes('useVoiceRecorder()') &&
       settingsSrc.includes('enrollSpeakerProfile('));
 

@@ -10,7 +10,9 @@ import { toStreamPcm } from './voice-utterance';
 export const SPEAKER_SAMPLE_RATE = 16000;
 export const SPEAKER_FRAME_SAMPLES = 320; // 20 ms @ 16 kHz
 export const SPEAKER_MEL_BANDS = 13;
-export const DEFAULT_SPEAKER_VERIFY_THRESHOLD = 0.82;
+export const DEFAULT_SPEAKER_VERIFY_THRESHOLD = 0.68;
+export const LEGACY_V1_VERIFY_THRESHOLD = 0.65;
+export const SPEAKER_DIAGNOSTICS_MAX = 20;
 export const MIN_ENROLL_VOICED_FRAMES = 20; // >= 400 ms effective speech during 3-5s enrollment
 export const MIN_VERIFY_VOICED_FRAMES = 8;
 
@@ -52,6 +54,57 @@ export type SpeakerVerifyResult = {
   voicedFrames: number;
   f0Mean: number;
 };
+
+export type SpeakerVerifyDiagnostic = {
+  at: number;
+  profileVersion: 1 | 2;
+  verified: boolean;
+  reason: SpeakerVerifyResult['reason'];
+  score: number;
+  threshold: number;
+  f0Mean: number;
+  profileF0Mean: number;
+  voicedFrames: number;
+  ownerWindowRatio: number;
+  crosstalkDetected: boolean;
+};
+
+const verifyDiagnostics: SpeakerVerifyDiagnostic[] = [];
+const diagnosticListeners = new Set<() => void>();
+
+export function recordSpeakerVerifyDiagnostic(entry: SpeakerVerifyDiagnostic): void {
+  verifyDiagnostics.unshift(entry);
+  if (verifyDiagnostics.length > SPEAKER_DIAGNOSTICS_MAX) verifyDiagnostics.length = SPEAKER_DIAGNOSTICS_MAX;
+  for (const fn of diagnosticListeners) {
+    try { fn(); } catch { /* listener errors must not disrupt audio capture */ }
+  }
+}
+
+export function getSpeakerVerifyDiagnostics(): readonly SpeakerVerifyDiagnostic[] {
+  return verifyDiagnostics.slice();
+}
+
+export function clearSpeakerVerifyDiagnostics(): void {
+  if (!verifyDiagnostics.length) return;
+  verifyDiagnostics.length = 0;
+  for (const fn of diagnosticListeners) {
+    try { fn(); } catch { /* ignore */ }
+  }
+}
+
+export function subscribeSpeakerVerifyDiagnostics(listener: () => void): () => void {
+  diagnosticListeners.add(listener);
+  return () => { diagnosticListeners.delete(listener); };
+}
+
+export function formatSpeakerVerifyDiagnostics(entries: readonly SpeakerVerifyDiagnostic[] = verifyDiagnostics): string {
+  if (!entries.length) return 'speaker-verify: no records';
+  return entries.map(e => {
+    const ts = new Date(e.at).toISOString().slice(11, 19);
+    const verdict = e.verified ? 'PASS' : 'BLOCK';
+    return `${ts} ${verdict} reason=${e.reason} v${e.profileVersion} score=${e.score.toFixed(3)}/${e.threshold.toFixed(2)} f0=${e.f0Mean.toFixed(1)}/${e.profileF0Mean.toFixed(1)}Hz frames=${e.voicedFrames} ratio=${e.ownerWindowRatio.toFixed(2)} xtalk=${e.crosstalkDetected ? 1 : 0}`;
+  }).join('\n');
+}
 
 // ── Precomputed FFT & Mel Filterbank Tables (allocated once, zero per-frame GC) ──
 
@@ -309,8 +362,8 @@ export function compareSpeakerFeatures(
     const semitoneDiff = 12 * Math.abs(Math.log2(f0Mean / profile.f0Mean));
     const profileStdSemitones = profile.f0Std > 0
       ? (12 * profile.f0Std) / (profile.f0Mean * Math.LN2)
-      : 1.5;
-    const sigma = Math.max(1.5, Math.min(2.5, profileStdSemitones * 1.5));
+      : 1.9;
+    const sigma = Math.max(3.5, Math.min(5.0, profileStdSemitones * 2.0));
     const f0Sim = Math.exp(-0.5 * (semitoneDiff / sigma) ** 2);
     return clamp01(0.65 * melSim + 0.35 * f0Sim);
   }
@@ -447,14 +500,18 @@ export class SpeakerVerifier {
       let dist = 0, dot = 0, aa = 0, bb = 0;
       for (let k = 0; k < N; k++) {
         const a = this.mfccMean[k], b = profile.mfccMean[k];
-        dist += ((a - b) / Math.max(1.25, Math.min(4, profile.mfccStd[k]))) ** 2;
+        const denom = Math.max(1.6, Math.min(4.8, profile.mfccStd[k] * 1.4));
+        dist += ((a - b) / denom) ** 2;
         dot += a * b; aa += a * a; bb += b * b;
       }
-      const shape = Math.exp(-0.5 * (dist / N + ((this.centroidSum / this.f0Values.length - profile.centroidHz) / 400) ** 2
-        + ((this.slopeSum / this.f0Values.length - profile.slope) / 0.5) ** 2));
-      if (pitchOk) score = 0.45 * score + 0.35 * shape + 0.20 * clamp01(dot / Math.sqrt(aa * bb));
+      const centroidPenalty = 0.35 * ((this.centroidSum / this.f0Values.length - profile.centroidHz) / 900) ** 2;
+      const slopePenalty = 0.35 * ((this.slopeSum / this.f0Values.length - profile.slope) / 1.0) ** 2;
+      const shape = Math.exp(-0.5 * (dist / N + centroidPenalty + slopePenalty));
+      const mfccCos = aa > 0 && bb > 0 ? clamp01(dot / Math.sqrt(aa * bb)) : 0;
+      if (pitchOk) score = 0.45 * score + 0.30 * shape + 0.25 * mfccCos;
     }
-    const verified = pitchOk && score >= Math.max(threshold, profile.version === 1 ? 0.90 : 0);
+    const effectiveThreshold = profile.version === 1 ? Math.min(threshold, LEGACY_V1_VERIFY_THRESHOLD) : threshold;
+    const verified = pitchOk && score >= effectiveThreshold;
     return {
       verified,
       reason: verified ? 'verified' : !pitchOk ? 'missing_pitch' : 'mismatch',
@@ -495,77 +552,191 @@ function twoPitches(pcm: Int16Array, ownerHz: number): boolean {
   return second > 0.1 && second < 0.9 && Math.abs(Math.log2(recovered / ownerHz)) < 0.17;
 }
 
-const HOP = 8 * SPEAKER_FRAME_SAMPLES;
+const LONG_WINDOW_SAMPLES = 32 * SPEAKER_FRAME_SAMPLES; // 640 ms long window
+const LONG_HOP_SAMPLES = 16 * SPEAKER_FRAME_SAMPLES; // 320 ms slide hop
+const MAX_PENDING_AUDIO_SAMPLES = 30 * SPEAKER_SAMPLE_RATE;
+
 class WindowedSpeakerVerifier {
   private whole = new SpeakerVerifier();
-  private buffer = new Int16Array(2 * HOP);
-  private size = 0;
-  private history = false;
-  private owner = 0;
-  private active = 0;
-  private foreign = false;
+  private analysisBuf = new Int16Array(LONG_WINDOW_SAMPLES);
+  private analysisSize = 0;
+  private pendingAudio: Int16Array[] = [];
+  private pendingSamples = 0;
+  private ownerWindows = 0;
+  private activeWindows = 0;
+  private consecutiveForeign = 0;
+  private strongForeignWindows = 0;
   private seenOwner = false;
-  private mixed = false;
-  private allowed = false;
+  private crosstalk = false;
+  private allowInterimFlag = false;
   private closed = false;
-  constructor(private profile: SpeakerProfile, private score: (pcm: Int16Array, minFrames: number) => SpeakerVerifyResult) {}
+  private lastResult?: SpeakerVerifyResult;
+  private readonly effectiveThreshold: number;
+
+  constructor(private profile: SpeakerProfile, private score: (pcm: Int16Array, minFrames: number) => SpeakerVerifyResult) {
+    this.effectiveThreshold = profile.version === 1
+      ? Math.min(DEFAULT_SPEAKER_VERIFY_THRESHOLD, LEGACY_V1_VERIFY_THRESHOLD)
+      : DEFAULT_SPEAKER_VERIFY_THRESHOLD;
+  }
 
   get status() {
-    return { ownerWindowRatio: this.active ? this.owner / this.active : 0,
-      crosstalkDetected: this.mixed, allowInterim: this.allowed && !this.mixed };
+    return {
+      ownerWindowRatio: this.activeWindows ? this.ownerWindows / this.activeWindows : 0,
+      crosstalkDetected: this.crosstalk,
+      allowInterim: this.allowInterimFlag && !this.crosstalk,
+    };
+  }
+
+  private bufferPending(pcm: Int16Array) {
+    if (!pcm.length) return;
+    const copy = pcm.slice();
+    this.pendingAudio.push(copy);
+    this.pendingSamples += copy.length;
+    while (this.pendingSamples > MAX_PENDING_AUDIO_SAMPLES && this.pendingAudio.length > 1) {
+      const dropped = this.pendingAudio.shift()!;
+      this.pendingSamples -= dropped.length;
+    }
+  }
+
+  private flushPending(emit: (pcm: Int16Array) => void) {
+    if (!this.pendingAudio.length) return;
+    const batch = this.pendingAudio;
+    this.pendingAudio = [];
+    this.pendingSamples = 0;
+    for (const chunk of batch) emit(chunk);
+  }
+
+  private discardPending() {
+    this.pendingAudio = [];
+    this.pendingSamples = 0;
+  }
+
+  private countDualPitch(pcm: Int16Array): { hits: number; total: number } {
+    let hits = 0, total = 0;
+    for (let i = 0; i + 640 <= pcm.length; i += 640) {
+      total++;
+      if (twoPitches(pcm.subarray(i, i + 640), this.profile.f0Mean)) hits++;
+    }
+    return { hits, total };
   }
 
   push(pcm: Int16Array, emit: (approved: Int16Array) => void) {
-    if (this.closed || this.mixed) return;
+    if (this.closed || this.crosstalk || !pcm.length) return;
     this.whole.push(pcm);
-    for (let offset = 0; offset < pcm.length && !this.mixed;) {
-      const n = Math.min(this.buffer.length - this.size, pcm.length - offset);
-      this.buffer.set(pcm.subarray(offset, offset + n), this.size);
-      offset += n; this.size += n;
-      if (this.size === this.buffer.length) {
-        this.inspect(emit);
-        this.buffer.copyWithin(0, HOP); this.size = HOP; this.history = true;
+    for (let offset = 0; offset < pcm.length && !this.crosstalk;) {
+      const n = Math.min(LONG_WINDOW_SAMPLES - this.analysisSize, pcm.length - offset);
+      const slice = pcm.subarray(offset, offset + n);
+      this.bufferPending(slice);
+      this.analysisBuf.set(slice, this.analysisSize);
+      offset += n;
+      this.analysisSize += n;
+      if (this.analysisSize === LONG_WINDOW_SAMPLES) {
+        this.inspectLongWindow(emit);
+        this.analysisBuf.copyWithin(0, LONG_HOP_SAMPLES);
+        this.analysisSize = LONG_WINDOW_SAMPLES - LONG_HOP_SAMPLES;
       }
     }
   }
 
-  private inspect(emit: (pcm: Int16Array) => void) {
-    const window = this.buffer.subarray(0, this.size);
-    const fresh = window.subarray(this.history ? HOP : 0);
-    if (!fresh.length) return;
-    const context = this.score(window, MIN_VERIFY_VOICED_FRAMES);
-    this.allowed = false;
-    // Each new half must pass on its own, even when the previous half was strongly owner-like.
-    const approved: Int16Array[] = [];
-    for (let offset = 0; offset < fresh.length; offset += HOP) {
-      const hop = fresh.subarray(offset, offset + HOP);
-      const check = this.score(hop, 4);
-      let dual = 0;
-      for (let i = 0; i + 640 <= hop.length; i += 640) {
-        if (twoPitches(hop.subarray(i, i + 640), this.profile.f0Mean)) dual++;
-      }
-      if (dual >= 2) this.mixed = true;
-      // An uncertain hop is withheld, but only strong foreign evidence can latch the utterance.
-      if (check.reason === 'mismatch' && check.score < 0.60) this.foreign = true;
-      if (check.verified) { this.seenOwner = true; approved.push(hop); }
-      if (this.seenOwner && this.foreign) this.mixed = true;
+  private inspectLongWindow(emit: (pcm: Int16Array) => void) {
+    const winCheck = this.score(this.analysisBuf, MIN_VERIFY_VOICED_FRAMES);
+    const tail = this.analysisBuf.subarray(LONG_WINDOW_SAMPLES - LONG_HOP_SAMPLES);
+    const tailCheck = this.score(tail, MIN_VERIFY_VOICED_FRAMES);
+    const { hits: dualHits, total: dualTotal } = this.countDualPitch(this.analysisBuf);
+    const sustainedOverlap = dualTotal >= 8 && dualHits >= Math.max(6, Math.ceil(dualTotal * 0.35))
+      && (!winCheck.verified || winCheck.score < this.effectiveThreshold + 0.08);
+    if (sustainedOverlap) {
+      this.crosstalk = true;
+      this.allowInterimFlag = false;
+      this.discardPending();
+      return;
     }
-    if (context.voicedFrames || context.reason === 'missing_pitch') {
-      this.active++;
-      if (context.verified && approved.length && !this.mixed) this.owner++;
+
+    if (winCheck.voicedFrames >= MIN_VERIFY_VOICED_FRAMES || winCheck.reason === 'missing_pitch') {
+      this.activeWindows++;
     }
-    if (!context.verified || this.mixed) return;
-    for (const hop of approved) { this.allowed = true; emit(hop.slice()); }
+    const tailStrongForeign = tailCheck.reason === 'mismatch' && tailCheck.voicedFrames >= 10 && tailCheck.score < 0.48;
+    if (winCheck.verified && !tailStrongForeign) {
+      this.seenOwner = true;
+      this.ownerWindows++;
+      this.consecutiveForeign = 0;
+      this.allowInterimFlag = true;
+      this.flushPending(emit);
+      return;
+    }
+
+    this.allowInterimFlag = false;
+    const strongForeign = winCheck.reason === 'mismatch' && winCheck.voicedFrames >= 16 && winCheck.score < 0.48 && tailStrongForeign;
+    const moderateForeign = (winCheck.reason === 'mismatch' && winCheck.voicedFrames >= 12 && winCheck.score < 0.56) || tailStrongForeign;
+    if (strongForeign) {
+      this.strongForeignWindows++;
+      this.consecutiveForeign++;
+    } else if (moderateForeign) {
+      this.consecutiveForeign++;
+    } else {
+      // Unvoiced pause or brief vowel/tone variation: never discard buffered audio or latch crosstalk.
+      this.consecutiveForeign = 0;
+    }
+
+    if (this.seenOwner && (this.strongForeignWindows >= 1 || this.consecutiveForeign >= 2)) {
+      this.crosstalk = true;
+      this.discardPending();
+    }
   }
 
   finish(emit: (pcm: Int16Array) => void): SpeakerVerifyResult {
-    if (!this.closed && !this.mixed) this.inspect(emit);
+    if (this.closed && this.lastResult) return this.lastResult;
+    if (!this.crosstalk && this.analysisSize >= MIN_VERIFY_VOICED_FRAMES * SPEAKER_FRAME_SAMPLES) {
+      const tail = this.analysisBuf.subarray(0, this.analysisSize);
+      const tailCheck = this.score(tail, MIN_VERIFY_VOICED_FRAMES);
+      const { hits: dualHits, total: dualTotal } = this.countDualPitch(tail);
+      if (dualTotal >= 6 && dualHits >= Math.max(4, Math.ceil(dualTotal * 0.35)) && (!tailCheck.verified || tailCheck.score < this.effectiveThreshold + 0.08)) {
+        this.crosstalk = true;
+        this.discardPending();
+      } else if (this.seenOwner && tailCheck.reason === 'mismatch' && tailCheck.voicedFrames >= 12 && tailCheck.score < 0.48) {
+        this.strongForeignWindows++;
+        this.crosstalk = true;
+        this.discardPending();
+      }
+    }
     this.closed = true;
     const check = this.whole.evaluate(this.profile);
-    const { ownerWindowRatio, crosstalkDetected } = this.status;
-    const verified = check.verified && ownerWindowRatio >= 0.65 && !crosstalkDetected;
-    return { ...check, verified, ownerWindowRatio, crosstalkDetected,
-      reason: crosstalkDetected ? 'crosstalk' : verified ? 'verified' : check.verified ? 'mismatch' : check.reason };
+    const ownerWindowRatio = this.activeWindows
+      ? Math.round((this.ownerWindows / this.activeWindows) * 1000) / 1000
+      : (check.verified ? 1 : 0);
+    const windowOk = this.activeWindows === 0
+      || ownerWindowRatio >= 0.35
+      || (this.strongForeignWindows === 0 && check.score >= this.effectiveThreshold);
+    const verified = check.verified && !this.crosstalk && windowOk;
+    if (verified) {
+      this.allowInterimFlag = true;
+      this.flushPending(emit);
+    } else {
+      this.allowInterimFlag = false;
+      this.discardPending();
+    }
+    const result: SpeakerVerifyResult = {
+      ...check,
+      verified,
+      ownerWindowRatio,
+      crosstalkDetected: this.crosstalk,
+      reason: this.crosstalk ? 'crosstalk' : verified ? 'verified' : check.verified ? 'mismatch' : check.reason,
+    };
+    this.lastResult = result;
+    recordSpeakerVerifyDiagnostic({
+      at: Date.now(),
+      profileVersion: this.profile.version,
+      verified: result.verified,
+      reason: result.reason,
+      score: result.score,
+      threshold: this.effectiveThreshold,
+      f0Mean: result.f0Mean,
+      profileF0Mean: this.profile.f0Mean,
+      voicedFrames: result.voicedFrames,
+      ownerWindowRatio,
+      crosstalkDetected: this.crosstalk,
+    });
+    return result;
   }
 }
 
