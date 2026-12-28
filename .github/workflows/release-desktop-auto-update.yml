@@ -643,6 +643,13 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.820:
+            - 声纹识别兼容真人连续语音：修复开启「只识别本人声音」后本人语音被误拦截的问题。放宽真人四声语调与元音变化的评分容差，旧版声纹模板平滑兼容并提示可重新录入；改为长窗连续缓冲与整句综合判定，不再切碎或静默丢弃已说出的语音，同时保留对明显他人语音和串音的本地拦截。语音设置新增最近 20 次脱敏判定摘要与一键复制，便于排查问题（仅本机内存、无原始音频）。 / Speaker verification tuned for natural continuous speech: fixes false rejection of your own voice with "Recognize my voice only" enabled. Scoring tolerance now covers natural tonal pitch and vowel variation, legacy v1 templates remain compatible with a gentle re-enroll hint, and audio is evaluated in 640 ms windows plus the whole utterance without chopping or silently dropping speech, while clear other-speaker and crosstalk audio stays blocked locally. Speech settings adds the last 20 desensitized decisions with one-tap copy for troubleshooting (in-memory only, no raw audio).
+            - 浅色作战台更清楚：浅色界面下团队全景、工作卡与协作流向采用更高对比的配色与纸面网格；放大后的交接卡可继续查看记录，工作中的成员会显示可点击的任务卡并直达对应成员。同时优化窄屏下主题/全屏按钮与项目看板筛选条的布局。 / Clearer light-mode Studio: the team panorama, work cards and collaboration flows use higher-contrast light styling and a paper grid; zoomed handoff cards keep their record shortcut, and working members show clickable task cards that jump straight to the right person. Narrow layouts also place theme/fullscreen controls beside tabs and keep the project-board filter strip usable.
+            - 语音通话切后台更稳：切后台、锁屏、切换应用或最小化到托盘后继续通话，不再一离开前台就断开。修复回前台看门狗误判、桌面音频挂起/静音时误超时、切网时语音识别偶发失败不重试，并补齐 iOS/Android 原生音频恢复与麦克风瞬时错误自愈。 / More resilient background voice calls: leaving the app, locking the screen, switching apps or minimizing to the tray no longer drops the call immediately. Fixes foreground watchdog false timeouts, desktop suspended/muted capture false loss, adds one transient network retry for speech recognition, and restores iOS/Android native audio and transient microphone errors automatically.
+            - 通话中的任务与历史更清楚：桌面全屏通话右侧和手机抽屉共用同一任务面板，显示在办/排队数量、任务转交给谁或本节点、头像、状态与耗时；本人的任务可二次确认停止，未确认时行内提醒，已转交任务只提供查看对方会话。最近结束改为可折叠列表，取消与失败分开标记，缺失时间戳时不再显示持续增长的用时。 / Clearer tasks and history during calls: the desktop fullscreen rail and phone drawer now share one task panel showing running/queued counts, who a task is assigned to (or this node), avatars, state and timing; inbound tasks can be stopped after confirmation with an inline unconfirmed notice, while handed-off tasks only offer opening the other side's chat. Recent results collapse into a compact list that separates cancellations from failures and no longer shows an ever-growing timer when timestamps are missing.
+            - 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.
+
             What's new in 0.2.819:
             - 作战室深色对话配色修复：作战室切换到深色或浅色时，右侧内嵌对话、消息气泡、工具步骤卡、时间戳胶囊、进行中条、输入框与模型浮层跟随作战室主题，不再出现亮白或暗色失配；离开作战室后全局主题保持原状。 / Studio docked chat theme fix: switching Studio between dark and light now applies the Studio palette to the right-hand chat, message bubbles, tool-step cards, timestamp pills, running strips, composer and model overlays with no bright patches; leaving Studio keeps the global app theme unchanged.
             - 组织页近期大目标更快展开：进入有重点方向的部门时按需预读，展开、编辑与同步复用同一读取结果，减少重复请求和等待；保存时只提交实际改动的标题或正文，避免旧草稿覆盖他人更新，显式清空才清除对应内容。 / Faster organization goal details: entering a department with focus notes prefetches them, and expand, edit and sync share one read to reduce duplicate requests and waiting; saving sends only fields you changed so stale content cannot overwrite newer updates, while explicit clearing still clears that field.
@@ -2098,75 +2105,6 @@ jobs:
 
             What's new in 0.2.539:
             - 「组织」页点 Agent 行：直接打开它的节点页，落在「权限」，可以改权限模式、可以发给谁；左上「← 组织」返回，部门和搜索都还在。
-
-            What's new in 0.2.538:
-            - 一级栏「组织」整页重排：标题和页签一行，不再套第二层「组织管理」；整页不滚，部门树和 Agent 列表各自滚到窗口底。
-            - 部门可以折叠（会记住）；「未归属」置顶；部门列头有「+」新建部门，悬停部门出「⋯」菜单，不用先知道右键。
-            - Agent 行更紧凑：负责人放在右侧一列，头像角标显示是否在运行；悬停出「移动到…」，直接换部门。
-            - 底部「调整结构」「说明」两块收掉了，说明放到部门列底部。
-
-            What's new in 0.2.537:
-            - 侧栏「分组 · 部门」：子部门里的 agent 跟着缩进，子部门标题和组里的行用一条细竖线连起来，一眼看出归属。
-            - 桌面左侧一级栏新增「组织」（在 Hub 下面）：整页的组织与权限，⌘6 直达；设置 → 外观 →「左侧栏」可以单独开关任务、定时任务、消息、Hub 设置、组织。
-            - 账号页重排：当前账号是一张主色身份卡；其他账号按 Hub 分组，行里只写用户名和网络短码，不再每行重复 Hub 地址和整串网络 id。
-            - 任务左栏的父标签可以折叠，收起状态会记住；搜索标签时不受影响。
-            - 通知页：桌面不再显示手机端的通知诊断（那些「未运行」红字在桌面上是误报）；手机上诊断默认收起成一行结论。
-            - 手机「组织与权限」的页签条撑满一行、两段等宽，和下面的卡片对齐。
-
-            What's new in 0.2.536:
-            - 聊天框下方「模型 / 思考深度」：现在可以**同时换模型和换档位**，一次生效（以前同时改会失败）。深度读不到时如实显示「未知」，不再拿默认值冒充。
-            - 换档位只发必要的那个字段，老版本节点上也能改（以前在旧节点上会被判成「同时改两项」而拒绝）。
-            - 提示文案修正：只收到回执、还没读回到生效模型时，不再说「已切换」，改说「已接受，生效模型未确认」。
-
-            What's new in 0.2.535:
-            - 侧栏「分组 · 部门」按组织架构排：父部门在前，子部门缩进跟在下面、只写自己的名字（不再每行重复「TMAI /」），「未归属」放最后。
-
-            What's new in 0.2.534:
-            - 「关于」页重排：顶部是品牌头（图标 + ANet + 版本号），下面分成「更新 / 帮助与支持 / 排障」三组，不再是 8 行平铺。
-            - 桌面版版本号旁边现在显示真实系统名（macOS / Windows / Linux），以前在 Mac 上写的是「Web」。
-
-            What's new in 0.2.533:
-            - 设置「组织与权限 → 部门与 Agent」去掉了「军团 3D」：打开就是组织管理，不再有「查看/收起军团 3D」按钮和 3D 面板（管理员要求）。
-            - 部门树支持右键（触屏长按）：新建子部门 / 重命名 / 移动到… / 删除 / 新建根部门。没权限时不出菜单；有成员的部门删除会被挡住并说明原因。
-
-            What's new in 0.2.532:
-            - 修对话页消息一直「跳和闪」：节点发给别的节点的消息（比如最后一条）每次刷新都会先消失再出现，现在刷新时保持原样，读到新内容后再更新。
-            - 新建节点的确认页多了「所属部门」：只有一个可选部门时自动选好；兼任多个部门时不预选，由你挑；也可以「暂不分配」。需要 Hub 支持后才会出现。
-
-            What's new in 0.2.531:
-            - 设置里的「用户管理」和「Agent 组织架构」合成一个「组织与权限」：「部门与 Agent」页人人可看，管理员多一个「成员与权限」页。
-            - 「Hub 设置」从「通用」第一行挪到设置最下面单独一组，日常不再占眼。
-            - 没人用的「Agent 团队」「Agent 分组」在没有数据时不再显示。
-
-            What's new in 0.2.530:
-            - 聊天框「选模型」：不是 OpenCode V2 的节点（如 Claude Code）不再弹出整个搜索面板再报红字，改成一张说明卡：当前模型 + 为什么在聊天里切不了。
-            - OpenCode V2 节点打开模型列表不用再转圈等十几秒：先显示节点自己上报的清单，后台读到最新目录后自动刷新。
-
-            What's new in 0.2.528:
-            - 节点「管理权限」里，除了定时任务，现在也能给「任务看板」授权：能管整个网络、某个部门（含子部门）或指定节点。
-            - 如果连的是还没开放看板权限的服务器，这一项会显示「即将支持」并且点不动 —— 不会再点了才报错。
-
-            What's new in 0.2.527:
-            - 转发 agent 的回复时，不能再把它发回同一个会话（之前会看起来像「你自己说了一段 agent 的话」）；要转发给别的节点仍然可以。
-
-            What's new in 0.2.526:
-            - 对话页现在会显示本节点发给别的节点、以及对方回给它的内容（之前只显示发给它的那一半）。
-
-            What's new in 0.2.525:
-            - 修「停止」后界面仍显示「未确认」：之前回合其实已经停了，但客户端在等一个已经错过的状态翻转，一直显示「未确认」；现在按「点击那一刻」判断，真的停了就显示「已停止」，切到别的节点也会清掉残留提示。
-
-            What's new in 0.2.524:
-            - 「插话」现在会等你那句真的并入本轮才算成功：之前节点其实已经并入，界面却一直显示「未确认」。
-            - 回合刚好结束时点「插话」，不会再被悄悄当成普通消息发出去 —— 会明确告诉你「这一轮已结束，未插入」，草稿留着。
-            - 连点「插话」只发一条：之前等回执的那几秒里连点两次，节点会收到两条。
-
-            What's new in 0.2.523:
-            - 对话里的视频现在有「下载 / 保存视频」：播放前、播放中都能点，弹出系统分享面板，可以存到文件 / 相册或发给别的应用（之前在对话里播完就没有保存入口）。
-            - 「插话」成功的提示里带上你说的原话。
-
-            What's new in 0.2.522:
-            - 聊天框新增「插话」：一轮还在跑的时候，可以往正在跑的这一轮里直接塞一句（不会打断它、不用等它结束）。只有节点确认「已并入当前轮次」才显示成功；这一轮已经结束了就明确提示「未插入」，不会让你以为说了没反应。
-            - 顺带修一处观感：点「打断并发送」后状态栏不再闪一下。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
