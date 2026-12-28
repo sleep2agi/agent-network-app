@@ -27,7 +27,8 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
-import { colors, onThemeChange, radius, spacing } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing } from './theme';
+import { useChatTheme } from './chat-theme';
 import { ds } from './ui-scale';
 
 export const PALETTE_MAX_WIDTH = 560;
@@ -35,7 +36,7 @@ const SHEET_DISMISS_DY = 56;
 const SHEET_DISMISS_VY = 0.6;
 
 /** 每次都重新读 colors（主题是原地 mutate 的），兼容 5 套主题 × 浅深色。 */
-export const makePaletteStyles = () => {
+export const makePaletteStyles = (colors = appColors) => {
   const cardBorder = colors.floatingBorder && colors.floatingBorder !== 'transparent'
     ? colors.floatingBorder
     : colors.border;
@@ -204,7 +205,8 @@ export const makePaletteStyles = () => {
 function usePaletteStyles() {
   const [rev, setRev] = useState(0);
   useEffect(() => onThemeChange(() => setRev(n => n + 1)), []);
-  return useMemo(makePaletteStyles, [rev]);
+  const { colors } = useChatTheme();
+  return useMemo(() => makePaletteStyles(colors), [rev, colors]);
 }
 
 function useReduceMotion(): boolean {
@@ -422,6 +424,7 @@ export function PaletteSearch({ value, onChangeText, placeholder, accessibilityL
   autoFocus?: boolean;
 }) {
   const styles = usePaletteStyles();
+  const { colors } = useChatTheme();
   const { width } = useWindowDimensions();
   // #6151 D：手机端（< 560）不自动弹键盘；桌面保留原有自动聚焦。
   const effectiveAutoFocus = !!autoFocus && width >= 560;
@@ -486,6 +489,7 @@ export function PaletteRow({ testID, label, detail, current, active, disabled, o
   accessibilityLabel: string;
 }) {
   const styles = usePaletteStyles();
+  const { colors } = useChatTheme();
   return (
     <Pressable
       testID={testID}
@@ -506,6 +510,7 @@ export function PaletteRow({ testID, label, detail, current, active, disabled, o
 }
 
 export function PaletteLoading({ text, testID }: { text: string; testID: string }) {
+  const { colors } = useChatTheme();
   const styles = usePaletteStyles();
   return (
     <View style={styles.statusRow} testID={testID}>

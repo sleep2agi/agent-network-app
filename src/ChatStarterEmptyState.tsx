@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { composerDrafts } from './composer-drafts';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -7,7 +8,7 @@ import { useTranslation } from './i18n-react';
 import DialogFrame from './DialogFrame';
 import './i18n-guided-setup';
 import { starterActions, starterTaskForLanguage, type StarterAccess } from './first-chat-starter';
-import { colors, radius } from './theme';
+import { colors as appColors, radius } from './theme';
 
 interface ChatStarterEmptyStateProps {
   alias: string;
@@ -19,10 +20,11 @@ interface ChatStarterEmptyStateProps {
 }
 
 export function ChatStarterEmptyState({ alias, status, composing, access, onExample, onSendStarter }: ChatStarterEmptyStateProps) {
+  const { colors } = useChatTheme();
   const { language, t } = useTranslation();
   const [guide, setGuide] = useState(false);
   const [highlight, setHighlight] = useState('');
-  const s = useMemo(makeStyles, []);
+  const s = useMemo(() => makeStyles(colors), [colors]);
   const spec = starterTaskForLanguage(language, alias);
   const hydrated = useSyncExternalStore(composerDrafts.subscribe, composerDrafts.isHydrated, composerDrafts.isHydrated);
   const actions = starterActions(status, composing, access);
@@ -91,7 +93,7 @@ export function ChatStarterEmptyState({ alias, status, composing, access, onExam
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   container: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 52, paddingBottom: 38, alignItems: 'center', justifyContent: 'center' },
   help: { position: 'absolute', top: 6, right: 6, width: 44, height: 44, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   body: { width: '100%', maxWidth: 444, gap: 8, alignItems: 'center' },

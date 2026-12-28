@@ -1,3 +1,4 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { currentLanguage, t } from './i18n';
@@ -153,7 +154,7 @@ import { attachmentsFromFiles, filesFromTransfer, plusPressAction, transferHasFi
 import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, isDraftVideo, MAX_DRAFT_IMAGES, MAX_UPLOAD_BYTES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
 import { createUploadMemo, removeAttachmentAt, UPLOAD_CONCURRENCY, withUploadState, type UploadState } from './upload-queue';
 import type { UploadedFile } from './attach';
-import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { bubbleInk, MineBubble } from './bubble-ink';
 import { popoutHeaderCenterBalanceRight, popoutHeaderCentersIdentity, popoutHeaderChrome, type PopoutChrome } from './window-shell';
 import ChatForkPalette from './ChatForkPalette';
@@ -769,6 +770,8 @@ export const trimChatConversationCache = (keepConversations = 6): void => {
 };
 
 export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, studioDocked = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false, onOpenHubProviders }: Props) {
+  const { colors, mode: chatMode } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { language } = useTranslation();
   const showModelInfo = useShowModelInfo();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
@@ -6991,7 +6994,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               {({ pressed, hovered }: any) => {
                 const btn = resolveGrokPrimaryButtonColors(
                   colors,
-                  themeMode(),
+                  chatMode,
                   pressed ? 'pressed' : hovered ? 'hovered' : 'default',
                 );
                 return (
@@ -8723,6 +8726,7 @@ function MessageHoverActions({ side, styles, onCopy, onMore }: {
   onCopy: () => void;
   onMore: (at: { x: number; y: number }) => void;
 }) {
+  const { colors } = useChatTheme();
   const moreRef = useRef<any>(null);
   const more = () => {
     const r = moreRef.current?.getBoundingClientRect?.();
@@ -8744,7 +8748,7 @@ const HEADER_MORE_WIDTH = 36;
 
 // Bubble-chain layout comes from bubble-layout.ts (shared with DmChatScreen, run through Yoga by
 // bubble-layout.test.ts); this file adds the paint.
-const makeStyles = (B = bubbleLayout()) =>
+const makeStyles = (colors = appColors, mode = themeMode(), B = bubbleLayout()) =>
   StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -9081,7 +9085,7 @@ const makeStyles = (B = bubbleLayout()) =>
   },
   inputSurface: {
     position: 'absolute', top: spacing.xs, left: spacing.sm, right: spacing.sm,
-    borderRadius: radius.sheet, backgroundColor: themeMode() === 'dark' ? colors.rowActive : colors.inputBg,
+    borderRadius: radius.sheet, backgroundColor: mode === 'dark' ? colors.rowActive : colors.inputBg,
     borderWidth: 1, borderColor: 'transparent',
   },
   composerDivider: {
@@ -9236,7 +9240,8 @@ const makeStyles = (B = bubbleLayout()) =>
   },
 });
 
-let styles = makeStyles();
+const useStyles = chatStyles(({ colors, mode }) => makeStyles(colors, mode));
+let appStyles = makeStyles();
 onThemeChange(() => {
-  styles = makeStyles();
+  appStyles = makeStyles();
 });

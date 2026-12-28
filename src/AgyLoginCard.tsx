@@ -1,4 +1,5 @@
 // 登录只在节点声明 agy_login_capable 时可用。授权码经 Hub 转发给这台节点一次，不经过对话模型、不落日志。
+import { useChatTheme, chatStyles } from './chat-theme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -9,7 +10,7 @@ import type { AgyLoginDisplayState } from './chat-info-model';
 import { maskAgyAccount } from './agy-quota-model';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
-import { colors, onThemeChange, radius, spacing } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing } from './theme';
 import { elevated } from './elevation';
 import { Ionicons } from './icons';
 import RuntimeLogo from './RuntimeLogo';
@@ -26,6 +27,8 @@ function HubLoginHelp({ upgrade, onClose }: {
   upgrade: boolean;
   onClose: () => void;
 }) {
+  const { colors } = useChatTheme();
+  const s = useStyles(appStyles);
   const { t } = useTranslation();
   const [copied, setCopied] = useState<'command' | 'help' | 'failed' | null>(null);
   const issue = upgrade ? 'agy.login.upgrade' : 'agy.login.unavailable';
@@ -107,6 +110,8 @@ export default function AgyLoginCard({
   onClose?: () => void;
   onDone?: () => void;
 }) {
+  const { colors } = useChatTheme();
+  const s = useStyles(appStyles);
   const { t } = useTranslation();
   const safe = useModalSafePadding('fullScreen');
   const [internalOpen, setInternalOpen] = useState(false);
@@ -399,7 +404,7 @@ export default function AgyLoginCard({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   btn: { marginTop: spacing.sm, alignSelf: 'flex-start', paddingHorizontal: spacing.md, paddingVertical: 8, borderRadius: radius.control, backgroundColor: colors.subtleFill },
   btnText: { color: colors.text, fontSize: 13, fontWeight: '600' },
   pressed: { opacity: 0.68 },
@@ -442,5 +447,6 @@ const makeStyles = () => StyleSheet.create({
   privacy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   privacyText: { flexShrink: 1, fontSize: 12, lineHeight: 17, color: colors.textSecondary },
 });
-let s = makeStyles();
-onThemeChange(() => { s = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

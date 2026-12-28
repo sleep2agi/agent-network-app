@@ -149,7 +149,7 @@ check((app.match(/<DesktopWindowPin hidden=\{screen\.name === 'chat'\} \/>/g) ??
 // Panel: grouped list, ≥ 48 rows, tokens, safe area.
 check(/const ROW_MIN = Math\.max\(48, ds\(48\)\);/.test(panel) && /row: \{\s*minHeight: ROW_MIN,/.test(panel), 'rows ≥ 48 dp');
 check(!/['"]#[0-9a-fA-F]{3,8}['"]/.test(panel), 'panel colours come from theme tokens only');
-check(/const styles = useMemo\(makeStyles, \[\]\);/.test(panel), 'panel styles rebuilt on theme remount (not frozen at import)');
+check(panel.includes('useMemo(() => makeStyles(colors, chatMode), [colors, chatMode])'), 'panel rebuilds styles when the chat palette or mode changes without remounting');
 check(/<View style=\{\[styles\.page, safe\]\}/.test(panel) && /const safe = useModalSafePadding\('fullScreen'\);/.test(panel), 'phone page applies the modal safe padding');
 check(/from '\.\/ui-text'/.test(panel) && !/Text[^]*from 'react-native'/.test(panel.split('\n').find(l => l.includes("from 'react-native'")) ?? ''), 'panel text goes through the ui-text wrapper');
 check(/history\.pushState\([\s\S]*?anetChatInfo: true/.test(panel) && /addEventListener\('popstate', onPop\)/.test(panel), 'phone page (web): history back closes it');

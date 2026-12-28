@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { ParallelSessions } from './ParallelSessions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -13,7 +14,7 @@ import { SessionId } from './TaskSessionId';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import { colors, radius, spacing, type as size, weight } from './theme';
+import { radius, spacing, type as size, weight } from './theme';
 import './i18n-chat-only-me';
 
 type Props = MyTaskScope & {
@@ -24,7 +25,7 @@ type Props = MyTaskScope & {
   onLocate: (id: string) => void;
 };
 
-function tone(state: MyTask['state']) {
+function tone(state: MyTask['state'], colors: ReturnType<typeof useChatTheme>['colors']) {
   if (state === 'running') return colors.running;
   if (state === 'failed') return colors.failed;
   if (state === 'queued' || state === 'waiting' || state === 'held') return colors.accent;
@@ -32,6 +33,7 @@ function tone(state: MyTask['state']) {
 }
 
 export function ChatMyTasks({ cfg, messages, slots, hasOlder, alias, network, nodeId, currentUsername, currentUserId, onLocate, readConfig, open, setOpen }: Props) {
+  const { colors } = useChatTheme();
   const { t, language } = useTranslation();
   const { height } = useWindowDimensions();
   const [details, setDetails] = useState<string | null>(null);
@@ -100,7 +102,7 @@ export function ChatMyTasks({ cfg, messages, slots, hasOlder, alias, network, no
           const update = taskUpdate(item, clock, language);
           const phase = live && slots.find(slot => slot.row?.taskId === row.taskId)?.phase;
           const check = phase === 'verifying' || phase === 'repairing';
-          const color = check ? (phase === 'verifying' ? colors.broadcast : colors.blocked) : tone(state);
+          const color = check ? (phase === 'verifying' ? colors.broadcast : colors.blocked) : tone(state, colors);
           const status = t(check ? 'parallel.' + phase : 'chat.myTasks.' + states[index]);
           const steps = live && row.stepCount && row.stepCount > 0 ? t('parallel.steps', { n: row.stepCount }) : '';
           const progress = [check ? '' : update.now, steps, update.next].filter(Boolean).join(' · ');

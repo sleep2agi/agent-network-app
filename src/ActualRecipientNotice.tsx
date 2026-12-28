@@ -1,8 +1,9 @@
+import { useChatTheme } from './chat-theme';
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import { Text } from './ui-text';
 import { ACTUAL_NOTICE_A11Y, NOTICE_AUTO_DISMISS_MS, noticePalette, type SendNotice } from './actual-recipient';
-import { onThemeChange, spacing, themeMode, radius } from './theme';
+import { onThemeChange, spacing, radius } from './theme';
 
 /**
  * 一条自动消失的居中提示,只在**值得打断**的时候出现(排队 / Hub 改投了别的
@@ -18,7 +19,8 @@ export default function ActualRecipientNotice({
   notice: SendNotice;
   onDismiss?: () => void;
 }) {
-  const palette = noticePalette(notice.kind, themeMode() === 'light' ? 'light' : 'dark');
+  const { mode: chatMode } = useChatTheme();
+  const palette = noticePalette(notice.kind, chatMode === 'light' ? 'light' : 'dark');
   const opacity = useRef(new Animated.Value(0)).current;
 
   // 每换一条提示重新计时:连发两条时,第二条不该继承第一条剩下的时间。

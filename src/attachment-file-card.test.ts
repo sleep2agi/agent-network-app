@@ -157,7 +157,7 @@ assert.ok(card.includes('<ActivityIndicator') && card.includes("status === 'uplo
 assert.ok(card.includes('progress?: string') && card.includes('{progress ?') && !/percent|Math\.round\(.*100/.test(card), 'card renders a caller-supplied progress string only (no fabricated numbers)');
 assert.ok(card.includes('backgroundColor: colors.card') && card.includes('color: colors.text'));
 assert.ok(card.includes('useTranslation()') && card.includes('t(fileStatusKey[status])'), 'file cards resolve current language reactively');
-assert.ok(card.includes('<Ionicons name={file.icon}') && card.includes('file.badge') && card.includes("themeMode() === 'dark'"), 'file cards render vector icon + format badge with light/dark palette');
+assert.ok(card.includes('<Ionicons name={file.icon}') && card.includes('file.badge') && card.includes('mode: chatMode } = useChatTheme()') && card.includes("chatMode === 'dark'"), 'file cards render vector icon + format badge with scoped light/dark palette');
 assert.ok(!card.includes('foldCut'), 'legacy CSS dog-ear fold hack is removed');
 assert.ok(desktop.indexOf('busy.current = true') < desktop.indexOf('await chooseSavePath(name)'));
 assert.ok(!desktop.includes('openPath') && !desktop.includes('shell'));

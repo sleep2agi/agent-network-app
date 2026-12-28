@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { View } from 'react-native';
 import { Text } from './ui-text';
 import { t } from './i18n';
@@ -8,7 +9,7 @@ import type { HubTask } from './api';
 import { taskExecutionState, type TaskDiagnostic } from './task-execution';
 import { resolveChatWaitingState } from './chat-waiting-stage';
 import { stripInternalProcessJargon } from './chat-process';
-import { colors, spacing } from './theme';
+import { spacing } from './theme';
 import { parseHubTime } from './time';
 import { Ionicons } from './icons';
 
@@ -34,6 +35,7 @@ export default function TaskExecutionNotice({
   hasEarlierActiveTask?: boolean;
   nowMs?: number;
 }) {
+  const { colors } = useChatTheme();
   useTranslation();
 
   if (chatMode) {

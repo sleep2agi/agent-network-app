@@ -1,7 +1,8 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { ActivityIndicator, Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, themeMode, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, weight } from './theme';
 import { filePresentation, fileStatusKey, formatFileSize, type FileCardStatus } from './attachment-file-model';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
@@ -12,9 +13,11 @@ export default function AttachmentFileCard({ name, mime, size, status = 'ready',
   progress?: string;
   onPress?: (event: GestureResponderEvent) => void; testID?: string;
 }) {
+  const { colors, mode: chatMode } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
   const file = filePresentation(name, mime);
-  const isDark = themeMode() === 'dark';
+  const isDark = chatMode === 'dark';
   const ink = isDark ? file.darkColor : file.color;
   const iconBg = `${ink}${isDark ? '1c' : '12'}`;
   const iconBorder = `${ink}${isDark ? '36' : '26'}`;
@@ -55,7 +58,7 @@ export default function AttachmentFileCard({ name, mime, size, status = 'ready',
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   card: { width: 300, maxWidth: '100%', alignSelf: 'flex-start', marginTop: 6, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, overflow: 'hidden' },
   pressed: { opacity: 0.8 },
   body: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 14, minHeight: 82 },
@@ -72,5 +75,6 @@ const makeStyles = () => StyleSheet.create({
   footerText: { color: colors.textMuted, fontSize: 11, lineHeight: 16 },
   error: { color: colors.failed },
 });
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

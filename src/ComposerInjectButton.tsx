@@ -6,12 +6,13 @@
 //   · 打断并发送    → 停下，再以新指令开新一轮
 //   · 插话（这里）  → 不停，把内容并入当前轮
 // 三者互不兜底：插话失败不会自动改成打断，也不会自动降级成普通发送（那会让用户以为插进去了）。
+import { useChatTheme } from './chat-theme';
 import { Pressable } from 'react-native';
 import { Text } from './ui-text';
 
 import { Ionicons } from './icons';
 import { t } from './i18n';
-import { colors, spacing } from './theme';
+import { spacing } from './theme';
 import { ds } from './ui-scale';
 
 export default function ComposerInjectButton(props: {
@@ -20,6 +21,7 @@ export default function ComposerInjectButton(props: {
   compact?: boolean;
   onPress: () => void;
 }) {
+  const { colors } = useChatTheme();
   const { enabled, desktop = false, onPress } = props;
   if (!enabled) return null;
   return (

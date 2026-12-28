@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { fetchTaskInspection, type HubConfig } from './api';
@@ -8,13 +9,14 @@ import { t } from './i18n';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-tasks';
-import { colors, radius } from './theme';
+import { radius } from './theme';
 
 type Snapshot = { state: TaskExecutionState; at: string; disconnected: boolean };
 
 // Only the latest waiting message has this action. No request on mount or poll.
 // A change of account, task or stage remounts the component, discarding old reads.
 export default function ChatReceiptCheck({ cfg, taskId }: { cfg: HubConfig; taskId: string }) {
+  const { colors } = useChatTheme();
   useTranslation();
   const pending = useRef(false);
   const [status, setStatus] = useState<Snapshot | 'loading' | 'error' | null>(null);

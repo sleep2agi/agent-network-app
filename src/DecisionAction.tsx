@@ -1,9 +1,10 @@
+import { useChatTheme } from './chat-theme';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { HubConfig } from './api';
 import { Text } from './ui-text';
-import { colors, radius } from './theme';
+import { radius } from './theme';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { Hint, PluginButton, PluginInput, PluginSheet, failureText } from './DecisionPluginPanel';
@@ -18,6 +19,7 @@ type Props = {
 };
 
 export default function DecisionAction(props: Props) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const [open, show] = useState(false);
   if (!props.active.features[props.scene] || (!props.text.trim() && props.scene !== 'review')) return null;
@@ -33,6 +35,7 @@ export default function DecisionAction(props: Props) {
 }
 
 function Suggestion({ cfg, active, scene, text, evidence, exclude, projectId, groupId, close, verifyCandidate, useCandidate }: Props & { close: () => void }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const [excerpt, setExcerpt] = useState(text.slice(0, 1200));
   const [proof, setProof] = useState(evidence?.slice(0, 1200) ?? '');

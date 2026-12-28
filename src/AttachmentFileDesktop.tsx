@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Text } from './ui-text';
@@ -38,6 +39,7 @@ export default function AttachmentFileDesktop({
   localOnly?: boolean;
   hasHubCopy?: boolean;
 }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const linkInk = useBubbleInk('link');
   const busy = useRef(false);

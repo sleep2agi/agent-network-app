@@ -6,6 +6,7 @@
 //  - 手机：顶角 20（radius.sheet）、内距 16、安全区上方收尾、最大可用高 75%、单列行高 ≥48；
 //  - 桌面：贴触发器上方 8、宽 256、圆角 12（radius.control）、行高 ≥44、距视口边缘 ≥12；
 //  - 选项带 selected 语义、唯一勾选、桌面 ↑↓ / Enter / Esc 键盘导航、2px 焦点环、减动效即时收起。
+import { useChatTheme } from './chat-theme';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -22,7 +23,7 @@ import {
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { t } from './i18n';
-import { colors, radius } from './theme';
+import { colors as appColors, radius } from './theme';
 import { elevated } from './elevation';
 import { useModalSafePadding } from './safe-area-runtime';
 import { composerVariantOptionMeta, composerVariantValueLabel } from './composer-model-label';
@@ -118,10 +119,11 @@ export default function ComposerVariantPicker({
   onRefresh,
   onClose,
 }: ComposerVariantPickerProps) {
+  const { colors } = useChatTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const safe = useModalSafePadding('fullScreen');
   const reducedMotion = usePrefersReducedMotion();
-  const styles = makeStyles();
+  const styles = makeStyles(colors);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [closeFocused, setCloseFocused] = useState(false);
   const closeRef = useRef(onClose);
@@ -485,7 +487,7 @@ export default function ComposerVariantPicker({
   );
 }
 
-const makeStyles = () => ({
+const makeStyles = (colors = appColors) => ({
   desktopModalRoot: {
     flex: 1,
     position: 'relative' as const,

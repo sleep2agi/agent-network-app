@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { Ionicons } from './icons';
@@ -6,7 +7,7 @@ import { currentLanguage, t } from './i18n';
 import { uiScale } from './ui-scale';
 import './i18n-chat';
 import { useTranslation } from './i18n-react';
-import { colors, radius, spacing, weight } from './theme';
+import { radius, spacing, weight } from './theme';
 import type { ChatProviderErrorDiagnosis } from './chat-provider-error';
 
 const icons = {
@@ -30,6 +31,7 @@ type Props = {
 export default function ChatProviderNotice({
   diagnosis, testID, availableWidth, onSwitchModel, onOpenProviders, onOpenNodeSettings, children,
 }: Props) {
+  const { colors } = useChatTheme();
   useTranslation();
   const [expanded, setExpanded] = useState(false);
   const title = t(diagnosis.titleKey);

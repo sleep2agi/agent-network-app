@@ -1,3 +1,4 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { downloadEta, formatEta, videoProgressLabel } from './download-eta';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
@@ -21,7 +22,7 @@ import AttachmentTextPreview, { TextPreviewLink } from './AttachmentTextPreview'
 import { isTextPreviewable } from './attachment-file-model';
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
-import { colors, onThemeChange, spacing, radius } from './theme';
+import { colors as appColors, onThemeChange, spacing, radius } from './theme';
 import { useBubbleInk } from './bubble-ink';
 import { useTranslation } from './i18n-react';
 import { appFetch } from './app-fetch';
@@ -153,6 +154,8 @@ export function AttachmentFile({
   label?: string;
   size?: number;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
   const ink = useBubbleInk('link');
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -203,6 +206,7 @@ export function AttachmentFile({
 }
 
 function VideoFrame({ uri }: { uri: string }) {
+  const styles = useStyles(appStyles);
   const player = useVideoPlayer(uri, p => {
     p.loop = false;
   });
@@ -232,6 +236,8 @@ export function AuthedVideo({
   serverUrl: string;
   token: string;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
   // admin 2026-11-18：切会话后下载继续在后台跑，回来时直接是进度或已下好的视频（download-jobs 任务表）。
   const job = useDownloadJob(nativeJobKey(serverUrl, token, fileId));
@@ -304,6 +310,8 @@ export default function AuthedThumb({
   /** 撑满父容器方格(width/height 100%,cover 居中裁切),用于聊天搜索「图片/视频」网格。 */
   fill?: boolean;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const [uri, setUri] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -360,7 +368,7 @@ export default function AuthedThumb({
   );
 }
 
-const makeStyles = () =>
+const makeStyles = (colors = appColors) =>
   StyleSheet.create({
   thumb: {
     width: 180,
@@ -414,9 +422,10 @@ const makeStyles = () =>
   videoHint: { color: colors.textMuted, fontSize: 11, marginTop: 4 },
 });
 
-let styles = makeStyles();
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
 onThemeChange(() => {
-  styles = makeStyles();
+  appStyles = makeStyles();
 });
 
 /** 设备侧一次性清理：见 attach-download.ts 里 purgeLegacyAttachmentCacheWith

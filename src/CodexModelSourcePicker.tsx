@@ -13,6 +13,7 @@
 //     Enter/Space select, Esc close + restore trigger focus (fallback to composer model trigger).
 //   - 10-theme WCAG 2.1 contrast: text/status ≥ 4.5:1 & opacity 1; icons/spinner/2px focus ring ≥ 3:1.
 //   - Explicit testIDs on every icon and status control for real DOM contrast & layout verification.
+import { useChatTheme } from './chat-theme';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -27,7 +28,7 @@ import {
 } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing, weight } from './theme';
 import { elevated } from './elevation';
 import { uiScale } from './ui-scale';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -240,6 +241,7 @@ export function CodexQuotaFallbackBar({
   onPress,
   testID = 'codex-quota-fallback-bar',
 }: CodexQuotaFallbackBarProps) {
+  const { colors } = useChatTheme();
   const [, setThemeTick] = useState(0);
   const [kbFocused, setKbFocused] = useState(false);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
@@ -418,11 +420,12 @@ export default function CodexModelSourcePicker({
   onClose,
   returnFocusSelector,
 }: CodexModelSourcePickerProps) {
+  const { colors } = useChatTheme();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const safe = useModalSafePadding('fullScreen');
-  const styles = useMemo(makeStyles, [colors.bg, colors.card, colors.border, colors.text]);
+  const styles = useMemo(() => makeStyles(colors), [colors, colors.bg, colors.card, colors.border, colors.text]);
 
   const scopeKey = useMemo(() => codexModelSourceScopeKey(cfg, nodeId), [cfg, nodeId]);
   const switchState = useCodexSourceSwitchState(scopeKey);
@@ -1440,6 +1443,7 @@ export function CodexModelSourceRowCard({
   onRefreshStatus,
   testID = 'node-model-source',
 }: CodexModelSourceRowCardProps) {
+  const { colors } = useChatTheme();
   const [, setThemeTick] = useState(0);
   const [kbFocused, setKbFocused] = useState(false);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
@@ -1668,7 +1672,7 @@ export function CodexModelSourceRowCard({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   desktopBackdrop: {
     flex: 1,
     justifyContent: 'center',

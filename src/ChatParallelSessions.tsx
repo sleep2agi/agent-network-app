@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { shadowOnly } from './elevation';
@@ -8,7 +9,7 @@ import { parallelRadioKeys } from './ParallelSessions';
 import { ChatWorkList } from './ChatWorkList';
 import type { ChatWork } from './chat-work';
 import { sessionOccupancy, type AttachmentChoice, type ParallelTarget, type SessionCapacity } from './parallel-sessions';
-import { colors, radius, spacing, themeMode, type as size, weight } from './theme';
+import { radius, spacing, type as size, weight } from './theme';
 import { uiScale } from './ui-scale';
 import { Text } from './ui-text';
 import { usePoll } from './usePoll';
@@ -41,6 +42,7 @@ const keepDraftFocus = Platform.OS === 'web' ? {
 // A one-message choice, separate from the node's restart-required settings.
 export function ChatParallelSessions({ state, work, fetchedAt, stale, active, busy, open, setOpen,
   mobileWidth, roomHeight, onHeightChange, refresh, target, attachmentChoice, onChoose, onLocate }: Props) {
+  const { colors, mode: chatMode } = useChatTheme();
   const { t } = useTranslation();
   useEffect(() => () => onHeightChange?.(0), [onHeightChange]);
   const mobile = mobileWidth !== undefined;
@@ -76,7 +78,7 @@ export function ChatParallelSessions({ state, work, fetchedAt, stale, active, bu
     : state.waiting ? t('parallel.waiting', { n: state.waiting }) : t('parallel.noWork');
   // In dark themes the card and track are almost the same shade, and there
   // is no raised shadow. Use the lighter surface edge for the selected tab.
-  const selectedFill = !mobile ? colors.tonalBg : themeMode() === 'dark' ? colors.floatingBorder : colors.card;
+  const selectedFill = !mobile ? colors.tonalBg : chatMode === 'dark' ? colors.floatingBorder : colors.card;
   const small = { fontSize: size.small, lineHeight: 18, color: colors.textSecondary } as const;
   const emphasis = { ...small, fontWeight: weight.strong, color: colors.text } as const;
   return <View testID="composer-parallel" onLayout={e => {

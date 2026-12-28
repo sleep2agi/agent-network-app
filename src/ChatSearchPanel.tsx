@@ -1,4 +1,5 @@
 // #6038 — 飞书同款聊天搜索多 Tab 面板（消息 / 文件 / 图片视频 / 链接 + 轻量筛选 + 高密度文件卡直查）。
+import { useChatTheme, chatStyles } from './chat-theme';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   ActivityIndicator,
@@ -13,7 +14,7 @@ import {
 import { Text, TextInput } from './ui-text';
 import { openExternal } from './open-external';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, themeMode, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing, weight } from './theme';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import type { HubConfig } from './api';
@@ -105,6 +106,8 @@ function SearchFileCardRow({
   language: 'zh' | 'en';
   onLocate: () => void;
 }) {
+  const { colors, mode: chatMode } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
   const busy = useRef(false);
   const [localNote, setLocalNote] = useState<string | null>(null);
@@ -192,7 +195,7 @@ function SearchFileCardRow({
     }
   };
 
-  const isDark = themeMode() === 'dark';
+  const isDark = chatMode === 'dark';
   const sizeLabel = formatFileSize(item.size);
   const dateLabel = formatSearchItemDate(item.createdAt, Date.now(), language);
   const metaLine = [sizeLabel, item.senderName, dateLabel].filter(Boolean).join(' · ');
@@ -308,6 +311,8 @@ export default function ChatSearchPanel({
   onOpenImageViewer,
   renderSearchHitMeta,
 }: ChatSearchPanelProps) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t, language } = useTranslation();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
@@ -911,7 +916,7 @@ export default function ChatSearchPanel({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   panel: {
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -1244,5 +1249,6 @@ const makeStyles = () => StyleSheet.create({
   },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

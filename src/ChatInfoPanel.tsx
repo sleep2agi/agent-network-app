@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { AppSwitch } from './AppSwitch';
 // 聊天信息:会话页右上角「⋯」打开。行的取舍在 chat-info-model.ts,这里只画。
 //
@@ -19,7 +20,7 @@ import { computeProfilePopoverPosition, type ProfileCardAnchorRect } from './pro
 import MobileWindowGlow from './MobileWindowGlow';
 import { mobileGlowActive } from './glow-mode';
 import { useModalSafePadding } from './safe-area-runtime';
-import { colors, radius, spacing, themeMode, type, weight } from './theme';
+import { colors as appColors, radius, spacing, themeMode, type, weight } from './theme';
 import { ds, uiScale } from './ui-scale';
 import {
   chatInfoDrawerWidth,
@@ -204,9 +205,10 @@ export default function ChatInfoPanel({
   /** True when a child modal (e.g. GrokLoginModal) sits above ChatInfoPanel so Esc / outside clicks never dismiss the panel underneath. */
   suppressDismiss?: boolean;
 }) {
+  const { colors, mode: chatMode } = useChatTheme();
   const safe = useModalSafePadding('fullScreen');
   const { t } = useTranslation();
-  const styles = useMemo(makeStyles, []);
+  const styles = useMemo(() => makeStyles(colors, chatMode), [colors, chatMode]);
   const suppressDismissRef = useRef(!!suppressDismiss);
   suppressDismissRef.current = !!suppressDismiss;
   const onClose = () => { if (!suppressDismissRef.current) onCloseProp(); };
@@ -658,6 +660,7 @@ function SenderAction({ testID, icon, label, onPress, styles }: {
   label: string;
   onPress: () => void;
 }) {
+  const { colors } = useChatTheme();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
       style={({ pressed }) => [styles.senderAction, WEB_PRESSABLE_RESET, pressed && styles.pressed]}>
@@ -684,6 +687,7 @@ function Row({
   styles: ReturnType<typeof makeStyles>;
   onRow: (row: ChatInfoRow) => void;
 }) {
+  const { colors } = useChatTheme();
   const testID = chatInfoRowTestId(row.key);
   const { t } = useTranslation();
   const label = row.kind === 'profile' ? row.label : t(`chat.info.${row.key}`);
@@ -846,7 +850,7 @@ function Row({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors, mode = themeMode()) => StyleSheet.create({
   webGlowShell: { flex: 1 },
   drawerRoot: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 50, flexDirection: 'row' },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.28)' },
@@ -884,7 +888,7 @@ const makeStyles = () => StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    ...(themeMode() === 'light' ? shadowOnly('raised') : null),
+    ...(mode === 'light' ? shadowOnly('raised') : null),
   },
   backSpacer: { width: 36, height: 36 },
   headerTitle: {
@@ -960,7 +964,7 @@ const makeStyles = () => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     overflow: 'hidden',
-    ...(themeMode() === 'light' ? shadowOnly('raised') : null),
+    ...(mode === 'light' ? shadowOnly('raised') : null),
   },
   row: {
     minHeight: ROW_MIN,
@@ -994,7 +998,7 @@ const makeStyles = () => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     overflow: 'hidden',
-    ...(themeMode() === 'light' ? shadowOnly('raised') : null),
+    ...(mode === 'light' ? shadowOnly('raised') : null),
   },
   insetRow: {
     minHeight: ROW_MIN,

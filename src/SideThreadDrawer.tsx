@@ -1,3 +1,4 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, FlatList, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
@@ -27,7 +28,7 @@ import {
 } from './side-thread-model';
 import { createSideThreadActionController } from './side-thread-action-controller';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
-import { colors, onThemeChange, spacing, radius } from './theme';
+import { colors as appColors, onThemeChange, spacing, radius } from './theme';
 import { createSideThreadScopeGate } from './side-thread-scope-gate';
 import { elevated, buttonStyle, buttonTextStyle } from './elevation';
 
@@ -65,7 +66,7 @@ const capabilityFailure = (error: unknown): CapabilityView => {
   return { kind: 'error', detail: error instanceof Error ? error.message : '无法检查 BTW 能力' };
 };
 
-const stateColor = (state: SideThreadCard['state']) => {
+const stateColor = (state: SideThreadCard['state'], colors: typeof appColors) => {
   if (state === 'failed') return colors.failed;
   if (state === 'reconciling') return colors.blocked;
   if (state === 'running' || state === 'creating' || state === 'succeeded') return colors.running;
@@ -81,6 +82,8 @@ const recordsForScope = (
   record.boundary.turnId === scope.boundary.turnId) : [];
 
 export default function SideThreadDrawer({ cfg, alias, desktop, launch, scope, restoreFocusRef }: Props) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   // Own window (safe-area rule 2). Bottom sheet on phones (overlay: top 0 — it never reaches the
   // status bar); the panel, not the scrim, pads bottom / sides so the scrim still dims edge to edge.
   const safe = useModalSafePadding('overlay');
@@ -301,7 +304,7 @@ export default function SideThreadDrawer({ cfg, alias, desktop, launch, scope, r
       >
         <View style={styles.cardHeader}>
           <Text style={styles.badge}>BTW</Text>
-          <Text accessibilityLiveRegion="polite" style={[styles.state, { color: stateColor(card.state) }]}>{SIDE_THREAD_STATE_LABELS[card.state]}</Text>
+          <Text accessibilityLiveRegion="polite" style={[styles.state, { color: stateColor(card.state, colors) }]}>{SIDE_THREAD_STATE_LABELS[card.state]}</Text>
           {card.pendingAction ? <ActivityIndicator size="small" color={colors.accent} /> : null}
         </View>
         <Text style={styles.prompt}>{card.question}</Text>
@@ -430,6 +433,8 @@ export default function SideThreadDrawer({ cfg, alias, desktop, launch, scope, r
 }
 
 function Action({ label, onPress, danger, muted }: { label: string; onPress: () => void; danger?: boolean; muted?: boolean }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => [styles.action, pressed && { opacity: 0.65 }]} onPress={onPress}>
       <Text style={[styles.actionText, danger && { color: colors.failed }, muted && { color: colors.textMuted }]}>{label}</Text>
@@ -437,7 +442,7 @@ function Action({ label, onPress, danger, muted }: { label: string; onPress: () 
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end' },
   desktopBackdrop: { alignItems: 'flex-end' },
   panel: { backgroundColor: colors.bg },
@@ -477,5 +482,6 @@ const makeStyles = () => StyleSheet.create({
   actionText: { color: colors.accent, fontSize: 12, fontWeight: '600' },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

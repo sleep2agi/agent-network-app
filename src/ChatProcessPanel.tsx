@@ -6,6 +6,7 @@
 // - 展开内容：思考文字弱色；工具调用每个占一行（名称、状态、耗时，点击展开参数与精简输出）；stdout 默认末尾 6 行 +「展开全部」；
 // - 零内部词：所有展示文案均经过 `chat-process.ts` 人话化；支持本机打断/停止及人话降级提示。
 
+import { useChatTheme, chatStyles } from './chat-theme';
 import { memo, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
@@ -24,7 +25,7 @@ import {
   type ChatProcessStep,
   type ChatProcessTurn,
 } from './chat-process';
-import { colors, onThemeChange, radius, spacing, themeMode, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing, weight } from './theme';
 import { stopButtonPresentation, type InterruptState } from './turn-interrupt';
 import { ds } from './ui-scale';
 
@@ -51,6 +52,8 @@ function ChatProcessPanelInner({
   stopEnabled = true,
   controlHint = null,
 }: ChatProcessPanelProps) {
+  const { colors, mode: chatMode } = useChatTheme();
+  const styles = useStyles(appStyles);
   const isRunning = turn.status === 'running';
   // 运行中默认展开；完成后自动收起为一行灰字
   const [expanded, setExpanded] = useState<boolean>(isRunning);
@@ -323,7 +326,7 @@ function ChatProcessPanelInner({
           const stopView = stopButtonPresentation(effectiveStopState.phase);
           const stopLabel = t(stopView.labelKey);
           const stopActionable = stopEnabled && !stopBusy && effectiveStopState.phase !== 'interrupted';
-          const isDark = themeMode() === 'dark';
+          const isDark = chatMode === 'dark';
           const stopAccent = stopView.tone === 'success'
             ? colors.running
             : stopView.tone === 'muted'
@@ -419,7 +422,7 @@ function ChatProcessPanelInner({
 const ChatProcessPanel = memo(ChatProcessPanelInner);
 export default ChatProcessPanel;
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   wrap: {
     marginBottom: spacing.xs + 2,
     gap: 5,
@@ -679,5 +682,6 @@ const makeStyles = () => StyleSheet.create({
   },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

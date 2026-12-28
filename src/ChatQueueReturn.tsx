@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import type { MyMessage, MyTaskScope } from './chat-my-tasks';
@@ -5,7 +6,7 @@ import type { ObservedExecution } from './execution-counts';
 import { idleReturns, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { useTranslation } from './i18n-react';
 import { Ionicons } from './icons';
-import { colors, spacing, type as size, weight } from './theme';
+import { spacing, type as size, weight } from './theme';
 import { Text } from './ui-text';
 import './i18n-chat';
 
@@ -17,6 +18,7 @@ export function ChatQueueReturn(props: MyTaskScope & {
   conversation: string; messages: readonly MyMessage[]; node: IdleNode; page: ReturnPage;
   counts: ObservedExecution | null; onLocate: (id: string) => void;
 }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const [, redraw] = useState(0);
   const key = (id: string) => JSON.stringify([props.conversation, props.currentUsername, id]);

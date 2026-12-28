@@ -1,9 +1,10 @@
+import { useChatTheme } from './chat-theme';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { cancelQueuedDelivery, fetchScopedStatus, replaceQueuedDelivery, type HubConfig, type QueueActionResult } from './api';
 import { Ionicons } from './icons';
 import { Text, TextInput } from './ui-text';
-import { colors, radius, spacing, type as typeScale, weight } from './theme';
+import { radius, spacing, type as typeScale, weight } from './theme';
 import { parseHubTimestampMs } from './chat-waiting-stage';
 import { confirmedQueueOutcome, idleRecipients, type Recipient, queueClock, queueDisplay, type TaskQueueReceipt } from './task-queue-receipt';
 import { t } from './i18n';
@@ -17,7 +18,8 @@ type Props = {
   refresh: () => Promise<unknown>;
 };
 
-function action(label: string, run: () => void, testID: string, tone: 'danger' | 'quiet' | 'primary' = 'primary') {
+const queueAction = (colors: ReturnType<typeof useChatTheme>['colors']) =>
+  (label: string, run: () => void, testID: string, tone: 'danger' | 'quiet' | 'primary' = 'primary') => {
   return (
     <Pressable onPress={run} testID={'task-queue-' + testID} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({ minHeight: 44, flexGrow: 1, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
@@ -30,6 +32,8 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
   waiting?: { keep: () => void; cancel: () => void };
   revision: string; replacement: NonNullable<Props['replacement']>;
 }) {
+  const { colors } = useChatTheme();
+  const action = queueAction(colors);
   const [targets, setTargets] = useState<Recipient[] | null>(null);
   const [target, setTarget] = useState<Recipient | null>(null);
   const [search, setSearch] = useState('');
@@ -119,6 +123,8 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
 }
 
 export default function TaskQueueNotice(props: Props) {
+  const { colors } = useChatTheme();
+  const action = queueAction(colors);
   const { cfg, taskId, queue, foreground, canAct, refresh, original, replacement } = props;
   useTranslation();
   const [expanded, setExpanded] = useState(false);

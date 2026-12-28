@@ -1,6 +1,7 @@
 // admin 2026-11-11「能不能新增 md 文档预览啊」：聊天里的 .md / 文本附件点「预览」直接在应用里看，
 // 不必先下载再去文件夹里找。Markdown 用聊天同一套 MarkdownMessage 渲染；其它文本等宽显示。
 // 只读、只在内存里：不落盘、不改文件。
+import { useChatTheme, chatStyles } from './chat-theme';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
@@ -20,12 +21,13 @@ import {
   TEXT_PREVIEW_MAX_BYTES,
   TEXT_PREVIEW_MAX_CHARS,
 } from './attachment-file-model';
-import { colors, radius, onThemeChange } from './theme';
+import { colors as appColors, radius, onThemeChange } from './theme';
 import { useTranslation } from './i18n-react';
 import { useModalSafePadding } from './safe-area-runtime';
 import './i18n-chat';
 
 export function TextPreviewLink({ onPress, name }: { onPress: () => void; name: string }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${t('chat.file.preview')} ${name}`} testID="attachment-file-preview" onPress={onPress} hitSlop={6}>
@@ -37,6 +39,8 @@ export function TextPreviewLink({ onPress, name }: { onPress: () => void; name: 
 export default function AttachmentTextPreview({ url, token, name, mime, localFile, onClose }: {
   url: string; token: string; name: string; mime?: string; localFile?: LocalNodeFileRef; onClose: () => void;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
   const safe = useModalSafePadding('overlay');
   const htmlFile = isHtmlFile(name, mime);
@@ -117,7 +121,7 @@ export default function AttachmentTextPreview({ url, token, name, mime, localFil
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: '#00000066', alignItems: 'center', justifyContent: 'center', padding: 16 },
   sheet: { width: '100%', maxWidth: 820, height: '86%', borderRadius: radius.surface, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
@@ -129,5 +133,6 @@ const makeStyles = () => StyleSheet.create({
   note: { marginTop: 12, fontSize: 11, color: colors.textMuted },
   error: { padding: 16, color: colors.failed, fontSize: 13 },
 });
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

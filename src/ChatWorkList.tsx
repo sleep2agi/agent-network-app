@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { Pressable, View } from 'react-native';
 import { chatTaskTitle, taskDisplayState, type ChatWork } from './chat-work';
 import { useTranslation } from './i18n-react';
@@ -7,13 +8,14 @@ import './i18n-chat';
 import { Ionicons } from './icons';
 import type { SessionCapacity } from './parallel-sessions';
 import { taskUpdate } from './task-update';
-import { colors, radius, spacing, type as size, weight } from './theme';
+import { radius, spacing, type as size, weight } from './theme';
 import { Text } from './ui-text';
 
 export function ChatWorkList({ state, work, wide, onLocate }: {
   state: SessionCapacity; work: ChatWork; wide: boolean;
   onLocate: (id: string) => void;
 }) {
+  const { colors } = useChatTheme();
   const { t, language } = useTranslation();
   const { items, otherRunning, otherWaiting } = work;
   const columns = wide && items.length > 1;

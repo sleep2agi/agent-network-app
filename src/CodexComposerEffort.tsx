@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import type { NodeConfigRead } from './api';
@@ -21,6 +22,7 @@ type Props = {
 export default function CodexComposerEffort({
   id, view, model, entries, hot, disabled, write, renderModels, inset = 0, previous,
 }: Props) {
+  const { colors } = useChatTheme();
   const [incompatible, setIncompatible] = useState(false);
   const active = normalizeCodexReasoningEffort(view.flags?.modelReasoningEffort);
   const choices = codexEffortsForModel(model, entries, active);

@@ -1,6 +1,7 @@
+import { useChatTheme } from './chat-theme';
 import { View } from 'react-native';
 import { Text } from './ui-text';
-import { colors, spacing, type as size, weight } from './theme';
+import { spacing, type as size, weight } from './theme';
 import { useTranslation } from './i18n-react';
 import { scopeExecution, type ObservedExecution } from './execution-counts';
 import './i18n-execution-counts';
@@ -8,6 +9,7 @@ import './i18n-execution-counts';
 export function NodeExecutionCount({ value, nodeId, compact, limit }: {
   value: ObservedExecution | null; nodeId?: string | null; compact?: boolean; limit?: number;
 }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   if (!value?.target) return null;
   const v = nodeId ? scopeExecution(value, [{ alias: value.target, nodeId }])! : value;

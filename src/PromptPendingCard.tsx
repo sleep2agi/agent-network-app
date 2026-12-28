@@ -4,11 +4,12 @@
 //   - 只展示 kind 人话翻译、检测时间、默认折叠且截断 ≤200 字符的 excerpt 摘要。
 //   - 明示「只观测，需在对应机器上手动选择」，严禁任何按键/确认/回传按钮。
 //   - promptPending 为 null 或缺关键字段时立即收起，绝不留旧 kind 充当现状。
+import { useChatTheme, chatStyles } from './chat-theme';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { currentLanguage, t } from './i18n';
 import { useTranslation } from './i18n-react';
 import './i18n-prompt-pending';
@@ -32,6 +33,8 @@ export default function PromptPendingCard({
   showEmpty?: boolean;
   testID?: string;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   useTranslation();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
@@ -132,7 +135,7 @@ export default function PromptPendingCard({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   card: {
     gap: 6,
     backgroundColor: colors.card,
@@ -233,5 +236,6 @@ const makeStyles = () => StyleSheet.create({
   },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

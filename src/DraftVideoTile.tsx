@@ -1,7 +1,8 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, themeMode, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, weight } from './theme';
 import { formatFileSize } from './attachment-file-model';
 import { formatVideoDuration } from './media-picker-model';
 import { useTranslation } from './i18n-react';
@@ -29,8 +30,10 @@ export default function DraftVideoTile({
   onRemove,
   testID = 'composer-draft-video',
 }: DraftVideoTileProps) {
+  const { mode: chatMode } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
-  const isDark = themeMode() === 'dark';
+  const isDark = chatMode === 'dark';
   const durationText = formatVideoDuration(item.durationMs);
   const sizeText = formatFileSize(item.fileSize ?? item.webFile?.size);
   const metaParts = [durationText, sizeText].filter((part): part is string => Boolean(part));
@@ -82,7 +85,7 @@ export default function DraftVideoTile({
   );
 }
 
-const makeStyles = () =>
+const makeStyles = (colors = appColors) =>
   StyleSheet.create({
     card: {
       width: 156,
@@ -164,7 +167,8 @@ const makeStyles = () =>
     },
   });
 
-let styles = makeStyles();
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
 onThemeChange(() => {
-  styles = makeStyles();
+  appStyles = makeStyles();
 });

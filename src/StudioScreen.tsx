@@ -19,6 +19,7 @@ import { useShowModelInfo } from './model-display-prefs';
 import './i18n-studio';
 import StudioOrgGoals from './StudioOrgGoals';
 import ChatScreen from './ChatScreen';
+import { ChatThemeContext, useStudioChatTheme } from './chat-theme';
 import { StudioThemeControl } from './StudioThemeControl';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import { StudioPersonMark } from './StudioPersonMark';
@@ -104,6 +105,7 @@ const StudioRightHud = memo(RightHud);
 
 export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance, mobileVisit, onOpenAgentChat }: StudioScreenProps) {
   const P = useStudioPalette();
+  const chatTheme = useStudioChatTheme(P.mode);
   // Publish before paint. Only leaving Studio clears the override, never a
   // palette change or opening/closing the nested screen preview.
   useLayoutEffect(() => { setActiveStudioChromePalette(P); }, [P]);
@@ -1574,10 +1576,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                     </Pressable>
                   ) : null}
                 </View>
-                <ChatScreen key={JSON.stringify([chat.networkId, chat.id, chat.alias])}
-                  cfg={cfg} networkId={chat.networkId} alias={chat.alias}
-                  desktop={Platform.OS === 'web' && !mobileVisit} hideBack studioDocked
-                  estimatedPaneWidth={wide ? side : size.width} onBack={closeChat} />
+                <ChatThemeContext.Provider value={chatTheme}>
+                  <ChatScreen key={JSON.stringify([chat.networkId, chat.id, chat.alias])}
+                    cfg={cfg} networkId={chat.networkId} alias={chat.alias}
+                    desktop={Platform.OS === 'web' && !mobileVisit} hideBack studioDocked
+                    estimatedPaneWidth={wide ? side : size.width} onBack={closeChat} />
+                </ChatThemeContext.Provider>
               </View>
             ) : openingMap?.activity && !selectedMemberId ? (
               <View style={{ width: side, padding: 20, gap: 10, backgroundColor: P.railBg,

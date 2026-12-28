@@ -1,9 +1,10 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "./ui-text";
 import AliasAvatar from "./AliasAvatar";
 import { Ionicons } from "./icons";
 import { t } from "./i18n";
-import { colors, onThemeChange, radius, spacing } from "./theme";
+import { colors as appColors, onThemeChange, radius, spacing } from "./theme";
 import { ds } from "./ui-scale";
 
 export type SuggestRow = {
@@ -31,6 +32,8 @@ export function ComposerSuggest(props: {
   note?: string;
   onPick: (index: number) => void;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { rows, active, empty, loading = false, loadingText, error, onRetry, note, onPick } = props;
   const showKeyHint = Platform.OS === "web" && rows.length > 0;
   return (
@@ -130,7 +133,7 @@ export function ComposerSuggest(props: {
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   box: {
     width: "100%",
     maxWidth: 440,
@@ -216,5 +219,6 @@ const makeStyles = () => StyleSheet.create({
   retryText: { color: colors.accent, fontSize: ds(12), fontWeight: "600" },
   empty: { color: colors.textMuted, fontSize: ds(12.5) },
 });
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

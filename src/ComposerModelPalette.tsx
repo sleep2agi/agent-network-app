@@ -6,6 +6,7 @@
 //  3) 本次 update_id 的终局 ACK **且** 真实 config 读回匹配，才把新值交给 footer。
 //
 // 读不到目录就显示真实原因；没有当前模型就不打勾；不编 provider、不编档位。
+import { useChatTheme } from './chat-theme';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
@@ -13,7 +14,7 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
-import { colors, radius, spacing } from './theme';
+import { colors as appColors, radius, spacing } from './theme';
 import { elevated } from './elevation';
 import { ds } from './ui-scale';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -286,7 +287,8 @@ export default function ComposerModelPalette({
   onOpenModelSettings,
   onProviderChanged,
 }: Props) {
-  const styles = makeStyles();
+  const { colors } = useChatTheme();
+  const styles = makeStyles(colors);
   const { language } = useTranslation();
   const paletteLang: 'zh' | 'en' = language === 'en' ? 'en' : 'zh';
   const { height: windowHeight } = useWindowDimensions();
@@ -2317,7 +2319,7 @@ export default function ComposerModelPalette({
   );
 }
 
-const makeStyles = () => ({
+const makeStyles = (colors = appColors) => ({
   mobileModalRoot: {
     flex: 1,
     justifyContent: 'flex-end' as const,

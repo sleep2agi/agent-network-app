@@ -1,7 +1,8 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from './ui-text';
-import { colors, onThemeChange, spacing, radius, themeMode } from './theme';
+import { colors as appColors, onThemeChange, spacing, radius } from './theme';
 import { onUiScaleChange, uiScale } from './ui-scale';
 import { MineBubble, MineBubbleContext, useMineBubble } from './bubble-ink';
 import { isSafeMarkdownUrl, parseInline, parseMarkdownBlocks, type InlineNode } from './markdown-model';
@@ -71,7 +72,8 @@ const NO_SRC: Src = () => ({});
 const WITH_SRC: Src = (start, end) => (start == null ? {} : ({ dataSet: { mdLine: String(start), mdEnd: String(end ?? start) } } as object));
 
 function TableEdgeFade({ side }: { side: 'left' | 'right' }) {
-  const styles = globalStyles();
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const baseStyle = side === 'left' ? styles.tableFadeLeft : styles.tableFadeRight;
   if (!NATIVE) {
     const dir = side === 'right' ? 'to right' : 'to left';
@@ -108,7 +110,8 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
   width?: number;
   mouse?: boolean;
 }) {
-  const styles = globalStyles();
+  const { colors, mode: chatMode } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { width: winWidth, fontScale: osFontScale } = useWindowDimensions();
   const [uiFontScale, setUiFontScale] = useState(() => uiScale().fontMultiplier);
   useEffect(() => onUiScaleChange(() => setUiFontScale(uiScale().fontMultiplier)), []);
@@ -150,7 +153,7 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
   );
 
   const scrollable = plan.mode === 'grid-scroll';
-  const currentThemeMode = themeMode();
+  const currentThemeMode = chatMode;
   const scrollConfig = useMemo(
     () => resolveTableScrollConfig({ platform: Platform.OS, scrollable, themeMode: currentThemeMode }),
     [scrollable, currentThemeMode],
@@ -534,7 +537,9 @@ function MarkdownMessage({ children, onHeadingLayout, sourceLines, onBlockLayout
     : {});
   const inMineBubble = useMineBubble();
   const mine = tone === 'mine' || inMineBubble;
-  const styles = mine ? mineStyles : globalStyles();
+  const base = useStyles(appStyles);
+  const mineSheet = useMineStyles(mineStyles);
+  const styles = mine ? mineSheet : base;
   return (
     <MineBubble value={mine}>
     <View style={styles.root}>
@@ -579,7 +584,7 @@ export const WRAP_ANYWHERE = Platform.OS === 'web' ? ({ overflowWrap: 'anywhere'
 
 // Layout (flex / widths / padding) lives in bubble-layout.ts so bubble-layout.test.ts can run it
 // through Yoga; this file adds the paint. 🔴 No `flexBasis: 0` / `flex: n` in here (see there).
-const makeStyles = (L = markdownLayout(), ink?: { text: string; link: string }) => StyleSheet.create({
+const makeStyles = (colors = appColors, L = markdownLayout(), ink?: { text: string; link: string }) => StyleSheet.create({
   root: L.root,
   text: { color: ink?.text ?? colors.text, fontSize: 14, lineHeight: 21, ...WRAP_ANYWHERE },
   block: L.block,
@@ -626,9 +631,15 @@ const makeStyles = (L = markdownLayout(), ink?: { text: string; link: string }) 
 });
 
 // #545:「我发出的」气泡是实底蓝,里面的字和链接改用 onBubbleMine / linkOnBubbleMine。
-const mineInk = () => ({ text: colors.onBubbleMine, link: colors.linkOnBubbleMine });
-let styles = makeStyles();
-let mineStyles = makeStyles(markdownLayout(), mineInk());
-onThemeChange(() => { styles = makeStyles(); mineStyles = makeStyles(markdownLayout(), mineInk()); });
-const globalStyles = () => styles;
-const useMd = () => (useContext(MineBubbleContext) ? mineStyles : styles);
+const mineInk = (colors = appColors) => ({ text: colors.onBubbleMine, link: colors.linkOnBubbleMine });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+const useMineStyles = chatStyles(({ colors }) => makeStyles(colors, markdownLayout(), mineInk(colors)));
+let appStyles = makeStyles();
+let mineStyles = makeStyles(appColors, markdownLayout(), mineInk());
+onThemeChange(() => { appStyles = makeStyles(); mineStyles = makeStyles(appColors, markdownLayout(), mineInk()); });
+
+function useMd() {
+  const base = useStyles(appStyles);
+  const mine = useMineStyles(mineStyles);
+  return useContext(MineBubbleContext) ? mine : base;
+}

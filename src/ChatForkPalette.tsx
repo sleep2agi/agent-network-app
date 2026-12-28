@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { Text } from './ui-text';
@@ -9,7 +10,7 @@ import ManualNodeFork from './ManualNodeFork';
 import { manualForkSource, type ManualForkSource } from './manual-node-fork';
 import { PaletteLoading, PaletteOverlay } from './palette-kit';
 import { useTranslation } from './i18n-react';
-import { colors, spacing, type as typeScale } from './theme';
+import { spacing, type as typeScale } from './theme';
 import './i18n-node-source';
 
 /**
@@ -20,6 +21,7 @@ export default function ChatForkPalette({ cfg, alias, onClose, onChat }: {
   cfg: HubConfig; alias: string; onClose: () => void;
   onChat?: (target: { alias: string; networkId: string }) => void;
 }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const [result, setResult] = useState<ReturnType<typeof chatForkSource> | null>(null);
   const [sourceNode, setSourceNode] = useState<HubNode | null>(null);

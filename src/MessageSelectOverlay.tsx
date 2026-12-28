@@ -1,10 +1,11 @@
+import { chatStyles } from './chat-theme';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Modal, Platform, Pressable, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { t } from './i18n';
 import './i18n-chat';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing } from './theme';
 import { useModalSafePadding } from './safe-area-runtime';
 import { selectableTextOf } from './message-plain-text';
 import {
@@ -49,6 +50,7 @@ export default function MessageSelectOverlay({ target, selectionMode, canRecall,
   onAction: (key: SelectMenuKey, payload: SelectionPayload) => void;
   onClose: () => void;
 }) {
+  const styles = useStyles(appStyles);
   const { width: vw, height: vh } = useWindowDimensions();
   const safe = useModalSafePadding('fullScreen');
   const edge = { top: safe.paddingTop ?? 0, bottom: safe.paddingBottom ?? 0, left: safe.paddingLeft ?? 0, right: safe.paddingRight ?? 0 };
@@ -357,7 +359,7 @@ function measureWebSelection(ta: HTMLTextAreaElement, sel: TextSelection): { lin
   }
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   root: { flex: 1 },
   card: { position: 'absolute', borderRadius: radius.bubble, overflow: 'hidden', paddingHorizontal: CARD_PAD_H, paddingVertical: CARD_PAD_V },
   mirror: { position: 'absolute', left: CARD_PAD_H + TEXT_PAD, top: CARD_PAD_V + TEXT_PAD, opacity: 0, fontSize: TEXT_SIZE, lineHeight: TEXT_LINE, padding: 0, margin: 0 },
@@ -383,8 +385,9 @@ const makeStyles = () => StyleSheet.create({
   arrowUp: { top: -6 },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });
 
 // web:原生 ::selection 是系统蓝,换成微信绿(只作用于选区卡片里那一个 textarea)。
 if (Platform.OS === 'web' && typeof document !== 'undefined' && !document.getElementById('anet-msg-select-style')) {

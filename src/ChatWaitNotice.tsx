@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Ionicons } from './icons';
@@ -29,6 +30,7 @@ function describeWait(notice: WaitNotice) {
 }
 
 export default function ChatWaitNotice({ notice, original }: { notice: WaitNotice; original: string }) {
+  const { colors } = useChatTheme();
   useTranslation();
   const [expanded, setExpanded] = useState(false);
   const waiting = notice.kind === 'codexQueue' || notice.kind === 'idle' || notice.kind === 'openCodeReply';

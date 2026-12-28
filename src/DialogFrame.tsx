@@ -11,6 +11,7 @@ import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing } from './theme';
+import { useChatTheme } from './chat-theme';
 import { uiScale } from './ui-scale';
 import { elevated } from './elevation';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -124,7 +125,9 @@ export default function DialogFrame({
   palette?: FramePalette;
   testID: string;
 }) {
-  const customStyles = useMemo(() => palette && makeStyles(palette), [palette]);
+  const chat = useChatTheme();
+  const surface = palette ?? (chat.colors !== colors ? chat.colors : undefined);
+  const customStyles = useMemo(() => surface && makeStyles(surface), [surface]);
   const styles = customStyles ?? defaultStyles;
   const safe = useModalSafePadding('fullScreen');
   const scrollRef = useRef<ScrollView>(null);
@@ -289,14 +292,14 @@ export default function DialogFrame({
                     ? ({
                         outlineStyle: closeFocused ? 'solid' : 'none',
                         outlineWidth: closeFocused ? 2 : 0,
-                        outlineColor: palette?.accent ?? colors.accent,
+                        outlineColor: surface?.accent ?? colors.accent,
                         outlineOffset: 2,
                       } as object)
                     : null,
                 ]}
                 testID={`${testID}-close`}
               >
-                <Ionicons name="close" size={18} color={palette?.textSecondary ?? colors.textSecondary} />
+                <Ionicons name="close" size={18} color={surface?.textSecondary ?? colors.textSecondary} />
               </Pressable>
             </View>
             {scroll ? (

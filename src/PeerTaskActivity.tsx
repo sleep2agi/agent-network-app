@@ -1,3 +1,4 @@
+import { useChatTheme } from './chat-theme';
 import { type ComponentProps, memo, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { HubTask } from './api';
@@ -8,7 +9,7 @@ import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { peerActivity, peerPreview, peerRequestParts, peerTimeline, recentPeerActions, recordPeerReport, type PeerToolReport } from './peer-task-activity';
 import { compactId } from './server-stats';
-import { colors, radius, weight } from './theme';
+import { colors as appColors, radius, weight } from './theme';
 import { Text } from './ui-text';
 
 function localTimestamp(ms: number) {
@@ -31,8 +32,9 @@ function elapsed(ms: number, t: ReturnType<typeof useTranslation>['t']) {
 type Stamps = ReturnType<typeof peerTimeline>['stamps'];
 
 function TaskReference({ id, expanded }: { id: string; expanded: boolean }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
-  const s = useMemo(makeStyles, []);
+  const s = useMemo(() => makeStyles(colors), [colors]);
   const reveal = useDialogReveal();
   const [copy, setCopy] = useState<'idle' | 'copied' | 'manual'>('idle');
   useEffect(() => {
@@ -86,8 +88,9 @@ function PeerDialog(props: ComponentProps<typeof DialogFrame>) {
 }
 
 function RequestPreview({ text, secondary }: { text: string; secondary: boolean }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
-  const s = useMemo(makeStyles, []);
+  const s = useMemo(() => makeStyles(colors), [colors]);
   const [expanded, setExpanded] = useState(false);
   const { subject, body, short } = peerRequestParts(text);
   const toggle = t(expanded ? 'chat.peer.lessReports' : 'chat.peer.showRequest');
@@ -125,8 +128,9 @@ function reportIcon(action: string): ComponentProps<typeof Ionicons>['name'] {
 }
 
 function RecentActions({ reports }: { reports: PeerToolReport[] }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
-  const s = useMemo(makeStyles, []);
+  const s = useMemo(() => makeStyles(colors), [colors]);
   const [expanded, setExpanded] = useState(false);
   const rows = recentPeerActions(reports, expanded);
   const toggleLabel = expanded ? t('chat.peer.lessReports') : t('chat.peer.showReports', { n: reports.length });
@@ -180,10 +184,11 @@ function RecentActions({ reports }: { reports: PeerToolReport[] }) {
 }
 
 function ExecutionLog({ stamps, tone, id }: { stamps: Stamps; tone: string; id?: string }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const reveal = useDialogReveal();
-  const s = useMemo(makeStyles, []);
+  const s = useMemo(() => makeStyles(colors), [colors]);
   if (!stamps.length) return id ? <TaskReference id={id} expanded /> : null;
   const firstDay = new Date(stamps[0].ms).toDateString();
   const sameDay = stamps.every(row => new Date(row.ms).toDateString() === firstDay);
@@ -228,8 +233,9 @@ function ExecutionLog({ stamps, tone, id }: { stamps: Stamps; tone: string; id?:
 function PeerTaskActivity({ task, outgoing, request, result, folded }: {
   task: HubTask; outgoing: boolean; request: string; result: string; folded?: boolean;
 }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
-  const s = useMemo(makeStyles, []);
+  const s = useMemo(() => makeStyles(colors), [colors]);
   const [open, setOpen] = useState(false);
   const { state, count, action } = peerActivity(task);
   const error = state === 'failed' || state === 'timeout' || state === 'queueExpired';
@@ -320,7 +326,7 @@ function PeerTaskActivity({ task, outgoing, request, result, folded }: {
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   anchor: { alignItems: 'flex-start', minWidth: 0, marginVertical: -3 },
   link: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, borderRadius: radius.control },
   small: { fontSize: 12, lineHeight: 18 },
@@ -366,6 +372,7 @@ const makeStyles = () => StyleSheet.create({
 export function PeerExchangeToggle({ from, to, time, expanded, onPress }: {
   from: string; to: string; time: string; expanded: boolean; onPress: () => void;
 }) {
+  const { colors } = useChatTheme();
   const { t } = useTranslation();
   const label = t(expanded ? 'chat.peer.hideExchange' : 'chat.peer.showExchange');
   return (

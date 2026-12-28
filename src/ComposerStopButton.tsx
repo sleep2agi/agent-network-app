@@ -2,12 +2,13 @@
 //
 // 只负责画精致轻盈的语义胶囊：什么时候能点由 ChatScreen 用 interruptable(sessionStatus) 决定，
 // 详细超时/失败解释走输入框上方的 composerNotice 轻提示，不再把一长串灰字焊在工具栏里。
+import { useChatTheme } from './chat-theme';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { Text } from './ui-text';
 
 import { Ionicons } from './icons';
 import { t } from './i18n';
-import { colors, radius, spacing, themeMode, weight } from './theme';
+import { radius, spacing, weight } from './theme';
 import { ds } from './ui-scale';
 import { classifyInterruptFailure, stopButtonPresentation, type InterruptState } from './turn-interrupt';
 
@@ -17,6 +18,7 @@ export default function ComposerStopButton(props: {
   desktop?: boolean;
   onPress: () => void;
 }) {
+  const { colors, mode: chatMode } = useChatTheme();
   const { state, enabled, desktop, onPress } = props;
   const busy = state.phase === 'sending' || state.phase === 'waiting';
   const view = stopButtonPresentation(state.phase);
@@ -29,7 +31,7 @@ export default function ComposerStopButton(props: {
         ? t('chat.interrupt.unsupported')
         : label;
   const actionable = enabled && !busy && state.phase !== 'interrupted';
-  const isDark = themeMode() === 'dark';
+  const isDark = chatMode === 'dark';
   // Soft restrained coral-red / mint-teal palette aligned with AgyQuotaCard & TokenUsageCard.
   const accent = view.tone === 'success'
     ? (isDark ? '#5BBF98' : '#3E9E7A')

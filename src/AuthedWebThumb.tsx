@@ -1,8 +1,9 @@
+import { useChatTheme, chatStyles } from './chat-theme';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { appFetch } from './app-fetch';
-import { colors, onThemeChange, spacing, radius } from './theme';
+import { colors as appColors, onThemeChange, spacing, radius } from './theme';
 import { useBubbleInk } from './bubble-ink';
 import { downloadImageObjectUrl, saveImageObjectUrl } from './web-image-download';
 import { chooseSavePath, isTauriDesktop, revealInFolder, saveToDownloads, displayDownloadPath } from './desktop-download';
@@ -54,6 +55,8 @@ export default function AuthedWebThumb({
   localOnly?: boolean;
   hasHubCopy?: boolean;
 }) {
+  const { colors } = useChatTheme();
+  const styles = useStyles(appStyles);
   const { t } = useTranslation();
   const ink = useBubbleInk('link');
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
@@ -210,7 +213,7 @@ export default function AuthedWebThumb({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   imageCard: { alignItems: 'flex-start' },
   compact: { width: 84, height: 84, backgroundColor: colors.inputBg, alignItems: 'center', justifyContent: 'center' },
   fill: { flex: 1, width: '100%', height: '100%', backgroundColor: colors.inputBg, alignItems: 'center', justifyContent: 'center' },
@@ -242,5 +245,6 @@ const makeStyles = () => StyleSheet.create({
   download: { color: colors.accent, fontSize: 12, marginTop: spacing.xs },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+const useStyles = chatStyles(({ colors }) => makeStyles(colors));
+let appStyles = makeStyles();
+onThemeChange(() => { appStyles = makeStyles(); });

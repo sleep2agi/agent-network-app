@@ -8,6 +8,7 @@
 //   period switcher driving both summary & same-period trend (no cross-period fallback),
 //   raw input+output total with cache read isolated on its own secondary line,
 //   Tab focus trap, Esc/scrim/close/back dismissal, reduced-motion snap, and 10-combo WCAG contrast.
+import { useChatTheme } from './chat-theme';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -26,7 +27,7 @@ import { fullTextTitleRef } from './full-text-title';
 import { SessionTokenUsageStrip } from './TurnTokenUsageBar';
 import type { SessionTurnTokenUsage } from './turn-token-usage';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, themeMode, weight } from './theme';
+import { colors as appColors, onThemeChange, radius, spacing, weight } from './theme';
 import { useModalSafePadding } from './safe-area-runtime';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
@@ -105,10 +106,11 @@ export function ChatContextRingButton({
   onPress: () => void;
   testID?: string;
 }) {
+  const { colors } = useChatTheme();
   const { t, language } = useTranslation();
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-  const styles = useMemo(makeStyles, [themeTick]);
+  const styles = useMemo(() => makeStyles(colors), [colors, themeTick]);
 
   const entry = useMemo(
     () => buildChatHeaderUsageEntry({
@@ -179,12 +181,13 @@ function SevenDayUsageCurve({
   height?: number;
   testID?: string;
 }) {
+  const { colors, mode: chatMode } = useChatTheme();
   const { t } = useTranslation();
   const [themeTick, setThemeTick] = useState(0);
   const [width, setWidth] = useState(280);
   const gradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-  const styles = useMemo(makeStyles, [themeTick]);
+  const styles = useMemo(() => makeStyles(colors), [colors, themeTick]);
 
   const hourlyShape = useMemo(
     () => daily.map(d => ({
@@ -216,7 +219,7 @@ function SevenDayUsageCurve({
         <Svg width={chart.width} height={chart.height} viewBox={`0 0 ${chart.width} ${chart.height}`}>
           <Defs>
             <SvgLinearGradient id={`usage7dArea_${gradId}`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={accent} stopOpacity={themeMode() === 'dark' ? '0.26' : '0.20'} />
+              <Stop offset="0%" stopColor={accent} stopOpacity={chatMode === 'dark' ? '0.26' : '0.20'} />
               <Stop offset="100%" stopColor={accent} stopOpacity="0.01" />
             </SvgLinearGradient>
           </Defs>
@@ -289,6 +292,7 @@ export default function ChatContextPopover({
   onDismiss?: () => void;
   testID?: string;
 }) {
+  const { colors } = useChatTheme();
   void runtime;
   const { t } = useTranslation();
   const safe = useModalSafePadding('fullScreen');
@@ -296,7 +300,7 @@ export default function ChatContextPopover({
   const reduceMotion = useReduceMotion();
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-  const styles = useMemo(makeStyles, [themeTick]);
+  const styles = useMemo(() => makeStyles(colors), [colors, themeTick]);
 
   const [selectedPeriod, setSelectedPeriod] = useState<UsagePeriodKey>('h24');
   const closeBtnRef = useRef<any>(null);
@@ -809,7 +813,7 @@ export default function ChatContextPopover({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+const makeStyles = (colors = appColors) => StyleSheet.create({
   headerHitTarget: {
     minWidth: 44,
     minHeight: 44,
