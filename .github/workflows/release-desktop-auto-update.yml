@@ -643,6 +643,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.818:
+            - 桌面聊天顶栏更简洁。点「用量」查看可用额度、本轮上下文、会话累计及近 24 小时或 7 天的用量。筛选和语音通话仍能直接点，统计加载完成时消息不会下跳。 / The desktop chat header is cleaner. Open Usage to check available quota, context, session totals and usage over 24 hours or 7 days. Filters and calls stay within reach, and messages stay put as usage loads.
+            - 在协同作战台打开「组织近期大目标」，可切换查看组织与部门的目标和重点方向。有编辑权限的成员可以直接更新目标。 / Open Organization goals in the collaboration workspace to switch between organization and department priorities. Members with edit access can update goals there.
+
             What's new in 0.2.817:
             - 声纹识别误拒修复：在低噪与短时语调波动场景下改用相对帧峰值的频谱下限并校准模板稳定性，同时收紧滑窗串音锁存条件，只拦截明确异人或双峰重叠；降低轻噪与正常语调变化下的本人误拒，仍保持对旁人接话和同时说话的拦截。 / Speaker verification false-reject fix: spectral flooring is now relative to frame peak and template stability is calibrated for quiet and briefly varying speech, while sliding-window crosstalk latching only triggers on clear foreign or dual-pitch evidence; fewer false rejects for the enrolled speaker in light noise or natural intonation changes while retaining interception of other speakers and overlapping voices.
             - 旧版声纹平滑兼容：已保存的 v2 声纹模板在读取时自动迁移到新特征坐标，v1 旧模板继续按保守门槛校验，无需重新录入；声纹录入新增时长、有效浊音、估算信噪比与音高稳定性体检，拒绝在嘈杂环境下录入脏模板。 / Smooth legacy compatibility: saved v2 voiceprints migrate automatically to the new feature coordinates on load and v1 templates keep their stricter legacy check, without requiring re-enrollment; enrollment now checks duration, effective voicing, estimated SNR and pitch stability so noisy recordings are rejected before saving a poor template.
@@ -2180,19 +2184,6 @@ jobs:
 
             What's new in 0.2.516:
             - 节点「权限 → 收：接受来自」可以按部门授权：勾选一个部门，这个部门及其子部门里的节点和人都能给该节点派活（需要新版 Hub）。
-
-            What's new in 0.2.515:
-            - 消息渲染：支持 `~~~` 波浪号代码围栏（CommonMark）。对端用 `~~~text` 写代码块时，以前整段会退化成正文 —— 围栏里的「1. 2.」被当成有序列表重新编号，看起来像消息渲染坏了；现在会正常显示为代码块。
-            - 说明：消息正文的 2000 字上限在**节点侧**（agent-node 的回执发送），已在 agent-node 修掉，节点升级到下一个版本后生效；本文只涉及客户端渲染。
-
-            What's new in 0.2.514:
-            - 节点页「定时任务」每一行加了删除按钮（垃圾桶）：确认后计划连同执行记录一起删掉，列表里不再出现；还在跑的会先停止再删。已取消的计划只剩删除按钮。需要 Hub 支持（新版 Hub 自动出现）。
-
-            What's new in 0.2.513:
-            - 「Fork 当前节点」浮层重新排版：去掉 network / node id、mode= 这类内部字段和多余的搜索框；新节点名称、工作目录（新目录 / 同目录分段选择）分行标清，目录直接显示将要用的路径，取消和 Fork 按钮放在右下角。
-
-            What's new in 0.2.512:
-            - 节点信息页加上「权限」分区：在这里设置这个节点「只接收来自谁的消息」（收件白名单）和「可以发给谁」。之前只在节点详情页里有，从聊天/智能体列表点进去找不到。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true

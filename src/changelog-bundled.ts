@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.818:",
+  "- 桌面聊天顶栏更简洁。点「用量」查看可用额度、本轮上下文、会话累计及近 24 小时或 7 天的用量。筛选和语音通话仍能直接点，统计加载完成时消息不会下跳。 / The desktop chat header is cleaner. Open Usage to check available quota, context, session totals and usage over 24 hours or 7 days. Filters and calls stay within reach, and messages stay put as usage loads.",
+  "- 在协同作战台打开「组织近期大目标」，可切换查看组织与部门的目标和重点方向。有编辑权限的成员可以直接更新目标。 / Open Organization goals in the collaboration workspace to switch between organization and department priorities. Members with edit access can update goals there.",
+  "",
   "What's new in 0.2.817:",
   "- 声纹识别误拒修复：在低噪与短时语调波动场景下改用相对帧峰值的频谱下限并校准模板稳定性，同时收紧滑窗串音锁存条件，只拦截明确异人或双峰重叠；降低轻噪与正常语调变化下的本人误拒，仍保持对旁人接话和同时说话的拦截。 / Speaker verification false-reject fix: spectral flooring is now relative to frame peak and template stability is calibrated for quiet and briefly varying speech, while sliding-window crosstalk latching only triggers on clear foreign or dual-pitch evidence; fewer false rejects for the enrolled speaker in light noise or natural intonation changes while retaining interception of other speakers and overlapping voices.",
   "- 旧版声纹平滑兼容：已保存的 v2 声纹模板在读取时自动迁移到新特征坐标，v1 旧模板继续按保守门槛校验，无需重新录入；声纹录入新增时长、有效浊音、估算信噪比与音高稳定性体检，拒绝在嘈杂环境下录入脏模板。 / Smooth legacy compatibility: saved v2 voiceprints migrate automatically to the new feature coordinates on load and v1 templates keep their stricter legacy check, without requiring re-enrollment; enrollment now checks duration, effective voicing, estimated SNR and pitch stability so noisy recordings are rejected before saving a poor template.",
@@ -3520,7 +3524,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
-  "0.2.817": "2026-12-28T00:00:00Z",
+  "0.2.817": "2026-12-28T03:17:08Z",
   "0.2.816": "2026-12-28T02:15:24Z",
   "0.2.815": "2026-12-27T06:12:03Z",
   "0.2.814": "2026-12-27T00:08:01Z",
