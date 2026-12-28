@@ -148,7 +148,8 @@ export function CloudQuickEntry({
                 const isCloud = opt.choice === 'cloud', isDesktopLocal = opt.actionKind === 'start_local_hub';
                 const disabled = localBusy || (isDesktopLocal && !onStartLocal);
                 return (
-                  <Pressable key={opt.choice} testID={isCloud ? 'onboarding-option-cloud' : 'onboarding-option-local'}
+                  <View key={opt.choice} testID={isCloud ? 'onboarding-option-cloud-wrap' : 'onboarding-option-local'}>
+                  <Pressable testID={isCloud ? 'onboarding-option-cloud' : 'entry-local'}
                     accessibilityRole="button" disabled={disabled}
                     style={({ pressed }) => [styles.optionCard, isCloud ? styles.optionPrimary : styles.optionSecondary, pressed && styles.pressed, disabled && !localBusy && styles.disabled]}
                     onPress={() => {
@@ -177,15 +178,19 @@ export function CloudQuickEntry({
                       </>
                     )}
                   </Pressable>
+                  </View>
                 );
               })}
               {localStage === 'daemon' ? <Text testID="local-hub-daemon-note" style={styles.subtitle}>{t('onboarding.cloud.daemonNote')}</Text> : null}
-              <Pressable testID="onboarding-advanced-toggle" accessibilityRole="button" accessibilityState={{ expanded: state.advancedExpanded }}
-                disabled={localBusy} style={({ pressed }) => [styles.advancedBtn, pressed && styles.pressed]}
-                onPress={() => { setState(s => reduceOnboardingChoice(s, { type: 'select', choice: 'custom' })); onOpenCustomLogin(); }}>
-                <Text style={styles.advancedText}>{t('onboarding.cloud.advancedToggle')}</Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-              </Pressable>
+              <View testID="onboarding-advanced-toggle">
+                <Pressable testID="entry-remote" accessibilityRole="button" accessibilityState={{ expanded: state.advancedExpanded }}
+                  disabled={localBusy} style={({ pressed }) => [styles.advancedBtn, pressed && styles.pressed]}
+                  onPress={() => { setState(s => reduceOnboardingChoice(s, { type: 'select', choice: 'custom' })); onOpenCustomLogin(); }}>
+                  <Text style={styles.advancedText}>{t('onboarding.cloud.advancedToggle')}</Text>
+                  <View style={styles.advancedTag}><Text style={styles.advancedTagText}>{t('onboarding.cloud.advancedTag')}</Text></View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+                </Pressable>
+              </View>
               <PreloginUpdateCheck />
             </View>
           ) : state.step === 'cloud_auth' ? (
@@ -278,8 +283,10 @@ const makeStyles = () => StyleSheet.create({
   optionDetail: { color: colors.textSecondary, fontSize: 13, lineHeight: 19 },
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.card, borderWidth: 1, borderColor: mixHex(colors.card, colors.accent, 0.35) },
   badgeText: { color: colors.accent, fontSize: 11, fontWeight: '600' },
-  advancedBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 44, paddingHorizontal: 12, borderRadius: radius.control },
+  advancedBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, paddingHorizontal: 12, borderRadius: radius.control },
   advancedText: { color: colors.textSecondary, fontSize: 13, fontWeight: '500' },
+  advancedTag: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
+  advancedTagText: { color: colors.textSecondary, fontSize: 11, fontWeight: '600' },
   backBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 44, paddingRight: 8 },
   backText: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
   cloudBadge: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.tonalBg },

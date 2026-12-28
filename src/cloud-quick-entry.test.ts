@@ -104,7 +104,7 @@ async function main() {
       'onboarding.cloud.optionCloudTitle', 'onboarding.cloud.optionCloudDetail',
       'onboarding.cloud.optionLocalDesktopTitle', 'onboarding.cloud.optionLocalDesktopDetail',
       'onboarding.cloud.optionLocalMobileTitle', 'onboarding.cloud.optionLocalMobileDetail',
-      'onboarding.cloud.advancedToggle', 'onboarding.cloud.lockedCloudBadge',
+      'onboarding.cloud.advancedToggle', 'onboarding.cloud.advancedTag', 'onboarding.cloud.lockedCloudBadge',
       'onboarding.cloud.registerTitle', 'onboarding.cloud.loginTitle',
       'onboarding.cloud.registerSubmit', 'onboarding.cloud.loginSubmit',
       'onboarding.cloud.switchToLogin', 'onboarding.cloud.switchToRegister',
@@ -140,6 +140,7 @@ async function main() {
         ['accent link/badge text on tonalBg', p.accent, p.tonalBg],
         ['error text on errorBox', errFg, errBg],
         ['error guidance on errorBox', p.textSecondary, errBg],
+        ['advanced tag on subtleFill', p.textSecondary, p.subtleFill],
       ];
       for (const [label, fg, bg] of pairs) {
         const cr = contrastRatio(fg, bg);
@@ -171,7 +172,8 @@ async function main() {
     const innerWidth390 = 390 - 16 * 2 - 20 * 2 - 14 * 2 - 40 - 12 - 18;
     assert.ok(innerWidth390 >= 200, `390x844 option card copy column ${innerWidth390}px has ample room without clipping`);
 
-    // App.tsx minimal integration & 100% preservation of existing LoginScreen testIDs
+    // App.tsx minimal integration & 100% preservation of existing LoginScreen & DesktopTour/E2E testIDs
+    assert.ok(uiSrc.includes('testID="entry-remote"') && uiSrc.includes("'entry-local'"), 'preserves entry-local & entry-remote for DesktopTour & E2E');
     assert.ok(appSrc.includes('<CloudQuickEntry') && appSrc.includes('onOpenCustomLogin={() => setShowRemoteLogin(true)}'));
     for (const id of ['login-screen', 'entry-address', 'entry-username', 'login-password', 'login-submit', 'login-mode-toggle', 'login-error-${failKind}']) {
       assert.ok(appSrc.includes(id), `App.tsx preserves existing LoginScreen testID ${id}`);
