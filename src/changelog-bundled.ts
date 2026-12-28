@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.821:",
+  "- 首次启动可选择官方云或连接自己的 Hub。桌面本地隧道卡提供短时配对码，手机可扫码或通过短链完成配对；注册失败时显示更具体的验证提示。",
+  "- 总控入口支持选择指挥者、确认高风险操作；任务回执与详情展示任务树进度，并可干预子任务或撤回整棵任务树。",
+  "- 修复切回桌面客户端时通话连接中断的问题；聊天页模型入口旁显示当前运行时标识。",
+  "",
   "What's new in 0.2.820:",
   "- 声纹识别兼容真人连续语音：修复开启「只识别本人声音」后本人语音被误拦截的问题。放宽真人四声语调与元音变化的评分容差，旧版声纹模板平滑兼容并提示可重新录入；改为长窗连续缓冲与整句综合判定，不再切碎或静默丢弃已说出的语音，同时保留对明显他人语音和串音的本地拦截。语音设置新增最近 20 次脱敏判定摘要与一键复制，便于排查问题（仅本机内存、无原始音频）。 / Speaker verification tuned for natural continuous speech: fixes false rejection of your own voice with \"Recognize my voice only\" enabled. Scoring tolerance now covers natural tonal pitch and vowel variation, legacy v1 templates remain compatible with a gentle re-enroll hint, and audio is evaluated in 640 ms windows plus the whole utterance without chopping or silently dropping speech, while clear other-speaker and crosstalk audio stays blocked locally. Speech settings adds the last 20 desensitized decisions with one-tap copy for troubleshooting (in-memory only, no raw audio).",
   "- 浅色作战台更清楚：浅色界面下团队全景、工作卡与协作流向采用更高对比的配色与纸面网格；放大后的交接卡可继续查看记录，工作中的成员会显示可点击的任务卡并直达对应成员。同时优化窄屏下主题/全屏按钮与项目看板筛选条的布局。 / Clearer light-mode Studio: the team panorama, work cards and collaboration flows use higher-contrast light styling and a paper grid; zoomed handoff cards keep their record shortcut, and working members show clickable task cards that jump straight to the right person. Narrow layouts also place theme/fullscreen controls beside tabs and keep the project-board filter strip usable.",
@@ -3537,6 +3542,8 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.820": "2026-12-28T11:10:49Z",
+  "0.2.819": "2026-12-28T09:57:25Z",
   "0.2.818": "2026-12-28T04:47:52Z",
   "0.2.817": "2026-12-28T03:17:08Z",
   "0.2.816": "2026-12-28T02:15:24Z",

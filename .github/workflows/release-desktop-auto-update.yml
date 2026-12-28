@@ -643,6 +643,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.821:
+            - 首次启动可选择官方云或连接自己的 Hub。桌面本地隧道卡提供短时配对码，手机可扫码或通过短链完成配对；注册失败时显示更具体的验证提示。
+            - 总控入口支持选择指挥者、确认高风险操作；任务回执与详情展示任务树进度，并可干预子任务或撤回整棵任务树。
+            - 修复切回桌面客户端时通话连接中断的问题；聊天页模型入口旁显示当前运行时标识。
+
             What's new in 0.2.820:
             - 声纹识别兼容真人连续语音：修复开启「只识别本人声音」后本人语音被误拦截的问题。放宽真人四声语调与元音变化的评分容差，旧版声纹模板平滑兼容并提示可重新录入；改为长窗连续缓冲与整句综合判定，不再切碎或静默丢弃已说出的语音，同时保留对明显他人语音和串音的本地拦截。语音设置新增最近 20 次脱敏判定摘要与一键复制，便于排查问题（仅本机内存、无原始音频）。 / Speaker verification tuned for natural continuous speech: fixes false rejection of your own voice with "Recognize my voice only" enabled. Scoring tolerance now covers natural tonal pitch and vowel variation, legacy v1 templates remain compatible with a gentle re-enroll hint, and audio is evaluated in 640 ms windows plus the whole utterance without chopping or silently dropping speech, while clear other-speaker and crosstalk audio stays blocked locally. Speech settings adds the last 20 desensitized decisions with one-tap copy for troubleshooting (in-memory only, no raw audio).
             - 浅色作战台更清楚：浅色界面下团队全景、工作卡与协作流向采用更高对比的配色与纸面网格；放大后的交接卡可继续查看记录，工作中的成员会显示可点击的任务卡并直达对应成员。同时优化窄屏下主题/全屏按钮与项目看板筛选条的布局。 / Clearer light-mode Studio: the team panorama, work cards and collaboration flows use higher-contrast light styling and a paper grid; zoomed handoff cards keep their record shortcut, and working members show clickable task cards that jump straight to the right person. Narrow layouts also place theme/fullscreen controls beside tabs and keep the project-board filter strip usable.
@@ -2096,15 +2101,6 @@ jobs:
 
             What's new in 0.2.541:
             - 任务详情的「标签」按路径显示，例如「TMWork / TMWork客户端 / 飞书」：一行一条，卡上也挂着的上级标签并进那一行，不再一块一块散着；窄栏里路径折行，不会把最后一级截掉。
-
-            What's new in 0.2.540:
-            - 「组织」新增「架构图」：顶部品牌横幅（Agent / 部门 / 运行中 / 负责人四个大数字 + 头像墙），下面是带头像的架构树，每个根部门一栏、子部门挂在下面，适合直接截图宣传；点部门回到列表。
-            - 「组织」左边改成一整条侧栏：标题「组织」在侧栏顶上，「成员与权限」成为侧栏一项，不再有页签和外框。
-            - 「已保存到 Hub」改成几秒后自动消失的小条，不再常驻两行。
-            - 新建节点时读不到项目 / 会话目录，会说清楚原因和下一步，不再显示一串错误码。
-
-            What's new in 0.2.539:
-            - 「组织」页点 Agent 行：直接打开它的节点页，落在「权限」，可以改权限模式、可以发给谁；左上「← 组织」返回，部门和搜索都还在。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
