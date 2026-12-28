@@ -1,6 +1,6 @@
 import { CommandBar } from './CommandBar';
 import { useChatTheme, chatStyles } from './chat-theme';
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createElement, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { currentLanguage, t } from './i18n';
 import { useTranslation } from './i18n-react';
@@ -9,6 +9,8 @@ import './i18n-chat';
 import './i18n-tasks';
 import TaskExecutionNotice from './TaskExecutionNotice';
 import TaskQueueNotice from './TaskQueueNotice';
+import RuntimeLogo from './RuntimeLogo';
+import { resolveRuntimeBrand, runtimeBrandMeta } from './runtime-brand';
 import { readQueueReceipt } from './task-queue-receipt';
 import {
   applyTaskFrontToMessages,
@@ -6403,6 +6405,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ? t('chat.modelEntryA11y', { value: codexUnifiedPickerEnabled ? composerModelLabel : footerDisplayModel || '' })
       : t('chat.modelSheetOpen');
   const composerModelSpinning = codexWrite.busy || activeModelWrite.kind === 'pending' || codexSourceSwitchState.kind === 'switching';
+  // A model can run on several runtimes. Use the current node/session, never the model ID.
+  const composerBrand = resolveRuntimeBrand(resolvedRuntime?.trim() || controlSession?.agent);
+  const brandName = composerBrand ? runtimeBrandMeta(composerBrand).label : undefined;
+  const modelButtonLabel = brandName ? `${brandName} · ${modelEntryLabel}` : modelEntryLabel;
+  const runtimeLogo = composerBrand ? <RuntimeLogo brand={composerBrand} size={18} /> : null;
+  const modelButtonIcon = composerModelSpinning || runtimeLogo || desktop ? (
+    <View style={styles.composerModelIcon}>
+      {composerModelSpinning ? (
+        <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
+      ) : runtimeLogo ? (
+        Platform.OS === 'web' ? createElement('span', { title: brandName, style: { display: 'flex' } }, runtimeLogo) : runtimeLogo
+      ) : (
+        <Ionicons name="sparkles-outline" size={14} color={colors.textSecondary} />
+      )}
+    </View>
+  ) : null;
   const compactCodexComposerFallback = (paneWidth > 0 ? paneWidth : windowWidth) <= 340 || uiScale().fontMultiplier >= 1.15;
 
   const infoGroups = chatInfoGroups({
@@ -7987,18 +8005,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
                 {showModelInfo ? <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={modelEntryLabel}
+                  accessibilityLabel={modelButtonLabel}
                   testID="composer-model-entry"
                   onPress={toggleModelPalette}
                   style={({ pressed }: any) => [styles.desktopPillTouch, pressed && { opacity: 0.7 }]}
                 >
                   {({ hovered }: any) => (
                     <View style={[styles.desktopModelPill, persistentSelected && { maxWidth: 286 }, hovered && styles.desktopChipHover]}>
-                      {composerModelSpinning ? (
-                        <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
-                      ) : (
-                        <Ionicons name="sparkles-outline" size={14} color={colors.textSecondary} />
-                      )}
+                      {modelButtonIcon}
                       <Text style={styles.desktopModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
                         {codexUnifiedPickerEnabled ? composerModelLabel : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')))}
                       </Text>
@@ -8211,15 +8225,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <View style={styles.composerModelLeft}>
           {showModelInfo ? <Pressable
             accessibilityRole="button"
-            accessibilityLabel={modelEntryLabel}
+            accessibilityLabel={modelButtonLabel}
             onPress={toggleModelPalette}
             style={({ pressed }) => [styles.composerModelTouch, pressed && { opacity: 0.65 }]}
             testID="composer-model-entry"
           >
             <View style={styles.composerModelPill}>
-              {composerModelSpinning ? (
-                <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
-              ) : null}
+              {modelButtonIcon}
               <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
                 {codexUnifiedPickerEnabled ? composerModelLabel : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')))}
               </Text>
@@ -8817,6 +8829,7 @@ const makeStyles = (colors = appColors, mode = themeMode(), B = bubbleLayout()) 
   composerTurnAction: { flexDirection: 'row', alignItems: 'center', gap: ds(3), height: ds(26), paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.subtleFill, flexShrink: 0 },
   composerTurnActionText: { fontSize: 11, lineHeight: 14, color: colors.textSecondary },
   composerModelTouch: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 1 },
+  composerModelIcon: { width: 18, height: 18, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   composerModelPill: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1, minWidth: 0, minHeight: 32, paddingHorizontal: spacing.xs },
   composerModelPillText: { fontSize: 13, lineHeight: 18, fontWeight: weight.medium, color: colors.textSecondary, flexShrink: 1, minWidth: 0 },
   composerVariantTouch: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 0 },

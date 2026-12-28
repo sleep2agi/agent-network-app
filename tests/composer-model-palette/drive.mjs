@@ -107,6 +107,7 @@ async function mount(viewport, alias = 'A') {
 
 const footerModel = page => page.locator('[data-testid="composer-model"]').innerText();
 const footerModelA11y = page => page.locator('[data-testid="composer-model-entry"]').getAttribute('aria-label');
+const runtimeMark = page => page.getByTestId('composer-model-entry').locator('[title="OpenCode"] svg');
 const footerVariant = page => page.locator('[data-testid="composer-variant"]').innerText();
 // Unknown = the pill says 思考 · 未获取 and its accessibility label says 未获取; never a level.
 const footerVariantUnknown = async page => (await footerVariant(page)).trim() === '思考 · 未获取'
@@ -122,6 +123,8 @@ try {
   await waitModel(page, 'MiniMax-M3.1-Flash');
   await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').includes('未获取'));
   ck('footer model a11y preserves full provider/model ID', ((await footerModelA11y(page)) || '').includes('tianma/MiniMax-M3.1-Flash'));
+  ck('desktop shows the OpenCode runtime even for a MiniMax model',
+    await runtimeMark(page).isVisible() && (await footerModelA11y(page)).includes('OpenCode'));
   ck('footer variant stays unfetched when config omits modelVariant', (await footerVariantUnknown(page)) && !(await footerVariant(page)).includes('默认'));
 
   // 2) Open the floating palette above the composer.
@@ -233,9 +236,12 @@ try {
   await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
   const slowCloseMs = Date.now() - tSlowClick;
   ck(`slow-network (700ms) switch closes immediately without blocking (closeMs=${slowCloseMs})`, slowCloseMs < 500);
+  await page.getByTestId('composer-model-spinner').waitFor({ timeout: 2000 });
+  ck('switching shows the spinner in place of the runtime logo', await runtimeMark(page).count() === 0);
   await waitModel(page, 'MiniMax-M3');
   await page.waitForFunction(exp => window.__mpWrites.length >= exp && !document.querySelector('[data-testid="composer-model-status"]') && !document.querySelector('[data-testid="composer-model-refresh"]'), before + 1, { timeout: 10000 });
   ck('double click produced one write', (await page.evaluate(() => window.__mpWrites.length)) === before + 1);
+  ck('the same runtime returns after changing model', await runtimeMark(page).isVisible());
   await page.evaluate(() => { window.__mpDelay = 0; });
 
   // 10) Footer/panel consistency after the confirmed switch.
@@ -250,6 +256,8 @@ try {
   // 11) Phone viewport: unified native Modal bottom sheet (<= 75% height), same data, NO autoFocus on open.
   const phone = await mount({ width: 390, height: 844 });
   await waitModel(phone.page, 'MiniMax-M3.1-Flash');
+  ck('phone also shows the runtime next to the model',
+    await runtimeMark(phone.page).isVisible() && (await footerModelA11y(phone.page)).includes('OpenCode'));
   await open(phone.page);
   await phone.page.getByTestId('composer-model-sheet').waitFor();
   await phone.page.waitForFunction(() => !!document.querySelector('[data-testid="model-palette-group-tianma"]'));
