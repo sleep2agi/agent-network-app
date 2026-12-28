@@ -185,7 +185,7 @@ for (const layout of ['desktop', 'phone']) {
     }
     await shows('设置·账号页');
     if (OUT) await page.screenshot({ path: `${OUT}/${tag}-settings-account.png` });
-    // 切换账号面板(每行「账号 @ 服务器」)
+    // 切换账号面板的主机独占一行。可见文字和读屏名称都要打码。
     await openSettingsRoot();
     if (!phone) {
       const acc = page.locator('[data-testid="settings-row-account"]').first();
@@ -199,7 +199,10 @@ for (const layout of ['desktop', 'phone']) {
       const sheet = await visible(phone ? '[data-testid="account-switch-sheet"]' : '[data-testid="account-switch-dialog"]');
       ck(`${tag}: 切换账号面板打开`, sheet);
       const sheetText = await page.locator(phone ? '[data-testid="account-switch-sheet"]' : '[data-testid="account-switch-dialog"]').first().innerText().catch(() => '');
-      ck(`${tag}: 切换账号面板里「账号 @ 服务器」打码`, sheetText.includes(`@ ${MASKED}`) && sheetText.includes(`@ ${OTHER_MASKED}`) && !sheetText.includes(FULL_HOST) && !sheetText.includes(OTHER_FULL), JSON.stringify(sheetText.slice(0, 120)));
+      const hosts = await page.locator('[data-testid^="account-switch-host-"]').allInnerTexts();
+      const labels = await page.locator('[data-testid^="account-switch-row-"]').evaluateAll(rows => rows.map(row => row.getAttribute('aria-label')));
+      ck(`${tag}: 切换账号面板里主机打码`, hosts.includes(MASKED) && hosts.includes(OTHER_MASKED) && !sheetText.includes(FULL_HOST) && !sheetText.includes(OTHER_FULL), JSON.stringify(hosts));
+      ck(`${tag}: 切换账号读屏名称打码`, labels.some(l => l?.includes(`tester @ ${MASKED}`)) && labels.some(l => l?.includes(`tester2 @ ${OTHER_MASKED}`)) && labels.every(l => l && !l.includes(FULL_HOST) && !l.includes(OTHER_FULL)));
       if (OUT) await page.screenshot({ path: `${OUT}/${tag}-settings-switch.png` });
     }
 

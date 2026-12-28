@@ -1,5 +1,5 @@
 // 切换账号(Vincent 2026-09-29), end to end on the web export against TWO mock hubs on two ports.
-// Not in CI: needs Playwright + Chromium and a web export. Starts its own mock hubs (tests/test-account-switch/mock-hub.mjs),
+// Runs with the scheduled Playwright + Chromium web export drives. Starts its own mock hubs (tests/test-account-switch/mock-hub.mjs),
 // never touches a real hub.
 //
 //   WEB_DIR=<expo export dir> OUT=<png dir> PLAYWRIGHT_MODULE=<…/playwright/index.mjs> node tests/test-account-switch/drive.mjs
@@ -123,6 +123,7 @@ async function run(vp, viewport, ua, wide) {
   await page.addInitScript(() => { try { localStorage.setItem('theme_mode_v1', 'light'); localStorage.setItem('anet.language.v1', 'zh'); } catch {} });
   let loginPrompts = 0;
   await page.goto(`${WEB_URL}?safeAreaSim=0,0,0,0`);
+  await page.locator(tid('entry-remote')).click();
 
   // 1. A
   await login(page, 'A');
@@ -191,29 +192,56 @@ async function run(vp, viewport, ua, wide) {
   await sleep(400);
   await page.screenshot({ path: join(OUT, `${vp}-switcher.png`) });
   const panel = await box(page, tid(wide ? 'account-switch-dialog' : 'account-switch-sheet'));
-  const rowsText = await page.locator('[data-testid^="account-switch-label-"]').allInnerTexts();
-  const labelPaint = []; for (const t of rowsText) labelPaint.push(await paintedText(page, '[data-testid^="account-switch-label-"]', t)); // painted, not only textContent
-  const current = await page.locator(`[data-testid^="account-switch-row-"]:has(${tid('account-switch-current')})`).innerText();
+  // #649:账号名和打码主机各占一行，归属不能串。读屏也必须保留打码主机和端口。
+  const rows = page.locator('[data-testid^="account-switch-row-"]');
+  const byName = name => rows.filter({ has: page.getByText(name, { exact: true }) });
+  const details = await Promise.all(Object.values(HUBS).map(async ({ user, hub }) => {
+    const row = byName(user);
+    const host = maskedLoopback(hub.url);
+    const nameBox = await paintedText(page, '[data-testid^="account-switch-label-"]', user);
+    const hostBox = await paintedText(page, '[data-testid^="account-switch-host-"]', host);
+    const nameRect = await row.locator('[data-testid^="account-switch-label-"]').boundingBox();
+    const hostRect = await row.locator('[data-testid^="account-switch-host-"]').boundingBox();
+    return {
+      user, host, nameBox, hostBox,
+      correctHost: (await row.locator('[data-testid^="account-switch-host-"]').innerText()) === host,
+      spoken: (await row.getAttribute('aria-label'))?.includes(`${user} @ ${host}`),
+      stacked: !!nameRect && !!hostRect && nameRect.y + nameRect.height <= hostRect.y + 0.5 && Math.abs(nameRect.x - hostRect.x) < 1,
+    };
+  }));
+  const allText = await rows.allInnerTexts();
+  const list = await box(page, tid('account-switch-list'));
+  const addAccount = await box(page, tid('account-switch-add'));
   record(vp, '8 switcher shape', {
     variant: wide ? (panel.x > 100 && panel.y > 50 && panel.x + panel.w < viewport.width - 100) : (Math.abs(panel.y + panel.h - viewport.height) <= 1 && Math.abs(panel.w - viewport.width) <= 1),
-    twoRows: rowsText.length === 2,
-    // #649:行是「账号 @ 打码主机」。两台 Hub 都是 127.0.0.1:<port>,打码后 = 127.***.***.1:<port>(src/mask-hub-address.ts 的 IPv4 规则)。
-    rowFormat: rowsText.some(t => t === `alice @ ${maskedLoopback(hubA.url)}`) && rowsText.some(t => t === `bob @ ${maskedLoopback(hubB.url)}`),
-    rowNoFullHost: rowsText.length === 2 && rowsText.every(t => !t.includes(hubA.url.replace('http://', '')) && !t.includes(hubB.url.replace('http://', ''))),
-    currentIsB: current.includes('bob @'),
-    labelsPainted: labelPaint.length === 2 && labelPaint.every(p => !!p?.painted && p.w >= 8),
-  }, { panel, rowsText, labelPaint });
-  // 管理 → 移除 buttons appear (not pressed)
+    twoRows: allText.length === 2 && await page.locator('[data-testid^="account-switch-label-"]').count() === 2,
+    rowFormat: details.every(d => d.correctHost && d.spoken && d.stacked),
+    rowNoFullHost: allText.every(t => !t.includes(hubA.url.replace('http://', '')) && !t.includes(hubB.url.replace('http://', ''))),
+    currentIsB: await rows.first().getByText('bob', { exact: true }).count() === 1 && await rows.first().locator(tid('account-switch-current')).count() === 1,
+    labelsPainted: details.every(d => [d.nameBox, d.hostBox].every(p => p?.painted && p.w >= 8)),
+    addBelowList: !!list && !!addAccount && list.y + list.h <= addAccount.y + 1 && addAccount.y + addAccount.h <= panel.y + panel.h && addAccount.h >= 44,
+  }, { panel, details, list, addAccount });
+  // 管理只能移除，不能误切账号。返回后两个账号都还在。
   await page.locator(tid('account-switch-manage')).click();
   await sleep(200);
   const removeButtons = await page.locator('[data-testid^="account-switch-remove-"]').count();
   await page.screenshot({ path: join(OUT, `${vp}-switcher-manage.png`) });
-  await page.locator(tid('account-switch-manage')).click();
-  record(vp, '8 管理 shows 移除 per account', { two: removeButtons === 2 }, { removeButtons });
+  await byName('alice').getByText('alice', { exact: true }).click();
+  const noSwitch = await page.locator(tid('account-switch-manage')).isVisible();
+  await byName('alice').locator('[data-testid^="account-switch-remove-"]').click();
+  await page.getByText('移除这个账号？', { exact: true }).waitFor();
+  const confirmAccount = await page.getByText(`${maskedLoopback(hubA.url)} · alice`, { exact: false }).isVisible();
+  await page.getByText('返回', { exact: true }).last().click();
+  await page.locator(switchEntry(wide)).click();
+  await page.locator(tid('account-switch-add')).waitFor();
+  record(vp, '8 管理 → 移除 → 返回', {
+    two: removeButtons === 2, noSwitch, confirmAccount,
+    reopened: await rows.count() === 2 && await rows.first().locator(tid('account-switch-current')).count() === 1,
+  });
 
   // 3. B → A → B without a password prompt
-  const idA = (await page.locator(`[data-testid^="account-switch-row-"]:has-text("alice @")`).getAttribute('data-testid')).replace('account-switch-row-', '');
-  const idB = (await page.locator(`[data-testid^="account-switch-row-"]:has-text("bob @")`).getAttribute('data-testid')).replace('account-switch-row-', '');
+  const idA = (await byName('alice').getAttribute('data-testid')).replace('account-switch-row-', '');
+  const idB = (await byName('bob').getAttribute('data-testid')).replace('account-switch-row-', '');
   for (const [to, id] of [['A', idA], ['B', idB], ['A', idA]]) {
     if (!(await page.locator(tid(wide ? 'account-switch-dialog' : 'account-switch-sheet')).isVisible().catch(() => false))) await openSwitcher(page, wide);
     await page.locator(tid(`account-switch-row-${id}`)).click();
@@ -249,7 +277,46 @@ async function run(vp, viewport, ua, wide) {
     notLoggedOut: !loginAfterReload, bothSaved: afterReloadRows.length === 2, activeB: d.agentsB && !d.agentsA, sseB: !s.timeout,
     indexHasNoToken: !tokensInIndex.includes('utok_'),
   }, { afterReloadRows });
-  await page.keyboard.press('Escape').catch(() => {});
+  await page.keyboard.press('Escape');
+  await page.locator(tid('account-switch-list')).waitFor({ state: 'hidden' });
+
+  // 多账号短屏。只在测试索引中增加无凭据的占位行，不向第三台 Hub 发请求。
+  if (!wide) {
+    await page.evaluate(() => {
+      const index = JSON.parse(localStorage.getItem('hub_sessions_v2'));
+      const extra = Array.from({ length: 9 }, (_, i) => ({
+        id: 'sample-' + i, username: 'alice', serverUrl: 'https://hub.example.test:' + (9300 + i),
+        createdAt: i, updatedAt: i, requiresReauth: i === 1,
+      }));
+      index.sessions.unshift(...extra);
+      localStorage.setItem('hub_sessions_v2', JSON.stringify(index));
+    });
+    await page.setViewportSize({ width: 425, height: 623 });
+    await page.locator(switchEntry(false)).click();
+    const scroll = page.locator(tid('account-switch-list'));
+    await scroll.getByText('h.e****.test:9308', { exact: true }).waitFor({ state: 'attached' });
+    await sleep(400);
+    const before = await box(page, tid('account-switch-add'));
+    const firstIsBob = await rows.first().getByText('bob', { exact: true }).count() === 1;
+    const wholeRows = await scroll.evaluate(el => {
+      const list = el.getBoundingClientRect();
+      return [...el.querySelectorAll('[data-testid^="account-switch-row-"]')].every(row => {
+        const r = row.getBoundingClientRect();
+        return r.top >= list.bottom - 1 || r.bottom <= list.bottom + 1;
+      });
+    });
+    await rows.last().scrollIntoViewIfNeeded();
+    const after = await box(page, tid('account-switch-add'));
+    const last = await rows.last().boundingBox();
+    record(vp, '9 short screen keeps add reachable and the current account first', {
+      firstIsBob, wholeRows, allAccounts: await rows.count() === 11,
+      scrolled: await scroll.evaluate(el => el.scrollTop > 0),
+      pinned: !!after && !!before && Math.abs(after.y - before.y) < 1 && after.y + after.h <= 623 && after.h >= 44,
+      lastVisible: !!last && !!after && last.y + last.height <= after.y + 1,
+    });
+    await page.locator(tid('account-switch-add')).click();
+    await page.locator(tid('login-add-account-title')).waitFor();
+  }
   await ctx.close();
   // A closed page must close its stream too, before the next viewport starts.
   await waitFor(async () => hubA.sse().open === 0 && hubB.sse().open === 0, 5000);

@@ -38,7 +38,7 @@ ck('S7 wide/desktop: 切换账号 row sits before the 退出登录 row', wideSwi
 // ── the switcher ──
 ck('S8 phone gets the bottom sheet, wide/desktop gets the dialog (not a phone sheet)', settings.includes("variant={compact ? 'sheet' : 'dialog'}"));
 ck('S9 sheet slides from the bottom, dialog fades in the centre', switcher.includes("animationType={dialog ? 'fade' : 'slide'}") && switcher.includes("dialog ? styles.rootCenter : styles.rootBottom"));
-ck('S10 rows read 「账号 @ 服务器」', switcher.includes('`${p.username || p.displayName || \'?\'} @ ${maskedHubHost(p.serverUrl)}`'));
+ck('S10 screen readers retain 「账号 @ 打码服务器」', switcher.includes('`${p.username || p.displayName || \'?\'} @ ${maskedHubHost(p.serverUrl)}`'));
 ck('S11 tapping another account switches with its saved token (no password step)', settings.includes('onPick={pickProfile}') && /const pickProfile = [\s\S]*?onSwitchProfile\(profile\.profileId\)/.test(settings));
 ck('S12 「添加账号」 returns to its own entry without signing out', settings.includes('onAdd={onAddAccount}')
   && app.includes('onCancelAdd={cfg && !reauthProfile ? () => setScreen(')
@@ -52,7 +52,7 @@ ck('S16 …then continues with the remaining account, or the login page when non
 ck('S17 phone clearConfig removes the active account only (not every saved one)', /export const clearConfig = async[\s\S]*?const index = await mobileSessions\.loadIndex\(\);\s*if \(index\.active\) await removeHubProfile\(index\.active\);/.test(storage));
 
 // ── strings ──
-const ids = ['accounts.switch', 'accounts.add', 'accounts.manage', 'accounts.remove', 'accounts.current', 'accounts.addTitle', 'accounts.cancelAdd'];
+const ids = ['accounts.switch', 'accounts.add', 'accounts.manage', 'accounts.manageTitle', 'accounts.done', 'accounts.removeHint', 'accounts.relogin', 'accounts.remove', 'accounts.current', 'accounts.addTitle', 'accounts.cancelAdd'];
 setLanguagePreference('zh');
 const zh = ids.map(id => translate(id));
 setLanguagePreference('en');

@@ -93,6 +93,7 @@ async function run(vp, viewport, ua, wide) {
   const page = await ctx.newPage();
   await page.addInitScript(() => { try { localStorage.setItem('theme_mode_v1', 'light'); localStorage.setItem('anet.language.v1', 'zh'); } catch {} });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
+  await page.locator(tid('entry-remote')).click();
 
   // 1
   await login(page, hubA, 'alice', 'pw-a');
@@ -289,12 +290,24 @@ async function run(vp, viewport, ua, wide) {
   await openSettings(page);
   await page.locator(tid(wide ? 'settings-switch-account-row' : 'settings-switch-account-block')).click();
   await page.locator(tid(wide ? 'account-switch-dialog' : 'account-switch-sheet')).waitFor({ timeout: 5000 });
-  const flagged = await waitFor(async () => (await page.locator(`[data-testid^="account-switch-row-"]:has-text("alice @")`).innerText()).includes('登录已失效'), 10000);
+  const switchRows = page.locator('[data-testid^="account-switch-row-"]');
+  const alice = switchRows.filter({ has: page.getByText('alice', { exact: true }) });
+  const bob = switchRows.filter({ has: page.getByText('bob', { exact: true }) });
+  const flagged = await waitFor(() => alice.getByText('重新登录', { exact: true }).isVisible(), 10000);
   await page.screenshot({ path: join(OUT, `${vp}-switcher-expired.png`) });
-  const bobRow = await page.locator(`[data-testid^="account-switch-row-"]:has-text("bob @")`).innerText();
-  const tag = await paintedText(page, '[data-testid^="account-switch-row-"] :not(:has(*))', '登录已失效，点一下重新验证');
-  record(vp, '8 switcher: expired saved account shows as needing re-login', { aliceFlagged: !!flagged, tagPainted: !!tag?.painted && tag.w >= 8, bobCurrentNotFlagged: !bobRow.includes('登录已失效') }, { tag });
-  await page.keyboard.press('Escape').catch(() => {});
+  const tag = await paintedText(page, '[data-testid^="account-switch-reauth-"]', '重新登录');
+  record(vp, '8 switcher: expired saved account shows as needing re-login', {
+    aliceFlagged: !!flagged && (await alice.getAttribute('aria-label'))?.includes('登录已失效'),
+    tagPainted: !!tag?.painted && tag.w >= 8,
+    bobCurrentNotFlagged: !(await bob.innerText()).includes('重新登录') && !(await bob.getAttribute('aria-label'))?.includes('登录已失效'),
+  }, { tag });
+  await alice.click();
+  await page.locator(tid('login-screen')).waitFor({ timeout: 5000 });
+  record(vp, '8b re-login targets only the expired profile', {
+    host: await page.getByLabel('Hub 地址', { exact: true }).inputValue() === hubA.url,
+    username: await page.getByLabel('用户名', { exact: true }).inputValue() === 'alice',
+    noPassword: await page.getByLabel('密码', { exact: true }).inputValue() === '',
+  });
   await ctx.close();
   hubA.close(); hubB.close();
 
@@ -304,6 +317,7 @@ async function run(vp, viewport, ua, wide) {
   const page2 = await ctx2.newPage();
   await page2.addInitScript(() => { try { localStorage.setItem('theme_mode_v1', 'light'); localStorage.setItem('anet.language.v1', 'zh'); } catch {} });
   await page2.goto(`${web.url}?safeAreaSim=0,0,0,0`);
+  await page2.locator(tid('entry-remote')).click();
   await login(page2, hubL, 'lee', 'pw-l');
   await openAccount(page2, wide);
   await sleep(1500);

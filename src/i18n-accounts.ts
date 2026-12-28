@@ -28,6 +28,8 @@ registerTranslations({
   'accounts.current': ['当前使用', 'Current'],
   'accounts.add': ['添加账号', 'Add account'],
   'accounts.manage': ['管理', 'Manage'],
+  'accounts.manageTitle': ['管理账号', 'Manage accounts'],
+  'accounts.removeHint': ['仅清除此账号在本机的登录信息和数据。', 'Clears local data for this account only.'],
   'accounts.done': ['完成', 'Done'],
   'accounts.cancel': ['取消', 'Cancel'],
   'accounts.close': ['关闭', 'Close'],

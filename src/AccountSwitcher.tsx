@@ -1,44 +1,70 @@
 import { t } from './i18n';
 import './i18n-accounts';
 import { useTranslation } from './i18n-react';
-import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import type { HubProfile } from './storage';
 import { maskedHubHost } from './mask-hub-address';
 import { LOCAL_HUB_PROFILE_ID } from './local-hub';
-import { colors, onThemeChange, radius, spacing } from './theme';
+import { avatarRadius, colors, mixHex, onThemeChange, radius, spacing, themeMode } from './theme';
+import { ds, fs } from './ui-scale';
+import { listenEscapeClose } from './escape-close';
 import { elevated } from './elevation';
 import { useModalSafePadding } from './safe-area-runtime';
 
-// 切换账号(Vincent 2026-09-29「退出登录…这里新增一个切换账号，或者切换服务器…两个登录状态都要留住」)。
-// 账号和服务器是同一个入口:每一行 =「账号 @ 服务器」。点别的行直接切过去(用它存着的令牌,不用密码);
-// 「添加账号」走登录页,当前账号不退出。「管理」打开每行的「移除」(只删本机)。
-// 手机 = 底部面板(照微信);宽屏 / 桌面 = 居中对话框 —— 不把手机的底部面板搬到桌面上。
-
 type Profile = Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName' | 'requiresReauth'>;
 
+// 读屏仍一次读完「账号 @ 打码主机」。视觉上拆成两行，长账号不会挤掉用来区分同名账号的端口。
 export const accountLabel = (p: Pick<Profile, 'profileId' | 'serverUrl' | 'username' | 'displayName'>): string =>
   p.profileId === LOCAL_HUB_PROFILE_ID ? t('accounts.local') : `${p.username || p.displayName || '?'} @ ${maskedHubHost(p.serverUrl)}`;
 
-// 头像:名字首字 + 按账号固定的底色(同一账号每次同色,两个账号一眼分得开)。
-const AVATAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#0ea5e9', '#14b8a6', '#ec4899'];
-const avatarColor = (key: string): string => {
-  let h = 0;
-  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return AVATAR_COLORS[h % AVATAR_COLORS.length];
-};
+const AVATAR_HUES = [212, 165, 30, 258, 345, 196];
+const removable = (p: Profile) => p.profileId !== LOCAL_HUB_PROFILE_ID;
 
-function AccountAvatar({ profile }: { profile: Profile }) {
-  const name = profile.displayName || profile.username || '?';
-  const local = profile.profileId === LOCAL_HUB_PROFILE_ID;
+// 同名、不同 Hub 的首字头像有稳定的浅色差异。仅当前账号使用主题实色。
+function avatarTone(profile: Profile, current: boolean) {
+  if (current) return { fill: colors.solidBrand, ink: colors.onSolid };
+  if (!removable(profile)) return { fill: colors.subtleFill, ink: colors.textSecondary };
+  let hash = 0;
+  for (const ch of `${profile.serverUrl}|${profile.username}`) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const hue = AVATAR_HUES[hash % AVATAR_HUES.length];
+  return themeMode() === 'dark'
+    ? { fill: `hsl(${hue}, 24%, 22%)`, ink: `hsl(${hue}, 54%, 82%)` }
+    : { fill: `hsl(${hue}, 50%, 94%)`, ink: `hsl(${hue}, 42%, 32%)` };
+}
+
+function AccountIdentity({ profile, current, action }: { profile: Profile; current: boolean; action?: ReactNode }) {
+  const local = !removable(profile);
+  const name = local ? t('accounts.local') : profile.username || profile.displayName || '?';
+  const alias = !local && profile.displayName !== name ? profile.displayName : undefined;
+  const { fill, ink } = avatarTone(profile, current);
   return (
-    <View style={[styles.avatar, { backgroundColor: local ? colors.textMuted : avatarColor(`${profile.serverUrl}|${profile.username}`) }]}>
-      {local ? <Ionicons name="desktop-outline" size={18} color="#fff" /> : <Text style={styles.avatarText}>{[...name][0]?.toUpperCase()}</Text>}
-    </View>
+    <>
+      <View style={[styles.avatar, { backgroundColor: fill }]}>
+        {local ? <Ionicons name="desktop-outline" size={20} color={ink} />
+          : <Text fixedSize style={[styles.avatarText, { color: ink }]}>{[...name][0]?.toUpperCase()}</Text>}
+      </View>
+      <View style={styles.rowCopy}>
+        <View style={styles.nameLine}>
+          <Text dense style={styles.rowTitle} numberOfLines={1} testID={`account-switch-label-${profile.profileId}`}>
+            {name}{alias ? <Text dense style={styles.alias}>{`  ${alias}`}</Text> : null}
+          </Text>
+          {action}
+        </View>
+        {!local ? (
+          <Text dense style={styles.host} numberOfLines={1} ellipsizeMode="middle" testID={`account-switch-host-${profile.profileId}`}>
+            {maskedHubHost(profile.serverUrl)}
+          </Text>
+        ) : null}
+      </View>
+    </>
   );
 }
+
+const HEADER_HEIGHT = 64;
+const FOOTER_HEIGHT = 68;
 
 export default function AccountSwitcher({
   visible,
@@ -61,104 +87,106 @@ export default function AccountSwitcher({
 }) {
   useTranslation();
   const safe = useModalSafePadding('overlay');
+  const { height, width } = useWindowDimensions();
   const [managing, setManaging] = useState(false);
-  const close = () => { setManaging(false); onClose(); };
+  const close = useCallback(() => { setManaging(false); onClose(); }, [onClose]);
+  // RN Web 直到入场动画结束才接管 Esc。期间也只关闭这个面板。
+  useEffect(() => visible ? listenEscapeClose(close) : undefined, [visible, close]);
   const dialog = variant === 'dialog';
-  const removable = (p: Profile) => p.profileId !== LOCAL_HUB_PROFILE_ID;
+  const active = profiles.find(p => p.profileId === currentId);
+  const ordered = active ? [active, ...profiles.filter(p => p !== active)] : profiles;
+  const innerWidth = width - safe.paddingLeft - safe.paddingRight;
+  const compact = (dialog ? Math.min(innerWidth - 2 * spacing.xl, 420) : innerWidth) < fs(336, true);
 
-  const rows = profiles.map((profile, index) => {
-    const current = profile.profileId === currentId;
-    const label = accountLabel(profile);
-    return (
-      <View key={profile.profileId}>
-        {index ? <View style={styles.divider} /> : null}
-        <Pressable
-          testID={`account-switch-row-${profile.profileId}`}
-          accessibilityRole="button"
-          accessibilityLabel={t('accounts.pick', { name: label })}
-          accessibilityState={{ selected: current }}
-          disabled={managing}
-          onPress={() => { close(); if (!current) onPick(profile); }}
-          style={({ pressed, hovered }: any) => [styles.row, (pressed || hovered) && !managing && styles.rowPressed]}
-        >
-          <AccountAvatar profile={profile} />
-          <View style={styles.rowCopy}>
-            <Text style={styles.rowTitle} numberOfLines={1} testID={`account-switch-label-${profile.profileId}`}>{label}</Text>
-            {profile.requiresReauth ? (
-              <Text style={[styles.rowSub, styles.danger]} numberOfLines={1}>{t('accounts.reauth')}</Text>
-            ) : current ? (
-              <Text style={styles.rowSub} numberOfLines={1}>{t('accounts.current')}</Text>
-            ) : profile.displayName && profile.displayName !== profile.username ? (
-              <Text style={styles.rowSub} numberOfLines={1}>{profile.displayName}</Text>
-            ) : null}
-          </View>
-          {managing && removable(profile) ? (
-            <Pressable
-              testID={`account-switch-remove-${profile.profileId}`}
-              accessibilityRole="button"
-              accessibilityLabel={t('accounts.removeLabel', { name: label })}
-              onPress={() => { close(); onRemove(profile); }}
-              hitSlop={6}
-              style={({ pressed }) => [styles.removeButton, pressed && { opacity: 0.6 }]}
-            >
-              <Text style={styles.removeText}>{t('accounts.remove')}</Text>
-            </Pressable>
-          ) : current ? (
-            <View testID="account-switch-current"><Ionicons name="checkmark" size={20} color={colors.accent} /></View>
-          ) : null}
-        </Pressable>
-      </View>
-    );
-  });
-
-  const addRow = (
-    <Pressable
-      testID="account-switch-add"
-      accessibilityRole="button"
-      accessibilityLabel={t('accounts.add')}
-      onPress={() => { close(); onAdd(); }}
-      style={({ pressed, hovered }: any) => [styles.row, (pressed || hovered) && styles.rowPressed]}
-    >
-      <View style={[styles.avatar, styles.addAvatar]}>
-        <Ionicons name="add" size={22} color={colors.textSecondary} />
-      </View>
-      <Text style={[styles.rowTitle, styles.rowCopy]}>{t('accounts.add')}</Text>
-    </Pressable>
-  );
-
-  const header = (
-    <View style={styles.header}>
-      <View style={styles.headerSide}>
-        {dialog ? null : (
-          <Pressable testID="account-switch-close" accessibilityRole="button" accessibilityLabel={t('accounts.close')} onPress={close} hitSlop={8}>
-            <Ionicons name="close" size={22} color={colors.textSecondary} />
-          </Pressable>
-        )}
-      </View>
-      <Text style={styles.title} numberOfLines={1}>{t('accounts.switch')}</Text>
-      <View style={[styles.headerSide, styles.headerRight]}>
-        {profiles.some(removable) ? (
-          <Pressable testID="account-switch-manage" accessibilityRole="button" onPress={() => setManaging(m => !m)} hitSlop={8}>
-            <Text style={styles.manageText}>{managing ? t('accounts.done') : t('accounts.manage')}</Text>
-          </Pressable>
-        ) : null}
-        {dialog ? (
-          <Pressable testID="account-switch-close" accessibilityRole="button" accessibilityLabel={t('accounts.close')} onPress={close} hitSlop={8} style={styles.dialogClose}>
-            <Ionicons name="close" size={20} color={colors.textSecondary} />
-          </Pressable>
-        ) : null}
-      </View>
-    </View>
-  );
+  // 只滚动账号列表，优先按整行收口，避免底部动作遮住半个头像。短横屏仍由面板的 maxHeight 兜底。
+  const rowHeight = Math.max(ds(64, 56), Math.ceil(fs(40, true)) + 16);
+  const available = dialog
+    ? (height - safe.paddingTop - safe.paddingBottom - spacing.xl * 2) * 0.8 - 2
+    : (height - safe.paddingTop) * 0.9 - safe.paddingBottom;
+  const fit = Math.max(1, Math.floor((available - HEADER_HEIGHT - FOOTER_HEIGHT) / rowHeight));
 
   const body = (
     <>
-      {header}
-      <Text style={styles.hint}>{t('accounts.switchHint')}</Text>
-      <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-        <View style={styles.block}>{rows}</View>
-        <View style={[styles.block, styles.addBlock]}>{addRow}</View>
+      <View style={styles.header}>
+        <Text dense accessibilityRole="header" style={[styles.title, compact && styles.compactTitle]}>{managing ? t('accounts.manageTitle') : t('accounts.switch')}</Text>
+        {profiles.some(removable) ? (
+          <Pressable testID="account-switch-manage" accessibilityRole="button" onPress={() => setManaging(m => !m)}
+            style={({ pressed }) => [styles.manage, pressed && styles.pressed]}>
+            <Text dense style={styles.manageText}>{managing ? t('accounts.done') : t('accounts.manage')}</Text>
+          </Pressable>
+        ) : null}
+        <Pressable testID="account-switch-close" accessibilityRole="button" accessibilityLabel={t('accounts.close')} onPress={close}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+          <View style={styles.closeIcon}><Ionicons name="close" size={19} color={colors.textSecondary} /></View>
+        </Pressable>
+      </View>
+      <ScrollView
+        testID="account-switch-list"
+        style={[styles.list, { maxHeight: fit * rowHeight }]}
+        contentContainerStyle={styles.listContent}
+        persistentScrollbar={ordered.length > fit}
+      >
+        {ordered.map(profile => {
+          const current = profile === active;
+          const name = accountLabel(profile);
+          const label = removable(profile) && profile.displayName && profile.username && profile.username !== profile.displayName
+            ? `${profile.displayName}, ${name}` : name;
+          const rowId = `account-switch-row-${profile.profileId}`;
+          const relogin = !managing && profile.requiresReauth ? (
+            <Text dense style={styles.relogin} testID={`account-switch-reauth-${profile.profileId}`}>{t('accounts.relogin')}</Text>
+          ) : null;
+          // 窄屏与大字号下，重登动作靠齐首行，给脱敏地址和端口留出完整的第二行。
+          const identity = <AccountIdentity profile={profile} current={current} action={compact && relogin} />;
+          const rowStyle = [styles.row, { minHeight: rowHeight }, current && styles.selected];
+          if (managing) {
+            return (
+              <View key={profile.profileId} testID={rowId} style={rowStyle}>
+                {identity}
+                {removable(profile) ? (
+                  <Pressable testID={`account-switch-remove-${profile.profileId}`} accessibilityRole="button"
+                    accessibilityLabel={t('accounts.removeLabel', { name: label })}
+                    onPress={() => { close(); onRemove(profile); }}
+                    style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                    <Ionicons name="remove-circle-outline" color={colors.failed} size={23} />
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          }
+          return (
+            <Pressable
+              key={profile.profileId}
+              testID={rowId}
+              accessibilityRole="button"
+              accessibilityLabel={profile.requiresReauth ? `${label}, ${t('accounts.reauth')}`
+                : current ? `${label}, ${t('accounts.current')}` : t('accounts.pick', { name: label })}
+              accessibilityState={{ selected: current }}
+              onPress={() => { close(); if (!current || profile.requiresReauth) onPick(profile); }}
+              style={({ pressed, hovered }: any) => [...rowStyle, hovered && !current && styles.hovered, pressed && styles.rowPressed]}
+            >
+              {identity}
+              {!compact && relogin}
+              {current && !profile.requiresReauth ? (
+                <View testID="account-switch-current" style={styles.checked}>
+                  <Ionicons name="checkmark" size={16} color={colors.onAccent} />
+                </View>
+              ) : null}
+            </Pressable>
+          );
+        })}
       </ScrollView>
+      <View style={styles.footer}>
+        {managing ? (
+          <Text dense style={styles.note}>{t('accounts.removeHint')}</Text>
+        ) : (
+          <Pressable testID="account-switch-add" accessibilityRole="button" accessibilityLabel={t('accounts.add')}
+            onPress={() => { close(); onAdd(); }}
+            style={({ pressed, hovered }: any) => [styles.add, (pressed || hovered) && styles.rowPressed]}>
+            <Ionicons name="add" size={21} color={colors.accent} />
+            <Text dense style={styles.addText}>{t('accounts.add')}</Text>
+          </Pressable>
+        )}
+      </View>
     </>
   );
 
@@ -169,12 +197,8 @@ export default function AccountSwitcher({
         {dialog ? (
           <View testID="account-switch-dialog" accessibilityViewIsModal style={[styles.panel, styles.dialog]}>{body}</View>
         ) : (
-          <View testID="account-switch-sheet" accessibilityViewIsModal style={[styles.panel, styles.sheet, { paddingBottom: safe.paddingBottom + spacing.sm, paddingLeft: safe.paddingLeft, paddingRight: safe.paddingRight }]}>
-            <View style={styles.handleArea}><View style={styles.handle} /></View>
+          <View testID="account-switch-sheet" accessibilityViewIsModal style={[styles.panel, styles.sheet, { paddingBottom: safe.paddingBottom, paddingLeft: safe.paddingLeft, paddingRight: safe.paddingRight }]}>
             {body}
-            <Pressable testID="account-switch-cancel" accessibilityRole="button" onPress={close} style={({ pressed }) => [styles.cancel, pressed && styles.rowPressed]}>
-              <Text style={styles.cancelText}>{t('accounts.cancel')}</Text>
-            </Pressable>
           </View>
         )}
       </View>
@@ -182,43 +206,44 @@ export default function AccountSwitcher({
   );
 }
 
+const secondaryFill = () => themeMode() === 'dark' ? mixHex(colors.floatingBg, colors.accent, 0.1) : colors.subtleFill;
+
 const makeStyles = () => StyleSheet.create({
   root: { flex: 1 },
   rootBottom: { justifyContent: 'flex-end' },
   rootCenter: { alignItems: 'center', justifyContent: 'center' },
-  backdrop: { backgroundColor: '#00000073' },
-  panel: { backgroundColor: colors.groupedBg, overflow: 'hidden' },
-  sheet: { width: '100%', maxHeight: '85%', borderTopLeftRadius: radius.surface, borderTopRightRadius: radius.surface },
-  dialog: { width: '100%', maxWidth: 420, maxHeight: '80%', borderRadius: radius.surface, paddingBottom: spacing.md, ...elevated('floating') } as any,
-  handleArea: { alignItems: 'center', paddingTop: 8, paddingBottom: 2 },
-  handle: { width: 36, height: 5, borderRadius: radius.pill, backgroundColor: colors.border },
-  header: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: spacing.lg },
-  headerSide: { width: 88, flexDirection: 'row', alignItems: 'center' },
-  headerRight: { justifyContent: 'flex-end', gap: spacing.md },
-  title: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 17, fontWeight: '600' },
-  manageText: { color: colors.accent, fontSize: 15 },
-  dialogClose: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
-  hint: { color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+  backdrop: { backgroundColor: '#10121a66' },
+  panel: { backgroundColor: colors.floatingBg, overflow: 'hidden' },
+  sheet: { width: '100%', maxHeight: '90%', borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet },
+  dialog: { width: '100%', maxWidth: 420, maxHeight: '80%', borderRadius: radius.sheet, ...elevated('floating') } as any,
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: HEADER_HEIGHT, paddingLeft: spacing.xl, paddingRight: spacing.md },
+  title: { flex: 1, color: colors.text, fontSize: 20, fontWeight: '600', lineHeight: 25 },
+  compactTitle: { fontSize: 17, lineHeight: 21 },
+  manage: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
+  manageText: { color: colors.accent, fontSize: 15, fontWeight: '500' },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  closeIcon: { width: 30, height: 30, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: secondaryFill() },
+  pressed: { opacity: 0.55 },
   list: { flexGrow: 0 },
-  listContent: { paddingBottom: spacing.sm },
-  block: { backgroundColor: colors.groupedRow, borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  addBlock: { marginTop: spacing.sm },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 64, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: colors.groupedRow },
+  listContent: { paddingHorizontal: spacing.md },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.control, paddingLeft: spacing.md, paddingRight: spacing.sm },
+  selected: { backgroundColor: colors.tonalBg },
+  hovered: { backgroundColor: colors.rowHover },
   rowPressed: { backgroundColor: colors.groupedRowPressed },
   rowCopy: { flex: 1, minWidth: 0, gap: 2 },
-  rowTitle: { color: colors.text, fontSize: 16 },
-  rowSub: { color: colors.textMuted, fontSize: 13 },
-  danger: { color: colors.failed },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: spacing.lg + 40 + spacing.md },
-  avatar: { width: 40, height: 40, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#fff', fontSize: 17, fontWeight: '600' },
-  addAvatar: { backgroundColor: colors.subtleFill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  removeButton: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs + 2, borderRadius: radius.control, borderWidth: 1, borderColor: colors.failed },
-  removeText: { color: colors.failed, fontSize: 14, fontWeight: '600' },
-  cancel: { marginTop: spacing.sm, minHeight: 52, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.groupedRow },
-  cancelText: { color: colors.text, fontSize: 16 },
+  nameLine: { flexDirection: 'row', gap: spacing.sm, alignItems: 'baseline' },
+  rowTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '600' },
+  alias: { fontSize: 13, fontWeight: '400', color: colors.textSecondary },
+  host: { color: colors.textSecondary, fontSize: 13, lineHeight: 17 },
+  avatar: { width: ds(40, 34), height: ds(40, 34), borderRadius: avatarRadius(ds(40)), alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: ds(17, 15), fontWeight: '600' },
+  checked: { width: 22, height: 22, marginRight: 11, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  relogin: { marginRight: spacing.sm, color: colors.blocked, fontSize: 13, lineHeight: 18, fontWeight: '500' },
+  footer: { minHeight: FOOTER_HEIGHT, justifyContent: 'center', paddingHorizontal: spacing.lg },
+  add: { flexDirection: 'row', gap: spacing.xs, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control, backgroundColor: secondaryFill() },
+  addText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
+  note: { color: colors.textSecondary, fontSize: 13, lineHeight: 18, textAlign: 'center' },
 });
 
-// Theme idiom shared across screens: rebuilt on theme flip; App.tsx remounts the tree (key={theme}).
 let styles = makeStyles();
 onThemeChange(() => { styles = makeStyles(); });
