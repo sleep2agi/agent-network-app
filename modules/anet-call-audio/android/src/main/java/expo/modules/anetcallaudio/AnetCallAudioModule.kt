@@ -246,7 +246,8 @@ class AnetCallAudioModule : Module() {
         // Standard calls play TTS via expo-audio / expo-speech on STREAM_MUSIC rather than
         // CallPlayout's VOICE_COMMUNICATION reference, so hardware AEC cannot cancel playback.
         val aec = call.aec
-        val processed = call.realtime && call.aecEnabled && !changed && device != null && aec != null &&
+        val enabled = call.aecEnabled
+        val processed = call.realtime && enabled && !changed && device != null && aec != null &&
           runCatching { aec.hasControl() && aec.enabled }.getOrDefault(false)
         sendEvent("onCallSamples", mapOf(
           "id" to call.id, "pcm" to Base64.encodeToString(bytes, 0, n, Base64.NO_WRAP),
