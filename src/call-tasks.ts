@@ -320,7 +320,7 @@ class CallRequest {
     if (this.closed) return;
     this.request = requestId;
     this.unconfirmed = undefined;
-    this.canControl = false;
+    this.canControl = ev.voice_control_v1 === true && ev.idempotent_replay !== true;
     this.allowReplay = ev.idempotent_replay === true;
     this.misses = 0;
     const queued = ev.status === 'queued';

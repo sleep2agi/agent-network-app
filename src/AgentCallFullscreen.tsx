@@ -73,6 +73,7 @@ export interface AgentCallFullscreenProps {
   retaking: boolean;
   stopping: boolean;
   draftOnly: boolean;
+  canSteer?: boolean;
   busy: boolean;
   playing: boolean;
   speaking: boolean;
@@ -214,6 +215,15 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
     confirmingSendRef.current = true;
     setConfirmingSend(true);
     void Promise.resolve(p.session.confirm()).catch(() => {
+      confirmingSendRef.current = false;
+      setConfirmingSend(false);
+    });
+  };
+  const handleConfirmSteer = () => {
+    if (confirmingSendRef.current || p.live.input !== 'listening' || !p.session) return;
+    confirmingSendRef.current = true;
+    setConfirmingSend(true);
+    void Promise.resolve(p.session.confirmSteer()).finally(() => {
       confirmingSendRef.current = false;
       setConfirmingSend(false);
     });
@@ -601,13 +611,20 @@ export default function AgentCallFullscreen(p: AgentCallFullscreenProps) {
                     style={[st.pill, { backgroundColor: colors.solidBrand }]}>
                     <Text style={[st.pillText, { color: colors.onSolid }]}>{t('call.toDraftShort')}</Text>
                   </Pressable>
-                ) : (
+                ) : <>
+                  {p.canSteer && (
+                    <Pressable testID="call-fs-steer" accessibilityRole="button" disabled={p.live.input !== 'listening' || confirmingSend} onPress={handleConfirmSteer}
+                      style={[st.pill, { backgroundColor: colors.tonalBg, opacity: p.live.input !== 'listening' || confirmingSend ? 0.55 : 1 }]}>
+                      <Ionicons name="add-circle-outline" size={16} color={colors.accent} />
+                      <Text style={[st.pillText, { color: colors.accent }]}>{t('call.append')}</Text>
+                    </Pressable>
+                  )}
                   <Pressable testID="call-fs-send" accessibilityRole="button" disabled={p.live.input !== 'listening' || confirmingSend} onPress={handleConfirmSend}
                     style={[st.pill, { backgroundColor: colors.solidBrand, opacity: p.live.input !== 'listening' || confirmingSend ? 0.55 : 1 }]}>
                     <Ionicons name="arrow-up" size={16} color={colors.onSolid} />
                     <Text style={[st.pillText, { color: colors.onSolid }]}>{p.actionLabel}</Text>
                   </Pressable>
-                )}
+                </>}
               </>}
             </View>
           </View>

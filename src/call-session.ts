@@ -590,15 +590,37 @@ export class CallSession {
     return !this.closed && !this.replacing && this.speech.canSend && !!pending && !stopTarget && pending.length <= 4000;
   }
 
-  steerTarget() {
-    if (this.canUseRealtime()) return;
+  private resolveSteerTarget(explicitTarget?: CallReceipt): CallReceipt | undefined {
     const { followUp, pending } = this.view;
     const current = this.tasks.current;
-    if (!followUp || pending.length > 1200 || current?.id !== followUp.id) return;
+    const anchor = explicitTarget ?? followUp;
+    if (!anchor || !pending || pending.length > 1200 || current?.id !== anchor.id) return;
     // A first poll can supply the turn ID after the acknowledgement. Once
     // known, never transfer the utterance to a different turn.
-    const target = followUp.turnId ? followUp : current;
+    const target = anchor.turnId ? anchor : current;
     if (this.tasks.controls(target)) return target;
+  }
+
+  steerTarget() {
+    // Preserve #6629/#6631 continuous conversation: hands-free realtime never
+    // auto-hijacks the next utterance into steering the previous task.
+    if (this.canUseRealtime()) return;
+    return this.resolveSteerTarget();
+  }
+
+  /** Explicit steer target for an active direct_async task carrying voice_control_v1 (#6894). */
+  explicitSteerTarget(target?: CallReceipt): CallReceipt | undefined {
+    if (this.closed || this.replacing || this.view.stopTarget || this.view.input !== 'listening' || !this.speech.current()) return;
+    return this.resolveSteerTarget(target);
+  }
+
+  /** Explicitly steer the selected active task via /api/voice/control without altering continuous chat. */
+  async confirmSteer(target?: CallReceipt): Promise<void> {
+    if (!this.canConfirm() || this.view.input !== 'listening' || !this.speech.current()) return;
+    const resolved = this.explicitSteerTarget(target);
+    if (!resolved) return;
+    this.pauseSend();
+    return this.control(resolved, 'steer');
   }
 
   requestStop(target: CallReceipt | undefined, source: 'tap' | 'voice' = 'tap') {
@@ -641,7 +663,7 @@ export class CallSession {
       // A definite refusal leaves a regular send available. Never retry an
       // ambiguous control, or steer into a different turn.
       this.patch({ pending: words, followUp: null });
-      if (!this.view.realtime && this.view.task?.terminal) return this.confirm();
+      if (!this.view.realtime && !this.canUseRealtime() && this.view.task?.terminal) return this.confirm();
     }
     // A completed task may have already supplied the final caption and audio.
     // The later control receipt is weaker evidence and must not cut it off.

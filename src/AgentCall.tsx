@@ -303,6 +303,7 @@ export default function AgentCall(props: CallProps & {
   const canStop = steerable && !busy;
   const running = !!live.task && !live.task.terminal;
   const append = !!session?.steerTarget();
+  const canSteer = !append && !!session?.explicitSteerTarget();
   const hint = callHint(live, !draftOnly, pending ? append : steerable);
   const action = live.sendAt ? t(append ? 'call.appendNow' : 'call.sendNow') : t(append ? 'call.append' : 'call.send');
   const inlineHint = width >= 460 && !!hint;
@@ -446,7 +447,7 @@ export default function AgentCall(props: CallProps & {
         hold={hold} onToggleHold={toggleHold}
         manual={manual} canSend={!!c.speech?.canSend} speechInput={c.speech?.input} speechOutput={c.speech?.output}
         systemSettings={systemSettings} hasSettings={!!props.onSettings} actionLabel={action}
-        pending={pending} retaking={retaking} stopping={stopping} draftOnly={draftOnly} busy={busy}
+        pending={pending} retaking={retaking} stopping={stopping} draftOnly={draftOnly} canSteer={canSteer} busy={busy}
         playing={playing} speaking={speaking} canTalk={canTalk}
         desktopVisionEnabled={desktopVisionEnabled} visionCtrl={visionCtrl} visionState={visionState}
         visionNotice={visionNoticeText} localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
@@ -681,6 +682,8 @@ export default function AgentCall(props: CallProps & {
                 <Action id="retake" icon="mic-outline" label={actionWidth < 310 ? t('call.retakeShort') : true}
                   tone="selected" textOnly={actionWidth < 430} title={t('call.retake')}
                   disabled={busy || live.muted} onPress={() => session?.retake()} />
+                {!draftOnly && canSteer && <Action id="steer" icon="add-circle-outline" label tone="outline"
+                  disabled={live.input !== 'listening'} title={t('call.append')} onPress={() => void session?.confirmSteer()} />}
                 {!draftOnly && <Action id="send" icon="arrow-up" label tone="primary" disabled={live.input !== 'listening'}
                   title={action} onPress={() => void session?.confirm()} />}
               </> : <>

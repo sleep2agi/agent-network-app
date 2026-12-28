@@ -70,6 +70,7 @@ export type VoiceRealtimeDispatchedEvent = {
   status: 'delivered' | 'queued';
   idempotent_replay: boolean;
   async?: boolean;
+  voice_control_v1?: boolean;
   attachments?: VoiceRealtimeDispatchedAttachment[];
 };
 export type VoiceRealtimeVisionFallbackEvent = {
@@ -273,6 +274,7 @@ function dispatchSseFrame(frame: ParsedSseFrame, handlers: VoiceRealtimeHandlers
           status: rec.status === 'delivered' ? 'delivered' : 'queued',
           idempotent_replay: rec.idempotent_replay === true,
           ...(typeof rec.async === 'boolean' ? { async: rec.async } : {}),
+          ...(typeof rec.voice_control_v1 === 'boolean' ? { voice_control_v1: rec.voice_control_v1 } : {}),
           ...(attachments.length ? { attachments } : {}),
         });
       }
