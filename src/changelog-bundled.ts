@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.817:",
+  "- 声纹识别误拒修复：在低噪与短时语调波动场景下改用相对帧峰值的频谱下限并校准模板稳定性，同时收紧滑窗串音锁存条件，只拦截明确异人或双峰重叠；降低轻噪与正常语调变化下的本人误拒，仍保持对旁人接话和同时说话的拦截。 / Speaker verification false-reject fix: spectral flooring is now relative to frame peak and template stability is calibrated for quiet and briefly varying speech, while sliding-window crosstalk latching only triggers on clear foreign or dual-pitch evidence; fewer false rejects for the enrolled speaker in light noise or natural intonation changes while retaining interception of other speakers and overlapping voices.",
+  "- 旧版声纹平滑兼容：已保存的 v2 声纹模板在读取时自动迁移到新特征坐标，v1 旧模板继续按保守门槛校验，无需重新录入；声纹录入新增时长、有效浊音、估算信噪比与音高稳定性体检，拒绝在嘈杂环境下录入脏模板。 / Smooth legacy compatibility: saved v2 voiceprints migrate automatically to the new feature coordinates on load and v1 templates keep their stricter legacy check, without requiring re-enrollment; enrollment now checks duration, effective voicing, estimated SNR and pitch stability so noisy recordings are rejected before saving a poor template.",
+  "- 升级说明：本版为纯客户端更新，可直接升级，无需更新 Hub、CLI 或节点。 / Upgrade note: this is a client-only update and can be installed directly without updating Hub, CLI or nodes.",
+  "",
   "What's new in 0.2.816:",
   "- 声纹识别加固：端侧声纹模板升级为 12 维 MFCC 与频谱特征，要求至少 8 个有效语音帧和可靠基频；实时通话按滑窗仅放行本人语音，检测到接话换人或双周期重叠时取消识别，旧版模板继续保守校验；关闭「只识别本人声音」时保持原行为。 / Stronger speaker verification: on-device voiceprints now use 12-dim MFCC and spectral features, require at least 8 voiced frames and reliable pitch, and gate live calls through sliding windows so only the enrolled speaker is forwarded, cancelling on speaker handoff or overlapping pitches; legacy templates stay on a stricter check, and behavior is unchanged when Primary speaker only is off.",
   "- 通话与手机操作区：聊天、全屏通话和作战室通话的字幕可点击展开为可滚动弹窗，作战室播报时提供独立「打断」；手机聊天「＋」面板改为紧凑图标网格，通话与附件入口统一并适配窄屏与折叠屏。 / Calls and mobile composer: captions in chat, fullscreen calls and Studio calls expand into a scrollable dialog, with a separate Interrupt control while Studio speaks; the mobile chat plus panel uses a compact icon grid with consistent call and attachment entries for narrow and foldable screens.",
@@ -3515,7 +3520,8 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
-  "0.2.816": "2026-12-28T00:00:00Z",
+  "0.2.817": "2026-12-28T00:00:00Z",
+  "0.2.816": "2026-12-28T02:15:24Z",
   "0.2.815": "2026-12-27T06:12:03Z",
   "0.2.814": "2026-12-27T00:08:01Z",
   "0.2.813": "2026-12-26T17:15:59Z",
