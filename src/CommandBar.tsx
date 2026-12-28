@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import DialogFrame from './DialogFrame';
+import { TaskTreeDrawer } from './TaskTreeDrawer';
 import { createDashboardRequestId, type HubConfig } from './api';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
@@ -112,6 +113,7 @@ function Editor({ cfg, p, title, close }: { cfg: HubConfig; p: ReturnType<typeof
       <View style={{ gap: 10 }}>
         <Text style={{ color: p.textSecondary }}>{scope} · {gate?.commander || commander || (zh ? '按范围解析总控' : 'Resolve by scope')}</Text>
         {reply && !gate && <Text testID="command-result" style={ink}>{message[reply.kind]} {receipt?.id}</Text>}
+        {receipt && <TaskTreeDrawer cfg={cfg} taskId={receipt.id} status={receipt.kind} palette={p} />}
         {!!hint && <Text style={ink}>{hint}</Text>}
         {gate ? <>
           <Text style={{ ...ink, fontWeight: '600' }}>{gate.reasons.map(r => zh ? risk[r] ?? r : r.replace(/_/g, ' ')).join(' · ')}</Text>

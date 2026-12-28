@@ -45,18 +45,29 @@ async function run() {
         const page = await browser.newPage({ viewport: {width,height}, hasTouch: true });
         page.setDefaultTimeout(2500);
         const errors: string[] = [], posts: Record<string, any>[] = [];
-        let scenario = 'risk', saves = 0;
+        let scenario = 'risk', saves = 0, unchanged = 0;
+        await page.clock.install();
         page.on('pageerror', (e: Error) => errors.push(e.message));
         await page.route('**/*', (r: any) => {
           const req = r.request(), url = new URL(req.url());
           const send = (status: number, json: object) => r.fulfill({status, json, headers: {'access-control-allow-origin':'*',
-            'access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,PUT,POST'}});
+            'access-control-allow-headers':'authorization,content-type,if-none-match','access-control-allow-methods':'GET,PUT,POST'}});
           if (url.hostname !== 'fixture.invalid') return r.abort();
           if (req.method() === 'OPTIONS') return send(200, {});
           if (url.pathname.endsWith('/agent-teams')) return send(200, {ok:true,network_id:'net',teams:[{id:'t',name:'Team'}]});
           if (url.pathname === '/api/networks/net/commander') {
             if (req.method() === 'PUT') { saves++; assert.deepEqual(req.postDataJSON(), {default_commander_node_id:'a'}); }
             return send(200, {ok:true,network_id:'net',default_commander_node_id:saves?'a':null});
+          }
+          if (url.pathname === '/api/tasks/root/tree') {
+            assert.equal(req.method(),'GET');
+            if (scenario === 'ok') return send(width === 390 ? 404 : width === 840 ? 405 : 501, {});
+            const headers = {'access-control-allow-origin':'*', 'access-control-expose-headers':'etag', etag:'"tree1"'};
+            if (req.headers()['if-none-match'] === headers.etag) { unchanged++; return r.fulfill({status:304,headers}); }
+            const rows = ['Lead','Design','Review','Audit'].map((to_name,depth) => ({to_name,depth,network_id:'net',
+              task_id:depth ? String(depth) : 'root',parent_task_id:depth===1?'root':String(depth-1),
+              status:['replied','failed','running','replied'][depth],content_preview:['Plan','Draft','token=fixture','Done'][depth]}));
+            return r.fulfill({status:200,headers,json:{ok:true,root:rows[0],children:rows.slice(1),summary:{total:3,terminal:2,truncated:true}}});
           }
           assert.equal(url.pathname,'/api/command');
           const body = req.postDataJSON(); posts.push(body);
@@ -82,7 +93,7 @@ async function run() {
         for (const word of ['Lead','Team','Project','draft']) assert(panel.includes(word));
         const bg = await id('panel').evaluate((el: HTMLElement) => getComputedStyle(el).backgroundColor);
         assert.equal(Number(bg.match(/\d+/)[0]) < 128,(studio ?? app) === 'dark');
-        const minimum = await id('panel').evaluate((root: HTMLElement) => {
+        const contrast = (locator: any) => locator.evaluate((root: HTMLElement) => {
           const lum = (color: string) => color.match(/\d+/g)!.slice(0,3).map(Number).map(n => n/255)
             .map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4).reduce((sum,v,i) => sum+v*[.2126,.7152,.0722][i],0);
           return Math.min(...Array.from(root.querySelectorAll<HTMLElement>('*')).filter(el => !el.childElementCount && el.innerText?.trim()).map(el => {
@@ -92,6 +103,7 @@ async function run() {
             return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
           }));
         });
+        const minimum = await contrast(id('panel'));
         assert(Number.isFinite(minimum) && minimum >= 4.5, `contrast ${minimum}`);
         for (const key of ['confirm','cancel','close']) {
           const box = await id(key).boundingBox(); assert(box.width>=44 && box.height>=44 && box.x+box.width<=width);
@@ -101,12 +113,25 @@ async function run() {
         await id('confirm').dblclick(); await id('result').waitFor();
         assert.equal(posts.length,3); assert(!posts[1].confirm_token); assert.notEqual(posts[0].client_request_id,posts[1].client_request_id);
         assert.deepEqual(posts[2],{...posts[1],confirm_token:'local-confirm'}); assert.equal(await id('send').count(),0);
+        const tree = page.getByTestId('task-tree'), toggle = page.getByTestId('tree-toggle');
+        await toggle.click(); await page.getByTestId('tree-depth-3').waitFor();
+        const box = await toggle.boundingBox(); assert(box.width>=44 && box.height>=44 && box.x+box.width<=width);
+        const text = await tree.innerText();
+        for (const word of ['2/3','Plan','Design','Review','Audit','Done',lang==='zh'?'部分任务':'Partial tree']) assert(text.includes(word),text);
+        assert(!text.includes('fixture'));
+        const ratio = await contrast(tree); assert(Number.isFinite(ratio) && ratio>=4.5);
+        const response = page.waitForResponse((r:any)=>r.url().endsWith('/tree') && r.status()===304);
+        await page.clock.fastForward(8000); await response; assert(unchanged>0); assert.equal(await tree.innerText(),text);
+        await tree.scrollIntoViewIfNeeded();
+        if (process.env.SHOTS) await page.screenshot({path:`${process.env.SHOTS}/tree-${width}-${app}-${studio}.png`});
+        await toggle.click(); assert.equal(await page.getByTestId('tree-depth-1').count(),0);
         if (!studio) {
           await click('close'); scenario='missing'; await start(); await click('send');
           await page.getByText('Lead · a').click(); assert.equal(await page.getByText(/Foreign/).count(),0); await click('save');
           await page.getByText(/已保存|Saved/).waitFor(); assert.equal(saves,1); assert.equal(posts.length,4);
           scenario='offline'; await click('send'); await page.getByText(/未知|unknown/).waitFor();
-          scenario='ok'; await click('send'); await page.getByText(/root/).waitFor(); assert.deepEqual(posts[4],posts[5]);
+          scenario='ok'; await click('send'); await id('result').filter({hasText:/root/}).waitFor(); assert.deepEqual(posts[4],posts[5]);
+          await tree.getByText(/仅显示根任务|only the root/).waitFor(); assert.equal(await toggle.count(),0);
           await click('close'); scenario='legacy'; await start(); await click('send'); await page.getByText(/升级|Upgrade/).waitFor();
           await click('close'); scenario='missing'; await page.evaluate('window.role="member"'); await start(); await click('send');
           await page.getByText(/联系网络管理员|Ask a network admin/).waitFor(); assert.equal(await id('save').count(),0);
@@ -117,7 +142,7 @@ async function run() {
           await click('close'); await start(); await click('send'); await id('confirm').waitFor();
           await page.evaluate('window.renderNet("other")'); await id('panel').waitFor({state:'hidden'}); assert.equal(posts.length,4);
         }
-        assert.deepEqual(errors,[]); await page.close(); process.stdout.write(`PASS ${width} ${app} ${studio} ${minimum.toFixed(2)}:1\n`);
+        assert.deepEqual(errors,[]); await page.close(); process.stdout.write(`PASS ${width} ${app} ${studio} tree ${ratio.toFixed(2)}:1 304=${unchanged}\n`);
       }
     }
   } finally { await browser.close(); }

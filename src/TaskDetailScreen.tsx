@@ -24,6 +24,7 @@ import {
 import { colors, onThemeChange, spacing, radius } from './theme';
 import { formatTime } from './time';
 import { usePoll } from './usePoll';
+import { TaskTreeDrawer } from './TaskTreeDrawer';
 import { PANE_BACK_TEST_ID, paneShowsBack } from './pane-header';
 import { elevated, buttonStyle, buttonTextStyle } from './elevation';
 import TaskExecutionNotice from './TaskExecutionNotice';
@@ -157,6 +158,7 @@ export default function TaskDetailScreen({
           <Section title={tr('execution.title')} testID="task-detail-block-execution">
             <TaskExecutionNotice task={task} diagnostic={diagnostic} detail />
           </Section>
+          {task.task_id === taskId && <TaskTreeDrawer cfg={cfg} taskId={taskId} status={task.status} />}
           {/* Block 1 — TIMELINE */}
           <Section title={tr('tasks.copy.152')} testID="task-detail-block-timeline">
             <View style={styles.timelineRow}>
