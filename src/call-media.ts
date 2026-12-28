@@ -80,24 +80,31 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
       const chunks: Int16Array[] = [];
       const primaryOnly = currentPrimarySpeakerOnly();
       const enrolledProfile = primaryOnly ? currentSpeakerProfile() : null;
-      const verifier = enrolledProfile ? new SpeakerVerifier() : null;
+      const verifier = enrolledProfile ? SpeakerVerifier.windowed(enrolledProfile) : null;
       const u = new Utterance({
         route: asr ? 'flash' : currentRoute(),
         loadCreds: async () => direct,
         openSession: (creds, cb) => createAutoFallbackStreamSession(creds, { wsFactory: nativeWsFactory, onInterim: cb }),
-        onInterim: interim,
+        onInterim: verifier ? text => {
+          if (verifier.status.allowInterim && current() && !stop.signal.aborted) interim(text);
+        } : interim,
         onCancel: () => stop.abort(),
       });
       u.start();
+      const forward = (pcm: Int16Array) => {
+        chunks.push(pcm);
+        u.onChunk(pcm, 16000, 1);
+      };
       return {
         push(pcm) {
           if (!current() || stop.signal.aborted) return;
-          chunks.push(pcm);
-          verifier?.push(pcm);
-          u.onChunk(pcm, 16000, 1);
+          if (!verifier) return forward(pcm);
+          verifier.push(pcm, forward);
+          if (verifier.status.crosstalkDetected) { u.cancel(); chunks.length = 0; }
         },
         async finish() {
-          const check = verifier && enrolledProfile ? verifier.evaluate(enrolledProfile) : null;
+          if (verifier && (stop.signal.aborted || !current())) { u.cancel(); return ''; }
+          const check = verifier?.finish(forward);
           if (check && !check.verified) {
             stop.abort();
             u.cancel();

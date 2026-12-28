@@ -193,6 +193,22 @@ async function run() {
       `score=${resOtherEnv.score}`);
 
     const verify = (pcm: Int16Array) => { const v = new SpeakerVerifier(); v.push(pcm); return v.evaluate(parsed!); };
+    const ownerPcm = enrollA.slice(0, 32 * SPEAKER_FRAME_SAMPLES);
+    const otherPcm = makeVoicedSpeaker(32, 197, [760, 2050, 3050]);
+    const mixedPcm = ownerPcm.map((v, i) => (v + otherPcm[i]) / 2);
+    const windowCheck = (pcm: Int16Array) => {
+      const gate = SpeakerVerifier.windowed(parsed!);
+      const out: number[] = []; const emit = (samples: Int16Array) => out.push(...samples);
+      for (let i = 0; i < pcm.length; i += 977) gate.push(pcm.subarray(i, i + 977), emit);
+      return { result: gate.finish(emit), out };
+    };
+    const own = windowCheck(ownerPcm), stranger = windowCheck(otherPcm);
+    const handoff = windowCheck(new Int16Array([...ownerPcm, ...otherPcm]));
+    const overlap = windowCheck(mixedPcm);
+    ck('重叠滑窗不重发也不吞首字', own.result.ownerWindowRatio === 1 && own.out.length === ownerPcm.length && own.out.every((x,i)=>x===ownerPcm[i]));
+    ck('旁人零输出', !stranger.result.verified && !stranger.out.length);
+    ck('旁人接话锁存串音，未送出旁人 PCM', handoff.result.reason === 'crosstalk' && handoff.out.length === ownerPcm.length);
+    ck('同时重叠双基频拒绝且零输出', overlap.result.reason === 'crosstalk' && !overlap.out.length, JSON.stringify(overlap.result));
     // Two vowel nuclei, pitch inflection and additive white noise scaled by RMS (15 dB SNR).
     const noisyPhrase = (shift: number, other: boolean) => {
       const f = 130 * 2 ** (shift / 12);
@@ -412,8 +428,8 @@ async function run() {
 
     const callMediaSrc = read('./call-media.ts');
     ck('call-media.ts 接通 SpeakerVerifier 门控与 runSpeechModel options 透传',
-      callMediaSrc.includes('new SpeakerVerifier()') &&
-      callMediaSrc.includes('verifier.evaluate(enrolledProfile)') &&
+      callMediaSrc.includes('SpeakerVerifier.windowed(enrolledProfile)') &&
+      callMediaSrc.includes('verifier?.finish(forward)') &&
       callMediaSrc.includes('runSpeechModel(asr, bytesToBase64(wav), stop.signal, asrOptions)'));
 
     const noConsoleFiles = ['./speaker-profile.ts', './call-audio.ts', './hub-speech-api.ts', './SpeechSettings.tsx', './voice-prefs.ts'];
