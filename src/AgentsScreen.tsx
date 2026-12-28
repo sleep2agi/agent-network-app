@@ -5,6 +5,7 @@
 // 🔴 样式必须从 ./app-styles 引入,不能在本文件复制一份 —— 那是 let 变量,
 // 主题切换时整体重新赋值,复制的那份不会跟着变(见 app-styles.ts 头注释)。
 
+import { CommandBar } from './CommandBar';
 import * as Clipboard from 'expo-clipboard';
 import { fetchDepartmentNodes } from './org-api';
 import { loadAgentDepartments } from './agent-org-api';
@@ -1524,6 +1525,7 @@ export default function AgentsScreen({
           </Text>
           {/* 分组视图切换(0.477):一眼看出现在按什么分区,点一下换另一种;选择按设备记住。 */}
           <ToggleGroupBy groupBy={viewGroupBy} open={groupMenuOpen} onToggle={() => setGroupMenuOpen(v => !v)} prefixFallback={viewGroupBy === 'department' && !deptTreeView} />
+          {!preview && <CommandBar cfg={cfg} network={cfg.networkId || orgNetworkId} />}
           {showAdd && <Pressable testID="agents-create-node" onPress={onOpenPicker} hitSlop={10} accessibilityLabel="新建节点" style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.6 }]}>
             <Ionicons name="add" size={24} color={colors.accent} />
           </Pressable>}
@@ -1536,6 +1538,7 @@ export default function AgentsScreen({
       ) : (
         <View testID="agents-list-head" style={[rowStyles.head, isNarrow && rowStyles.headNarrow, { paddingHorizontal: outerInset, paddingBottom: 0, backgroundColor: listChromeBg }]}>
           <View style={rowStyles.headRow}>
+            {!preview && <CommandBar cfg={cfg} network={cfg.networkId || orgNetworkId} />}
             {/* 与紧凑布局保持一致：一旦有查询词就必须显示搜索框，否则清不掉筛选；窄态(<=210dp)无查询词时自动隐藏搜索框与分组胶囊 */}
             {isNarrow && !query ? (
               <Text style={[styles.listHeader, { flex: 1 }]} numberOfLines={1}>{`${sessions.length} 个`}</Text>

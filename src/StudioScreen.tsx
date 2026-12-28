@@ -1,5 +1,6 @@
 // #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
+import { CommandBar } from './CommandBar';
 import { setActiveStudioChromePalette, useStudioPalette } from './studio-appearance';
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -294,7 +295,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   );
 
   const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
-  const orgIconOnly = size.width < (isAllOrg ? 360 : 426);
+  const orgIconOnly = (wide && size.width < 720) || size.width < (isAllOrg ? 360 : 426);
   const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
   const boardOwner = boardHighlight?.ownerNodeId;
   const showOrg = isAllOrg && !data.externalSnapshot && allViewMode === 'organization';
@@ -690,6 +691,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // breadcrumb and voice call. Reuse the tab row on narrow cover screens.
   const controlsBesideTabs = compactBar && !wide && !empty;
   const displayControls = <>
+    {!data.externalSnapshot && <CommandBar cfg={cfg} network={data.resolvedNetworkId ?? undefined} mode={P.mode} />}
     {onToggleAppearance && (
       <StudioThemeControl onToggle={onToggleAppearance} showName={wide && size.width >= 1260} />
     )}

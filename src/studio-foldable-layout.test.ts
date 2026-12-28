@@ -164,6 +164,7 @@ mock.module('./window-fullscreen', () => ({
   windowFullscreenShortcutLabel: () => 'F11',
 }));
 mock.module('./model-display-prefs', () => ({ useShowModelInfo: () => false }));
+mock.module('./useVoiceInput', () => ({ useVoiceInput: () => ({ available: false, state: { phase: 'idle' } }) }));
 mock.module('./ChatScreen', () => ({ default: () => h('div', { 'data-kind': 'view', 'data-testid': 'mock-chat' }) }));
 mock.module('./StudioScreenPreviewModal', () => ({ default: () => null }));
 mock.module('./StudioTopologyCanvas', () => ({ default: ViewHost, StudioOpenArcAvatar: ViewHost }));
