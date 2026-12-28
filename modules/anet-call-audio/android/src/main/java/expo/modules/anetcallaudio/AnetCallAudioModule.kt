@@ -25,10 +25,10 @@ import kotlin.concurrent.thread
 class AnetCallAudioModule : Module() {
   private class Capture(
     val id: String,
-    val mic: AudioRecord,
-    val aec: AcousticEchoCanceler?,
-    val ns: NoiseSuppressor?,
-    val agc: AutomaticGainControl?,
+    @Volatile var mic: AudioRecord,
+    @Volatile var aec: AcousticEchoCanceler?,
+    @Volatile var ns: NoiseSuppressor?,
+    @Volatile var agc: AutomaticGainControl?,
     val realtime: Boolean
   ) {
     var pendingStart: Promise? = null
@@ -37,6 +37,8 @@ class AnetCallAudioModule : Module() {
     var abandonFocus: (() -> Unit)? = null
     val waiters = mutableListOf<Promise>()
     @Volatile var paused = false
+    @Volatile var focusLost = false
+    @Volatile var aecEnabled = false
 
     fun release() {
       runCatching { pendingStart?.reject("E_CALL_CLOSED", "call_ended_before_ready", null) }
@@ -45,11 +47,15 @@ class AnetCallAudioModule : Module() {
       runCatching { abandonFocus?.invoke() }
       waiters.forEach { runCatching { it.resolve(null) } }; waiters.clear()
       output?.clear(release = true)
+      releaseRecorder()
+    }
+
+    fun releaseRecorder() {
       runCatching { mic.stop() }
       runCatching { aec?.release() }
       runCatching { ns?.release() }
       runCatching { agc?.release() }
-      mic.release()
+      runCatching { mic.release() }
     }
   }
 
@@ -81,6 +87,7 @@ class AnetCallAudioModule : Module() {
       Unit
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("stop") { id: String -> stop(id) }
+    OnActivityEntersForeground { resumeFocusIfNeeded() }
     OnDestroy { stop(null) }
   }
 
@@ -133,6 +140,7 @@ class AnetCallAudioModule : Module() {
     }.getOrNull()
     val call = Capture(id, mic, aec, ns, agc, realtime)
     val enabled = runCatching { aec?.setEnabled(true) == AudioEffect.SUCCESS }.getOrDefault(false)
+    call.aecEnabled = enabled
     runCatching { ns?.setEnabled(true) }
     runCatching { agc?.setEnabled(true) }
     try {
@@ -146,7 +154,7 @@ class AnetCallAudioModule : Module() {
       requestFocus(call, checkNotNull(ctx.getSystemService(AudioManager::class.java)))
       call.pendingStart = promise
       val lease = AnetCallForegroundService.Lease(id, ctx,
-        { visible -> beginCapture(call, enabled, if (visible) "ready" else "notice") },
+        { visible -> beginCapture(call, if (visible) "ready" else "notice") },
         { hangup -> finish(call, true, hangup) })
       call.lease = lease
       AnetCallForegroundService.start(lease)
@@ -159,32 +167,86 @@ class AnetCallAudioModule : Module() {
   }
 
   @Synchronized
-  private fun beginCapture(call: Capture, enabled: Boolean, background: String) {
+  private fun beginCapture(call: Capture, background: String) {
     if (active !== call) return
     val promise = call.pendingStart ?: return
     val input = call.mic.routedDevice?.productName?.toString() ?: ""
-    thread(name = "ANetCallMic") { read(call, enabled) }
+    thread(name = "ANetCallMic") { read(call) }
     call.pendingStart = null
     promise.resolve(mapOf("input" to input, "output" to "", "background" to background))
   }
 
-  private fun read(call: Capture, enabled: Boolean) {
+  @Synchronized
+  private fun reopenRecorder(call: Capture): Boolean {
+    if (active !== call) return false
+    call.releaseRecorder()
+    val fresh = openRecorder() ?: return false
+    val aec = runCatching {
+      if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(fresh.audioSessionId) else null
+    }.getOrNull()
+    val ns = runCatching {
+      if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(fresh.audioSessionId) else null
+    }.getOrNull()
+    val agc = runCatching {
+      if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(fresh.audioSessionId) else null
+    }.getOrNull()
+    call.mic = fresh
+    call.aec = aec
+    call.ns = ns
+    call.agc = agc
+    call.aecEnabled = runCatching { aec?.setEnabled(true) == AudioEffect.SUCCESS }.getOrDefault(false)
+    runCatching { ns?.setEnabled(true) }
+    runCatching { agc?.setEnabled(true) }
+    return true
+  }
+
+  private fun recoverRecorder(call: Capture): Boolean {
+    val alreadyPaused = call.paused
+    if (!alreadyPaused) {
+      sendEvent("onCallInterrupted", mapOf("id" to call.id, "paused" to true))
+    }
+    for (delayMs in listOf(200L, 400L, 600L)) {
+      if (active !== call) return false
+      try { Thread.sleep(delayMs) } catch (_: InterruptedException) { return false }
+      if (active !== call) return false
+      if (reopenRecorder(call)) {
+        if (!call.paused) {
+          sendEvent("onCallInterrupted", mapOf("id" to call.id, "paused" to false))
+        }
+        return true
+      }
+    }
+    return false
+  }
+
+  private fun read(call: Capture) {
     val bytes = ByteArray(1280) // 40 ms, mono PCM16
-    val mic = call.mic
-    val aec = call.aec
     var firstDevice: Int? = null
     var changed = false
     try {
       while (active === call) {
+        val mic = call.mic
         val n = mic.read(bytes, 0, bytes.size, AudioRecord.READ_BLOCKING)
-        if (n <= 0 || active !== call) break
+        if (active !== call) break
+        if (n <= 0) {
+          if (call.paused && n == 0) {
+            Thread.sleep(40)
+            continue
+          }
+          if (recoverRecorder(call)) {
+            changed = true
+            continue
+          }
+          break
+        }
         if (call.paused) continue
         val device = mic.routedDevice?.id
         if (firstDevice == null) firstDevice = device
         if (device != firstDevice) changed = true
         // Standard calls play TTS via expo-audio / expo-speech on STREAM_MUSIC rather than
         // CallPlayout's VOICE_COMMUNICATION reference, so hardware AEC cannot cancel playback.
-        val processed = call.realtime && enabled && !changed && device != null && aec != null &&
+        val aec = call.aec
+        val processed = call.realtime && call.aecEnabled && !changed && device != null && aec != null &&
           runCatching { aec.hasControl() && aec.enabled }.getOrDefault(false)
         sendEvent("onCallSamples", mapOf(
           "id" to call.id, "pcm" to Base64.encodeToString(bytes, 0, n, Base64.NO_WRAP),
@@ -204,17 +266,43 @@ class AnetCallAudioModule : Module() {
     if (id == null || id == call.id) finish(call, id == null)
   }
 
+  @Synchronized
+  private fun resumeFocusIfNeeded() {
+    val call = active ?: return
+    if (!call.focusLost) return
+    val ctx = appContext.reactContext ?: return
+    val manager = ctx.getSystemService(AudioManager::class.java) ?: return
+    if (requestFocus(call, manager, allowDenied = true)) {
+      call.focusLost = false
+      if (call.paused) {
+        call.paused = false
+        sendEvent("onCallInterrupted", mapOf("id" to call.id, "paused" to false))
+      }
+    }
+  }
+
   @Suppress("DEPRECATION")
-  private fun requestFocus(call: Capture, manager: AudioManager) {
+  private fun requestFocus(call: Capture, manager: AudioManager, allowDenied: Boolean = false): Boolean {
+    runCatching { call.abandonFocus?.invoke() }
+    call.abandonFocus = null
     val listener = AudioManager.OnAudioFocusChangeListener { change ->
       synchronized(this) {
         if (active !== call) return@OnAudioFocusChangeListener
-        if (change == AudioManager.AUDIOFOCUS_LOSS) { finish(call, true); return@OnAudioFocusChangeListener }
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+          call.focusLost = true
+          if (!call.paused) {
+            call.paused = true
+            call.output?.clear(ackPending = true)
+            sendEvent("onCallInterrupted", mapOf("id" to call.id, "paused" to true))
+          }
+          return@OnAudioFocusChangeListener
+        }
         val paused = when (change) {
           AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> true
           AudioManager.AUDIOFOCUS_GAIN -> false
           else -> return@OnAudioFocusChangeListener
         }
+        if (!paused) call.focusLost = false
         if (paused != call.paused) {
           call.paused = paused
           if (paused) call.output?.clear(ackPending = true)
@@ -233,7 +321,9 @@ class AnetCallAudioModule : Module() {
       call.abandonFocus = { manager.abandonAudioFocus(listener); Unit }
       manager.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN)
     }
-    check(result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { "call_focus_denied" }
+    val granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    if (!allowDenied) check(granted) { "call_focus_denied" }
+    return granted
   }
 
   @Synchronized

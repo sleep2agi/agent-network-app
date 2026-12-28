@@ -5,6 +5,7 @@ import { currentLanguage, t } from './i18n';
 import { captureSpeech, ensureHubVoiceCredentials, getHubVoiceSnapshot,
   hubVoiceReady, sameVoiceAccount, speechForAccount } from './hub-voice';
 import { runSpeechModel, type SpeechAsrOptions, type SpeechUse } from './hub-speech-api';
+import { retryTransientAsrOnce } from './doubao-asr';
 import { SpeakerVerifier } from './speaker-profile';
 import { currentPersonalDoubaoVoiceId, currentPrimarySpeakerOnly, currentSpeakerProfile, loadPersonalDoubaoVoiceId } from './voice-prefs';
 import { loadVoiceCredentials } from './voice-credentials';
@@ -117,14 +118,17 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
           }
           const { text } = await u.finish(async () => {
             if (stop.signal.aborted || !current()) throw Error('cancelled');
-            if (!asr) return transcribeCaptured(direct, { chunks, sampleRate: 16000, channels: 1 }, stop.signal);
-            const { wav } = pcmChunksToWav(chunks, 16000, 1);
-            const asrOptions: SpeechAsrOptions = {
-              denoise_level: primaryOnly ? 'aggressive' : 'standard',
-              ...(primaryOnly ? { primary_speaker_only: true } : {}),
-              ...(check ? { client_speaker_verified: check.verified, client_speaker_score: check.score } : {}),
-            };
-            return runSpeechModel(asr, bytesToBase64(wav), stop.signal, asrOptions);
+            return retryTransientAsrOnce(async () => {
+              if (stop.signal.aborted || !current()) throw Error('cancelled');
+              if (!asr) return transcribeCaptured(direct, { chunks, sampleRate: 16000, channels: 1 }, stop.signal);
+              const { wav } = pcmChunksToWav(chunks, 16000, 1);
+              const asrOptions: SpeechAsrOptions = {
+                denoise_level: primaryOnly ? 'aggressive' : 'standard',
+                ...(primaryOnly ? { primary_speaker_only: true } : {}),
+                ...(check ? { client_speaker_verified: check.verified, client_speaker_score: check.score } : {}),
+              };
+              return runSpeechModel(asr, bytesToBase64(wav), stop.signal, asrOptions);
+            }, stop.signal, { isCurrent: current });
           }, () => {});
           return current() && !stop.signal.aborted ? text.trim() : '';
         },

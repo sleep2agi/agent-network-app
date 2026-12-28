@@ -1,4 +1,7 @@
 import AVFoundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 private enum CaptureError: Error { case unavailable, invalidFormat }
 
@@ -8,6 +11,7 @@ final class CallCapture {
   ]
   var onInterrupted: ((String, Bool) -> Void)?
   private var active: String?
+  private var isRealtime = false
   private var engine: AVAudioEngine?
   private var speaker: AVAudioPlayerNode?
   private var generation = 0
@@ -160,6 +164,7 @@ final class CallCapture {
     guard !id.isEmpty, active == nil, session.recordPermission == .granted,
           session.isInputAvailable else { throw CaptureError.unavailable }
     active = id
+    isRealtime = realtime
     interrupted = false
     do {
       // Keep .playAndRecord + .voiceChat + speaker/Bluetooth active across lock screen and mute
@@ -214,11 +219,87 @@ final class CallCapture {
             player.play()
           }
         })
+      observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+        object: session, queue: .main) { [weak self] _ in
+          self?.handleMediaServicesReset(id: id, session: session, emit: emit, end: end)
+        })
+      #if canImport(UIKit)
+      for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+        observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+          self?.ensureEngineRunning(id: id, session: session, emit: emit, end: end)
+        })
+      }
+      #endif
       return ["input": session.currentRoute.inputs.first?.portName ?? "",
               "output": session.currentRoute.outputs.first?.portName ?? ""]
     } catch {
       stop(id)
       throw error
+    }
+  }
+
+  private func ensureEngineRunning(
+    id: String,
+    session: AVAudioSession,
+    emit: @escaping (String, [String: Any?]) -> Void,
+    end: @escaping () -> Void
+  ) {
+    guard active == id else { return }
+    if interrupted || engine?.isRunning != true {
+      resumeAfterInterruption(id: id, session: session, attempt: 0, emit: emit, end: end)
+    }
+  }
+
+  private func handleMediaServicesReset(
+    id: String,
+    session: AVAudioSession,
+    emit: @escaping (String, [String: Any?]) -> Void,
+    end: @escaping () -> Void
+  ) {
+    guard active == id else { return }
+    interrupted = true
+    onInterrupted?(id, true)
+    generation += 1
+    speaker?.stop()
+    speaker = nil
+    engine?.inputNode.removeTap(onBus: 0)
+    engine?.stop()
+    engine = nil
+    do {
+      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP]
+      #if compiler(>=6.2)
+      options.insert(.allowBluetoothHFP)
+      #else
+      options.insert(.allowBluetooth)
+      #endif
+      try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+      let graph = AVAudioEngine()
+      try installInputTap(id: id, graph: graph, session: session, emit: emit)
+      if isRealtime {
+        guard let output = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else {
+          throw CaptureError.invalidFormat
+        }
+        let node = AVAudioPlayerNode()
+        graph.attach(node)
+        graph.connect(node, to: graph.mainMixerNode, format: output)
+        speaker = node
+      }
+      engine = graph
+      observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+        object: graph, queue: .main) { [weak self] _ in
+          guard let self, self.active == id, !self.interrupted, let currentGraph = self.engine else { return }
+          self.preferSpeakerIfNoExternalRoute(session)
+          try? self.installInputTap(id: id, graph: currentGraph, session: session, emit: emit)
+          if !currentGraph.isRunning {
+            try? currentGraph.start()
+          }
+          if let player = self.speaker, currentGraph.isRunning, !player.isPlaying {
+            player.play()
+          }
+        })
+      resumeAfterInterruption(id: id, session: session, attempt: 0, emit: emit, end: end)
+    } catch {
+      end()
     }
   }
 

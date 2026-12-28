@@ -152,6 +152,7 @@ async function connectAudio(call: Connection) {
   const { speech } = call.ready;
   let androidBackground: LiveView['androidBackground'] = Platform.OS === 'android' ? 'foreground' : undefined;
   let mic: string | undefined, output: string | undefined;
+  let syncInitialAudioInterrupted: (() => void) | undefined;
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
     let permission = await getRecordingPermissionsAsync();
     if (signal.aborted) return;
@@ -211,24 +212,46 @@ async function connectAudio(call: Connection) {
     const track = stream.getAudioTracks()[0];
     track?.addEventListener('ended', interrupted, { once: true });
     const ctx = new AudioCtx();
-    const resumeCaptureCtx = () => {
+    let trackMuted = track?.muted === true;
+    const syncWebAudioInterruption = () => {
       if (signal.aborted) return;
       const state = ctx.state as string;
+      call.session?.setAudioInterrupted(trackMuted || state !== 'running');
+    };
+    syncInitialAudioInterrupted = syncWebAudioInterruption;
+    const resumeCaptureCtx = () => {
+      if (signal.aborted) return;
+      syncWebAudioInterruption();
+      const state = ctx.state as string;
       if (state === 'suspended' || state === 'interrupted') {
-        void ctx.resume().catch(() => {});
+        void ctx.resume().then(syncWebAudioInterruption, () => {});
       }
     };
     const onStateChange = () => { resumeCaptureCtx(); };
+    const onTrackMute = () => { trackMuted = true; syncWebAudioInterruption(); };
+    const onTrackUnmute = () => { trackMuted = false; resumeCaptureCtx(); };
+    track?.addEventListener?.('mute', onTrackMute);
+    track?.addEventListener?.('unmute', onTrackUnmute);
     ctx.addEventListener?.('statechange', onStateChange);
     const offForeground = subscribeChatForeground(() => {
       if (chatForeground()) resumeCaptureCtx();
+      else syncWebAudioInterruption();
     });
     const onWindowFocus = () => { resumeCaptureCtx(); };
-    if (typeof window !== 'undefined') window.addEventListener('focus', onWindowFocus);
+    const onPageShow = () => { resumeCaptureCtx(); };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onWindowFocus);
+      window.addEventListener('pageshow', onPageShow);
+    }
     onStop(() => {
+      track?.removeEventListener?.('mute', onTrackMute);
+      track?.removeEventListener?.('unmute', onTrackUnmute);
       ctx.removeEventListener?.('statechange', onStateChange);
       offForeground();
-      if (typeof window !== 'undefined') window.removeEventListener('focus', onWindowFocus);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onWindowFocus);
+        window.removeEventListener('pageshow', onPageShow);
+      }
       void ctx.close().catch(() => {});
     });
     const source = ctx.createMediaStreamSource(stream);
@@ -255,6 +278,7 @@ async function connectAudio(call: Connection) {
   }, false, mic, output, {
     isForeground: chatForeground, taskQueueSources: createCallQueueSources(call.target), pushToTalk: call.pushToTalk,
   });
+  syncInitialAudioInterrupted?.();
 }
 
 let inUse = false;

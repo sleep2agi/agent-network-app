@@ -129,6 +129,7 @@ export class CallSession {
   private transcribeTimer?: ReturnType<typeof setTimeout>;
   private readonly asrFinishTimeoutMs: number;
   private readonly isForeground: () => boolean;
+  private wasForeground: boolean;
   private readonly foregroundLostMs: number;
   private readonly backgroundLostMs: number;
   private readonly realtimeRetryDelayMs: number;
@@ -157,8 +158,15 @@ export class CallSession {
 
   setForeground(foreground: boolean) {
     if (this.closed) return;
-    if (!foreground) this.cancelHold();
-    this.taskQueue.setSyncPaused(!foreground);
+    const next = Boolean(foreground);
+    if (next && !this.wasForeground) {
+      // Refresh lastFrame on background -> foreground handoff so the resumed audio
+      // pipeline gets a full foregroundLostMs window instead of tripping lost() immediately.
+      this.lastFrame = Date.now();
+    }
+    this.wasForeground = next;
+    if (!next) this.cancelHold();
+    this.taskQueue.setSyncPaused(!next);
   }
 
   /**
@@ -195,6 +203,7 @@ export class CallSession {
     }) {
     this.asrFinishTimeoutMs = Math.max(1, opts?.asrFinishTimeoutMs ?? ASR_FINISH_TIMEOUT_MS);
     this.isForeground = opts?.isForeground ?? (() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
+    this.wasForeground = this.isForeground();
     this.foregroundLostMs = Math.max(1, opts?.foregroundLostMs ?? FOREGROUND_FRAME_LOST_MS);
     this.backgroundLostMs = Math.max(this.foregroundLostMs, opts?.backgroundLostMs ?? BACKGROUND_FRAME_LOST_MS);
     this.realtimeRetryDelayMs = Math.max(0, opts?.realtimeRetryDelayMs ?? REALTIME_TRANSIENT_RETRY_DELAY_MS);
@@ -230,6 +239,10 @@ export class CallSession {
       if (this.closed) return;
       if (!this.speech.current()) { this.events.lost(); return; }
       const fg = this.isForeground();
+      if (fg && !this.wasForeground) {
+        this.lastFrame = Date.now();
+      }
+      this.wasForeground = fg;
       this.taskQueue.setSyncPaused(!fg);
       if (this.audioInterrupted) return;
       // A lost touch-end must not leave the recognizer listening to the room.

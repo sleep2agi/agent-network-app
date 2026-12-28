@@ -10,6 +10,7 @@ import {
   type LiveView,
 } from './call-session';
 import type { CallSpeech } from './call-media';
+import { AsrError, isTransientAsrError, retryTransientAsrOnce } from './doubao-asr';
 import type { CallTarget, CallTransport } from './call-tasks';
 import { STREAM_STALL_TIMEOUT_MS, StreamingAsrSession, type Timers, type WsLike } from './doubao-stream';
 import { encodeServerResponse, PACKET_SAMPLES } from './doubao-stream-protocol';
@@ -131,6 +132,51 @@ async function run() {
     await new Promise(r => setTimeout(r, 95));
     ck('后台态超过 45s 宽限上限后仍触发 lost 兜底', lostCount >= 1, `lost=${lostCount}`);
     sess.close();
+
+    // (d2) #6920: Returning to foreground after exceeding foregroundLostMs in background
+    // must refresh lastFrame instead of tripping lost() on the first foreground guard tick.
+    let resumeLost = 0;
+    let resumeFg = false;
+    const sessResume = new CallSession(
+      target,
+      { ...speech, current: () => true },
+      baseTransport,
+      { end: () => {}, lost: () => { resumeLost++; }, show: () => {}, refresh: () => {} },
+      true,
+      undefined,
+      undefined,
+      { isForeground: () => resumeFg, guardIntervalMs: 15, foregroundLostMs: 45, backgroundLostMs: 260 },
+    );
+    sessResume.feed(signal(1, 0), 16000, 1);
+    await new Promise(r => setTimeout(r, 95)); // > foregroundLostMs (45ms), < backgroundLostMs (260ms)
+    ck('#6920 后台停帧超过前台 5s 阈值但未超 45s 时不断连', resumeLost === 0, `resumeLost=${resumeLost}`);
+    resumeFg = true;
+    sessResume.setForeground(true);
+    await new Promise(r => setTimeout(r, 25)); // within fresh foregroundLostMs grace
+    ck('#6920 切回前台瞬间刷新 lastFrame，不再立刻误触发 lost', resumeLost === 0, `resumeLost=${resumeLost}`);
+    await new Promise(r => setTimeout(r, 55)); // still no frames past fresh foregroundLostMs
+    ck('#6920 回前台超过新前台宽限后仍无帧则正常兜底 lost', resumeLost >= 1, `resumeLost=${resumeLost}`);
+    sessResume.close();
+
+    // (d3) #6920: Even if guard observes fg false->true before setForeground(true), lastFrame refreshes.
+    let pollResumeLost = 0;
+    let pollFg = false;
+    const sessPollResume = new CallSession(
+      target,
+      { ...speech, current: () => true },
+      baseTransport,
+      { end: () => {}, lost: () => { pollResumeLost++; }, show: () => {}, refresh: () => {} },
+      true,
+      undefined,
+      undefined,
+      { isForeground: () => pollFg, guardIntervalMs: 15, foregroundLostMs: 45, backgroundLostMs: 260 },
+    );
+    sessPollResume.feed(signal(1, 0), 16000, 1);
+    await new Promise(r => setTimeout(r, 95));
+    pollFg = true;
+    await new Promise(r => setTimeout(r, 25));
+    ck('#6920 guard 轮询感知回前台同样刷新 lastFrame 不瞬断', pollResumeLost === 0, `pollResumeLost=${pollResumeLost}`);
+    sessPollResume.close();
 
     // (e) Even during audioInterrupted, revoked speech.current() still fails closed.
     let revokedLost = 0;
@@ -465,10 +511,74 @@ async function run() {
       trayRs.includes('pub(crate) fn set_call_status') &&
       trayRs.includes('focus_main(app)'));
 
-    for (const rel of ['./chat-foreground.ts', './useAgentCall.ts', './AgentCall.tsx', './call-session.ts', './doubao-stream.ts']) {
+    for (const rel of ['./chat-foreground.ts', './useAgentCall.ts', './AgentCall.tsx', './call-session.ts', './doubao-stream.ts', './call-media.ts']) {
       const src = read(rel);
       ck(`${rel} 不含 console.* 日志`, !/\bconsole\.(log|info|warn|error|debug)\b/.test(src));
     }
+
+    // #6920: Web/Tauri capture AudioContext suspension & track mute watchdog sync + native iOS/Android recovery wiring.
+    ck('#6920 useAgentCall.ts 在 AudioContext 挂起与 track mute 时联动 setAudioInterrupted 并监听 pageshow',
+      useCallSrc.includes('syncWebAudioInterruption') &&
+      useCallSrc.includes("addEventListener?.('mute'") &&
+      useCallSrc.includes("addEventListener?.('unmute'") &&
+      useCallSrc.includes("addEventListener('pageshow'") &&
+      useCallSrc.includes('syncInitialAudioInterrupted?.()'));
+
+    const iosCapture = read('../modules/anet-call-audio/ios/CallCapture.swift');
+    ck('#6920 CallCapture.swift 监听前台恢复与 mediaServicesWereReset 自动重建引擎',
+      iosCapture.includes('AVAudioSession.mediaServicesWereResetNotification') &&
+      iosCapture.includes('UIApplication.willEnterForegroundNotification') &&
+      iosCapture.includes('UIApplication.didBecomeActiveNotification') &&
+      iosCapture.includes('ensureEngineRunning(') &&
+      iosCapture.includes('handleMediaServicesReset(') &&
+      !/\b(print|NSLog|os_log)\s*\(/.test(iosCapture));
+
+    const androidAudio = read('../modules/anet-call-audio/android/src/main/java/expo/modules/anetcallaudio/AnetCallAudioModule.kt');
+    ck('#6920 AnetCallAudioModule.kt 在 AUDIOFOCUS_LOSS 时暂停并回前台重获焦点，且支持 AudioRecord 瞬时错误重开自愈',
+      androidAudio.includes('OnActivityEntersForeground { resumeFocusIfNeeded() }') &&
+      androidAudio.includes('call.focusLost = true') &&
+      androidAudio.includes('recoverRecorder(call)') &&
+      androidAudio.includes('reopenRecorder(call)'));
+  }
+
+  console.log('# 5 #6920 HTTP ASR fallback transient network retry');
+  {
+    ck('isTransientAsrError 精准区分 network/timeout 与 auth/not_enabled/abort',
+      isTransientAsrError(new AsrError('network', 'net')) &&
+      isTransientAsrError(new AsrError('timeout', 'to')) &&
+      !isTransientAsrError(new AsrError('auth_failed', '401')) &&
+      !isTransientAsrError(new AsrError('not_enabled', '403')) &&
+      !isTransientAsrError(Object.assign(new Error('aborted'), { name: 'AbortError' })) &&
+      !isTransientAsrError(new Error('cancelled')));
+
+    let asrCalls = 0;
+    const ac = new AbortController();
+    const text = await retryTransientAsrOnce(async () => {
+      asrCalls++;
+      if (asrCalls === 1) throw new AsrError('network', 'handoff drop');
+      return '切网后识别成功';
+    }, ac.signal, { delayMs: 10 });
+    ck('HTTP ASR 瞬态 network 失败自动 1 次重试并成功返回文本', asrCalls === 2 && text === '切网后识别成功', `calls=${asrCalls}`);
+
+    let authCalls = 0;
+    let authErr: unknown;
+    try {
+      await retryTransientAsrOnce(async () => {
+        authCalls++;
+        throw new AsrError('auth_failed', '401');
+      }, ac.signal, { delayMs: 10 });
+    } catch (e) { authErr = e; }
+    ck('HTTP ASR 401 auth_failed 不做无意义重试', authCalls === 1 && authErr instanceof AsrError, `calls=${authCalls}`);
+
+    let abortCalls = 0;
+    const acAbort = new AbortController();
+    const pAbort = retryTransientAsrOnce(async () => {
+      abortCalls++;
+      throw new AsrError('network', 'drop');
+    }, acAbort.signal, { delayMs: 5000 }).catch(e => e);
+    setTimeout(() => acAbort.abort(), 10);
+    const resAbort = await pAbort;
+    ck('HTTP ASR 重试等待期间信号取消立即退出不悬挂', abortCalls === 1 && resAbort instanceof AsrError, `calls=${abortCalls}`);
   }
 
   console.log(`background-call-session: ${p}/${n} checks passed`);

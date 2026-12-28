@@ -189,3 +189,52 @@ export async function transcribeWav(
     if (timer) clearTimeout(timer);
   }
 }
+
+export const ASR_FALLBACK_RETRY_DELAY_MS = 500;
+
+/** #6920: Only retry transient network/timeout ASR failures (e.g. Wi-Fi <-> 5G handoff). */
+export function isTransientAsrError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError') return false;
+  if (err instanceof Error && err.message === 'cancelled') return false;
+  if (err instanceof AsrError) {
+    return err.code === 'network' || err.code === 'timeout';
+  }
+  if (typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AsrError') {
+    const code = (err as { code?: unknown }).code;
+    return code === 'network' || code === 'timeout';
+  }
+  return true;
+}
+
+export async function retryTransientAsrOnce<T>(
+  run: () => Promise<T>,
+  signal: AbortSignal,
+  opts?: { delayMs?: number; isCurrent?: () => boolean },
+): Promise<T> {
+  const isCurrent = opts?.isCurrent ?? (() => true);
+  try {
+    return await run();
+  } catch (err) {
+    if (signal.aborted || !isCurrent() || !isTransientAsrError(err)) throw err;
+    const delayMs = Math.max(0, opts?.delayMs ?? ASR_FALLBACK_RETRY_DELAY_MS);
+    if (delayMs > 0) {
+      const ok = await new Promise<boolean>(resolve => {
+        let settled = false;
+        const done = (v: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onAbort);
+          resolve(v);
+        };
+        const onAbort = () => done(false);
+        signal.addEventListener('abort', onAbort, { once: true });
+        const timer = setTimeout(() => done(!signal.aborted && isCurrent()), delayMs);
+      });
+      if (!ok) throw err;
+    }
+    if (signal.aborted || !isCurrent()) throw err;
+    return run();
+  }
+}
