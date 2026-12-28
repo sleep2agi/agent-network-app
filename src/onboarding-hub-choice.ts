@@ -18,7 +18,7 @@ export type OnboardingStep = 'choose' | 'cloud_auth' | 'local_boot' | 'mobile_sc
 export type OnboardingErrorCode =
   | 'pair_expired' | 'pair_used' | 'pair_disabled' | 'rate_limited'
   | 'tunnel_offline' | 'tunnel_disconnected' | 'username_taken'
-  | 'weak_password' | 'registration_closed' | 'quota_exceeded'
+  | 'weak_password' | 'registration_closed' | 'quota_exceeded' | 'turnstile_required'
   | 'network_unreachable' | 'unknown';
 
 export type OnboardingChoiceState = {
@@ -90,6 +90,7 @@ export function classifyPairRedeemError(status: number, errorCode?: string | nul
 export function classifyCloudRegisterError(status: number, errorCode?: string | null): OnboardingErrorCode {
   const c = (errorCode ?? '').trim().toLowerCase();
   if (status === 0) return 'network_unreachable';
+  if (c === 'turnstile_required' || c === 'captcha_required') return 'turnstile_required';
   if (c === 'quota_exceeded') return 'quota_exceeded';
   if (c === 'username_taken') return 'username_taken';
   if (c === 'weak_password') return 'weak_password';
@@ -113,6 +114,7 @@ const ERROR_COPY: Record<OnboardingErrorCode, { zh: [string, string]; en: [strin
   weak_password: { zh: ['密码强度不够', '请设置至少 8 位且包含字母与数字的密码。'], en: ['Password is too weak', 'Use at least 8 characters with letters and numbers.'], retryable: false },
   registration_closed: { zh: ['暂未开放新用户注册', '请稍后再试，或使用已有账号登录。'], en: ['Sign-ups are temporarily paused', 'Try again later, or sign in with an existing account.'], retryable: false },
   quota_exceeded: { zh: ['当前免费额度已满', '可先清理闲置设备，或升级 ANet Plan Pro 解锁更高配额。'], en: ['Free tier limit reached', 'Remove an unused device or upgrade to ANet Plan Pro for higher limits.'], retryable: false },
+  turnstile_required: { zh: ['需要完成人机验证', '官方云当前启用了安全人机验证，请稍后重试或先在网页端完成验证后登录。'], en: ['Human verification required', 'Official Cloud requires human verification right now. Please retry shortly or verify in your browser first.'], retryable: true },
   network_unreachable: { zh: ['当前网络不可用', '请检查手机或电脑的 5G / Wi-Fi 连接后点击重试。'], en: ['No network connection', 'Check your 5G or Wi-Fi connection and tap Retry.'], retryable: true },
   unknown: { zh: ['暂时未能完成连接', '请稍等片刻后重试；如持续失败，请确认电脑端已打开 ANet。'], en: ['Could not connect right now', 'Wait a moment and try again. Make sure ANet is open on your computer.'], retryable: true },
 };

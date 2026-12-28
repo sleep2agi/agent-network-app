@@ -83,6 +83,8 @@ check('classifies all v1 pair-redeem and cloud-register error codes accurately',
   assert.equal(classifyCloudRegisterError(400, 'quota_exceeded'), 'quota_exceeded');
   assert.equal(classifyCloudRegisterError(400, 'registration_closed'), 'registration_closed');
   assert.equal(classifyCloudRegisterError(400, 'rate_limited'), 'rate_limited');
+  assert.equal(classifyCloudRegisterError(400, 'turnstile_required'), 'turnstile_required');
+  assert.equal(classifyCloudRegisterError(403, 'captcha_required'), 'turnstile_required');
   assert.equal(classifyCloudRegisterError(0, undefined), 'network_unreachable');
 });
 
@@ -90,7 +92,7 @@ check('produces non-empty zh & en beginner-friendly copy for every v1 error code
   const codes: OnboardingErrorCode[] = [
     'pair_expired', 'pair_used', 'pair_disabled', 'rate_limited',
     'tunnel_offline', 'tunnel_disconnected', 'username_taken',
-    'weak_password', 'registration_closed', 'quota_exceeded',
+    'weak_password', 'registration_closed', 'quota_exceeded', 'turnstile_required',
     'network_unreachable', 'unknown',
   ];
   for (const code of codes) {

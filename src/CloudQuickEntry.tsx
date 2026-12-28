@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { EntryFrame } from './EntryGuide';
+import MobilePairModal from './MobilePairModal';
 import PreloginUpdateCheck from './PreloginUpdateCheck';
 import { useTranslation } from './i18n-react';
 import './i18n-onboarding-cloud';
@@ -58,6 +59,7 @@ export function CloudQuickEntry({
   const { t, language } = useTranslation();
   const lang: 'zh' | 'en' = language === 'en' ? 'en' : 'zh';
   const [state, setState] = useState(() => createInitialOnboardingState(platform));
+  const [pairModalOpen, setPairModalOpen] = useState(false);
   const [capabilities, setCapabilities] = useState<HubCapabilities | null>(null);
   const [username, setUsername] = useState(''), [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false), [focused, setFocused] = useState<'username' | 'password'>();
@@ -156,7 +158,7 @@ export function CloudQuickEntry({
                       if (isCloud) { setState(s => reduceOnboardingChoice(s, { type: 'select', choice: 'cloud' })); return; }
                       if (isDesktopLocal) { void onStartLocal?.(); return; }
                       if (onMobileScan) { onMobileScan(); return; }
-                      setState(s => reduceOnboardingChoice(s, { type: 'select', choice: 'local' }));
+                      setPairModalOpen(true);
                     }}>
                     {isDesktopLocal && localBusy ? (
                       <View style={styles.busyRow} testID={`local-hub-stage-${localStage ?? 'preparing'}`} accessibilityLiveRegion="polite">
@@ -262,6 +264,12 @@ export function CloudQuickEntry({
           )}
         </EntryFrame>
       </ScrollView>
+      <MobilePairModal
+        visible={pairModalOpen}
+        onClose={() => setPairModalOpen(false)}
+        onPaired={onCloudLogin}
+        onOpenManualLogin={() => { setPairModalOpen(false); onOpenCustomLogin(); }}
+      />
     </KeyboardAvoidingView>
   );
 }
