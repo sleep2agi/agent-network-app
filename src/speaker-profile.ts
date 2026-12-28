@@ -24,7 +24,7 @@ const F0_LAG_MIN = Math.floor(SPEAKER_SAMPLE_RATE / F0_MAX_HZ); // 38
 const F0_LAG_MAX = Math.ceil(SPEAKER_SAMPLE_RATE / F0_MIN_HZ); // 214
 
 export type SpeakerProfile = ({ version: 1; legacyV1?: true } | {
-  version: 2; mfccMean: number[]; mfccStd: number[]; centroidHz: number; slope: number;
+  version: 2; mfccMean: number[]; mfccStd: number[]; centroidHz: number; slope: number; relativeFloor?: true;
 }) & {
   createdAt: number;
   sampleFrames: number;
@@ -381,8 +381,9 @@ export class SpeakerVerifier {
     for (let m = 0; m < SPEAKER_MEL_BANDS; m++) this.melSum[m] += mel[m];
     // DCT-II of log powers. Omit c0 so changing gain does not shift the template.
     let slope = 0;
+    const floor = Math.max(1, Math.max(...melEnergyBuf) * 0.002); // -27 dB relative to frame peak (power)
     for (let m = 0; m < SPEAKER_MEL_BANDS; m++) {
-      melEnergyBuf[m] = Math.log(1 + melEnergyBuf[m]);
+      melEnergyBuf[m] = Math.log(Math.max(floor, melEnergyBuf[m]));
       slope += (m - 6) * melEnergyBuf[m];
     }
     this.slopeSum += slope / 182; // regression slope per mel band; sum((m-6)^2) = 182
@@ -407,6 +408,7 @@ export class SpeakerVerifier {
     const f0 = robustF0Stats(this.f0Values);
     return {
       version: 2,
+      relativeFloor: true,
       mfccMean: Array.from(this.mfccMean, v => +v.toFixed(4)),
       mfccStd: Array.from(this.mfccM2, v => +Math.sqrt(Math.max(0, v / this.f0Values.length)).toFixed(4)),
       centroidHz: Math.round(this.centroidSum / this.f0Values.length),
@@ -443,7 +445,7 @@ export class SpeakerVerifier {
       let dist = 0, dot = 0, aa = 0, bb = 0;
       for (let k = 0; k < N; k++) {
         const a = this.mfccMean[k], b = profile.mfccMean[k];
-        dist += ((a - b) / Math.max(1, Math.min(4, profile.mfccStd[k]))) ** 2;
+        dist += ((a - b) / Math.max(1.25, Math.min(4, profile.mfccStd[k]))) ** 2;
         dot += a * b; aa += a * a; bb += b * b;
       }
       const shape = Math.exp(-0.5 * (dist / N + ((this.centroidSum / this.f0Values.length - profile.centroidHz) / 400) ** 2
@@ -541,7 +543,8 @@ class WindowedSpeakerVerifier {
         if (twoPitches(hop.subarray(i, i + 640), this.profile.f0Mean)) dual++;
       }
       if (dual >= 2) this.mixed = true;
-      if (check.reason === 'mismatch') this.foreign = true;
+      // An uncertain hop is withheld, but only strong foreign evidence can latch the utterance.
+      if (check.reason === 'mismatch' && check.score < 0.60) this.foreign = true;
       if (check.verified) { this.seenOwner = true; approved.push(hop); }
       if (this.seenOwner && this.foreign) this.mixed = true;
     }
@@ -601,7 +604,18 @@ export function parseSpeakerProfile(raw: string | null | undefined): SpeakerProf
       && a.every(x => Number.isFinite(x) && x >= min && x <= 200);
     if (!validVector(v.mfccMean, -200) || !validVector(v.mfccStd, 0) ||
       !Number.isFinite(v.centroidHz) || v.centroidHz < 0 || v.centroidHz > 4000 || !Number.isFinite(v.slope)) return null;
-    return { version: 2, ...common, mfccMean: v.mfccMean, mfccStd: v.mfccStd, centroidHz: v.centroidHz, slope: v.slope };
+    // Earlier v2 templates stored unfloored log power. Reconstruct their mean envelope
+    // (c0 cancels in peak-relative clipping) and project it into the new coordinates once.
+    let mfccMean = v.mfccMean as number[], slope = v.slope as number;
+    if (v.relativeFloor !== true) {
+      const envelope = Array.from({ length: SPEAKER_MEL_BANDS }, (_, m) =>
+        mfccMean.reduce((s, x, k) => s + x * dct[k * SPEAKER_MEL_BANDS + m], 0));
+      const floor = Math.max(...envelope) + Math.log(0.002);
+      const clipped = envelope.map(x => Math.max(x, floor));
+      slope = clipped.reduce((s, x, m) => s + (m - 6) * x, 0) / 182;
+      mfccMean = mfccMean.map((_, k) => clipped.reduce((s, x, m) => s + x * dct[k * SPEAKER_MEL_BANDS + m], 0));
+    }
+    return { version: 2, ...common, relativeFloor: true, mfccMean, mfccStd: v.mfccStd, centroidHz: v.centroidHz, slope };
   } catch {
     return null;
   }

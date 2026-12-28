@@ -257,6 +257,14 @@ async function run() {
     const legacy = parseSpeakerProfile(JSON.stringify({ version: 1, melMean: profile!.melMean,
       f0Mean: profile!.f0Mean, f0Std: profile!.f0Std, createdAt: 1, sampleFrames: 150 }));
     const exact = new SpeakerVerifier(); exact.push(enrollA);
+    // Baseline d6a7621f coefficients for this recording before relative-floor extraction.
+    const oldV2 = parseSpeakerProfile(JSON.stringify({ ...profile, relativeFloor: undefined,
+      mfccMean: [3.2062,-0.1083,0.053,-0.1016,2.1275,-2.4724,-0.3507,-0.2449,-0.0843,0.0641,-0.2626,-0.0051],
+      slope: -0.2418 }));
+    ck('旧 v2 模板升级后本人通过，序列化后不二次迁移', !!oldV2 && exact.evaluate(oldV2).verified &&
+      JSON.stringify(parseSpeakerProfile(JSON.stringify(oldV2))?.melMean.map(x => +x.toFixed(5))) ===
+      JSON.stringify(oldV2.melMean.map(x => +x.toFixed(5))) && oldV2.version === 2 &&
+      JSON.stringify((parseSpeakerProfile(JSON.stringify(oldV2)) as typeof oldV2)?.mfccMean) === JSON.stringify(oldV2.mfccMean));
     ck('旧模板带 legacyV1 标记，可靠的本人语音仍可通过', legacy?.version === 1 && legacy.legacyV1 === true && exact.evaluate(legacy).verified);
     const noPitch = exact.evaluate({ ...parsed!, f0Mean: 0 }, 0.1);
     ck('缺 F0 时即使频谱吻合也不能放行', !noPitch.verified && noPitch.reason === 'missing_pitch' && noPitch.score <= 0.5);
