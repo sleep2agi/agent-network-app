@@ -1,10 +1,23 @@
 // Transport retries only: identity conflicts are validated by callers and never retried.
-export function mirrorFetch({ fetchImpl = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+export const DEFAULT_MIRROR_TIMEOUT_MS = 120_000;
+export const APK_MIRROR_TIMEOUT_MS = 600_000;
+
+export function mirrorFetch({
+  fetchImpl = fetch,
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  timeoutMs = DEFAULT_MIRROR_TIMEOUT_MS,
+  signalFactory = ms => AbortSignal.timeout(ms),
+} = {}) {
   return async (url, options = {}) => {
+    const { timeoutMs: reqTimeoutMs, ...fetchOptions } = options;
+    const effectiveTimeoutMs = Number.isFinite(reqTimeoutMs) && reqTimeoutMs > 0 ? reqTimeoutMs : timeoutMs;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const response = await fetchImpl(url, { ...options,
-          headers: { ...options.headers, 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(120000) });
+        const response = await fetchImpl(url, {
+          ...fetchOptions,
+          headers: { ...fetchOptions.headers, 'Cache-Control': 'no-cache' },
+          signal: fetchOptions.signal ?? signalFactory(effectiveTimeoutMs),
+        });
         if (response.ok || response.status === 404) return response;
         await response.body?.cancel();
       } catch {

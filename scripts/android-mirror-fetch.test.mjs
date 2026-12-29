@@ -37,3 +37,22 @@ test('404 returns immediately; HEAD method preserved', async () => {
   assert.equal((await get('https://fixture', { method: 'HEAD' })).status, 404);
   assert.equal(attempts, 1);
 });
+
+test('per-request timeoutMs overrides default 120s budget without leaking into fetch options', async () => {
+  const timeouts = [];
+  const seenOptions = [];
+  const get = mirrorFetch({
+    wait: async () => {},
+    signalFactory: ms => { timeouts.push(ms); return AbortSignal.timeout(ms); },
+    fetchImpl: async (url, options) => {
+      seenOptions.push({ url, hasTimeoutKey: 'timeoutMs' in options });
+      return url.endsWith('.json') ? Response.json(record) : new Response(apk);
+    },
+  });
+  const res = await verifyEarlyAttachment({
+    version: record.version, commit: record.commit, apkSha256: record.apkSha256, get,
+  });
+  assert.equal(res, 'same-bytes');
+  assert.deepEqual(timeouts, [120_000, 600_000]);
+  assert.deepEqual(seenOptions.map(x => x.hasTimeoutKey), [false, false]);
+});
