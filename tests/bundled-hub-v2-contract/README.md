@@ -11,13 +11,13 @@ sg docker -c 'docker build -t anet-bundled-hub-contract:test -f tests/bundled-hu
 sg docker -c 'docker run --rm --network none anet-bundled-hub-contract:test'
 ```
 
-The Dockerfile pins Bun by digest, downloads Hub 0.9.20 and verifies
+The Dockerfile pins Bun by digest, downloads Hub 0.9.22 and verifies
 its tarball SHA256 before extraction. The probe also checks npm SHA512 against
 the product lock. The non-root offline probe checks
 V1 argv, precise missing-consent refusal, exact V2 argv (unsafe opt-in is a
 **valueless** CLI switch), and the necessary launch-proof source contract.
 Five source files, including the installer control plane, match main
-ancestor `bb83b68ce9c132decab43cf6d45cb19bd3b4e549`. The probe checks their
+ancestor `6681fb30a8d8c763953b58fb949942f9b1ab84c3`. The probe checks their
 SHA256 digests. The separate `tests/bundled-hub-provenance` test checks all
 shipped files, including the generated release metadata.
 
