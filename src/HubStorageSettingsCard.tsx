@@ -11,6 +11,7 @@ import { Ionicons } from './icons';
 import { SettingsGroup, SettingsRow } from './settings-kit';
 import DialogFrame from './DialogFrame';
 import { displayHubAddress } from './mask-hub-address';
+import { openExternal } from './open-external';
 import type { HubConfig } from './api';
 import {
   canManageHubStorage,
@@ -31,6 +32,9 @@ import {
 
 const REPO_TYPES: readonly HubStorageRepoType[] = ['dataset', 'model'];
 const providerIcons = { s3: 'cube-outline', oss: 'layers-outline', modelscope: 'git-branch-outline' } as const;
+const MODELSCOPE_CREATE_DATASET_URL = 'https://modelscope.cn/datasets/create';
+const MODELSCOPE_CREATE_MODEL_URL = 'https://modelscope.cn/models/create';
+const MODELSCOPE_ACCESS_TOKEN_URL = 'https://modelscope.cn/my/myaccesstoken';
 
 function providerLabel(provider: HubStorageProvider): string {
   if (provider === 'oss') return tr('hubStorage.providerOss');
@@ -163,10 +167,31 @@ function HubStorageSettingsCard({ cfg, hub, onClose }: { cfg: HubConfig; hub: Hu
     }
   }
 
-  function field(id: string, key: keyof HubStorageAdminForm, label: string, placeholder = '', secret = false) {
+  function field(
+    id: string,
+    key: keyof HubStorageAdminForm,
+    label: string,
+    placeholder = '',
+    secret = false,
+    guide?: { hint: string; hintTestID: string; linkLabel: string; linkUrl: string; linkTestID: string },
+  ) {
     return (
       <View style={[s.field, key === 'revision' && pairedRepo && s.revision]}>
-        <Text style={s.label}>{label}</Text>
+        <View style={s.labelRow}>
+          <Text style={s.label}>{label}</Text>
+          {guide && (
+            <Pressable
+              testID={guide.linkTestID}
+              accessibilityRole="link"
+              accessibilityLabel={guide.linkLabel}
+              hitSlop={8}
+              onPress={() => { void openExternal(guide.linkUrl).catch(() => {}); }}
+              style={({ pressed }) => [s.guideLink, pressed && s.pressed]}
+            >
+              <Text style={s.guideLinkText}>{guide.linkLabel}</Text>
+            </Pressable>
+          )}
+        </View>
         <TextInput testID={id} accessibilityLabel={label} value={String(form[key])}
           onChangeText={value => change({ [key]: value })} editable={!busy}
           placeholder={secret && reuse ? tr('hubStorage.keep') : placeholder}
@@ -174,6 +199,7 @@ function HubStorageSettingsCard({ cfg, hub, onClose }: { cfg: HubConfig; hub: Hu
           keyboardType={key === 'maxFileMb' ? 'number-pad' : 'default'}
           onFocus={() => setFocus(id)} onBlur={() => setFocus('')}
           style={[s.input, focus === id && s.selected]} placeholderTextColor={colors.textMuted} />
+        {guide && <Text testID={guide.hintTestID} style={s.hint}>{guide.hint}</Text>}
       </View>
     );
   }
@@ -261,7 +287,13 @@ function HubStorageSettingsCard({ cfg, hub, onClose }: { cfg: HubConfig; hub: Hu
           </View>
 
           {ms ? <>
-            {field('hub-storage-repo-id', 'repoId', tr('hubStorage.repoIdLabel'), tr('hubStorage.repoIdPlaceholder'))}
+            {field('hub-storage-repo-id', 'repoId', tr('hubStorage.repoIdLabel'), tr('hubStorage.repoIdPlaceholder'), false, {
+              hint: tr('hubStorage.repoIdGuide'),
+              hintTestID: 'hub-storage-ms-repo-guide',
+              linkLabel: tr(form.repoType === 'model' ? 'hubStorage.createModelLink' : 'hubStorage.createDatasetLink'),
+              linkUrl: form.repoType === 'model' ? MODELSCOPE_CREATE_MODEL_URL : MODELSCOPE_CREATE_DATASET_URL,
+              linkTestID: 'hub-storage-ms-repo-link',
+            })}
             <View style={pairedRepo ? s.pair : s.stack}>
               <View style={s.field}>
                 <Text style={s.label}>{tr('hubStorage.repoTypeLabel')}</Text>
@@ -275,7 +307,13 @@ function HubStorageSettingsCard({ cfg, hub, onClose }: { cfg: HubConfig; hub: Hu
               </View>
               {field('hub-storage-revision', 'revision', tr('hubStorage.revisionLabel'), 'master')}
             </View>
-            {field('hub-storage-api-token', 'apiToken', tr('hubStorage.tokenLabel'), tr('hubStorage.tokenPlaceholderNew'), true)}
+            {field('hub-storage-api-token', 'apiToken', tr('hubStorage.tokenLabel'), tr('hubStorage.tokenPlaceholderNew'), true, {
+              hint: tr('hubStorage.tokenGuide'),
+              hintTestID: 'hub-storage-ms-token-guide',
+              linkLabel: tr('hubStorage.getTokenLink'),
+              linkUrl: MODELSCOPE_ACCESS_TOKEN_URL,
+              linkTestID: 'hub-storage-ms-token-link',
+            })}
           </> : <>
             <View style={pair}>
               {field('hub-storage-bucket', 'bucket', tr('hubStorage.bucketLabel'), tr('hubStorage.bucketPlaceholder'))}
@@ -333,6 +371,9 @@ function makeStyles() {
     form: { gap: 14 },
     hint: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
     label: { color: colors.text, fontSize: 13, lineHeight: 18, fontWeight: '500' },
+    labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs },
+    guideLink: { paddingVertical: 2 },
+    guideLinkText: { color: colors.accent, fontSize: 12, lineHeight: 18, fontWeight: '600' },
     pair: { flexDirection: 'row', gap: 14 },
     stack: { flexDirection: 'column', gap: 14 },
     field: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 6 },

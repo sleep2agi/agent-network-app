@@ -967,6 +967,49 @@ const run = async () => {
     ck('Testing Hub-managed storage sends no draft credentials and succeeds', testManaged.ok && !testedEmptyBody.includes('access_key'));
     ck('HubStorageSettingsCard renders Hub-managed summary & customize toggle',
       cardSrc.includes('hub-storage-managed-summary') && cardSrc.includes('hub-storage-test-managed') && cardSrc.includes('hub-storage-customize-toggle'));
+
+    // ModelScope setup guides, 3 direct URLs, openExternal wiring, and bilingual copy
+    ck('HubStorageSettingsCard wires openExternal and all 3 ModelScope guide URLs',
+      cardSrc.includes("from './open-external'")
+      && cardSrc.includes('openExternal(')
+      && cardSrc.includes('https://modelscope.cn/datasets/create')
+      && cardSrc.includes('https://modelscope.cn/models/create')
+      && cardSrc.includes('https://modelscope.cn/my/myaccesstoken')
+      && cardSrc.includes('hub-storage-ms-repo-link')
+      && cardSrc.includes('hub-storage-ms-repo-guide')
+      && cardSrc.includes('hub-storage-ms-token-link')
+      && cardSrc.includes('hub-storage-ms-token-guide'));
+    {
+      const guideKeys = [
+        'hubStorage.repoIdGuide',
+        'hubStorage.tokenGuide',
+        'hubStorage.createDatasetLink',
+        'hubStorage.createModelLink',
+        'hubStorage.getTokenLink',
+      ] as const;
+      setLanguagePreference('zh');
+      const zhRepo = t('hubStorage.repoIdGuide');
+      const zhToken = t('hubStorage.tokenGuide');
+      const zhDataset = t('hubStorage.createDatasetLink');
+      const zhModel = t('hubStorage.createModelLink');
+      const zhTokenLink = t('hubStorage.getTokenLink');
+      const zhOk = zhRepo.includes('modelscope.cn') && zhRepo.includes('私有') && zhRepo.includes('master')
+        && zhToken.includes('个人中心') && zhToken.includes('Access Token')
+        && zhDataset.includes('数据集') && zhModel.includes('模型') && zhTokenLink.includes('Access Token');
+      const zhNoDir = guideKeys.every(k => !/下面|下方|以下|below/i.test(t(k)));
+
+      setLanguagePreference('en');
+      const enRepo = t('hubStorage.repoIdGuide');
+      const enToken = t('hubStorage.tokenGuide');
+      const enOk = enRepo.toLowerCase().includes('modelscope.cn') && enRepo.toLowerCase().includes('private')
+        && enToken.toLowerCase().includes('access token')
+        && guideKeys.every(k => t(k) !== k);
+      const enNoDir = guideKeys.every(k => !/下面|下方|以下|below/i.test(t(k)));
+      setLanguagePreference('zh');
+
+      ck('ModelScope repoId & token guides provide exact zh/en navigation paths and direct link labels', zhOk && enOk);
+      ck('ModelScope guide copy respects directional-word guard (no 下面/下方/以下/below)', zhNoDir && enNoDir);
+    }
   }
 
   console.log(`\nhub-storage: ${pass}/${total} passed`);
