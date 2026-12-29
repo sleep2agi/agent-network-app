@@ -74,7 +74,7 @@ function OrgScope({ cfg, phone = false, onOpenStudio, onOpenScheduled, onOpenAge
         <AgentOrgScreen cfg={cfg} networkId={networkId} phone={false} canManageStructure={canManage} fullWidth onOpenAgent={setOpenAlias} onOpenChat={openChat}
           title={t('nav.org')}
           renderMembers={canManage ? () => <UserManagementPanel key={scope} cfg={cfg} me={authMe} networkId={networkId} hideOrg onChangePassword={onChangePassword} /> : undefined}
-          renderPeople={canManage && networkId ? (deptId, onSelect) => <OrgDeptPeople key={scope} cfg={cfg} networkId={networkId} networkName={networkName} deptId={deptId} onSelect={onSelect} /> : undefined} />
+          renderPeople={canManage && networkId ? (deptId, onSelect, onOpenAccounts) => <OrgDeptPeople key={scope} cfg={cfg} networkId={networkId} networkName={networkName} deptId={deptId} onSelect={onSelect} canManage={canManage} onOpenAccounts={canManage ? onOpenAccounts : undefined} /> : undefined} />
         )}
       </View>
       {openAlias ? (

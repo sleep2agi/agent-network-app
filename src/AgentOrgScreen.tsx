@@ -48,7 +48,7 @@ type Props = { cfg: HubConfig; networkId?: string; phone: boolean; canManageStru
   /** 一级栏整页:有权管成员时,侧栏多一项「成员与权限」,右侧画这个(代替原来的两个页签)。 */
   renderMembers?: () => ReactNode;
   /** 一级栏整页:部门详情的「成员」页签画什么(人在这个部门里的管理;管理员 2026-11-15「这个 UI/UX 体验非常不好」)。 */
-  renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode;
+  renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void, onOpenAccounts?: () => void) => ReactNode;
   /** #6128 — 手机端单列外层 ScrollView 回顶回调（切换部门/返回列表时复位外层滚动位置）。 */
   onScrollTop?: () => void;
   /** The native chart owns its navigation row. Directory and fallback views keep the parent header. */
@@ -113,7 +113,7 @@ function firstOrgFrame(cfg: HubConfig, networkId: string): OrgPhase {
   return data ? { kind: 'ready', data } : { kind: 'loading', departments: peekAgentDepartments(cfg, networkId) };
 }
 
-function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; phoneHeader?: ReactNode; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode }) {
+function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; phoneHeader?: ReactNode; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void, onOpenAccounts?: () => void) => ReactNode }) {
   const { t } = useTranslation();
   const win = useWindowDimensions();
   const narrowFill = !!p.fill && win.width < 920;
@@ -564,7 +564,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                 onOpenChat={p.fill || p.phone ? p.onOpenChat : undefined}
                 tab={p.fill && p.renderPeople ? deptTab : 'agents'}
                 onTab={p.fill && p.renderPeople ? setDeptTab : undefined}
-                people={p.fill && p.renderPeople && deptTab === 'people' ? p.renderPeople(focus ?? null, id => focusDept(id)) : null}
+                people={p.fill && p.renderPeople && deptTab === 'people' ? p.renderPeople(focus ?? null, id => focusDept(id), p.renderMembers ? () => setView('members') : undefined) : null}
                 actions={null}
                 bulkBusy={saving}
                 onBulkAssign={async (departmentId, nodeIds) => {
