@@ -22,6 +22,7 @@ import {
   deriveOrgGoalAncestors,
   isOrgGoalForbiddenError,
   isSameOrgGoalSession,
+  notifyOrgGoalSaved,
   ORG_GOAL_DOC_MAX_CHARS,
   ORG_GOAL_MAX_CHARS,
   ORG_ROOT_SCOPE_ID,
@@ -37,6 +38,13 @@ import {
   type OrgGoalSyncMode,
 } from './org-goals';
 import { hasUnsavedOrgGoalChanges } from './org-goal-editor-model';
+import {
+  canOpenOrgGoalWindow,
+  isMatchingOrgGoalSavedEvent,
+  openOrgGoalWindow,
+  subscribeOrgGoalWindowSaved,
+} from './org-goal-window';
+import { currentWindowLabel } from './window-shell';
 
 export interface OrgGoalCardProps {
   cfg: HubConfig;
@@ -100,6 +108,8 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const goalTouchedRef = useRef(false);
   const docTouchedRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onSavedRef = useRef(p.onSaved);
+  onSavedRef.current = p.onSaved;
 
   const scopeDetail = useMemo(
     () => resolveFreshOrgGoalDetail({ scopeId: p.scopeId, summary, detail }),
@@ -127,8 +137,23 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     setSyncOpen(false);
     setSyncNote('');
     setSaveErr('');
-    return () => { clearTimeout(toastTimerRef.current); };
   }, [p.cfg.serverUrl, p.cfg.token, p.networkId, p.scopeId]);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void subscribeOrgGoalWindowSaved(ev => {
+      if (!alive) return;
+      if (!isMatchingOrgGoalSavedEvent(ev, { profileId: p.cfg.profileId, serverUrl: p.cfg.serverUrl, networkId: p.networkId, myLabel: currentWindowLabel() })) return;
+      notifyOrgGoalSaved(p.cfg, p.networkId, ev.detail);
+      if (ev.scopeId === p.scopeId) {
+        currentReader.current.cancel();
+        setLoaded({ scopeKey: scopeKeyRef.current, value: ev.detail });
+      }
+      onSavedRef.current(ev.detail);
+    }).then(off => { if (alive) unlisten = off; else off(); });
+    return () => { alive = false; clearTimeout(toastTimerRef.current); unlisten?.(); };
+  }, [p.cfg, p.networkId, p.scopeId]);
 
   const loadDetail = async (): Promise<OrgGoalDetail | null> => {
     if (scopeDetail) return scopeDetail;
@@ -175,8 +200,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     }
   };
 
-  const openEditor = () => {
-    if (!canEdit) return;
+  const openInAppEditor = () => {
     const epoch = ++editEpochRef.current;
     const session: OrgGoalEditorSession = { scopeKey, epoch };
     const needsDoc = shouldLoadOrgGoalDocForEditor({ scopeId: p.scopeId, summary, detail: scopeDetail });
@@ -197,6 +221,22 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     if (needsDoc) {
       void loadEditorDoc(session);
     }
+  };
+
+  const openEditor = () => {
+    if (!canEdit) return;
+    if (canOpenOrgGoalWindow()) {
+      const capturedScope = scopeKey;
+      const winTitle = `${t(isRoot ? 'orgGoal.editorRootTitle' : 'orgGoal.editorTitle', { name: p.scopeName })} · ANet`;
+      void openOrgGoalWindow(
+        { profileId: p.cfg.profileId, serverUrl: p.cfg.serverUrl, networkId: p.networkId, scopeId: p.scopeId, scopeName: p.scopeName },
+        winTitle,
+      ).then(opened => {
+        if (!opened && scopeKeyRef.current === capturedScope) openInAppEditor();
+      });
+      return;
+    }
+    openInAppEditor();
   };
 
   const closeEditor = () => {

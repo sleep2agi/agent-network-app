@@ -275,7 +275,7 @@ export const agentOrgTranslations = {
   'orgGoal.syncing': ['正在同步…', 'Syncing…'],
   'orgGoal.syncDoneOk': ['已同步给 {ok} 个在线 Agent', 'Synced to {ok} online agents'],
   'orgGoal.syncDoneMixed': ['已同步 {ok} 个，失败 {fail} 个', 'Synced {ok}; {fail} failed'],
-  // #6989 — 近期大目标全高度双栏 Markdown 编辑器
+  // #6989 — 近期大目标独立桌面窗 + 全高度双栏 Markdown 编辑器
   'orgGoal.modeEdit': ['编辑', 'Edit'],
   'orgGoal.modeSplit': ['分屏', 'Split'],
   'orgGoal.modePreview': ['预览', 'Preview'],
@@ -287,11 +287,12 @@ export const agentOrgTranslations = {
   'orgGoal.mdHr': ['分割线', 'Divider'],
   'orgGoal.previewPaneTitle': ['实时预览', 'Live preview'],
   'orgGoal.previewEmpty': ['在左侧输入 Markdown 内容，此处实时渲染预览', 'Type Markdown on the left to preview live here'],
-  'orgGoal.savedToast': ['已保存', 'Saved'],
+  'orgGoal.savedToast': ['已保存并同步主窗', 'Saved & synced'],
   'orgGoal.unsavedPrompt': ['有未保存的改动，确定放弃并关闭吗？', 'Discard unsaved changes and close?'],
   'orgGoal.keepEditing': ['继续编辑', 'Keep editing'],
   'orgGoal.discardAndClose': ['放弃并关闭', 'Discard & close'],
   'orgGoal.shortcutHint': ['⌘/Ctrl + S 快捷保存', '⌘/Ctrl + S to save'],
+  'orgGoal.windowAccountMissing': ['当前账号会话已失效，请回到主窗口重新打开', 'Account session unavailable. Reopen from the main window.'],
 } as const;
 
 registerTranslations(agentOrgTranslations);

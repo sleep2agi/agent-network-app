@@ -423,6 +423,12 @@ export function onOrgGoalSaved(listener: (key: string) => void): () => void {
   return () => { savedListeners.delete(listener); };
 }
 
+export function notifyOrgGoalSaved(cfg: Pick<HubConfig, 'serverUrl' | 'token'>, networkId: string, detail: OrgGoalDetail): void {
+  updateCachedOrgGoal(cfg, networkId, detail);
+  const key = orgGoalsCacheKey(cfg, networkId);
+  for (const listener of savedListeners) listener(key);
+}
+
 export async function putOrgGoal(
   cfg: HubConfig,
   networkId: string,

@@ -10,7 +10,8 @@
     "image-viewer",
     "settings",
     "task-*",
-    "daemon-settings-*"
+    "daemon-settings-*",
+    "org-goal-*"
   ],
   "permissions": [
     "core:default",

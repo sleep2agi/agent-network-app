@@ -130,6 +130,8 @@ import TaskWindow from './src/TaskWindow';
 import { readTaskWindowRoute } from './src/task-window-model';
 import { readDaemonSettingsWindow } from './src/daemon-settings-window';
 import DaemonSettingsWindow from './src/DaemonSettingsWindow';
+import { readOrgGoalWindow } from './src/org-goal-window';
+import OrgGoalEditorWindow from './src/OrgGoalEditorWindow';
 import { otherProfilePins, loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, savePinnedChats } from './src/desktop-chat-menu';
 import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, SETTINGS_WINDOW_LABEL, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, sameSessionSnapshot, settingsCategoryFromQuery, shouldApplySessionEvent, type SessionChangedPayload } from './src/desktop-settings-window';
 import { loadChatPins, saveChatPins, togglePinned } from './src/chat-pins';
@@ -367,6 +369,10 @@ export default function App() {
 
   if (Platform.OS === 'web' && !!(globalThis as any).__TAURI_INTERNALS__ && readDaemonSettingsWindow()) {
     return <SafeAreaProvider><DaemonSettingsWindow /></SafeAreaProvider>;
+  }
+
+  if (Platform.OS === 'web' && !!(globalThis as any).__TAURI_INTERNALS__ && readOrgGoalWindow()) {
+    return <SafeAreaProvider><OrgGoalEditorWindow /></SafeAreaProvider>;
   }
 
   if (readFatalFixture()) {
