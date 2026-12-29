@@ -169,6 +169,10 @@ export type DownloadProgress = {
   /** 开始下载的时刻(ms):用来算剩余时长(admin 2026-10-26「下载显示一下剩余时长」)。 */
   startedAt?: number;
   total?: number;
+  /** #7001: 实时下载速度（B/s）、是否持续低速（≥5s）及正在切源中标记。 */
+  speedBps?: number;
+  slow?: boolean;
+  switchingRoute?: boolean;
   verifying?: boolean;
   /** 首选来源失败、已自动切到当前来源时,首选那个为什么失败(内部)。 */
   fallbackFrom?: RouteAttempt;

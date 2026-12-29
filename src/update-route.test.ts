@@ -239,12 +239,13 @@ ck('rendered desktop prompt never mentions 线路 / 更新来源', renderedDeskt
 ck(`settings model (labels + search keywords, ${settingsText.length} strings) never mentions 线路`, settingsText.length > 20 && settingsText.every(t => !NO_ROUTE.test(t)));
 ck('settings model: the 下载线路 row is gone', SETTINGS_CATEGORIES.every(c => c.rows.every(r => r.key !== 'updateRoute')) && SETTINGS_CATEGORIES.find(c => c.key === 'about')!.rows.map(r => r.key).join() === 'version,update,changelog,lastCrash'); // #695: 连接复用 moved to the hidden 诊断 group
 
-// 2) 组件源码里的字面量(注释不算):弹窗、设置、夹具都不许再写「线路」。路径统一成 POSIX,CRLF 统一成 LF。
+// 2) 组件源码里的字面量(注释不算):设置、桌面更新弹窗、夹具都不许再写「线路」；
+//    #7001: AndroidUpdatePrompt 仅在 downloading 态露出轻量切源入口（设置页仍零线路配置）。
 const root = fileURLToPath(new URL('..', import.meta.url));
 const toPosix = (s: string) => s.split(sep).join('/');
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 const stripComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '').split('\n').map(l => l.replace(/(^|[^:])\/\/.*$/, '$1')).join('\n');
-const UI_FILES = ['src/AndroidUpdatePrompt.tsx', 'src/DesktopUpdatePrompt.tsx', 'src/SettingsScreen.tsx', 'src/UpdatePromptFixtureScreen.tsx', 'src/update-prompt-model.ts', 'src/android-update-core.ts', 'src/settings-model.ts'];
+const UI_FILES = ['src/DesktopUpdatePrompt.tsx', 'src/SettingsScreen.tsx', 'src/UpdatePromptFixtureScreen.tsx', 'src/update-prompt-model.ts', 'src/android-update-core.ts', 'src/settings-model.ts'];
 const withRoute = UI_FILES.filter(f => NO_ROUTE.test(stripComments(read(f))));
 ck(`UI source literals (${UI_FILES.length} files) never contain 线路`, withRoute.length === 0);
 if (withRoute.length) console.log('  still mentions 线路:', withRoute.join(', '));
@@ -253,8 +254,8 @@ const prompt = read('src/AndroidUpdatePrompt.tsx');
 const desktopPrompt = read('src/DesktopUpdatePrompt.tsx');
 const settings = read('src/SettingsScreen.tsx');
 const updater = read('src/android-updater.ts');
-ck('wiring: prompt has no route picker and exactly one browser button', !/chooseAndroidUpdateRoute|UPDATE_ROUTES|android-update-routes/.test(prompt) && (prompt.match(/openApkInBrowser\(/g) ?? []).length === 1 && prompt.includes('openApkInBrowser()') && prompt.includes('>在浏览器中下载<'));
-ck('wiring: prompt text comes from androidPromptView', prompt.includes('androidPromptView(update, { currentVersion })'));
+ck('wiring: prompt wires downloading route switch and keeps one browser button', !/chooseAndroidUpdateRoute|UPDATE_ROUTES|android-update-routes/.test(prompt) && prompt.includes('switchAndroidUpdateRoute') && (prompt.match(/openApkInBrowser\(/g) ?? []).length === 1 && prompt.includes('openApkInBrowser()') && prompt.includes('>在浏览器中下载<'));
+ck('wiring: prompt text comes from androidPromptView', prompt.includes('androidPromptView(update, { currentVersion'));
 ck('wiring: prompt hydrates the store on mount (deletes the legacy pref at startup)', /useEffect\(\(\) => \{ void routePrefs\.hydrate\(\)/.test(prompt));
 ck('wiring: updater orders downloads via routeOrder and records success', updater.includes('routeOrder(prefs.snapshot().lastGood') && updater.includes('prefs.recordSuccess(route)'));
 ck('wiring: browser download goes through deps.openURL (open-external), not Markdown', updater.includes("openURL: url => openExternal(url)") && !prompt.includes('MarkdownMessage'));

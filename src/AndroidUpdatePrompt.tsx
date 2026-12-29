@@ -12,7 +12,10 @@ import {
   openApkInBrowser,
   openUnknownSourcesSettings,
   subscribeAndroidUpdates,
+  switchAndroidUpdateRoute,
 } from './android-updater';
+import { useTranslation } from './i18n-react';
+import './i18n-update';
 import { openExternal } from './open-external';
 import { androidNotesView, androidPromptView } from './update-prompt-model';
 import { routePrefs } from './update-route-prefs';
@@ -34,12 +37,13 @@ import { heroBackground, heroTopColor, ReleaseNoteGroups, tint, UpdateBrandMark 
  * 文案全部来自 update-prompt-model.ts / release-notes.ts(有测试),这里只摆放。
  */
 export default function AndroidUpdatePrompt({ currentVersion = APP_VERSION }: { currentVersion?: string } = {}) {
+  const { t, language } = useTranslation();
   const update = useSyncExternalStore(subscribeAndroidUpdates, androidUpdateSnapshot, androidUpdateSnapshot);
   const dismissed = useSyncExternalStore(subscribeAndroidUpdates, androidUpdatePromptDismissed, androidUpdatePromptDismissed);
   // 同 DesktopUpdatePrompt:在 key={theme} 重挂树外面,跟随系统时要自己订阅主题才会重画。
   useSyncExternalStore(onThemeChange, themeMode, themeMode);
   const visible = androidPromptVisible(update, dismissed);
-  const view = androidPromptView(update, { currentVersion });
+  const view = androidPromptView(update, { currentVersion, lang: language === 'en' ? 'en' : 'zh' });
   const notes = 'notes' in update ? update.notes : '';
   const version = 'version' in update ? update.version : undefined;
   const releaseUrl = 'releaseUrl' in update ? update.releaseUrl : '';
@@ -100,16 +104,47 @@ export default function AndroidUpdatePrompt({ currentVersion = APP_VERSION }: { 
           ) : null}
 
           {progress ? (
-            <View style={styles.progress} testID="android-update-progress" accessibilityRole="progressbar" accessibilityLabel={view.progressLine}>
-              {progress.percent != null ? <View style={[styles.progressFill, { width: `${progress.percent}%` }]} /> : null}
-              <View style={styles.progressLabel}>
-                {progress.verifying || progress.percent == null ? <ActivityIndicator color={colors.accent} size="small" /> : null}
-                <Text style={styles.progressText} numberOfLines={1} testID="android-update-progress-line">
-                  {progress.verifying ? '正在校验安装包…' : `正在下载 ${progress.percent != null ? `${progress.percent}%` : ''}`.trim()}
-                </Text>
-                {!progress.verifying && progress.bytes ? <Text style={styles.progressBytes} numberOfLines={1}>{progress.bytes}</Text> : null}
+            <>
+              <View style={styles.progress} testID="android-update-progress" accessibilityRole="progressbar" accessibilityLabel={view.progressLine}>
+                {progress.percent != null ? <View style={[styles.progressFill, { width: `${progress.percent}%` }]} /> : null}
+                <View style={styles.progressLabel}>
+                  {progress.verifying || progress.percent == null ? <ActivityIndicator color={colors.accent} size="small" /> : null}
+                  <Text style={styles.progressText} numberOfLines={1} testID="android-update-progress-line">
+                    {progress.verifying ? '正在校验安装包…' : `正在下载 ${progress.percent != null ? `${progress.percent}%` : ''}`.trim()}
+                  </Text>
+                  {!progress.verifying && progress.bytes ? <Text style={styles.progressBytes} numberOfLines={1}>{progress.bytes}</Text> : null}
+                </View>
               </View>
-            </View>
+              {!progress.verifying && progress.routeLabel ? (
+                <View style={styles.routeRow} testID="android-update-route-row">
+                  <View style={styles.routeMeta}>
+                    <Text style={styles.routeStatus} numberOfLines={1} testID="android-update-route-status">
+                      {progress.switchingRoute
+                        ? t('update.route.switching')
+                        : [progress.routeLabel, progress.speedText].filter(Boolean).join(' · ')}
+                    </Text>
+                    {progress.slow && !progress.switchingRoute ? (
+                      <Text style={styles.routeSlowHint} numberOfLines={1} testID="android-update-slow-hint">
+                        {t('update.route.slowHint')}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {progress.switchTarget && progress.switchLabel ? (
+                    <Pressable
+                      testID="android-update-switch-route"
+                      accessibilityRole="button"
+                      accessibilityLabel={t('update.route.switchA11y', { target: progress.switchLabel })}
+                      disabled={progress.switchingRoute}
+                      onPress={() => { void switchAndroidUpdateRoute(progress.switchTarget); }}
+                      style={({ pressed }) => [styles.routeSwitchBtn, { opacity: progress.switchingRoute ? 0.5 : pressed ? 0.72 : 1 }]}
+                    >
+                      <Ionicons name="swap-horizontal-outline" size={14} color={colors.accent} />
+                      <Text style={styles.routeSwitchText} numberOfLines={1}>{progress.switchLabel}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+            </>
           ) : view.primary ? (
             <Pressable testID={`android-update-${view.primary.action}`} style={styles.button} onPress={onPrimary}>
               <Text style={styles.buttonText}>{view.primary.label}</Text>
@@ -168,6 +203,12 @@ const makeStyles = () =>
     progressLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg },
     progressText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
     progressBytes: { color: colors.textSecondary, fontSize: 13 },
+    routeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginTop: spacing.xs },
+    routeMeta: { flex: 1, minWidth: 0 },
+    routeStatus: { color: colors.textSecondary, fontSize: 12, lineHeight: 17, fontVariant: ['tabular-nums'] },
+    routeSlowHint: { color: colors.blocked, fontSize: 11, lineHeight: 15, marginTop: 1 },
+    routeSwitchBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.tonalBg },
+    routeSwitchText: { color: colors.accent, fontSize: 12, fontWeight: '600' },
     secondary: { ...buttonStyle('secondary'), height: 44, marginTop: spacing.sm },
     secondaryText: { ...buttonTextStyle('secondary') },
     links: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },

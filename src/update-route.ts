@@ -64,6 +64,63 @@ export function formatProgressBytes(written: number | undefined, total: number |
 export const formatSize = (bytes: number | undefined): string | undefined =>
   bytes && bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : undefined;
 
+/** #7001 — 实时下载速度文案：`284 KB/s` / `1.2 MB/s`。 */
+export function formatDownloadSpeed(bytesPerSec: number | undefined): string | undefined {
+  if (bytesPerSec == null || !Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return undefined;
+  if (bytesPerSec < 1024) return `${Math.round(bytesPerSec)} B/s`;
+  if (bytesPerSec < 1024 * 1024) return `${Math.round(bytesPerSec / 1024)} KB/s`;
+  return `${(bytesPerSec / 1024 / 1024).toFixed(1)} MB/s`;
+}
+
+/** 低于 400 KB/s 持续 ≥ 5 秒视为限速低速，柔和提示可一键切源。 */
+export const SLOW_SPEED_BYTES_PER_SEC = 400 * 1024;
+export const SLOW_SPEED_DURATION_MS = 5_000;
+const SPEED_WINDOW_MS = 3_000;
+
+export function createSpeedTracker(now: () => number = () => Date.now()) {
+  const samples: Array<{ at: number; bytes: number }> = [];
+  let lowSince: number | undefined;
+  return {
+    push(written: number): { bytesPerSec: number | undefined; slow: boolean } {
+      const t = now();
+      const bytes = Math.max(0, written);
+      samples.push({ at: t, bytes });
+      while (samples.length > 2 && t - samples[0].at > SPEED_WINDOW_MS) samples.shift();
+      const first = samples[0];
+      const dtMs = t - first.at;
+      const dBytes = bytes - first.bytes;
+      const bytesPerSec = dtMs >= 400 && dBytes > 0 ? (dBytes * 1000) / dtMs : undefined;
+      if (bytesPerSec != null && bytesPerSec < SLOW_SPEED_BYTES_PER_SEC) {
+        lowSince ??= t;
+      } else if (bytesPerSec != null && bytesPerSec >= SLOW_SPEED_BYTES_PER_SEC) {
+        lowSince = undefined;
+      }
+      const slow = lowSince != null && t - lowSince >= SLOW_SPEED_DURATION_MS;
+      return { bytesPerSec, slow };
+    },
+  };
+}
+
+export function routeDisplayName(route: UpdateRoute, lang: 'zh' | 'en' = 'zh'): string {
+  if (route === 'github') return 'GitHub';
+  return lang === 'en' ? 'China Mirror' : '国内镜像';
+}
+
+export function switchRouteLabel(target: UpdateRoute, lang: 'zh' | 'en' = 'zh'): string {
+  if (lang === 'en') return target === 'github' ? 'Switch to GitHub' : 'Switch to China Mirror';
+  return target === 'github' ? '切到 GitHub' : '切到国内镜像';
+}
+
+export function alternateApkRoute(
+  route: UpdateRoute | undefined,
+  version: string,
+  apk: { name: string; url: string; source?: UpdateRoute; channel?: 'android' },
+): UpdateRoute | null {
+  if (!route) return null;
+  const next = otherRoute(route);
+  return apkUrlForAsset(next, version, apk) ? next : null;
+}
+
 // ── 偏好 store(按设备,不按 hub 账号)──────────────────────────────────────────
 
 /** 0.2.121 的「下载线路」偏好。已废弃:读到就删,从不使用。 */

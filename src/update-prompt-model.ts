@@ -6,7 +6,7 @@ import { formatEta } from './download-eta';
 import { RELEASE_NOTES_LINK_LABEL, type AndroidUpdateState } from './android-update-core';
 import { parseReleaseNotes, type NoteGroup } from './release-notes';
 import { updateErrorReason, type DesktopMirrorUpdate, type DesktopUpdateState } from './update-check-state';
-import { formatProgressBytes, formatSize } from './update-route';
+import { alternateApkRoute, formatDownloadSpeed, formatProgressBytes, formatSize, routeDisplayName, switchRouteLabel, type UpdateRoute } from './update-route';
 
 const plain = (v: string | undefined) => String(v ?? '').replace(/^(?:desktop-)?v/, '');
 
@@ -31,7 +31,21 @@ export type AndroidPromptView = {
   showLater: boolean;
 };
 
-export type DownloadProgressView = { percent?: number; bytes?: string; verifying: boolean; /** 预计剩余秒数(桌面更新下载);null/缺失 = 还看不出速度。 */ etaSeconds?: number | null };
+export type DownloadProgressView = {
+  percent?: number;
+  bytes?: string;
+  verifying: boolean;
+  /** 预计剩余秒数(桌面更新下载);null/缺失 = 还看不出速度。 */
+  etaSeconds?: number | null;
+  /** #7001: 仅 Android 下载中展示当前线路、实时速度与一键切源。 */
+  route?: UpdateRoute;
+  routeLabel?: string;
+  speedText?: string;
+  slow?: boolean;
+  switchTarget?: UpdateRoute;
+  switchLabel?: string;
+  switchingRoute?: boolean;
+};
 /**
  * 更新弹窗里的「发布日期」（admin 2026-10-27：更新页要能看出这一版是什么时候发的）。
  *
@@ -60,8 +74,9 @@ export const DOWNLOAD_FAILED_TITLE = '下载失败，请检查网络后重试';
 /** 换网络也没用、用户需要知道的本机原因(存储满、校验不过)才多写一句。 */
 const LOCAL_REASON = /存储空间|sha256/;
 
-export function androidPromptView(state: AndroidUpdateState, opts: { currentVersion: string }): AndroidPromptView | null {
+export function androidPromptView(state: AndroidUpdateState, opts: { currentVersion: string; lang?: 'zh' | 'en' }): AndroidPromptView | null {
   if (!('apk' in state)) return null;
+  const lang = opts.lang ?? 'zh';
   const view: AndroidPromptView = {
     title: state.kind === 'ready' ? '安装新版本' : '发现新版本',
     versions: versionLine(opts.currentVersion, state.version),
@@ -80,8 +95,20 @@ export function androidPromptView(state: AndroidUpdateState, opts: { currentVers
       } else {
         const bytes = formatProgressBytes(state.written, state.total ?? state.apk.size);
         const pct = state.percent == null ? undefined : `${state.percent}%`;
+        const switchTarget = alternateApkRoute(state.route, state.version, state.apk) ?? undefined;
         view.progressLine = ['正在下载', bytes, pct].filter(Boolean).join(' · ');
-        view.progress = { percent: clampPercent(state.percent), bytes, verifying: false };
+        view.progress = {
+          percent: clampPercent(state.percent),
+          bytes,
+          verifying: false,
+          route: state.route,
+          routeLabel: state.route ? routeDisplayName(state.route, lang) : undefined,
+          speedText: formatDownloadSpeed(state.speedBps),
+          slow: state.slow === true,
+          switchTarget,
+          switchLabel: switchTarget ? switchRouteLabel(switchTarget, lang) : undefined,
+          switchingRoute: state.switchingRoute === true,
+        };
       }
       break;
     }

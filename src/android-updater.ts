@@ -58,7 +58,7 @@ import {
 } from './android-update-core';
 import { notesCoverVersion } from './release-notes';
 import { sha256Chunked } from './sha256';
-import { apkUrlFor, apkUrlForAsset, createRoutePrefsStore, memoryRouteStorage, routeOrder, type RoutePrefsStore, type UpdateRoute } from './update-route';
+import { alternateApkRoute, apkUrlFor, apkUrlForAsset, createRoutePrefsStore, createSpeedTracker, memoryRouteStorage, otherRoute, routeOrder, type RoutePrefsStore, type UpdateRoute } from './update-route';
 import { routePrefs } from './update-route-prefs';
 export type { AndroidUpdateState } from './android-update-core';
 
@@ -76,6 +76,11 @@ let sourceIndex = 0;
 let sourceKey: string | undefined;
 /** 这个版本在镜像上下载失败过(浏览器下载改给 GitHub 地址)。 */
 let mirrorFailedFor: string | undefined;
+/** #7001: 用户在下载中手动选中的线路（绑定版本号）；以及防旧下载回调竞态的代际号。 */
+let preferredRoute: UpdateRoute | undefined;
+let preferredRouteVersion: string | undefined;
+let downloadGeneration = 0;
+let clockNow: () => number = () => Date.now();
 let prefs: RoutePrefsStore = routePrefs;
 /** DownloadResumable 的进度回调在创建时就定死了;续传时要换成新一轮的处理函数(停滞计时器在里面)。 */
 let progressRef: ((p: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => void) | undefined;
@@ -139,9 +144,12 @@ export const subscribeAndroidUpdates = (listener: () => void) => {
 const releaseOf = (s: AndroidUpdateState): Release | undefined =>
   'apk' in s ? { version: s.version, notes: s.notes, apk: s.apk, releaseUrl: s.releaseUrl, checkRoute: s.checkRoute } : undefined;
 
-/** 这次下载依次要走的来源(总是两个,首选在前)。内部用,不展示。 */
+/** 这次下载依次要走的来源(总是两个,首选在前)。 */
 export function androidDownloadRoutes(): [UpdateRoute, UpdateRoute] {
   const rel = releaseOf(state);
+  if (rel && preferredRoute && preferredRouteVersion === rel.version) {
+    return [preferredRoute, otherRoute(preferredRoute)];
+  }
   return routeOrder(prefs.snapshot().lastGood, rel?.checkRoute ?? rel?.apk.source ?? null);
 }
 
@@ -385,11 +393,13 @@ export async function checkAndroidUpdate(
  * 装之前一定校验 sha256:镜像来源对 SHA256SUMS,GitHub 来源对资产 digest(两边字节相同,同一个值)。
  * 没有期望值 / 算不出 / 不一致 → 不装。
  */
-export async function downloadAndroidUpdate(): Promise<void> {
+export async function downloadAndroidUpdate(opts: { startRoute?: UpdateRoute } = {}): Promise<void> {
   const rel = releaseOf(state);
-  if (!rel || state.kind === 'downloading') return;
+  if (!rel || (!opts.startRoute && state.kind === 'downloading')) return;
+  const gen = ++downloadGeneration;
   const { FileSystem, hashFile } = await deps();
   await prefs.hydrate().catch(() => undefined);
+  if (gen !== downloadGeneration) return;
   const expectedSha = rel.apk.sha256;
   if (!expectedSha) {
     publish({ ...rel, kind: 'download-error', message: downloadErrorReason('no sha256') });
@@ -397,15 +407,18 @@ export async function downloadAndroidUpdate(): Promise<void> {
   }
   const dir = `${FileSystem.cacheDirectory}updates/`;
   const fileUri = `${dir}${apkCacheFileName(rel.version)}`;
-  const order = androidDownloadRoutes();
+  const order: [UpdateRoute, UpdateRoute] = opts.startRoute
+    ? [opts.startRoute, otherRoute(opts.startRoute)]
+    : androidDownloadRoutes();
   const sources = order
     .map(route => ({ route, url: apkUrlForAsset(route, rel.version, rel.apk) }))
     .filter((x): x is { route: UpdateRoute; url: string } => !!x.url);
   const key = `${rel.version}|${order[0]}`;
-  if (sourceKey !== key) { sourceKey = key; sourceIndex = 0; }
+  if (opts.startRoute || sourceKey !== key) { sourceKey = key; sourceIndex = 0; }
   let progress: DownloadExtra = { route: sources[sourceIndex]?.route };
 
   const verify = async (): Promise<boolean> => {
+    if (gen !== downloadGeneration) return false;
     publish({ ...rel, ...progress, kind: 'downloading', percent: 100, verifying: true });
     try {
       return (await hashFile(fileUri, rel.apk.size)) === expectedSha;
@@ -416,13 +429,16 @@ export async function downloadAndroidUpdate(): Promise<void> {
   };
 
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => undefined);
+  if (gen !== downloadGeneration) return;
   // 上次已经完整下好就直接装,不再下一遍 77MB —— 但要先过 sha256(大小对得上不代表内容对)。
-  const resuming = !!resumable && resumableVersion === rel.version;
+  const resuming = !opts.startRoute && !!resumable && resumableVersion === rel.version;
   if (!resuming) {
     const existing = await FileSystem.getInfoAsync(fileUri).catch(() => undefined as any);
+    if (gen !== downloadGeneration) return;
     if (existing?.exists && (!rel.apk.size || existing.size === rel.apk.size)) {
       let ok = false;
       try { ok = await verify(); } catch { ok = false; }
+      if (gen !== downloadGeneration) return;
       if (ok) {
         publish({ ...rel, kind: 'ready', fileUri, installAttempted: false });
         return;
@@ -431,6 +447,7 @@ export async function downloadAndroidUpdate(): Promise<void> {
     if (existing?.exists) await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
     await cleanupOldApks(FileSystem, dir, apkCacheFileName(rel.version));
   }
+  if (gen !== downloadGeneration) return;
 
   let firstError: string | undefined;
   const attempts: RouteAttempt[] = [];
@@ -440,11 +457,13 @@ export async function downloadAndroidUpdate(): Promise<void> {
     attempts.push({ route, reason: downloadErrorReason(raw) });
   };
   for (let i = sourceIndex; i < sources.length; i++) {
+    if (gen !== downloadGeneration) return;
     sourceIndex = i;
     const { route, url } = sources[i];
     // 从第二个起 = 首选失败后静默切换(fallbackFrom 只留在状态里,弹窗不展示)。
     progress = { route, fallbackFrom: attempts.length ? attempts[attempts.length - 1] : undefined };
-    const outcome = await downloadFrom(url, fileUri, rel, progress);
+    const outcome = await downloadFrom(url, fileUri, rel, progress, gen);
+    if (gen !== downloadGeneration || outcome.kind === 'aborted') return;
     if (outcome.kind === 'stalled') {
       // 停滞 ≠ 镜像不行(续传还走它),浏览器下载也仍给镜像地址。
       publish({ ...rel, kind: 'download-error', message: downloadErrorReason('stalled'), attempts: [...attempts, { route, reason: downloadErrorReason('stalled') }] });
@@ -458,15 +477,18 @@ export async function downloadAndroidUpdate(): Promise<void> {
     try {
       ok = await verify();
     } catch (error: any) {
+      if (gen !== downloadGeneration) return;
       // 算不出摘要是本机的问题,换来源再下 77 MB 也一样算不出:直接报错,不装。
       await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
       sourceIndex = 0;
       publish({ ...rel, kind: 'download-error', message: downloadErrorReason(error?.message || String(error)) });
       return;
     }
+    if (gen !== downloadGeneration) return;
     if (ok) {
       sourceIndex = 0;
       await prefs.recordSuccess(route).catch(() => undefined);
+      if (gen !== downloadGeneration) return;
       publish({ ...rel, kind: 'ready', fileUri, installAttempted: false, route });
       await installAndroidUpdate();
       return;
@@ -474,75 +496,121 @@ export async function downloadAndroidUpdate(): Promise<void> {
     await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
     fail('sha256 mismatch', route);
   }
+  if (gen !== downloadGeneration) return;
   sourceIndex = 0; // 下次重试从首选来源重新来
   publish({ ...rel, kind: 'download-error', message: downloadErrorReason(firstError), attempts });
 }
 
+/** #7001 — 下载中手动一键切换线路（国内镜像 ↔ GitHub）：中止旧下载、清半截临时文件并立即从新源重启。 */
+export async function switchAndroidUpdateRoute(targetRoute?: UpdateRoute): Promise<void> {
+  if (state.kind !== 'downloading' || state.verifying || !state.route) return;
+  const rel = releaseOf(state);
+  if (!rel) return;
+  const nextRoute = targetRoute ?? alternateApkRoute(state.route, rel.version, rel.apk);
+  if (!nextRoute || nextRoute === state.route || !apkUrlForAsset(nextRoute, rel.version, rel.apk)) return;
+
+  const switchGen = ++downloadGeneration;
+  preferredRoute = nextRoute;
+  preferredRouteVersion = rel.version;
+  const activeResumable = resumable;
+  resumable = undefined;
+  resumableUrl = undefined;
+  resumableVersion = undefined;
+  progressRef = undefined;
+
+  publish({ ...rel, kind: 'downloading', route: nextRoute, percent: 0, written: 0, total: rel.apk.size, switchingRoute: true });
+
+  const { FileSystem } = await deps();
+  await activeResumable?.pauseAsync?.().catch(() => undefined);
+  if (switchGen !== downloadGeneration) return;
+  const fileUri = `${FileSystem.cacheDirectory}updates/${apkCacheFileName(rel.version)}`;
+  await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
+  if (switchGen !== downloadGeneration) return;
+  await downloadAndroidUpdate({ startRoute: nextRoute });
+}
+
 type DownloadExtra = { route?: UpdateRoute; fallbackFrom?: RouteAttempt };
 
-type DownloadOutcome = { kind: 'done' } | { kind: 'stalled' } | { kind: 'failed'; message: string };
+type DownloadOutcome = { kind: 'done' } | { kind: 'stalled' } | { kind: 'aborted' } | { kind: 'failed'; message: string };
 
 /** 从一个地址下到 fileUri。停滞 → 保留断点;其他失败 → 丢掉断点、删掉半截文件(下一个来源从头下)。 */
-async function downloadFrom(url: string, fileUri: string, rel: Release, extra: DownloadExtra): Promise<DownloadOutcome> {
+async function downloadFrom(url: string, fileUri: string, rel: Release, extra: DownloadExtra, gen: number): Promise<DownloadOutcome> {
   const { FileSystem } = await deps();
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
   let stalled = false;
+  let localResumable: any;
   const armStall = () => {
     if (stallTimer) clearTimeout(stallTimer);
     stallTimer = setTimeout(() => {
+      if (gen !== downloadGeneration) return;
       stalled = true;
-      void resumable?.pauseAsync?.().catch(() => undefined);
+      void localResumable?.pauseAsync?.().catch(() => undefined);
     }, stallMs);
   };
   const dropPartial = async () => {
-    resumable = undefined;
-    resumableUrl = undefined;
+    if (gen !== downloadGeneration) return;
+    if (resumable === localResumable) { resumable = undefined; resumableUrl = undefined; }
     await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
   };
   try {
-    const startedAt = Date.now();
+    const startedAt = clockNow();
+    const speedTracker = createSpeedTracker(clockNow);
+    let lastPublishAt = startedAt;
+    if (gen !== downloadGeneration) return { kind: 'aborted' };
     publish({ ...rel, ...extra, kind: 'downloading', percent: 0, written: 0, total: rel.apk.size, startedAt });
     const onProgress = (p: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => {
+      if (gen !== downloadGeneration) return;
       armStall();
       const expected = p.totalBytesExpectedToWrite > 0 ? p.totalBytesExpectedToWrite : rel.apk.size;
       const percent = downloadPercent(p.totalBytesWritten, expected);
-      // 只在百分比变了时重画(77 MB 的回调很密);已下字节随之更新。
-      if (state.kind === 'downloading' && state.percent !== percent) {
-        publish({ ...rel, ...extra, kind: 'downloading', percent, written: p.totalBytesWritten, total: expected, startedAt });
+      const { bytesPerSec, slow } = speedTracker.push(p.totalBytesWritten);
+      const now = clockNow();
+      // 百分比变化或距上次刷新 >=500ms 时发布，保证限速场景下实时速度和 5s 慢速提示顺滑刷新。
+      if (state.kind === 'downloading' && (state.percent !== percent || now - lastPublishAt >= 500 || (slow && !state.slow))) {
+        lastPublishAt = now;
+        publish({ ...rel, ...extra, kind: 'downloading', percent, written: p.totalBytesWritten, total: expected, startedAt, speedBps: bytesPerSec, slow });
       }
     };
     progressRef = onProgress;
     armStall();
     let result: { status?: number; uri?: string } | undefined;
     if (resumable && resumableVersion === rel.version && resumableUrl === url) {
-      result = await resumable.resumeAsync();
+      localResumable = resumable;
+      result = await localResumable.resumeAsync();
     } else {
-      resumable = FileSystem.createDownloadResumable(url, fileUri, {}, (p: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => progressRef?.(p));
+      const boundCb = (p: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => {
+        if (gen !== downloadGeneration) return;
+        progressRef?.(p);
+      };
+      localResumable = FileSystem.createDownloadResumable(url, fileUri, {}, boundCb);
+      resumable = localResumable;
       resumableVersion = rel.version;
       resumableUrl = url;
-      result = await resumable.downloadAsync();
+      result = await localResumable.downloadAsync();
     }
+    if (gen !== downloadGeneration) return { kind: 'aborted' };
     if (stalled || !result) return { kind: 'stalled' }; // pauseAsync 之后 download/resume 以 undefined 结束
     if (result.status && (result.status < 200 || result.status >= 300)) {
       await dropPartial();
       return { kind: 'failed', message: `HTTP ${result.status}` };
     }
     const info = await FileSystem.getInfoAsync(fileUri);
+    if (gen !== downloadGeneration) return { kind: 'aborted' };
     if (!info.exists || (rel.apk.size && (info as any).size !== rel.apk.size)) {
       await dropPartial();
       return { kind: 'failed', message: 'size mismatch' };
     }
-    resumable = undefined;
-    resumableUrl = undefined;
+    if (resumable === localResumable) { resumable = undefined; resumableUrl = undefined; }
     return { kind: 'done' };
   } catch (error: any) {
+    if (gen !== downloadGeneration) return { kind: 'aborted' };
     // 停滞时我们自己 pause 的:不管底层以 undefined 还是「Socket closed」结束,都当停滞(可续传)。
     if (stalled) return { kind: 'stalled' };
     await dropPartial();
     return { kind: 'failed', message: error?.message || String(error) };
   } finally {
     if (stallTimer) clearTimeout(stallTimer);
-    progressRef = undefined;
+    if (gen === downloadGeneration) progressRef = undefined;
   }
 }
 
@@ -595,6 +663,14 @@ export async function openUnknownSourcesSettings(): Promise<void> {
 export function androidBrowserApkUrl(): string {
   const rel = releaseOf(state);
   if (!rel) return MIRROR_LATEST_APK_URL;
+  const chosenRoute: UpdateRoute | undefined =
+    state.kind === 'downloading' && state.route
+      ? state.route
+      : preferredRouteVersion === rel.version ? preferredRoute : undefined;
+  if (chosenRoute) {
+    const chosenUrl = apkUrlForAsset(chosenRoute, rel.version, rel.apk);
+    if (chosenUrl) return chosenUrl;
+  }
   const mirrorFailing = rel.checkRoute === 'github' || mirrorFailedFor === rel.version;
   const mirrorUrl = mirrorFailing ? null : apkUrlForAsset('mirror', rel.version, rel.apk);
   return mirrorUrl ?? apkUrlForAsset('github', rel.version, rel.apk) ?? apkUrlFor('github', rel.version);
@@ -616,11 +692,12 @@ export function __showAndroidUpdateForFixture(next: AndroidUpdateState, opts: { 
 /** 测试用:把模块状态复位。 */
 export function __resetAndroidUpdaterForTest(
   injected?: Deps,
-  opts: { stallMs?: number; timeouts?: Partial<typeof DEFAULT_TIMEOUTS>; routeStore?: RoutePrefsStore } = {},
+  opts: { stallMs?: number; timeouts?: Partial<typeof DEFAULT_TIMEOUTS>; routeStore?: RoutePrefsStore; now?: () => number } = {},
 ) {
   testDeps = injected;
   stallMs = opts.stallMs ?? 45_000;
   timeouts = { ...DEFAULT_TIMEOUTS, ...opts.timeouts };
+  clockNow = opts.now ?? (() => Date.now());
   state = { kind: 'idle' };
   lastCheckedAt = undefined;
   checkInFlight = undefined;
@@ -630,6 +707,9 @@ export function __resetAndroidUpdaterForTest(
   sourceIndex = 0;
   sourceKey = undefined;
   mirrorFailedFor = undefined;
+  preferredRoute = undefined;
+  preferredRouteVersion = undefined;
+  downloadGeneration++;
   // 每个用例一个干净的内存 store(否则上一个用例记下的「上次成功来源」会改变下一个用例的来源顺序)。
   prefs = opts.routeStore ?? createRoutePrefsStore(memoryRouteStorage());
   dismissed = false;
