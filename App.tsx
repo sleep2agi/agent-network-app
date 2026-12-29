@@ -132,6 +132,7 @@ import { readDaemonSettingsWindow } from './src/daemon-settings-window';
 import DaemonSettingsWindow from './src/DaemonSettingsWindow';
 import { readOrgGoalWindow } from './src/org-goal-window';
 import OrgGoalEditorWindow from './src/OrgGoalEditorWindow';
+import { GlobalCallProvider } from './src/GlobalCallHost';
 import { otherProfilePins, loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, savePinnedChats } from './src/desktop-chat-menu';
 import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, SETTINGS_WINDOW_LABEL, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, sameSessionSnapshot, settingsCategoryFromQuery, shouldApplySessionEvent, type SessionChangedPayload } from './src/desktop-settings-window';
 import { loadChatPins, saveChatPins, togglePinned } from './src/chat-pins';
@@ -1233,9 +1234,15 @@ function AppRoot() {
     );
   }
 
+  const openGlobalCallChat = (callAlias: string, callNetworkId?: string | null) => {
+    setScreen({ name: 'chat', alias: callAlias, networkId: callNetworkId ?? cfg?.networkId });
+  };
+  const globalCallEnabled = !!cfg && !settingsWindow && !dedicatedChatWindow;
+
   if (desktop && cfg && screen.name !== 'login') {
     return (
-      // 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。
+      <GlobalCallProvider cfg={cfg} enabled={globalCallEnabled} onOpenCallChat={openGlobalCallChat}>
+      {/* 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。 */}
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
         <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} />
@@ -1244,10 +1251,12 @@ function AppRoot() {
         {trayWindow ? <DesktopNotifier onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={(id, net) => openTaskRef(id, net, cfg, setScreen)} profileKey={notifyProfileKey(cfg)} /> : null}
         <LastCrashChip cfg={cfg} />
       </SafeAreaView>
+      </GlobalCallProvider>
     );
   }
 
   return (
+    <GlobalCallProvider cfg={cfg} enabled={globalCallEnabled} onOpenCallChat={openGlobalCallChat}>
     <StudioAppearance.Provider value={studioPalette}>
     <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, mobileStudioActive ? { backgroundColor: studioPalette.shellBg } : mobileGlowActive() && { backgroundColor: 'transparent' }]}>
       <StatusBar
@@ -1687,6 +1696,7 @@ function AppRoot() {
       </IncomingShareHost>
     </SafeAreaView>
     </StudioAppearance.Provider>
+    </GlobalCallProvider>
   );
 }
 

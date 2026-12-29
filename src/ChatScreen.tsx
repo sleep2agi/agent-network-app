@@ -101,6 +101,7 @@ import { nextPromptPendingOnPoll, type ParsedPromptPending } from './prompt-pend
 import * as Clipboard from 'expo-clipboard';
 import AliasAvatar from './AliasAvatar';
 import AgentCall, { CallOutcome } from './AgentCall';
+import { useGlobalCall } from './GlobalCallHost';
 import { callDelivery, callEntryLayout, type CallExit } from './agent-call';
 import { ownTask } from './call-tasks';
 import { canResumeCall, releaseUnclaimedCall } from './useAgentCall';
@@ -1726,7 +1727,23 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alias]);
   const voiceBusy = voice.state.phase !== 'idle';
-  const { collapsed, setCollapsed, showAgentCall } = useCallHeader(voiceBusy, desktop, callOpen, setCallOpen);
+  const globalCall = useGlobalCall();
+  const chatNodeIdRef = useRef<string | null>(null);
+  const requestOpenCall = (open: boolean) => {
+    if (!open) { setCallOpen(false); return; }
+    const conflict = globalCall.getConflict(cfg, alias, chatNodeIdRef.current);
+    if (conflict) {
+      globalCall.requestSwitchCall({
+        currentAlias: conflict.currentAlias,
+        targetAlias: alias,
+        onConfirm: () => setCallOpen(true),
+        onCancel: () => setVideoRequested(false),
+      });
+      return;
+    }
+    setCallOpen(true);
+  };
+  const { collapsed, setCollapsed, showAgentCall } = useCallHeader(voiceBusy, desktop, callOpen, requestOpenCall);
   // 按住大条期间:流式中间结果在草稿卡片的光标处预览(只画,不进草稿;终稿松手后替换它)。
   // 预览期间卡片的选区受控跟着预览走,卡片报上来的选区不记(那是预览文字里的位置,不是草稿里的)。
   const draftCardPreview = voiceMode && voiceBusy && voiceSourceRef.current === 'holdBar'
@@ -5773,6 +5790,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     cfg.networkId,
   );
   const chatNodeId = controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null) ?? chatTokenUsage?.node_id ?? null;
+  chatNodeIdRef.current = chatNodeId;
   // Only a top-level chat can take the call back from Studio. A docked
   // conversation is a sibling of the still-mounted Studio call panel.
   useLayoutEffect(() => {

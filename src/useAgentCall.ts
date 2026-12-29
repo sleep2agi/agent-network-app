@@ -19,6 +19,7 @@ import { acquireCallAudioLock, bindAndroidCallFocus } from './call-audio-lock';
 import { unlockWebSpeechAudio } from './SpeechPlayback';
 import { streamVoiceRealtime } from './voice-realtime-client';
 import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
+import { sameCallAccount, type GlobalCallSnapshot } from './global-call-model';
 
 export type CallProps = {
   cfg: HubConfig;
@@ -62,11 +63,113 @@ let handoff: {
   expires: number; dispose(): void;
 } | undefined;
 
+// #6997 — App-level persistent global call host (active when GlobalCallProvider is mounted).
+let globalHostEnabled = false;
+let globalCall: {
+  call: Connection;
+  desktop: boolean;
+  collapsed: boolean;
+  mounted: boolean;
+  minimized: boolean;
+  disposeBackground?: () => void;
+} | null = null;
+let globalSnapCache: GlobalCallSnapshot | null = null;
+const globalListeners = new Set<() => void>();
+
+function emitGlobalCall() {
+  if (!globalCall || globalCall.call.view.since <= 0) {
+    if (globalSnapCache === null) return;
+    globalSnapCache = null;
+  } else {
+    const { call, mounted, minimized } = globalCall;
+    globalSnapCache = {
+      target: { cfg: call.target.cfg, alias: call.target.alias, nodeId: call.target.nodeId, networkId: call.target.cfg.networkId, since: call.view.since },
+      mounted,
+      minimized,
+      view: call.view,
+    };
+  }
+  for (const fn of [...globalListeners]) fn();
+}
+
+function clearGlobalCallEntry(call?: Connection) {
+  if (!globalCall || (call && globalCall.call !== call)) return;
+  const dispose = globalCall.disposeBackground;
+  globalCall = null;
+  dispose?.();
+  emitGlobalCall();
+}
+
+export function setGlobalCallHostEnabled(enabled: boolean) {
+  globalHostEnabled = enabled;
+  if (!enabled && globalCall && !globalCall.mounted) {
+    const { call } = globalCall;
+    clearGlobalCallEntry(call);
+    release(call);
+  }
+}
+
+export const getGlobalCallSnapshot = (): GlobalCallSnapshot | null => globalSnapCache;
+export const subscribeGlobalCall = (listener: () => void): (() => void) => {
+  globalListeners.add(listener);
+  return () => { globalListeners.delete(listener); };
+};
+export const toggleGlobalCallMute = (): void => { globalCall?.call.session?.mute(); };
+export const setGlobalCallMinimized = (minimized: boolean): void => {
+  if (!globalCall || globalCall.minimized === minimized) return;
+  globalCall.minimized = minimized;
+  emitGlobalCall();
+};
+export function endGlobalCall(): void {
+  if (!globalCall) return;
+  const entry = globalCall;
+  if (entry.mounted) { entry.call.owner.end(); return; }
+  clearGlobalCallEntry(entry.call);
+  release(entry.call);
+}
+export function endGlobalCallForAccountChange(cfg: HubConfig | null): void {
+  if (globalCall && (!cfg || !sameCallAccount(globalCall.call.target.cfg, cfg))) endGlobalCall();
+}
+
+function parkGlobalCall(call: Connection, desktop: boolean, collapsed: boolean) {
+  if (globalCall && globalCall.call !== call) {
+    const prev = globalCall.call;
+    clearGlobalCallEntry(prev);
+    release(prev);
+  }
+  const stop = () => { if (globalCall?.call === call) endGlobalCall(); };
+  const offForeground = subscribeChatForeground(() => {
+    if (globalCall?.call === call) call.session?.setForeground(chatForeground());
+  });
+  const offVoice = subscribeHubVoice(() => { if (!call.ready.speech.current()) stop(); });
+  const offCredentials = subscribeVoiceCredentials(() => {
+    if (shouldEndCallOnVoiceCredentialsEvent(call.ready.speech)) stop();
+  });
+  globalCall?.disposeBackground?.();
+  globalCall = {
+    call, desktop, collapsed, mounted: false, minimized: globalCall?.minimized ?? false,
+    disposeBackground() { offForeground(); offVoice(); offCredentials(); },
+  };
+  call.owner = { show: emitGlobalCall, level() {}, refresh() {}, end: stop, pause: stop, lost: stop };
+  emitGlobalCall();
+}
+
 function takeHandoff() {
   const pending = handoff;
   handoff = undefined;
   pending?.dispose();
   return pending;
+}
+
+function takeGlobalCall() {
+  if (!globalCall || globalCall.mounted) return undefined;
+  const entry = globalCall;
+  entry.disposeBackground?.();
+  entry.disposeBackground = undefined;
+  entry.mounted = true;
+  entry.minimized = false;
+  emitGlobalCall();
+  return entry;
 }
 
 export function releaseUnclaimedCall() {
@@ -105,6 +208,12 @@ function parkCall(call: Connection, layout: number, desktop: boolean, collapsed:
 }
 
 export function peekResumableCall(cfg: HubConfig) {
+  if (globalCall && !globalCall.mounted) {
+    const { target, ready, view } = globalCall.call;
+    if (view.since > 0 && ready.speech.current() && sameCallAccount(target.cfg, cfg)) {
+      return { alias: target.alias, nodeId: target.nodeId, since: view.since };
+    }
+  }
   if (!handoff || Date.now() >= handoff.expires || !chatForeground()) return null;
   const { target, ready, view } = handoff.call;
   const from = target.cfg;
@@ -116,11 +225,11 @@ export function peekResumableCall(cfg: HubConfig) {
 
 export function canResumeCall(cfg: HubConfig, alias: string, desktop: boolean, nodeId?: string | null) {
   const pending = peekResumableCall(cfg);
-  if (!pending || pending.alias !== alias || !handoff) return false;
-  // A freshly mounted chat has not polled status yet. identify() already
-  // populated the account/network-scoped node cache before opening the mic.
+  if (!pending || pending.alias !== alias) return false;
   const known = nodeId ?? peekCachedHubNode(cfg, { alias })?.node_id;
   if (known) return known === pending.nodeId;
+  if (globalCall && !globalCall.mounted && globalCall.call.target.alias === alias) return true;
+  if (!handoff) return false;
   // Preserve the existing fold-only fallback when no directory entry exists.
   return handoff.layout !== layoutGeneration() || handoff.desktop !== desktop;
 }
@@ -366,7 +475,10 @@ export function useAgentCall(props: CallProps) {
     counter.current++;
     const call = active.current;
     active.current = null;
-    if (call) release(call);
+    if (call) {
+      clearGlobalCallEntry(call);
+      release(call);
+    }
   }
 
   function end() {
@@ -384,7 +496,17 @@ export function useAgentCall(props: CallProps) {
         (view.playbackFailed && !previous.playbackFailed) || (view.stopTarget && !previous.stopTarget) ||
         (previous.retake === 'active' && view.retake !== 'active'))) handlers.current.onCollapse(false);
       setLive(view);
-      if (view.since) setStage('live');
+      if (view.since) {
+        setStage('live');
+        if (globalHostEnabled && active.current) {
+          if (!globalCall || globalCall.call !== active.current) {
+            globalCall = { call: active.current, desktop, collapsed: handlers.current.collapsed, mounted: true, minimized: false };
+          } else {
+            globalCall.mounted = true;
+          }
+          emitGlobalCall();
+        }
+      }
     },
   };
 
@@ -419,7 +541,9 @@ export function useAgentCall(props: CallProps) {
       ready.current = { speech, nodeId: found, net };
       setStage('ready');
     };
-    const pending = canResumeCall(cfg, alias, desktop, nodeId) ? takeHandoff() : undefined;
+    const pending = canResumeCall(cfg, alias, desktop, nodeId)
+      ? (takeGlobalCall() ?? takeHandoff())
+      : undefined;
     if (pending) {
       const call = active.current = pending.call;
       handlers.current.onCollapse(pending.collapsed);
@@ -446,9 +570,14 @@ export function useAgentCall(props: CallProps) {
       off();
       personal();
       const call = active.current;
-      if (call && call.view.since > 0 && chatForeground() && call.ready.speech.current()) {
-        active.current = null;
-        parkCall(call, layout, desktop, handlers.current.collapsed);
+      if (call && call.view.since > 0 && call.ready.speech.current()) {
+        if (globalHostEnabled) {
+          active.current = null;
+          parkGlobalCall(call, desktop, handlers.current.collapsed);
+        } else if (chatForeground()) {
+          active.current = null;
+          parkCall(call, layout, desktop, handlers.current.collapsed);
+        }
       }
       disconnect();
     };

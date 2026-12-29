@@ -221,4 +221,9 @@ registerTranslations({
   'call.vision.localSent': ['已本机零上云直传画面，正在处理…', 'Snapshot sent directly via local IPC (zero cloud). Working…'],
   'call.vision.localBadge': ['本机零上云直连', 'Zero-cloud Local IPC'],
   'call.vision.attachedSnapshot': ['已附带当前画面快照', 'Snapshot attached'],
+  // #6997 — 全局语音通话跨会话切换确认
+  'call.switch.title': ['切换语音通话', 'Switch voice call'],
+  'call.switch.body': ['正在与「{current}」通话中，是否挂断并切换到「{target}」？', 'You are on a call with {current}. Hang up and switch to {target}?'],
+  'call.switch.keep': ['继续当前通话', 'Keep current call'],
+  'call.switch.confirm': ['挂断并切换', 'Hang up & switch'],
 });
