@@ -3,6 +3,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, type PressableStateCallb
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import './i18n-update';
 import { openExternal } from './open-external';
 import {
   checkDesktopUpdate,
@@ -12,6 +13,7 @@ import {
   dismissDesktopUpdatePrompt,
   installDesktopUpdate,
   subscribeDesktopUpdates,
+  switchDesktopUpdateRoute,
 } from './desktop-updater';
 import { colors, onThemeChange, spacing, themeMode, radius } from './theme';
 import { desktopPromptView, desktopPromptVisible } from './update-prompt-model';
@@ -39,7 +41,8 @@ subscribeDesktopUpdates(() => {
  */
 export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly?: boolean }) {
   const [installing, setInstalling] = useState(false);
-  const en = useTranslation().language === 'en';
+  const { t, language } = useTranslation();
+  const en = language === 'en';
   const update = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdateSnapshot, desktopUpdateSnapshot);
   const dismissed = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdatePromptDismissed, desktopUpdatePromptDismissed);
   // 挂在 AppRoot 的 key={theme} 重挂树外面:弹窗开着时系统配色一变(跟随系统),模块级 styles
@@ -65,7 +68,7 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
     });
   }, [visible, canClose]);
   // 当前版本 → 新版本、下载进度与大小。
-  const view = desktopPromptView(update, APP_VERSION);
+  const view = desktopPromptView(update, APP_VERSION, { lang: en ? 'en' : 'zh' });
   const current = ('currentVersion' in update && update.currentVersion) || APP_VERSION;
   const mirrorOnly = view?.mirrorOnly === true && !!view.mirrorUpdate;
   const next = mirrorOnly ? view.mirrorUpdate!.version : ('version' in update ? update.version : undefined);
@@ -162,13 +165,49 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
                 <Text style={styles.buttonText}>{en ? 'Download installer' : '点此下载安装包'}</Text>
               </Pressable>
             ) : update.kind === 'downloading' ? (
-              <View style={styles.progress} testID="desktop-update-progress" accessibilityRole="progressbar" accessibilityLabel={view?.progressLine}>
-                {progress?.percent != null ? <View style={[styles.progressFill, { width: `${progress.percent}%` }]} /> : null}
-                <View style={styles.progressLabel}>
-                  {progress?.percent == null ? <ActivityIndicator color={colors.accent} size="small" /> : null}
-                  <Text style={styles.progressText} numberOfLines={1}>{`正在下载 ${progress?.percent != null ? `${progress.percent}%` : ''}`.trim()}</Text>
-                  {progress?.bytes ? <Text style={styles.progressBytes} numberOfLines={1}>{progress.bytes}</Text> : null}
+              <View style={styles.progressBlock}>
+                <View style={styles.progress} testID="desktop-update-progress" accessibilityRole="progressbar" accessibilityLabel={view?.progressLine}>
+                  {progress?.percent != null ? <View style={[styles.progressFill, { width: `${progress.percent}%` }]} /> : null}
+                  <View style={styles.progressLabel}>
+                    {progress?.verifying || progress?.percent == null ? <ActivityIndicator color={colors.accent} size="small" /> : null}
+                    <Text style={styles.progressText} numberOfLines={1}>
+                      {progress?.verifying
+                        ? t('update.desktop.verifying')
+                        : `${en ? 'Downloading' : '正在下载'} ${progress?.percent != null ? `${progress.percent}%` : ''}`.trim()}
+                    </Text>
+                    {!progress?.verifying && progress?.bytes ? <Text style={styles.progressBytes} numberOfLines={1}>{progress.bytes}</Text> : null}
+                  </View>
                 </View>
+                {!progress?.verifying && progress?.routeLabel ? (
+                  <View style={styles.routeRow} testID="desktop-update-route-row">
+                    <View style={styles.routeMeta}>
+                      <Text style={styles.routeStatus} numberOfLines={1} testID="desktop-update-route-status">
+                        {progress.switchingRoute
+                          ? t('update.route.switching')
+                          : [progress.routeLabel, progress.speedText].filter(Boolean).join(' · ')}
+                      </Text>
+                      {progress.slow && !progress.switchingRoute ? (
+                        <Text style={styles.routeSlowHint} numberOfLines={1} testID="desktop-update-slow-hint">
+                          {t('update.route.slowHint')}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {progress.switchTarget && progress.switchLabel ? (
+                      <Pressable
+                        testID="desktop-update-switch-route"
+                        accessibilityRole="button"
+                        accessibilityLabel={t('update.route.switchA11y', { target: progress.switchLabel })}
+                        disabled={progress.switchingRoute}
+                        hitSlop={6}
+                        onPress={() => { void switchDesktopUpdateRoute(progress.switchTarget); }}
+                        style={({ pressed }) => [styles.routeSwitchBtn, { opacity: progress.switchingRoute ? 0.5 : pressed ? 0.72 : 1 }]}
+                      >
+                        <Ionicons name="swap-horizontal-outline" size={13} color={colors.accent} />
+                        <Text style={styles.routeSwitchText} numberOfLines={1}>{progress.switchLabel}</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
             ) : (
               <Pressable
@@ -259,11 +298,18 @@ const makeStyles = () =>
     trustText: { flexShrink: 1, color: colors.textMuted, fontSize: 12, lineHeight: 17 },
     button: { ...buttonStyle('primary'), flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 22 },
     buttonText: { ...buttonTextStyle('primary') },
-    progress: { width: 240, height: 40, borderRadius: radius.control, backgroundColor: colors.tonalBg, overflow: 'hidden', justifyContent: 'center' },
+    progressBlock: { width: 272 },
+    progress: { width: '100%', height: 40, borderRadius: radius.control, backgroundColor: colors.tonalBg, overflow: 'hidden', justifyContent: 'center' },
     progressFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: tint(colors.accent, themeMode() === 'dark' ? 0.34 : 0.22) },
     progressLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
     progressText: { color: colors.accent, fontSize: 14, fontWeight: '600' },
     progressBytes: { color: colors.textSecondary, fontSize: 12 },
+    routeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs, marginTop: 6 },
+    routeMeta: { flex: 1, minWidth: 0 },
+    routeStatus: { color: colors.textSecondary, fontSize: 11, lineHeight: 15, fontVariant: ['tabular-nums'] },
+    routeSlowHint: { color: colors.blocked, fontSize: 11, lineHeight: 15, marginTop: 1 },
+    routeSwitchBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 28, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.tonalBg },
+    routeSwitchText: { color: colors.accent, fontSize: 11, fontWeight: '600' },
   });
 
 // 🔴 模块级 StyleSheet 是在 import 那一刻按当时的 colors 算死的。

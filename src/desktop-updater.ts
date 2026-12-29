@@ -2,7 +2,7 @@ import { compareVersions } from './android-update-core';
 import { downloadEta } from './download-eta';
 import { stopLocalHub } from './local-hub';
 import { atLeast, type DesktopMirrorUpdate, type DesktopUpdateSource, type DesktopUpdateState } from './update-check-state';
-import { otherRoute, routeOrder, type RoutePrefsStore, type UpdateRoute } from './update-route';
+import { createSpeedTracker, otherRoute, routeOrder, type RoutePrefsStore, type UpdateRoute } from './update-route';
 import { routePrefs } from './update-route-prefs';
 import { APP_VERSION } from './version';
 export type { DesktopMirrorUpdate, DesktopUpdateState } from './update-check-state';
@@ -24,6 +24,7 @@ export interface DesktopRouteUpdateHandle {
   rawJson?: unknown;
   source?: DesktopUpdateSource;
   downloadAndInstall: (onEvent?: (event: any) => void) => Promise<void>;
+  cancel?: () => Promise<void> | void;
   release?: () => void;
 }
 
@@ -229,6 +230,10 @@ async function checkDesktopRouteViaRust(route: UpdateRoute, timeoutMs: number): 
         unlisten();
       }
     },
+    cancel: async () => {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('cancel_desktop_update_download', { handle: meta.handle }).catch(() => undefined);
+    },
     release: () => {
       void invoke('release_desktop_update_handle', { handle: meta.handle }).catch(() => undefined);
     },
@@ -277,6 +282,11 @@ let fallbackMirrorUpdate: DesktopMirrorUpdate | undefined;
 let activeRouteChecker: DesktopRouteCheckFn | undefined;
 let activePlatform: DesktopPlatformFamily | undefined;
 let activeCurrentVersion: string | undefined;
+let downloadGeneration = 0;
+let activeDownloadHandle: DesktopRouteUpdateHandle | undefined;
+let activeDownloadRoute: UpdateRoute | undefined;
+let activeInstallOpts: InstallDesktopUpdateOptions = {};
+let clockNow: () => number = () => Date.now();
 let lastCheckedAt: number | undefined;
 let checkInFlight: Promise<DesktopUpdateState> | undefined;
 let fromManualCheck = false;
@@ -543,34 +553,115 @@ export async function checkDesktopUpdate(
   return checkInFlight;
 }
 
+function canSwitchDesktopRoute(route: UpdateRoute | undefined, version: string): boolean {
+  if (!route) return false;
+  const backupCmp = backupUpdate ? compareVersions(backupUpdate.version, version) : null;
+  if (backupUpdate && backupCmp !== null && backupCmp >= 0) return true;
+  return !!activeRouteChecker;
+}
+
 async function runDownloadWithProgress(
   handle: DesktopRouteUpdateHandle,
-  meta: { version: string; currentVersion?: string; source?: DesktopUpdateSource },
+  meta: { version: string; currentVersion?: string; source?: DesktopUpdateSource; canSwitchRoute?: boolean },
+  gen: number,
 ): Promise<void> {
   let downloaded = 0;
   let total: number | undefined;
   let startedAt = 0;
-  await handle.downloadAndInstall((event: any) => {
-    if (event.event === 'Started') { total = event.data?.contentLength || undefined; startedAt = Date.now(); }
-    if (event.event === 'Progress') downloaded += event.data?.chunkLength || 0;
-    publish({
-      kind: 'downloading',
-      version: meta.version,
-      currentVersion: meta.currentVersion,
-      source: meta.source,
-      percent: total ? Math.min(100, Math.round(downloaded * 100 / total)) : undefined,
-      downloaded,
-      total,
-      ...(() => {
-        const eta = downloadEta(downloaded, total, startedAt ? Date.now() - startedAt : 0);
-        return { etaSeconds: eta.etaSeconds, speedBps: eta.speedBps };
-      })(),
+  let lastPublishAt = 0;
+  let lastPercent: number | undefined;
+  let lastSlow = false;
+  const speedTracker = createSpeedTracker(clockNow);
+  activeDownloadHandle = handle;
+  activeDownloadRoute = meta.source;
+  try {
+    await handle.downloadAndInstall((event: any) => {
+      if (gen !== downloadGeneration) return;
+      const now = clockNow();
+      if (event.event === 'Started') {
+        total = event.data?.contentLength || undefined;
+        startedAt = now;
+        lastPublishAt = now;
+        speedTracker.push(0);
+        publish({
+          kind: 'downloading',
+          version: meta.version,
+          currentVersion: meta.currentVersion,
+          source: meta.source,
+          percent: 0,
+          downloaded: 0,
+          total,
+          canSwitchRoute: meta.canSwitchRoute,
+        });
+        return;
+      }
+      if (event.event === 'Finished') {
+        publish({
+          kind: 'downloading',
+          version: meta.version,
+          currentVersion: meta.currentVersion,
+          source: meta.source,
+          percent: 100,
+          downloaded: total ?? downloaded,
+          total,
+          installing: true,
+          canSwitchRoute: false,
+        });
+        return;
+      }
+      if (event.event === 'Progress') downloaded += event.data?.chunkLength || 0;
+      const percent = total ? Math.min(100, Math.round(downloaded * 100 / total)) : undefined;
+      const tracked = speedTracker.push(downloaded);
+      const eta = downloadEta(downloaded, total, startedAt ? now - startedAt : 0);
+      const speedBps = tracked.bytesPerSec ?? eta.speedBps;
+      if (percent !== lastPercent || now - lastPublishAt >= 500 || (tracked.slow && !lastSlow)) {
+        lastPublishAt = now;
+        lastPercent = percent;
+        lastSlow = tracked.slow;
+        publish({
+          kind: 'downloading',
+          version: meta.version,
+          currentVersion: meta.currentVersion,
+          source: meta.source,
+          percent,
+          downloaded,
+          total,
+          etaSeconds: eta.etaSeconds,
+          speedBps,
+          slow: tracked.slow,
+          canSwitchRoute: meta.canSwitchRoute,
+        });
+      }
     });
-  });
+  } finally {
+    if (activeDownloadHandle === handle) activeDownloadHandle = undefined;
+  }
+}
+
+async function finishDesktopInstall(usedRoute: UpdateRoute | undefined, opts: InstallDesktopUpdateOptions, gen: number): Promise<void> {
+  if (gen !== downloadGeneration) return;
+  backupUpdate?.release?.();
+  backupUpdate = undefined;
+  const prefs = opts.routePrefs ?? routePrefs;
+  if (usedRoute) await prefs.recordSuccess(usedRoute).catch(() => undefined);
+  if (gen !== downloadGeneration) return;
+  // app#246:重启前先停掉本 app 托管的本地 Hub,否则旧版 sidecar 会以孤儿身份继续占着端口和
+  // ownership lock,新版 app 起来只看到「version mismatch」。停不掉也不阻塞更新(接管逻辑兜底)。
+  if (opts.stopLocalHub) await opts.stopLocalHub().catch(() => undefined);
+  else await stopLocalHub().catch(() => undefined);
+  if (gen !== downloadGeneration) return;
+  if (opts.relaunch) {
+    await opts.relaunch();
+  } else {
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
+  }
 }
 
 export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {}): Promise<void> {
   if (!pendingUpdate) throw new Error('没有待安装的更新');
+  const gen = ++downloadGeneration;
+  activeInstallOpts = opts;
   dismissed = false;
   dismissedVersion = undefined;
   const primary = pendingUpdate;
@@ -580,7 +671,6 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
     : (primary.currentVersion ?? activeCurrentVersion ?? APP_VERSION);
   const primaryRoute: UpdateRoute | undefined =
     (state.kind === 'available' ? state.source : undefined) ?? primary.source ?? desktopUpdateSource(primary.rawJson);
-  const prefs = opts.routePrefs ?? routePrefs;
   const routeChecker = opts.checkRoute ?? activeRouteChecker;
   const platform = opts.mirrorPlatform ?? activePlatform ?? detectDesktopPlatform();
 
@@ -588,8 +678,14 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
   let lastError: unknown;
 
   try {
-    await runDownloadWithProgress(primary, { version, currentVersion, source: primaryRoute });
+    await runDownloadWithProgress(
+      primary,
+      { version, currentVersion, source: primaryRoute, canSwitchRoute: canSwitchDesktopRoute(primaryRoute, version) },
+      gen,
+    );
+    if (gen !== downloadGeneration) return;
   } catch (primaryErr) {
+    if (gen !== downloadGeneration) return;
     lastError = primaryErr;
     const fallbackRoute: UpdateRoute = primaryRoute ? otherRoute(primaryRoute) : 'mirror';
     let candidate: DesktopRouteUpdateHandle | null = null;
@@ -599,6 +695,7 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
       backupUpdate = undefined;
     } else if (routeChecker) {
       const fresh = await routeChecker(fallbackRoute, DESKTOP_MIRROR_ROUTE_TIMEOUT_MS).catch(() => null);
+      if (gen !== downloadGeneration) { fresh?.release?.(); return; }
       const freshCmp = fresh ? compareVersions(fresh.version, version) : null;
       if (fresh && freshCmp !== null && freshCmp >= 0) {
         candidate = fresh;
@@ -619,6 +716,7 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
             })) ?? undefined
           : undefined
       );
+      if (gen !== downloadGeneration) return;
       publish({
         kind: 'error',
         message: (primaryErr as any)?.message || String(primaryErr),
@@ -640,16 +738,19 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
       source: fallbackRoute,
       percent: 0,
       downloaded: 0,
+      canSwitchRoute: !!routeChecker,
     });
     try {
-      await runDownloadWithProgress(candidate, {
-        version: candidate.version,
-        currentVersion,
-        source: fallbackRoute,
-      });
+      await runDownloadWithProgress(
+        candidate,
+        { version: candidate.version, currentVersion, source: fallbackRoute, canSwitchRoute: !!routeChecker },
+        gen,
+      );
+      if (gen !== downloadGeneration) return;
       usedRoute = fallbackRoute;
       lastError = undefined;
     } catch (backupErr) {
+      if (gen !== downloadGeneration) return;
       lastError = backupErr;
       const mirrorFallback = fallbackMirrorUpdate ?? (
         opts.mirrorFetch || !opts.checkRoute
@@ -662,6 +763,7 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
             })) ?? undefined
           : undefined
       );
+      if (gen !== downloadGeneration) return;
       publish({
         kind: 'error',
         message: (backupErr as any)?.message || String(backupErr),
@@ -673,18 +775,85 @@ export async function installDesktopUpdate(opts: InstallDesktopUpdateOptions = {
   }
 
   if (lastError) throw lastError;
-  backupUpdate?.release?.();
-  backupUpdate = undefined;
-  if (usedRoute) await prefs.recordSuccess(usedRoute).catch(() => undefined);
-  // app#246:重启前先停掉本 app 托管的本地 Hub,否则旧版 sidecar 会以孤儿身份继续占着端口和
-  // ownership lock,新版 app 起来只看到「version mismatch」。停不掉也不阻塞更新(接管逻辑兜底)。
-  if (opts.stopLocalHub) await opts.stopLocalHub().catch(() => undefined);
-  else await stopLocalHub().catch(() => undefined);
-  if (opts.relaunch) {
-    await opts.relaunch();
-  } else {
-    const { relaunch } = await import('@tauri-apps/plugin-process');
-    await relaunch();
+  await finishDesktopInstall(usedRoute, opts, gen);
+}
+
+/** #7001 PR2/2 — 桌面端下载中一键切换至另一签名校验源（ModelScope 国内镜像 ↔ GitHub），严格保留 minisign .sig 校验。 */
+export async function switchDesktopUpdateRoute(targetRoute?: UpdateRoute): Promise<void> {
+  if (state.kind !== 'downloading' || state.installing || state.switchingRoute) return;
+  const currentRoute = state.source ?? activeDownloadRoute;
+  const nextRoute = targetRoute ?? (currentRoute ? otherRoute(currentRoute) : undefined);
+  if (!nextRoute || nextRoute === currentRoute) return;
+  const version = state.version;
+  const currentVersion = state.currentVersion ?? activeCurrentVersion ?? APP_VERSION;
+  const total = state.total;
+  const opts = activeInstallOpts;
+  const routeChecker = opts.checkRoute ?? activeRouteChecker;
+  if (!canSwitchDesktopRoute(currentRoute, version)) return;
+
+  const switchGen = ++downloadGeneration;
+  const oldHandle = activeDownloadHandle;
+  activeDownloadHandle = undefined;
+
+  publish({
+    kind: 'downloading',
+    version,
+    currentVersion,
+    source: nextRoute,
+    percent: 0,
+    downloaded: 0,
+    total,
+    canSwitchRoute: false,
+    switchingRoute: true,
+  });
+
+  await Promise.resolve(oldHandle?.cancel?.()).catch(() => undefined);
+  if (switchGen !== downloadGeneration) return;
+
+  let candidate: DesktopRouteUpdateHandle | null = null;
+  const backupRoute = backupUpdate ? (backupUpdate.source ?? desktopUpdateSource(backupUpdate.rawJson)) : undefined;
+  const backupCmp = backupUpdate ? compareVersions(backupUpdate.version, version) : null;
+  if (backupUpdate && backupRoute === nextRoute && backupCmp !== null && backupCmp >= 0) {
+    candidate = backupUpdate;
+    backupUpdate = undefined;
+  } else if (routeChecker) {
+    const fresh = await routeChecker(nextRoute, nextRoute === 'mirror' ? DESKTOP_MIRROR_ROUTE_TIMEOUT_MS : DESKTOP_ROUTE_CHECK_TIMEOUT_MS).catch(() => null);
+    if (switchGen !== downloadGeneration) { fresh?.release?.(); return; }
+    const freshCmp = fresh ? compareVersions(fresh.version, version) : null;
+    if (fresh && freshCmp !== null && freshCmp >= 0) {
+      candidate = fresh;
+    } else {
+      fresh?.release?.();
+    }
+  }
+
+  if (!candidate) {
+    if (switchGen !== downloadGeneration) return;
+    publish({
+      kind: 'error',
+      message: 'Update not found (404)',
+      version,
+      ...(fallbackMirrorUpdate ? { mirrorUpdate: fallbackMirrorUpdate } : {}),
+    });
+    return;
+  }
+
+  try {
+    await runDownloadWithProgress(
+      candidate,
+      { version: candidate.version, currentVersion, source: nextRoute, canSwitchRoute: !!routeChecker },
+      switchGen,
+    );
+    if (switchGen !== downloadGeneration) return;
+    await finishDesktopInstall(nextRoute, opts, switchGen);
+  } catch (err: any) {
+    if (switchGen !== downloadGeneration) return;
+    publish({
+      kind: 'error',
+      message: err?.message || String(err),
+      version,
+      ...(fallbackMirrorUpdate ? { mirrorUpdate: fallbackMirrorUpdate } : {}),
+    });
   }
 }
 
@@ -696,7 +865,12 @@ export function __showDesktopUpdateForFixture(next: DesktopUpdateState) {
 }
 
 /** 测试用:把模块状态复位。 */
-export function __resetDesktopUpdaterForTest() {
+export function __resetDesktopUpdaterForTest(opts: { now?: () => number } = {}) {
+  downloadGeneration++;
+  activeDownloadHandle = undefined;
+  activeDownloadRoute = undefined;
+  activeInstallOpts = {};
+  clockNow = opts.now ?? (() => Date.now());
   clearStagedUpdates();
   state = { kind: 'idle' };
   activeRouteChecker = undefined;

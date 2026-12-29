@@ -6,7 +6,7 @@ import { formatEta } from './download-eta';
 import { RELEASE_NOTES_LINK_LABEL, type AndroidUpdateState } from './android-update-core';
 import { parseReleaseNotes, type NoteGroup } from './release-notes';
 import { updateErrorReason, type DesktopMirrorUpdate, type DesktopUpdateState } from './update-check-state';
-import { alternateApkRoute, formatDownloadSpeed, formatProgressBytes, formatSize, routeDisplayName, switchRouteLabel, type UpdateRoute } from './update-route';
+import { alternateApkRoute, formatDownloadSpeed, formatProgressBytes, formatSize, otherRoute, routeDisplayName, switchRouteLabel, type UpdateRoute } from './update-route';
 
 const plain = (v: string | undefined) => String(v ?? '').replace(/^(?:desktop-)?v/, '');
 
@@ -147,7 +147,8 @@ export type DesktopPromptView = {
   errorMessage?: string;
 };
 
-export function desktopPromptView(state: DesktopUpdateState, fallbackCurrent: string): DesktopPromptView | null {
+export function desktopPromptView(state: DesktopUpdateState, fallbackCurrent: string, opts: { lang?: 'zh' | 'en' } = {}): DesktopPromptView | null {
+  const lang = opts.lang ?? 'zh';
   if (state.kind === 'error' && state.mirrorUpdate) {
     const released = formatReleaseDate(state.mirrorUpdate.publishedAt);
     return {
@@ -178,8 +179,21 @@ export function desktopPromptView(state: DesktopUpdateState, fallbackCurrent: st
     const bytes = formatProgressBytes(state.downloaded, state.total);
     const pct = state.percent == null ? undefined : `${state.percent}%`;
     const eta = formatEta(state.etaSeconds ?? null);
+    const switchTarget = !state.installing && state.canSwitchRoute && state.source ? otherRoute(state.source) : undefined;
     view.progressLine = ['正在下载安装…', bytes, pct, eta ? `剩余约 ${eta}` : undefined].filter(Boolean).join(' · ');
-    view.progress = { percent: clampPercent(state.percent), bytes, verifying: false, etaSeconds: state.etaSeconds ?? null };
+    view.progress = {
+      percent: clampPercent(state.percent),
+      bytes,
+      verifying: state.installing === true,
+      etaSeconds: state.etaSeconds ?? null,
+      route: state.source,
+      routeLabel: state.source ? routeDisplayName(state.source, lang) : undefined,
+      speedText: formatDownloadSpeed(state.speedBps ?? undefined),
+      slow: state.slow === true,
+      switchTarget,
+      switchLabel: switchTarget ? switchRouteLabel(switchTarget, lang) : undefined,
+      switchingRoute: state.switchingRoute === true,
+    };
   }
   return view;
 }

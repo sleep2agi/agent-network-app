@@ -2,6 +2,7 @@
 // Allows the frontend to check/download against a specific trusted endpoint
 // ("github" = anet.sh, "mirror" = ModelScope) for seamless failover while
 // always reusing the pinned minisign pubkey from tauri.conf.json.
+use futures_util::future::{AbortHandle, Abortable};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -17,6 +18,17 @@ const MIRROR_MANIFEST_URL: &str =
 
 static STAGED_UPDATES: LazyLock<Mutex<HashMap<String, Update>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static ACTIVE_DOWNLOADS: LazyLock<Mutex<HashMap<String, AbortHandle>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct ActiveDownloadGuard(String);
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE_DOWNLOADS.lock() {
+            active.remove(&self.0);
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,47 +121,76 @@ pub async fn download_and_install_desktop_update_handle(
     let mut started = false;
 
     let app_for_done = app.clone();
-    let handle_for_done = handle;
+    let handle_for_done = handle.clone();
 
-    update
-        .download_and_install(
-            move |chunk_length, content_length| {
-                if !started {
-                    started = true;
-                    let _ = app_for_chunk.emit(
-                        "desktop-updater-progress",
-                        RouteDownloadEvent {
-                            handle: handle_for_chunk.clone(),
-                            event: "Started",
-                            content_length,
-                            chunk_length: None,
-                        },
-                    );
-                }
+    let (abort_handle, abort_reg) = AbortHandle::new_pair();
+    {
+        let mut active = ACTIVE_DOWNLOADS
+            .lock()
+            .map_err(|_| "updater state poisoned".to_owned())?;
+        active.insert(handle.clone(), abort_handle);
+    }
+    let _guard = ActiveDownloadGuard(handle);
+
+    let download_fut = update.download_and_install(
+        move |chunk_length, content_length| {
+            if !started {
+                started = true;
                 let _ = app_for_chunk.emit(
                     "desktop-updater-progress",
                     RouteDownloadEvent {
                         handle: handle_for_chunk.clone(),
-                        event: "Progress",
-                        content_length: None,
-                        chunk_length: Some(chunk_length),
-                    },
-                );
-            },
-            move || {
-                let _ = app_for_done.emit(
-                    "desktop-updater-progress",
-                    RouteDownloadEvent {
-                        handle: handle_for_done.clone(),
-                        event: "Finished",
-                        content_length: None,
+                        event: "Started",
+                        content_length,
                         chunk_length: None,
                     },
                 );
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())
+            }
+            let _ = app_for_chunk.emit(
+                "desktop-updater-progress",
+                RouteDownloadEvent {
+                    handle: handle_for_chunk.clone(),
+                    event: "Progress",
+                    content_length: None,
+                    chunk_length: Some(chunk_length),
+                },
+            );
+        },
+        move || {
+            // Once HTTP download completes and signature verification/install begins,
+            // unregister cancellation so an in-progress binary install is never aborted.
+            if let Ok(mut active) = ACTIVE_DOWNLOADS.lock() {
+                active.remove(&handle_for_done);
+            }
+            let _ = app_for_done.emit(
+                "desktop-updater-progress",
+                RouteDownloadEvent {
+                    handle: handle_for_done.clone(),
+                    event: "Finished",
+                    content_length: None,
+                    chunk_length: None,
+                },
+            );
+        },
+    );
+
+    match Abortable::new(download_fut, abort_reg).await {
+        Ok(res) => res.map_err(|e| e.to_string()),
+        Err(_) => Err("download_cancelled".to_owned()),
+    }
+}
+
+#[tauri::command]
+pub fn cancel_desktop_update_download(handle: String) -> Result<bool, String> {
+    let abort = ACTIVE_DOWNLOADS
+        .lock()
+        .map_err(|_| "updater state poisoned".to_owned())?
+        .remove(&handle);
+    if let Some(abort_handle) = abort {
+        abort_handle.abort();
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[tauri::command]
@@ -170,5 +211,17 @@ mod tests {
         assert_eq!(endpoint_for_route("mirror").unwrap().as_str(), MIRROR_MANIFEST_URL);
         assert!(endpoint_for_route("https://evil.example/latest.json").is_err());
         assert!(endpoint_for_route("").is_err());
+    }
+
+    #[test]
+    fn cancel_active_download_aborts_handle_and_is_idempotent() {
+        let key = format!("test-cancel-{}", uuid::Uuid::new_v4());
+        let (abort_handle, _abort_reg) = AbortHandle::new_pair();
+        let observer = abort_handle.clone();
+        assert!(!observer.is_aborted());
+        ACTIVE_DOWNLOADS.lock().unwrap().insert(key.clone(), abort_handle);
+        assert!(cancel_desktop_update_download(key.clone()).unwrap());
+        assert!(observer.is_aborted());
+        assert!(!cancel_desktop_update_download(key).unwrap());
     }
 }

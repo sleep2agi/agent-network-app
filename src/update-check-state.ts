@@ -21,7 +21,9 @@ export type DesktopUpdateState =
   | { kind: 'available'; version: string; notes: string; currentVersion?: string; source?: DesktopUpdateSource; publishedAt?: string; mirrorUpdate?: DesktopMirrorUpdate }
   | { kind: 'downloading'; version: string; percent?: number; currentVersion?: string; source?: DesktopUpdateSource; downloaded?: number; total?: number
       /** 预计剩余秒数 / 速率(由 download-eta 算,桌面更新下载也一样显示,admin 2026-10-26)。 */
-      etaSeconds?: number | null; speedBps?: number | null }
+      etaSeconds?: number | null; speedBps?: number | null
+      /** #7001: 持续低速提示、可切换备用签名源、正在切源及已进入签名校验/安装阶段标记。 */
+      slow?: boolean; canSwitchRoute?: boolean; switchingRoute?: boolean; installing?: boolean }
   | { kind: 'error'; message: string; version?: string; mirrorUpdate?: DesktopMirrorUpdate };
 
 export type UpdateRowView = {

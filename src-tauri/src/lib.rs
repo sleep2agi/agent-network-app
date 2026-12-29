@@ -1447,6 +1447,7 @@ pub fn run() {
             call_vision::vision_open_permission_settings,
             desktop_updater::check_desktop_update_route,
             desktop_updater::download_and_install_desktop_update_handle,
+            desktop_updater::cancel_desktop_update_download,
             desktop_updater::release_desktop_update_handle,
             set_desktop_call_active,
         ])
