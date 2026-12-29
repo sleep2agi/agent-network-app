@@ -216,6 +216,9 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       console.log(name + ': no ambient pickup, one draft on release and one explicit send');
       return;
     }
+    // Phones and the narrow main window open fullscreen. Exercise the real
+    // minimize path first. Desktop popouts start directly in the inline bar.
+    if (mobile || (!popout && width < 860)) await id('call-minimize-to-bar').click();
     await panel.waitFor();
     if (setup) {
       await panel.getByText('还没启用语音识别').waitFor();
@@ -419,7 +422,15 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
           assert.equal(await id('call-cut').count(), 0, 'No disabled interruption button while listening');
           await id('call-options').click();
         }
+        const audioOptions = id('call-audio-options');
+        if (await audioOptions.isVisible()) {
+          assert.equal(await id('call-bar-voice-entry').count(), 0);
+          await controls('audio-options', 'hangup');
+          await audioOptions.click();
+          await controls('bar-voice-entry', 'manual', 'hold-mode');
+        }
         assert.equal(await id('call-manual').getAttribute('aria-checked'), 'true');
+        if (await audioOptions.isVisible()) await audioOptions.click();
         await id('call-mic').click();
         await panel.getByText(tr('麦克风已静音', 'Mic muted')).waitFor();
         await id('call-mic').click();
@@ -444,6 +455,17 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await caption.filter({ hasText: tr('点“查进度”', 'Tap Progress') }).waitFor();
         await id('call-mic').click();
         await capture('active');
+        if (name === 'windows') {
+          assert.ok((await panel.boundingBox()).height <= 190, 'Leave room for chat under an active call');
+          assert.equal(await panel.getByText('检查最新一次 Mac 构建的日志。', { exact: true }).count(), 1);
+          await controls('bar-queue-capsule', 'status', 'stop-task');
+          await id('call-bar-queue-capsule').click();
+          await id('agent-call-fullscreen').waitFor();
+          await id('call-minimize-to-bar').click();
+          await panel.waitFor();
+          assert.deepEqual(await page.evaluate(() => [window.micTrack.readyState, window.callTest.mic, window.callTest.send.length]),
+            ['live', 1, 1]);
+        }
         await id('call-toggle').click();
         assert.equal(await id('call-caption').count(), 0);
         await capture('collapsed');

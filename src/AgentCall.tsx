@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { AccessibilityInfo, Animated, Linking, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
@@ -15,6 +15,7 @@ import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import { CallQueueBarCapsule } from './CallTaskQueueViews';
 import { CallVoicePickerPanel, useCallVoicePickerState } from './CallVoicePicker';
 import AgentCallFullscreen from './AgentCallFullscreen';
+import type { CallSession } from './call-session';
 import { CallCaption, canTalkNow } from './CallCaption';
 import { HeldMic, PickupSwitch } from './CallPickup';
 import { controlVoiceTask, createDashboardRequestId, fetchTaskInspection, recallTask } from './api';
@@ -42,7 +43,8 @@ function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = f
       ref={fullTextTitleRef(title)}
       style={({ pressed, hovered }: any) => [s.action, !!label && s.labeled, !!label && id === 'mic' && s.micAction,
         id === 'cut' && !!label && textOnly && s.compactCut,
-        tone === 'outline' && { borderColor: colors.failed, borderWidth: 1 }, { backgroundColor,
+        tone === 'outline' && { borderColor: colors.failed, borderWidth: 1 },
+        { backgroundColor: tone === 'plain' && hovered && !disabled ? colors.rowHover : backgroundColor,
         opacity: disabled ? 0.45 : pressed ? 0.68 : hovered ? 0.84 : 1 }]}>
       {pulse ? <Animated.View testID="call-playback" style={{ opacity: pulse }}>{glyph}</Animated.View> : !textOnly && glyph}
       {label && <Text numberOfLines={1} style={[s.label, s.shrink, { color }]}>{label === true ? title : label}</Text>}
@@ -50,23 +52,26 @@ function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = f
   );
 }
 
-function PhoneTaskSummary({ title, status, caption, onPress }: {
-  title?: string; status: string; caption: string; onPress(): void;
+function PhoneTaskSummary({ title, status, caption, queue, onPress }: {
+  title?: string; status: string; caption: string; queue: ReactNode; onPress(): void;
 }) {
   const { t } = useTranslation();
   const detail = caption === status ? '' : caption;
   return (
-    <View style={[s.phoneTask, s.summary, { backgroundColor: colors.subtleFill }]}>
-      <Pressable accessibilityRole="button" testID="call-task" onPress={onPress}
-        accessibilityLabel={[title, status, t('call.details')].filter(Boolean).join(', ')}
-        style={({ pressed }) => [s.tight, { minHeight: 44, backgroundColor: pressed ? colors.rowActive : 'transparent' }]}>
-        <View style={[s.fill, s.tight]}>
-          {!!title && <Text testID="call-task-subject" numberOfLines={2}
-            style={[s.fill, s.phoneSubject, { color: colors.text }]}>{title}</Text>}
-          <Text numberOfLines={2} style={[s.meta, { color: colors.accent }, title ? s.phoneStatus : s.fill]}>{status}</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={13} color={colors.textSecondary} />
-      </Pressable>
+    <View style={[s.phoneTask, { backgroundColor: colors.subtleFill }]}>
+      <View style={s.tight}>
+        <Pressable accessibilityRole="button" testID="call-task" onPress={onPress}
+          accessibilityLabel={[title, status, t('call.details')].filter(Boolean).join(', ')}
+          style={({ pressed }) => [s.fill, s.tight, { minHeight: 44, backgroundColor: pressed ? colors.rowActive : 'transparent' }]}>
+          <View style={[s.fill, s.tight]}>
+            {!!title && <Text dense testID="call-task-subject" numberOfLines={2}
+              style={[s.fill, s.phoneSubject, { color: colors.text }]}>{title}</Text>}
+            <Text dense numberOfLines={2} style={[s.meta, { color: colors.accent }, title ? s.phoneStatus : s.fill]}>{status}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={13} color={colors.textSecondary} />
+        </Pressable>
+        {queue}
+      </View>
       <CallCaption text={detail} style={[s.meta, { color: colors.textSecondary }]} />
     </View>
   );
@@ -145,6 +150,10 @@ export function CallOutcome({ state }: { state: CallExit['state'] }) {
   );
 }
 
+// A handoff across the two-pane breakpoint remounts this view, but the
+// session and its queue survive. Only the first host seeds the view mode.
+const initializedViews = new WeakSet<CallSession>();
+
 export default function AgentCall(props: CallProps & {
   endRef: Ref<() => void>;
   videoRequested?: boolean;
@@ -159,7 +168,6 @@ export default function AgentCall(props: CallProps & {
   const { stage, live, session } = c;
   const [beforeStart, setBeforeStart] = useState(false);
   const [viewMode, setViewModeState] = useState<CallQueueViewMode>(() => (props.desktop ? 'bar' : 'fullscreen'));
-  const syncedSession = useRef<typeof session>(undefined);
   const manual = session ? live.manual : beforeStart;
   const [holdAtStart, setHoldAtStart] = useState(false);
   const hold = session ? !!live.pushToTalk : holdAtStart;
@@ -172,15 +180,13 @@ export default function AgentCall(props: CallProps & {
     setViewModeState(next);
     session?.taskQueue.setViewMode(next);
   };
-  useEffect(() => {
-    if (!session) { syncedSession.current = undefined; return; }
-    if (syncedSession.current !== session) {
-      syncedSession.current = session;
+  useLayoutEffect(() => {
+    if (!session) return;
+    if (!initializedViews.has(session)) {
+      initializedViews.add(session);
       session.taskQueue.setViewMode(viewMode);
-      return;
-    }
-    if (live.taskQueue && live.taskQueue.viewMode !== viewMode) {
-      setViewModeState(live.taskQueue.viewMode);
+    } else {
+      setViewModeState(session.taskQueue.getSnapshot().viewMode);
     }
   }, [session, live.taskQueue?.viewMode]);
   useEffect(() => {
@@ -285,7 +291,7 @@ export default function AgentCall(props: CallProps & {
   const thinking = !!live.thinking && !playing && live.input === 'listening';
   const motion = useCallMotion(speaking);
   const canTalk = canTalkNow(live);
-  const smallCut = !wide || collapsed || uiScale().fontMultiplier > 1.2;
+  const smallCut = !wide || width < 760 || collapsed || uiScale().fontMultiplier > 1.2;
   const level = live.input === 'capturing' && !live.muted && !playing && !motion.reduced ? c.level : 0;
   const micStatus = live.muted ? 'chat.call.muted' : live.holding ? 'call.capturing' :
     hold && live.pending && !live.retake && live.input === 'listening' ? 'call.holdReview' :
@@ -317,8 +323,23 @@ export default function AgentCall(props: CallProps & {
   const taskLines = canCondense && optionsOpen ? undefined : stopping || !wide ? 2 : 1;
   const showLastHeard = !concise && !stopping && !showTranscript && !live.task && !!live.lastHeard;
   const showOptions = canCondense && !playing;
-  const audioTone = phone ? 'plain' : 'normal';
-  const phoneTimerInline = width >= 365 && uiScale().fontMultiplier <= 1.15;
+  const desktopBar = props.desktop && !short;
+  const audioTone = phone || desktopBar ? 'plain' : 'normal';
+  const showAudioSettings = desktopBar && !pending && !stopping && !showTranscript;
+  const toolbarTight = desktopBar && width < 410;
+  const showVoice = !concise && !pending && !stopping && (!desktopBar || (showAudioSettings && optionsOpen));
+  const showSignal = desktopBar && width >= 680;
+  const queueInHeader = collapsed ? desktopBar && width >= 820 : !!live.task && short && width >= 460;
+  const embedQueue = queueInHeader || (!collapsed && !!live.task);
+  const queueStyle = embedQueue ? (wide && !queueInHeader ? 'label' : 'icon') : undefined;
+  const queue = live.taskQueue && live.taskQueue.items.length > 0 ? (
+    <CallQueueBarCapsule snapshot={live.taskQueue} compact={queueStyle}
+      onPress={() => {
+        session?.taskQueue.setQueueDrawerOpen(true);
+        switchViewMode('fullscreen');
+      }} />
+  ) : null;
+  const phoneTimerInline = width >= 410 && uiScale().fontMultiplier <= 1.15;
   const captionText = hint ? t(hint, { action }) : live.caption;
   // A multiline draft can leave less room than the window size suggests. Let the
   // transcript share a row with the bottom actions instead of shrinking it away.
@@ -349,11 +370,11 @@ export default function AgentCall(props: CallProps & {
     <Pressable testID="call-manual" accessibilityRole="switch" accessibilityLabel={t('call.manual')}
       accessibilityState={{ checked: manual }} aria-checked={manual} style={[s.tight, { minHeight: 44 }]}
       onPress={() => { setBeforeStart(!manual); session?.setManual(!manual); }}>
+      <Text numberOfLines={1} style={[s.phoneSubject, s.shrink, foreground]}>{t(short || (running && actionWidth < 420) || (phone && stage === 'live') ? 'call.manualShort' : 'call.manual')}</Text>
       <View style={[s.switchTrack, { backgroundColor: manual ? colors.solidBrand : colors.textMuted,
         alignItems: manual ? 'flex-end' : 'flex-start' }]}>
         <View style={s.switchThumb} />
       </View>
-      <Text style={[s.label, foreground]}>{t(short || (running && actionWidth < 420) || (phone && stage === 'live') ? 'call.manualShort' : 'call.manual')}</Text>
     </Pressable>
   );
   const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={endCall} />;
@@ -361,13 +382,13 @@ export default function AgentCall(props: CallProps & {
   const screenActive = visionState.activeKind === 'screen' || visionState.activeKind === 'window';
   const cameraActive = visionState.activeKind === 'camera';
   const showVisionToolbar = desktopVisionEnabled && !!visionCtrl && stage === 'live' && wide;
-  const showVisionInlineButtons = desktopVisionEnabled && !!visionCtrl && stage === 'live' && !wide && !short;
+  const showVisionInlineButtons = desktopVisionEnabled && !!visionCtrl && stage === 'live' && !showVisionToolbar && !short;
   const visionButtons = visionCtrl ? <>
     <Action
       id="vision-screen"
       icon="desktop-outline"
       title={t(screenActive ? 'call.vision.stopScreen' : 'call.vision.shareScreen')}
-      tone={screenActive || visionState.pickerOpen ? 'selected' : 'normal'}
+      tone={screenActive || visionState.pickerOpen ? 'selected' : audioTone}
       onPress={() => {
         if (screenActive) visionCtrl.stopAll();
         else if (visionState.pickerOpen) visionCtrl.closeScreenPicker();
@@ -381,20 +402,32 @@ export default function AgentCall(props: CallProps & {
       id="vision-camera"
       icon={cameraActive ? 'videocam' : 'videocam-outline'}
       title={t(cameraActive ? 'call.vision.cameraOff' : 'call.vision.cameraOn')}
-      tone={cameraActive ? 'selected' : 'normal'}
+      tone={cameraActive ? 'selected' : audioTone}
       onPress={() => {
         if (!cameraActive && collapsed) collapse(false);
         void visionCtrl.toggleCamera('user_tap');
       }}
     />
   </> : null;
-  const caption = <CallCaption text={captionText} fill={inlineHint} style={[s.body, foreground]} />;
+  const inFooter = inlineHint || (desktopBar && width >= 460 && (!playing || running || !!live.uncertain));
+  const caption = <CallCaption text={captionText} fill={inFooter} leading={desktopBar}
+    ink={desktopBar ? colors.textSecondary : colors.text}
+    style={desktopBar && !pending && !stopping ? [s.caption, secondary] : [s.body, foreground]} />;
+  const mode = hold ? t('call.hold') : manual ? t('call.manualShort') : c.speech?.canSend ? t('call.autoSend') : '';
+  const pickingVoice = showVoice && barVoiceOpen;
+  useEffect(() => {
+    if (barVoiceOpen && (!showVoice || collapsed || viewMode !== 'bar')) {
+      voicePicker.stopPreview();
+      setBarVoiceOpen(false);
+    }
+  }, [barVoiceOpen, showVoice, collapsed, viewMode, voicePicker.stopPreview]);
+  const devices = [live.mic || t('call.device'), route].filter(Boolean).join(' · ');
   const visionNoticeText = live.visionNotice ||
     (visionState.activeKind && c.speech?.canHubVision === false && visionBridgeRef.current?.canLocalVision?.() !== true
       ? t('call.vision.hubUnsupported') : null);
   const expandBtn = (
-    <Action id="expand-fullscreen" icon="expand-outline" tone={props.desktop ? 'selected' : 'plain'}
-      label={props.desktop && (stage === 'live' ? width >= 720 : width >= 380) && t('voice.expand')}
+    <Action id="expand-fullscreen" icon="expand-outline" tone={props.desktop && stage !== 'live' ? 'selected' : 'plain'}
+      label={props.desktop && (stage === 'live' ? width >= 820 : width >= 380) && t('voice.expand')}
       title={t('call.fullscreen.expand')} onPress={() => switchViewMode('fullscreen')} />
   );
   const stopQueueTask = async (item: CallQueueItem): Promise<boolean> => {
@@ -468,7 +501,7 @@ export default function AgentCall(props: CallProps & {
       style={[{ maxHeight: Math.max(160, height - 174), flexShrink: 1,
         backgroundColor: mixHex(colors.card, colors.tonalBg, 0.18), borderColor: colors.border,
         borderBottomWidth: StyleSheet.hairlineWidth }, stage === 'live' && [
-          s.surface, wide && s.wide, narrow && s.narrow, (short || collapsed) && s.compact,
+          s.surface, wide && s.wide, desktopBar && s.desktopBar, narrow && s.narrow, (short || collapsed) && s.compact,
           beside && s.beside, phone && s.phone,
         ]]}>
       {stage !== 'live' ? <ScrollView keyboardShouldPersistTaps="handled" bounces={false}
@@ -490,7 +523,7 @@ export default function AgentCall(props: CallProps & {
         </View>
         {!wait && <View style={[s.intro, wide && !short && s.indent]}>
           {!compactSetup && <Text testID="call-about" style={[s.body, secondary]}>{about}</Text>}
-          {ready && <View style={[s.row, s.wrap]}>{pickup}{!short && confirmation}</View>}
+          {ready && <View style={[s.row, s.wrap, wide && s.settings]}>{pickup}{!short && confirmation}</View>}
           <View style={[s.actions, !ready && s.wrap]}>
             {compactSetup && confirmation}
             {ready && <View style={[s.sources, s.fill]}>
@@ -525,33 +558,55 @@ export default function AgentCall(props: CallProps & {
                 {t(live.androidBackground === 'foreground' ? 'call.foregroundShort' : 'call.backgroundShort')}
               </Text>}
             </View> : <>
-              {wide && <Level value={level} />}
+              {showSignal ? (
+                <View style={[s.signal, { backgroundColor: live.muted ? colors.subtleFill : colors.tonalBg }]}>
+                  {live.input === 'capturing' && !live.muted && !playing && !motion.reduced ? <Level value={level} /> :
+                    <Ionicons name={live.muted ? 'mic-off-outline' : playing ? 'volume-high-outline' : 'mic-outline'}
+                      size={21} color={live.muted ? colors.textMuted : colors.accent} />}
+                </View>
+              ) : wide && !desktopBar && <Level value={level} />}
               <View style={s.fill}>
                 <View style={[s.tight, narrow && s.closeGap]}>
-                  <Text style={[s.title, foreground, s.shrink, narrow && s.smallTitle]} numberOfLines={narrow ? 2 : 1}>{t(status)}</Text>
+                  <Text testID="call-current-state" dense style={[s.title, foreground, s.shrink, (narrow || toolbarTight) && s.smallTitle]}
+                    numberOfLines={narrow || toolbarTight ? 2 : 1}>{t(status)}</Text>
+                  {showSignal && <Timer since={live.since} />}
                   <Ionicons name={collapsed ? 'chevron-down' : 'chevron-up'} size={12} color={colors.textMuted} />
                 </View>
-                <View style={s.tight}>
+                {showSignal ? (
+                  <Text ref={fullTextTitleRef(devices)} numberOfLines={1} style={[s.meta, secondary]}>
+                    {[mode, devices].filter(Boolean).join(' · ')}
+                  </Text>
+                ) : <View style={s.tight}>
                   <Timer since={live.since} />
-                  {!wide && <Level value={level} />}
-                  {wide && <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{live.mic || t('call.device')} · {route}</Text>}
-                </View>
+                  {(!wide || desktopBar) && (desktopBar && mode && live.input !== 'capturing' ?
+                    <Text dense numberOfLines={1} style={[s.meta, s.shrink, secondary]}>{mode}</Text> : <Level value={level} />)}
+                  {wide && !desktopBar && <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{devices}</Text>}
+                </View>}
               </View>
             </>}
           </Pressable>
           {beside && inlineHint && caption}
-          <View style={[s.tools, (narrow || beside) && s.closeGap, phone && s.phoneTools]}>
+          <View style={[s.tools, (narrow || beside) && s.closeGap, (phone || desktopBar) && s.phoneTools]}>
             {showOptions && <Action id="options" icon="options-outline" expanded={optionsOpen && !collapsed}
               title={t('call.options')} tone={optionsOpen && !collapsed ? 'selected' : 'plain'}
               onPress={() => { setOptionsOpen(collapsed || !optionsOpen); if (collapsed) collapse(false); }} />}
-            {expandBtn}
+            {queueInHeader && queue}
+            {(!toolbarTight || !showAudioSettings) && expandBtn}
+            {showVisionToolbar && visionButtons}
+            {showAudioSettings && <Action id="audio-options" title={t('call.options')} icon="options-outline"
+              expanded={optionsOpen && !collapsed} tone={optionsOpen && !collapsed ? 'selected' : 'plain'}
+              label={width >= 920}
+              onPress={() => {
+                setOptionsOpen(collapsed || !optionsOpen);
+                if (collapsed) collapse(false);
+              }} />}
+            {desktopBar && wide && <View style={[s.divider, { backgroundColor: colors.border }]} />}
             {(!phone || playing) && <Action id="cut" icon="pause" title={t(canTalk ? 'call.talkNow' : 'call.pause')} disabled={!playing}
               label={canTalk && (smallCut ? t('call.talkShort') : true)} textOnly={smallCut && canTalk}
-              tone={playing ? 'selected' : 'normal'} onPress={() => session?.talkNow()} />}
-            <Action id="mic" icon={live.muted ? 'mic-off' : 'mic-outline'} label={wide}
+              tone={playing ? 'selected' : audioTone} onPress={() => session?.talkNow()} />}
+            <Action id="mic" icon={live.muted ? 'mic-off' : 'mic-outline'} label={wide && width >= 720}
               title={t(live.muted ? 'chat.call.unmute' : 'chat.call.mute')} tone={live.muted ? 'selected' : audioTone}
               onPress={() => session?.mute()} />
-            {showVisionToolbar && visionButtons}
             <Action id="speaker" icon={live.quiet ? 'volume-mute-outline' : speaking ? 'volume-high' : 'volume-high-outline'}
               pulse={speaking ? motion.opacity : undefined}
               title={t(live.quiet ? 'call.unquiet' : 'call.quiet')} tone={live.quiet || speaking ? 'selected' : audioTone}
@@ -560,32 +615,22 @@ export default function AgentCall(props: CallProps & {
           </View>
         </View>
         {hold && <HeldMic session={session} live={live} />}
-        {live.taskQueue && live.taskQueue.items.length > 0 && (
-          <View style={[wide && !beside && s.detailWide]}>
-            <CallQueueBarCapsule
-              snapshot={live.taskQueue}
-              onPress={() => {
-                session?.taskQueue.setQueueDrawerOpen(true);
-                switchViewMode('fullscreen');
-              }}
-            />
-          </View>
-        )}
+        {!embedQueue && queue}
         {desktopVisionEnabled && visionCtrl && visionState.activeKind && (
-          <View style={[wide && !beside && s.detailWide]}>
-            <CallVisionIndicator
-              state={visionState}
-              controller={visionCtrl}
-              localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
-            />
-          </View>
+          <CallVisionIndicator
+            state={visionState}
+            controller={visionCtrl}
+            localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
+          />
         )}
         {!collapsed && <View style={[s.content, (phone || short) && s.closeGap, beside && s.sideRow]}>
           <ScrollView testID="call-details" keyboardShouldPersistTaps="handled" bounces={false}
             style={[s.scroll, beside && s.sideText]}
-            contentContainerStyle={[s.details, wide && !beside && s.detailWide, (phone || short) && s.closeGap]}>
-            {!concise && !stopping && !pending && !short && !wide && pickup}
-            {showVisionInlineButtons && <View style={s.tools}>{visionButtons}</View>}
+            contentContainerStyle={[s.details, (phone || short) && s.closeGap]}>
+            {!desktopBar && !concise && !stopping && !pending && !short && !wide && pickup}
+            {!pickingVoice && (showVisionInlineButtons || toolbarTight) && (!desktopBar || (optionsOpen && showAudioSettings)) && <View style={s.tools}>
+              {toolbarTight && expandBtn}{showVisionInlineButtons && visionButtons}
+            </View>}
             {desktopVisionEnabled && visionCtrl && (
               <CallVisionOverlay
                 state={visionState}
@@ -600,18 +645,20 @@ export default function AgentCall(props: CallProps & {
                 }
               />
             )}
-            {!concise && (
+            {showVoice && !pickingVoice && <View style={desktopBar && s.settingsRow}>
               <Pressable testID="call-bar-voice-entry" accessibilityRole="button"
-                onPress={() => setBarVoiceOpen(v => !v)}
-                style={({ pressed }) => [s.tight, s.voiceRow, { backgroundColor: colors.subtleFill, opacity: pressed ? 0.76 : 1 }]}>
+                onPress={() => setBarVoiceOpen(true)}
+                style={({ pressed }) => [s.tight, s.voiceRow, desktopBar && s.settingsVoice,
+                  { backgroundColor: colors.subtleFill, opacity: pressed ? 0.76 : 1 }]}>
                 <Ionicons name="musical-notes-outline" size={14} color={voicePicker.summary.showDoubao403Notice ? colors.blocked : colors.accent} />
                 <Text numberOfLines={1} style={[s.meta, foreground, s.fill]}>
                   {`${t('call.voicePicker.label')} · ${voicePicker.summary.activeVoiceLabel}`}
                 </Text>
-                <Ionicons name={barVoiceOpen ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textSecondary} />
+                <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
               </Pressable>
-            )}
-            {!concise && barVoiceOpen && (
+              {desktopBar && <View style={[s.tight, s.wrap, s.settings]}>{pickup}{confirmation}</View>}
+            </View>}
+            {pickingVoice && (
               <CallVoicePickerPanel
                 state={voicePicker}
                 hasSettings={!!props.onSettings}
@@ -619,14 +666,15 @@ export default function AgentCall(props: CallProps & {
                 onClose={() => setBarVoiceOpen(false)}
               />
             )}
-            {!concise && !wide && !!route && <View style={s.tight}>
+            {showVoice && !pickingVoice && !showSignal && !!route && <View style={s.tight}>
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
               <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
             </View>}
             {(live.task || showTranscript || showLastHeard) && <View style={[s.details, beside && s.reviewFirst, split && s.columns]}>
               {live.task && (concise ? <PhoneTaskSummary title={live.taskTitle} status={live.task.status}
-                caption={captionText} onPress={() => setOptionsOpen(true)} /> : <View style={[s.tight, s.task, short && s.shortCard, split && s.taskColumn,
-                phone ? { backgroundColor: colors.subtleFill, borderWidth: 0 } :
+                queue={embedQueue && queue} caption={captionText} onPress={() => setOptionsOpen(true)} /> : <View style={[s.tight, s.task, short && s.shortCard, split && s.taskColumn,
+                desktopBar && s.desktopTask,
+                phone || desktopBar ? { backgroundColor: colors.subtleFill, borderWidth: 0 } :
                   { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
                 <View style={s.fill}>
                   {!!live.taskTitle && <Text testID="call-task-subject" style={[s.label, compactText && s.compactText, foreground]}
@@ -640,7 +688,8 @@ export default function AgentCall(props: CallProps & {
                     <Text style={[s.time, secondary]}>{live.task.time}</Text>
                   </View>
                 </View>
-                {canStop && !pending && !stopping && <Action id="stop-task" icon="stop-circle-outline" label tone="plain"
+                {embedQueue && !queueInHeader && queue}
+                {canStop && !pending && !stopping && <Action id="stop-task" icon="stop-circle-outline" label={width >= 490 || !embedQueue} tone="plain"
                   title={t('call.stopTask')} onPress={() => session?.requestStop(live.task)} />}
               </View>)}
               {showTranscript && <View testID="call-transcript"
@@ -664,10 +713,10 @@ export default function AgentCall(props: CallProps & {
                 <Text style={[s.meta, s.fill, { color: colors.failed }]}>{t('call.playbackError')}</Text>
               </View>
             )}
-            {concise ? !live.task && <CallCaption text={captionText} style={[s.phoneCaption, secondary]} /> : !inlineHint && caption}
+            {concise ? !live.task && <CallCaption text={captionText} style={[s.phoneCaption, secondary]} /> : !inFooter && caption}
           </ScrollView>
-          {!concise && (stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, wide && !beside && s.detailWide, beside && s.bottom]}>
-            {!beside && inlineHint && caption}
+          {!concise && (stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, beside && s.bottom]}>
+            {!beside && inFooter && caption}
             <View style={[s.actionGroup, phone && !stopping && !pending && !retaking && s.phoneActions]}>
               {stopping ? <>
                 <Action id="keep" icon="play" label title={t('call.stopCancel')} onPress={() => session?.cancelStop()} />
@@ -688,8 +737,8 @@ export default function AgentCall(props: CallProps & {
                 {!draftOnly && <Action id="send" icon="arrow-up" label tone="primary" disabled={live.input !== 'listening'}
                   title={action} onPress={() => void session?.confirm()} />}
               </> : <>
-                {(wide || short) && pickup}
-                {confirmation}
+                {!desktopBar && (wide || short) && pickup}
+                {!desktopBar && confirmation}
                 {!playing && session?.canReplay && <Action id="replay" label={actionWidth >= 420 || (phone && actionWidth >= 365)} icon="play-outline"
                   tone="plain" title={t('call.replay')} onPress={() => session.replay()} />}
                 {running && <Action id="status" icon="refresh-outline" label tone="plain"
@@ -708,16 +757,23 @@ const createStyles = () => StyleSheet.create({
   switchTrack: { width: 34, height: 20, borderRadius: radius.pill, padding: 2 },
   switchThumb: { width: 16, height: 16, borderRadius: radius.pill, backgroundColor: '#fff' },
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
-  phone: { paddingHorizontal: 12, paddingTop: 5, paddingBottom: 6, gap: 4 },
+  desktopBar: { paddingTop: 8, paddingBottom: 6, gap: 6 },
+  signal: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill },
+  divider: { width: StyleSheet.hairlineWidth, height: 21, marginHorizontal: 7 },
+  caption: { fontSize: 13, lineHeight: 19 },
+  desktopTask: { paddingVertical: 6, paddingHorizontal: 12 },
+  settingsRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  settingsVoice: { flexGrow: 1, flexBasis: 190, maxWidth: '100%', minHeight: 44 },
+  settings: { columnGap: 24, maxWidth: '100%', rowGap: 0 },
+  phone: { paddingHorizontal: 12, paddingTop: 2, paddingBottom: 2, gap: 2 },
   phoneTitle: { justifyContent: 'center', paddingLeft: 4 },
   phoneTools: { gap: 2 },
   indicator: { width: 7, height: 7, borderRadius: radius.mark },
   strong: { fontWeight: '600' },
-  phoneTask: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.control },
-  summary: { gap: 2 },
+  phoneTask: { minHeight: 44, paddingHorizontal: 10, borderRadius: radius.control },
   phoneActions: { flex: 1, justifyContent: 'space-between', paddingLeft: 4 },
+  phoneStatus: { maxWidth: '40%', flexShrink: 1 },
   phoneSubject: { fontSize: 13, lineHeight: 19, fontWeight: '500' },
-  phoneStatus: { maxWidth: '38%', flexShrink: 1 },
   phoneCaption: { paddingHorizontal: 4, fontSize: 13, lineHeight: 18 },
   task: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 12, paddingRight: 6, paddingVertical: 7 },
   wide: { paddingHorizontal: 22, paddingVertical: 14 },
@@ -739,7 +795,6 @@ const createStyles = () => StyleSheet.create({
   indent: { paddingLeft: 50 },
   details: { gap: 8 },
   columns: { flexDirection: 'row', alignItems: 'flex-start' },
-  detailWide: { paddingLeft: 54 },
   // Leave room for the original chat even when the transcript runs to several paragraphs.
   scroll: { flexGrow: 0, flexShrink: 1, minHeight: 0, maxHeight: 240 },
   actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },

@@ -33,6 +33,7 @@ registerTranslations({
   'call.aboutRealtimeShort': ['说完即发给 {name}，无撤回等待。', 'Sends to {name} immediately when you finish.'],
   'call.aboutManualShort': ['语音转文字，点击发送确认后才发给 {name}。', 'Review and tap Send before sending to {name}.'],
   'call.manual': ['发送前手动确认', 'Confirm before sending'],
+  'call.autoSend': ['自动发送', 'Auto-send'],
   'call.manualShort': ['手动确认', 'Manual'],
   'call.willSend': ['即将发送，可说取消', 'Sending soon. Say “cancel” to stop.'],
   'call.willAppend': ['即将追加，可说取消', 'Adding soon. Say “cancel” to stop.'],

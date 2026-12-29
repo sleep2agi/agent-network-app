@@ -12,8 +12,8 @@ export function canTalkNow(live: Pick<LiveView, 'output' | 'muted' | 'input'>) {
   return live.output !== 'idle' && !live.muted && live.input === 'listening';
 }
 
-export function CallCaption({ text, testID = 'call-caption', style, lines = 2, fill, ink = colors.text }: {
-  text?: string; testID?: string; style?: StyleProp<TextStyle>; lines?: number; fill?: boolean;
+export function CallCaption({ text, testID = 'call-caption', style, lines = 2, fill, leading, ink = colors.text }: {
+  text?: string; testID?: string; style?: StyleProp<TextStyle>; lines?: number; fill?: boolean; leading?: boolean;
   ink?: string;
 }) {
   const { t } = useTranslation();
@@ -25,7 +25,7 @@ export function CallCaption({ text, testID = 'call-caption', style, lines = 2, f
       accessibilityLabel={`${t('call.expandCaption')}: ${text}`} accessibilityState={{ expanded: snapshot !== null }}
       onPress={() => setSnapshot(text)} style={({ pressed }) => ({
         minHeight: 44, minWidth: 44, maxWidth: '100%', flex: fill ? 1 : undefined, flexShrink: 1,
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, opacity: pressed ? 0.7 : 1,
+        flexDirection: 'row', alignItems: 'center', justifyContent: leading ? 'flex-start' : 'center', gap: 5, opacity: pressed ? 0.7 : 1,
       })}>
       <Text numberOfLines={lines} style={[style, { flexShrink: 1 }]}>{text}</Text>
       <Ionicons name="expand-outline" size={15} color={ink} />

@@ -397,9 +397,11 @@ export function CallQueuePanel({
 /** 1-line compact 5-element summary capsule inside the chat top bar (#6636 bar mode). */
 export function CallQueueBarCapsule({
   snapshot,
+  compact,
   onPress,
 }: {
   snapshot?: CallTaskQueueSnapshot;
+  compact?: 'icon' | 'label';
   onPress(): void;
 }) {
   const { t, language } = useTranslation();
@@ -411,12 +413,29 @@ export function CallQueueBarCapsule({
   const item = items.find(i => i.taskId === snapshot.spotlightTaskId) ?? items[0];
   const meta = statusMeta(item, t);
   const elapsed = formatQueueDuration(now - (item.startedAtMs ?? item.createdAtMs));
+  const progress = formatQueueActivity(item, language === 'en' ? 'en' : 'zh') || meta.label;
+  // A call receipt and the queue spotlight can refer to different tasks. Keep
+  // the queue a distinct action without repeating (or relabelling) the receipt.
+  if (compact) {
+    const count = snapshot.summary.activeCount;
+    const label = count ? t('call.queue.summaryPrefix', { n: count }) : t('call.queue.title');
+    const detail = [label, item.title, item.direction === 'outbound' && item.targetAlias, progress, elapsed].filter(Boolean).join(' · ');
+    return <Pressable testID="call-bar-queue-capsule" accessibilityRole="button" onPress={onPress}
+      accessibilityLabel={detail} ref={fullTextTitleRef(detail)}
+      style={({ pressed }) => [st.queueLink, { backgroundColor: pressed ? colors.rowActive : 'transparent' }]}>
+      <Ionicons name="layers-outline" size={17} color={colors.accent} />
+      {(compact === 'label' || count > 0) && <Text dense numberOfLines={1} style={[st.pillMeta, { color: colors.accent }]}>
+        {compact === 'label' ? label : count}
+      </Text>}
+      {compact === 'label' && <Ionicons name="chevron-forward" size={12} color={colors.textSecondary} />}
+    </Pressable>;
+  }
   return (
     <Pressable testID="call-bar-queue-capsule" accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => [st.barCapsule, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.78 : 1 }]}>
       <View style={[st.dot, { backgroundColor: meta.color }]} />
       <Text numberOfLines={1} style={[st.pillTitle, { color: colors.text }]}>{item.title}</Text>
-      <Text numberOfLines={1} style={[st.pillMeta, { color: colors.accent }]}>{formatQueueActivity(item, language === 'en' ? 'en' : 'zh') || meta.label}</Text>
+      <Text numberOfLines={1} style={[st.pillMeta, { color: colors.accent }]}>{progress}</Text>
       {item.direction === 'outbound' && (
         <Text numberOfLines={1} style={[st.barTarget, { color: colors.accent }]}>{`→ ${item.targetAlias}`}</Text>
       )}
@@ -451,6 +470,7 @@ const makeStyles = () => StyleSheet.create({
   track: { height: 3, marginTop: 6, borderRadius: radius.mark, width: '100%', overflow: 'hidden' },
   fill: { height: '100%' },
   pillBar: { flexDirection: 'row', alignItems: 'center', gap: 6, width: '100%', maxWidth: 420, minHeight: 36, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
+  queueLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44, gap: 5, paddingHorizontal: 6, borderRadius: radius.item },
   barCapsule: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, paddingHorizontal: 10, borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth },
   dot: { width: 7, height: 7, borderRadius: radius.mark },
   pillTitle: { fontSize: 12, fontWeight: '600', flex: 1, minWidth: 0 },
