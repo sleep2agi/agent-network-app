@@ -44,7 +44,7 @@ const extraStub = () => {
       { profileId: 'p-demo-b', serverUrl: 'http://hub-b.invalid:9300', username: 'demo-b', displayName: '示例账号乙', networkId: 'net-demo-b', createdAt: 0, updatedAt: 0 },
       // 2026-11-15 账号页按 Hub 分组:同一 Hub 再放一个账号、另一个 Hub 放一个,截图里能看到分组。
       { profileId: 'p-demo-c', serverUrl: 'http://hub-b.invalid:9300', username: 'admin', networkId: 'net_399bdf86f528', createdAt: 0, updatedAt: 0 },
-      { profileId: 'p-demo-d', serverUrl: 'http://hub-c.invalid', username: 'admin', networkId: 'net_61a4ab1e32cb', createdAt: 0, updatedAt: 0 },
+      { profileId: 'p-demo-d', serverUrl: 'http://hub-c.invalid', username: 'admin', requiresReauth: true, networkId: 'net_61a4ab1e32cb', createdAt: 0, updatedAt: 0 },
     ],
   };
   const hub = { state: 'running', endpoint: 'http://127.0.0.1:19299', port: 19299, hubVersion: '0.0.0-fixture', logsPath: '/data/logs', requiresMigration: false, expectedHubVersion: '0.0.0-fixture' };
@@ -181,6 +181,44 @@ for (const theme of ['light', 'dark']) {
     await win.waitForTimeout(700);
     if (OUT) await win.screenshot({ path: `${OUT}/desktop-${theme}-account.png` });
     const acc = await checkAccount(win, `${where} 账号`, '[data-testid="settings-section-account"]');
+
+    // 桌面账号列表：当前身份和添加入口常驻，折叠只作用于选中的 Hub。
+    const saved = win.getByTestId('settings-account-others');
+    const hubs = saved.locator('[data-testid^="settings-account-hub-"][data-testid$="-toggle"]');
+    const group = hubs.first();
+    const local = saved.getByTestId('settings-profile-local-workspace');
+    const add = await saved.getByTestId('settings-add-account-row').boundingBox();
+    const localBox = await local.boundingBox();
+    ck(`${where} 账号: 添加在已存账号之前，本机工作区只出现一次`,
+      add && localBox && add.y + add.height <= localBox.y + 1 && await local.getByText('本机工作区', { exact: true }).count() === 1);
+    ck(`${where} 账号: 两组 Hub，保留端口，隐藏完整地址和网络 ID`,
+      await hubs.count() === 2 && (await group.innerText()).includes('h****.invalid:9300') &&
+      !/hub-[bc]\.invalid|net_399bdf86f528|net_61a4ab1e32cb/.test(await saved.innerHTML()));
+    ck(`${where} 账号: 失效行直接提示重新登录`,
+      await saved.getByTestId('settings-profile-p-demo-d-warning').innerText() === '重新登录');
+    await group.press('Enter');
+    await saved.getByTestId('settings-profile-p-demo-b').waitFor({ state: 'detached', timeout: 2500 });
+    ck(`${where} 账号: Enter 只收起当前 Hub`, await group.getAttribute('aria-expanded') === 'false'
+      && await saved.getByTestId('settings-profile-p-demo-c').count() === 0
+      && await local.isVisible() && await saved.getByTestId('settings-profile-p-demo-d').isVisible()
+      && await win.getByTestId('settings-profile-p-sweep').isVisible());
+    await group.press('Space');
+    await saved.getByTestId('settings-profile-p-demo-b').waitFor({ timeout: 2500 });
+    ck(`${where} 账号: 空格重新展开`, await group.getAttribute('aria-expanded') === 'true'
+      && await saved.getByTestId('settings-profile-p-demo-c').isVisible());
+
+    // 最窄双栏窗口中，验证提示必须让出标识宽度。
+    await win.setViewportSize({ width: 640, height: 720 });
+    await win.waitForFunction(() => {
+      const row = document.querySelector('[data-testid="settings-profile-p-demo-d"]');
+      const name = row?.querySelector('[data-testid$="-label"]')?.getBoundingClientRect();
+      const action = row?.querySelector('[data-testid$="-warning"]')?.getBoundingClientRect();
+      return name && action && action.top >= name.bottom;
+    }, null, { timeout: 3000 });
+    const narrowName = saved.getByTestId('settings-profile-p-demo-d-label');
+    ck(`${where} 账号: 640px 重新登录换行，完整保留短账号`,
+      await narrowName.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await win.setViewportSize({ width: 1440, height: 900 });
 
     // ⋯ 菜单
     try {

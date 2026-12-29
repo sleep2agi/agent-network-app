@@ -15,6 +15,7 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, spacing, radius } from './theme';
 import { ds } from './ui-scale';
+import { fullTextTitleRef } from './full-text-title';
 import UserAvatarImage from './UserAvatarImage';
 import { elevated } from './elevation';
 
@@ -96,7 +97,8 @@ export function SettingsCardContent({ children, testID }: { children: ReactNode;
   return <View style={styles.cardContent} testID={testID}>{children}</View>;
 }
 
-function RowShell({ children, onPress, disabled, testID, accessibilityLabel, accessibilityRole, accessibilityState, ariaChecked }: {
+function RowShell({ children, onPress, disabled, testID, accessibilityLabel, accessibilityRole, accessibilityState, ariaChecked, saved }: {
+  saved?: boolean;
   children: ReactNode;
   /** RN-web 0.21 不把 accessibilityState.checked 映射成 aria-checked(#547):需要时显式给。 */
   ariaChecked?: boolean | 'mixed';
@@ -107,7 +109,7 @@ function RowShell({ children, onPress, disabled, testID, accessibilityLabel, acc
   accessibilityRole?: 'button' | 'radio' | 'switch' | 'link' | 'checkbox';
   accessibilityState?: { checked?: boolean | 'mixed'; selected?: boolean; disabled?: boolean; busy?: boolean };
 }) {
-  const style = [styles.row, { minHeight: settingsRowMinHeight() }, disabled && styles.disabled];
+  const style = [styles.row, { minHeight: settingsRowMinHeight() }, saved && styles.savedRow, disabled && styles.disabled];
   if (!onPress) return <View style={style} testID={testID} accessibilityLabel={accessibilityLabel}>{children}</View>;
   const resolvedAriaChecked = ariaChecked !== undefined ? ariaChecked : accessibilityState?.checked;
   return (
@@ -119,7 +121,7 @@ function RowShell({ children, onPress, disabled, testID, accessibilityLabel, acc
       {...(resolvedAriaChecked !== undefined ? { 'aria-checked': resolvedAriaChecked } : {})}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [...style, pressed && styles.rowPressed]}
+      style={state => [...style, (state.pressed || (saved && (state as { hovered?: boolean }).hovered)) && styles.rowPressed]}
     >
       {children}
     </Pressable>
@@ -218,7 +220,10 @@ export function SettingsLetterAvatar({ name, size, avatarUrl, hubUrl, token }: {
   );
 }
 
-export function SettingsAccountRow({ name, subtitle, warning, current, badge, large, avatarUrl, hubUrl, token, onPress, onMore, moreLabel, testID, accessibilityLabel }: {
+export function SettingsAccountRow({ name, subtitle, warning, current, badge, large, avatarUrl, hubUrl, token, onPress, onMore, moreLabel, testID, accessibilityLabel, saved, stackReauth }: {
+  stackReauth?: boolean;
+  /** 桌面已保存账号。沿用切换面板的配色，本机用设备图标。 */
+  saved?: { local: boolean; fill: string; ink: string };
   name: string;
   subtitle?: string;
   /** 例如「登录已失效」:红字,在灰字下面。 */
@@ -240,29 +245,37 @@ export function SettingsAccountRow({ name, subtitle, warning, current, badge, la
   accessibilityLabel?: string;
 }) {
   const id = testID ?? ROW_ID;
+  const reauth = saved && warning ? <Text dense style={stackReauth ? styles.reauthInline : styles.reauth} testID={`${id}-warning`}>{warning}</Text> : null;
   const moreRef = useRef<any>(null);
   return (
-    <RowShell onPress={onPress} testID={id} accessibilityLabel={accessibilityLabel ?? name}>
+    <RowShell onPress={onPress} testID={id} accessibilityLabel={accessibilityLabel ?? name} saved={!!saved}>
       {/* admin 2026-11-23：账号行统一字标（默认不用随机卡通插画）；自设头像在「头像」小节里编辑 */}
       <View style={[styles.lead, { width: ds(SETTINGS_LEAD) }]} testID={`${id}-lead`}>
-        <SettingsLetterAvatar name={name} size={large ? 48 : 36} avatarUrl={avatarUrl} hubUrl={hubUrl} token={token} />
+        {saved ? <View style={[styles.savedAvatar, { backgroundColor: saved.fill }]}>
+          {saved.local ? <Ionicons name="desktop-outline" size={18} color={saved.ink} />
+            : <Text fixedSize style={[styles.savedInitial, { color: saved.ink }]}>{[...name.trim()][0]?.toUpperCase()}</Text>}
+        </View> : <SettingsLetterAvatar name={name} size={large ? 48 : 36} avatarUrl={avatarUrl} hubUrl={hubUrl} token={token} />}
       </View>
       <View style={styles.accountCopy}>
         <View style={styles.accountNameLine}>
-          <Text style={[styles.label, { color: colors.text }, large && styles.accountNameLarge]} numberOfLines={1} testID={`${id}-label`}>{name}</Text>
+          <Text dense={!!saved} style={[styles.label, { color: colors.text }, large && styles.accountNameLarge, saved && styles.savedName]}
+            ref={fullTextTitleRef(name)} numberOfLines={1} testID={`${id}-label`}>{name}</Text>
+          {saved && subtitle ? <Text dense style={styles.savedAlias} numberOfLines={1} ref={fullTextTitleRef(subtitle)}>{subtitle.includes('@') ? subtitle : '@' + subtitle}</Text> : null}
           {current ? <Text style={[styles.pill, styles.pillCurrent]} testID={`${id}-current`}>{current}</Text> : null}
           {badge ? <Text style={[styles.pill, styles.pillMuted]}>{badge}</Text> : null}
         </View>
-        {subtitle ? <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>{subtitle}</Text> : null}
-        {warning ? <Text style={[styles.subtitle, { color: colors.failed }]} numberOfLines={1}>{warning}</Text> : null}
+        {!saved && subtitle ? <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>{subtitle}</Text> : null}
+        {!saved && warning ? <Text style={[styles.subtitle, { color: colors.failed }]} numberOfLines={1}>{warning}</Text> : null}
+        {stackReauth ? reauth : null}
       </View>
+      {!stackReauth ? reauth : null}
       {onMore ? (
         <Pressable
           ref={moreRef}
           testID={`${id}-more`}
           accessibilityRole="button"
           accessibilityLabel={moreLabel}
-          hitSlop={10}
+          hitSlop={saved ? 13 : 10}
           onPress={(e: any) => { e?.stopPropagation?.(); onMore(moreRef.current); }}
           style={({ pressed, hovered }: any) => [styles.accessory, styles.more, (pressed || hovered) && styles.morePressed]}
         >
@@ -442,7 +455,8 @@ export function SettingsTextField({ label, testID, ...input }: TextInputProps & 
  * 底色用实底品牌色(solidBrand,深浅两档都是实底蓝),字和图形用 onSolid(两档都是白)——
  * 不用 accent:深色下 accent 是亮蓝、onAccent 是黑字,整张卡会发灰。
  */
-export function SettingsProfileCard({ name, subtitle, pill, extraPill, warning, avatarUrl, hubUrl, token, onPress, onMore, moreLabel, testID, accessibilityLabel }: {
+export function SettingsProfileCard({ name, subtitle, pill, extraPill, warning, avatarUrl, hubUrl, token, onPress, onMore, moreLabel, testID, accessibilityLabel, stackReauth }: {
+  stackReauth?: boolean;
   name: string;
   subtitle?: string;
   pill?: string;
@@ -462,14 +476,18 @@ export function SettingsProfileCard({ name, subtitle, pill, extraPill, warning, 
   accessibilityLabel?: string;
 }) {
   const id = testID ?? 'settings-profile-card';
+  const reauth = warning ? <Text dense style={stackReauth ? styles.reauthInline : styles.reauth} testID={`${id}-warning`}>{warning}</Text> : null;
+  const detail = [onMore && extraPill, subtitle].filter(Boolean).join(' · ');
   const moreRef = useRef<any>(null);
   return (
     <Pressable
       testID={id}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? name}
+      accessibilityRole={onPress ? 'button' : undefined}
+      focusable={!!onPress}
+      accessibilityLabel={accessibilityLabel ?? [name, pill, detail, warning].filter(Boolean).join(', ')}
       onPress={onPress}
-      style={({ pressed }) => [styles.profileCard, { minHeight: Math.max(72, ds(78)) }, pressed && { opacity: 0.88 }]}
+      style={({ pressed }) => [onMore ? styles.identity : styles.profileCard,
+        !onMore && { minHeight: Math.max(72, ds(78)) }, pressed && { opacity: 0.88 }]}
     >
       {/* admin 2026-11-23：设置页不再用随机卡通插画（AliasAvatar 会按 alias 哈希到插画池），
           统一成克制的字标；用户自设头像仍在「头像」小节里编辑。 */}
@@ -478,13 +496,14 @@ export function SettingsProfileCard({ name, subtitle, pill, extraPill, warning, 
       </View>
       <View style={styles.accountCopy}>
         <View style={styles.accountNameLine}>
-          <Text style={styles.profileName} numberOfLines={1} testID={`${id}-label`}>{name}</Text>
-          {pill ? <Text style={[styles.pill, styles.profilePill]} numberOfLines={1} testID={`${id}-label-pill`}>{pill}</Text> : null}
-          {extraPill ? <Text style={[styles.pill, styles.profilePill]} numberOfLines={1} testID={`${id}-label-pill2`}>{extraPill}</Text> : null}
+          <Text style={styles.profileName} ref={fullTextTitleRef(name)} numberOfLines={1} testID={`${id}-label`}>{name}</Text>
+          {pill ? <Text dense style={[styles.pill, styles.profilePill]} numberOfLines={1} testID={`${id}-label-pill`}>{pill}</Text> : null}
+          {!onMore && extraPill ? <Text style={[styles.pill, styles.profilePill]} numberOfLines={1} testID={`${id}-label-pill2`}>{extraPill}</Text> : null}
         </View>
-        {subtitle ? <Text style={styles.profileSub} numberOfLines={1} testID={`${id}-value`}>{subtitle}</Text> : null}
-        {warning ? <Text style={[styles.profileSub, styles.profileWarning]} numberOfLines={1} testID={`${id}-warning`}>{warning}</Text> : null}
+        {detail ? <Text style={styles.profileSub} ref={fullTextTitleRef(detail)} numberOfLines={1} testID={`${id}-value`}>{detail}</Text> : null}
+        {stackReauth ? reauth : null}
       </View>
+      {!stackReauth ? reauth : null}
       {onMore ? (
         <Pressable
           ref={moreRef}
@@ -558,6 +577,15 @@ const makeStyles = () => StyleSheet.create({
   lead: { width: SETTINGS_LEAD, alignItems: 'flex-start', justifyContent: 'center', flexShrink: 0 },
   iconTile: { width: 30, height: 30, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   accountCopy: { flex: 1, minWidth: 0, gap: 3 },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 64, marginHorizontal: SETTINGS_GUTTER, paddingRight: SETTINGS_ROW_PAD_X },
+  savedRow: { minHeight: Math.max(48, ds(48)), paddingVertical: 4 },
+  savedAvatar: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  savedInitial: { fontSize: 14, fontWeight: '600' },
+  savedName: { flexShrink: 1, minWidth: 0, fontSize: 15, fontWeight: '500' },
+  savedAlias: { flexShrink: 0, minWidth: 0, maxWidth: '42%', color: colors.textSecondary, fontSize: 13 },
+  reauthInline: { fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.accent, alignSelf: 'flex-start' },
+  reauth: { fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.accent,
+    backgroundColor: colors.tonalBg, paddingVertical: 4, paddingHorizontal: 10, marginRight: 8, borderRadius: radius.item },
   accountNameLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minWidth: 0 },
   accountNameLarge: { fontSize: 17, fontWeight: '600' },
   pill: { fontSize: 11, fontWeight: '600', paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, overflow: 'hidden', flexShrink: 0 },
@@ -587,7 +615,6 @@ const makeStyles = () => StyleSheet.create({
   profilePill: { color: colors.accent, backgroundColor: colors.railActiveBg },
   profileChevron: { width: ACCESSORY, height: ACCESSORY, marginLeft: 'auto', alignItems: 'center', justifyContent: 'center' },
   profileSub: { color: colors.textMuted, fontSize: 13, lineHeight: 18 },
-  profileWarning: { color: colors.failed, fontWeight: '600' },
   profileMore: { borderRadius: radius.pill },
   profileMoreHover: { backgroundColor: colors.groupedRowPressed },
   label: { fontSize: 16 },

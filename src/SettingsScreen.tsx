@@ -37,7 +37,8 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { HubConfig } from './api';
 import { DesktopStorageDiagnostics, HubProfile, getDesktopStorageDiagnostics, listHubProfiles, markHubProfileRequiresReauth, removeHubProfile, saveConfig, saveThemeMode, sessionIdOf } from './storage';
-import AccountSwitcher from './AccountSwitcher';
+import AccountSwitcher, { accountAvatarTone } from './AccountSwitcher';
+import { fullTextTitleRef } from './full-text-title';
 import { ACCOUNT_TOAST_MS, AccountActionSheet, AccountEditDialog, AccountMoreMenu, AccountToast, accountName, copyAccountLine } from './AccountRowActions';
 import { accountMenuItems, accountRowActions, type AccountMenuItem, type AccountRowAction } from './account-row-actions';
 import { pointerUi } from './pointer-ui';
@@ -574,22 +575,36 @@ export default function SettingsScreen({
   const closeMenu = useCallback(() => setMenuFor(null), []);
   const currentProfile = profiles.find(profile => profile.profileId === currentId) ?? null;
   const otherProfiles = profiles.filter(profile => profile.profileId !== currentId);
-  const accountRow = (profile: HubProfile, isCurrent: boolean) => (
-    <SettingsAccountRow
-      key={profile.profileId}
-      testID={`settings-profile-${profile.profileId}`}
-      name={profile.displayName || profile.username || tr('settings.copy.12')}
-      subtitle={isCurrent ? accountSubtitle(profile) : accountRowDetail(profile, tr('accounts.network')) || undefined}
-      warning={profile.requiresReauth ? tr('settings.copy.15') : undefined}
-      current={isCurrent ? tr('accounts.currentPill') : undefined}
-      badge={profile.profileId === LOCAL_HUB_PROFILE_ID ? tr('accounts.localPill') : undefined}
-      large={isCurrent}
-      accessibilityLabel={tr('settings.copy.182', { v0: profile.displayName || profile.username || maskedHubHost(profile.serverUrl) })}
-      onPress={() => pickProfile(profile)}
-      onMore={el => openProfileMore(profile, el)}
-      moreLabel={tr('accounts.more', { name: accountName(profile) })}
-    />
-  );
+  const displayAccountName = (profile: HubProfile) => {
+    if (profile.profileId === LOCAL_HUB_PROFILE_ID && (!profile.displayName || /^(Local workspace|本地工作区|本机工作区)$/i.test(profile.displayName))) {
+      return tr('accounts.localHubGroup');
+    }
+    return profile.displayName || profile.username || tr('settings.copy.12');
+  };
+  // 窄桌面窗口保留账号标识的整行宽度，验证动作移到下方。
+  const stackReauth = width < 800;
+  const accountRow = (profile: HubProfile, isCurrent: boolean) => {
+    const local = profile.profileId === LOCAL_HUB_PROFILE_ID;
+    const name = displayAccountName(profile);
+    const detail = local && name !== profile.username ? profile.username : accountRowDetail(profile, tr('accounts.network'));
+    const label = [name, detail, !local && maskedHubHost(profile.serverUrl)].filter(Boolean).join(' · ');
+    return (
+      <SettingsAccountRow
+        key={profile.profileId}
+        testID={`settings-profile-${profile.profileId}`}
+        name={name}
+        subtitle={isCurrent ? accountSubtitle(profile) : detail || undefined}
+        saved={{ ...accountAvatarTone(profile, isCurrent), local }}
+        warning={profile.requiresReauth ? tr('accounts.relogin') : undefined}
+        stackReauth={stackReauth}
+        current={isCurrent ? tr('accounts.currentPill') : undefined}
+        accessibilityLabel={profile.requiresReauth ? `${label}, ${tr('accounts.reauth')}` : tr('accounts.pick', { name: label })}
+        onPress={() => pickProfile(profile)}
+        onMore={el => openProfileMore(profile, el)}
+        moreLabel={tr('accounts.more', { name: label })}
+      />
+    );
+  };
   const afterProfileEdit = async (profileId: string, serverChanged: boolean) => {
     const registry = await listHubProfiles();
     setProfiles(registry.profiles);
@@ -1019,6 +1034,8 @@ export default function SettingsScreen({
             </Pressable>
             <Text style={styles.paneTitleText} numberOfLines={1}>{tr('changelog.title')}</Text>
           </View>
+        ) : active === 'account' && !searching ? (
+          <Text style={[styles.paneTitle, styles.accountTitle]}>{settingsText(paneTitle)}</Text>
         ) : (
           <Text style={styles.paneTitle}>{settingsText(paneTitle)}</Text>
         )}
@@ -1030,7 +1047,7 @@ export default function SettingsScreen({
         ) : (
         <ScrollView
           ref={paneScrollRef}
-          contentContainerStyle={[styles.content, active === 'users' && !searching && { maxWidth: 1120 }]}
+          contentContainerStyle={[styles.content, active === 'account' && !searching && styles.accountContent, active === 'users' && !searching && { maxWidth: 1120 }]}
           showsVerticalScrollIndicator
           onScroll={e => rememberSettingsScroll(e.nativeEvent.contentOffset.y)}
           scrollEventThrottle={100}
@@ -1050,36 +1067,34 @@ export default function SettingsScreen({
               {show('account', 'profiles') ? (
                 profiles.length ? (
                   <>
-                    {/* 2026-11-15(管理员「这页也特别丑」):当前账号 = 主色身份卡(和手机设置首页同一张),
-                        其他账号按 Hub 分组(组标题是 Hub 地址),行里只写用户名 / 网络短码;「添加」单独一组收尾。 */}
+                    {/* 当前身份置顶。添加入口位于已保存账号之前，按已脱敏的 Hub 分组。 */}
                     {currentProfile ? (
-                      <View testID="settings-account-current" style={{ marginBottom: spacing.lg }}>
+                      <View testID="settings-account-current">
                         <SettingsProfileCard
                           testID={`settings-profile-${currentProfile.profileId}`}
-                          name={currentProfile.displayName || currentProfile.username || tr('settings.copy.12')}
+                          onMore={el => openProfileMore(currentProfile, el)}
+                          moreLabel={tr('accounts.more', { name: accountName(currentProfile) })}
+                          name={displayAccountName(currentProfile)}
                           pill={tr('accounts.currentPill')}
                           extraPill={usersAvailable ? tr('users.role.admin') : currentProfile.profileId === LOCAL_HUB_PROFILE_ID ? tr('accounts.localPill') : undefined}
                           subtitle={[maskedHubHost(currentProfile.serverUrl), me.networkName || ''].filter(Boolean).join(' · ')}
                           avatarUrl={authMe?.user?.avatar_url ?? undefined}
                           hubUrl={cfg.serverUrl}
                           token={cfg.token}
-                          warning={currentProfile.requiresReauth ? tr('settings.copy.15') : undefined}
-                          onMore={el => openProfileMore(currentProfile, el)}
-                          moreLabel={tr('accounts.more', { name: accountName(currentProfile) })}
+                          warning={currentProfile.requiresReauth ? tr('accounts.relogin') : undefined}
+                          stackReauth={stackReauth}
+                          onPress={currentProfile.requiresReauth ? () => pickProfile(currentProfile) : undefined}
                         />
                       </View>
                     ) : null}
                     <View testID="settings-account-others">
-                      {groupProfilesByHub(otherProfiles).map(g => (
-                        <SettingsGroup key={g.key} title={g.local ? tr('accounts.localHubGroup') : tr('accounts.hubGroup', { host: g.host })} testID={`settings-account-hub-${g.local ? 'local' : g.host}`}>
-                          {g.profiles.map(profile => accountRow(profile, false))}
-                        </SettingsGroup>
-                      ))}
-                      <SettingsGroup
-                        footer={profileError || (otherProfiles.length ? tr(pointer ? 'accounts.othersFooter' : 'accounts.othersFooterTouch') : undefined)}
-                        footerTone={profileError ? 'danger' : undefined}
-                      >
-                        {show('account', 'addAccount') ? <SettingsRow label={tr('settings.copy.93')} tone="accent" icon="add" onPress={onAddAccount} testID="settings-add-account-row" /> : null}
+                      <SettingsGroup separators={false} footer={profileError || undefined} footerTone="danger">
+                        {show('account', 'addAccount') ? <SettingsRow label={tr('settings.copy.93')} tone="accent" icon="add-circle-outline" onPress={onAddAccount} testID="settings-add-account-row" /> : null}
+                        {groupProfilesByHub(otherProfiles).map(g => (
+                          <SavedAccounts key={g.key} local={g.local} host={g.host} count={g.profiles.length}>
+                            {g.profiles.map(profile => accountRow(profile, false))}
+                          </SavedAccounts>
+                        ))}
                       </SettingsGroup>
                     </View>
                   </>
@@ -1732,6 +1747,28 @@ function keepAliveStatusText(notify: NotifySettings, state: KeepAliveSnapshot): 
  * 和账号段的 SettingsGroup 左右边缘对齐。旧行自带 12 的左右内边距,这里再补 4 —— 标签左边缘 = 卡片 + 16,
  * 和积木行(SETTINGS_ROW_PAD_X)一样;分隔线的缩进同理。
  */
+function SavedAccounts({ host, local, count, children }: {
+  host: string; local: boolean; count: number; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  const id = `settings-account-hub-${local ? 'local' : host}`;
+  if (local) return <View testID={id}>{children}</View>;
+  return (
+    <View testID={id}>
+      <Pressable accessibilityRole="button" testID={`${id}-toggle`}
+        accessibilityLabel={tr('accounts.groupToggle', { host, n: count })}
+        accessibilityState={{ expanded: open }} aria-expanded={open} onPress={() => setOpen(v => !v)}
+        style={state => [styles.savedHub, (state.pressed || (state as { hovered?: boolean }).hovered) && styles.categoryItemHover]}>
+        <Ionicons name="cloud-outline" size={15} color={colors.textSecondary} />
+        <Text dense numberOfLines={1} ellipsizeMode="middle" ref={fullTextTitleRef(host)} style={styles.savedHost}>{host}</Text>
+        <Text dense style={styles.savedCount}>{count}</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+      </Pressable>
+      {open ? children : null}
+    </View>
+  );
+}
+
 function WideCard({ children }: { children: ReactNode }) {
   if (!Children.toArray(children).length) return null;
   return <SettingsGroup separators={false} testID="settings-wide-card"><View style={styles.wideCardInner}>{children}</View></SettingsGroup>;
@@ -1782,7 +1819,7 @@ const makeStyles = () =>
   sidebarTop: { paddingHorizontal: spacing.md, gap: spacing.md, marginBottom: spacing.md },
   closeButton: { width: ds(32), height: ds(32), borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
   searchBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, backgroundColor: colors.inputBg, paddingHorizontal: spacing.md, minHeight: ds(36) },
-  searchInput: { flex: 1, color: colors.text, fontSize: 13, padding: 0, outlineStyle: 'none' } as any,
+  searchInput: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, padding: 0, outlineStyle: 'none' } as any,
   categoryList: { paddingHorizontal: spacing.sm, gap: 2 },
   categoryDivider: { height: 1, backgroundColor: colors.border, marginHorizontal: spacing.md, marginVertical: spacing.md },
   categoryRow: { flexDirection: 'row', paddingHorizontal: spacing.md, gap: spacing.sm },
@@ -1815,6 +1852,11 @@ const makeStyles = () =>
   content: { padding: spacing.lg, paddingBottom: spacing.xl * 2, width: '100%', maxWidth: 760, alignSelf: 'center' },
   // 卡片自己带 16 的左右边距(settings-kit SETTINGS_GUTTER),段落不再另加。
   section: { paddingBottom: spacing.md },
+  accountTitle: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.lg + SETTINGS_ROW_PAD_X, borderBottomWidth: 0 },
+  accountContent: { paddingTop: 0 },
+  savedHub: { minHeight: 36, paddingHorizontal: SETTINGS_ROW_PAD_X, gap: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.subtleFill },
+  savedHost: { color: colors.textSecondary, fontSize: 13, fontWeight: '500', flex: 1, minWidth: 0 },
+  savedCount: { color: colors.textMuted, fontSize: 12, fontVariant: ['tabular-nums'] },
   wideCardInner: {},
   groupTitle: { color: colors.textMuted, fontSize: 12, marginTop: spacing.md, marginBottom: spacing.xs },
   emptyPane: { color: colors.textMuted, fontSize: 14, paddingHorizontal: spacing.md, paddingVertical: spacing.lg },

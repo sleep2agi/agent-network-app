@@ -24,7 +24,7 @@ const AVATAR_HUES = [212, 165, 30, 258, 345, 196];
 const removable = (p: Profile) => p.profileId !== LOCAL_HUB_PROFILE_ID;
 
 // 同名、不同 Hub 的首字头像有稳定的浅色差异。仅当前账号使用主题实色。
-function avatarTone(profile: Profile, current: boolean) {
+export function accountAvatarTone(profile: Profile, current: boolean) {
   if (current) return { fill: colors.solidBrand, ink: colors.onSolid };
   if (!removable(profile)) return { fill: colors.subtleFill, ink: colors.textSecondary };
   let hash = 0;
@@ -39,7 +39,7 @@ function AccountIdentity({ profile, current, action }: { profile: Profile; curre
   const local = !removable(profile);
   const name = local ? t('accounts.local') : profile.username || profile.displayName || '?';
   const alias = !local && profile.displayName !== name ? profile.displayName : undefined;
-  const { fill, ink } = avatarTone(profile, current);
+  const { fill, ink } = accountAvatarTone(profile, current);
   return (
     <>
       <View style={[styles.avatar, { backgroundColor: fill }]}>
