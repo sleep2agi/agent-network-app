@@ -9,7 +9,7 @@ export type AccountsShortcutModel =
   | { visible: true; labelKey: 'agentOrg.people.openAccounts'; onPress: () => void };
 
 export function canShowAccountsShortcut(input: AccountsShortcutInput): boolean {
-  return input.canManage !== false && typeof input.onOpenAccounts === 'function';
+  return input.canManage === true && typeof input.onOpenAccounts === 'function';
 }
 
 export function resolveAccountsShortcut(input: AccountsShortcutInput): AccountsShortcutModel {

@@ -25,11 +25,15 @@ ck('authorized with callback shows shortcut', authorized.visible && authorized.l
 if (authorized.visible) authorized.onPress();
 ck('clicking shortcut callback switches view to members (UserManagementPanel)', activeView === 'members');
 
-// 3. Runtime permission gate: unauthorized or missing callback hides shortcut
+// 3. Runtime permission gate (fail-closed): unauthorized, omitted canManage, or missing callback hides shortcut
 let leaked = false;
 ck('canManage=false hides shortcut even when callback is passed',
   !canShowAccountsShortcut({ canManage: false, onOpenAccounts: () => { leaked = true; } })
   && !resolveAccountsShortcut({ canManage: false, onOpenAccounts: () => { leaked = true; } }).visible
+  && !leaked);
+ck('canManage=undefined hides shortcut fail-closed even when callback is passed',
+  !canShowAccountsShortcut({ canManage: undefined, onOpenAccounts: () => { leaked = true; } })
+  && !resolveAccountsShortcut({ onOpenAccounts: () => { leaked = true; } }).visible
   && !leaked);
 ck('missing callback hides shortcut even when canManage=true',
   !canShowAccountsShortcut({ canManage: true, onOpenAccounts: undefined })

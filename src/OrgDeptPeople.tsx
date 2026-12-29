@@ -60,7 +60,7 @@ export default function OrgDeptPeople(p: { cfg: HubConfig; networkId: string; ne
     reloadOrg();
     void fetchNetworkMembers(p.cfg, p.networkId).then(setMembers).catch(() => setMembers(null));
   }, [p.cfg, p.networkId, reloadOrg]);
-  const toolbar = <OrgDeptPeopleToolbar canManage={p.canManage} onOpenAccounts={p.onOpenAccounts} />;
+  const toolbar = <OrgDeptPeopleToolbar canManage={p.canManage === true} onOpenAccounts={p.onOpenAccounts} />;
   if (org === undefined || members === undefined) return <View style={{ flex: 1, minHeight: 0 }}>{toolbar}<View testID="org-dept-people-loading" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl }}><ActivityIndicator size="large" color={colors.accent} /><Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('agentOrg.people.loading')}</Text></View></View>;
   if (!org || !members) return <View style={{ flex: 1, minHeight: 0 }}>{toolbar}<Note testID="org-dept-people-unavailable" text={t('agentOrg.people.unavailable')} /></View>;
   return <View style={{ flex: 1, minHeight: 0 }}>{toolbar}<View style={{ flex: 1, minHeight: 0 }}><OrgDesktopPanel cfg={p.cfg} networkId={p.networkId} networkName={p.networkName} org={org} people={members} onChanged={reloadOrg} embed={{ selected: p.deptId, onSelect: p.onSelect }} /></View></View>;
