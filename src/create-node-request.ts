@@ -55,6 +55,7 @@ export const WIZARD_RUNTIME_PARAMS: Readonly<Record<string, readonly WizardParam
   'grok-build-cli': [],
   'opencode-cli': [],
   'claude-code-cli': [],
+  'pi-cli': [],
 };
 
 export function wizardParamsFor(runtimeId: string): readonly WizardParam[] {

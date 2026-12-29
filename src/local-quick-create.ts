@@ -49,6 +49,7 @@ export const QUICK_CREATE_RUNTIMES: readonly QuickCreateRuntimeDef[] = [
   { id: 'antigravity-acp', label: 'Antigravity', namePrefix: 'Antigravity', models: ['gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low', 'gemini-4-argon-medium', 'gemini-4-argon-high', 'gemini-4-argon-low', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon', 'gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low', 'claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gpt-oss-120b-medium'], subtitle: 'Google 账号登录（ACP）' },
   { id: 'opencode-cli', label: 'OpenCode', namePrefix: 'OpenCode', models: ['opencode/mimo-v2.6-flash-free', 'opencode/north-mini-code-free'], subtitle: '自带免费模型，开箱即用' },
   { id: 'grok-build-acp', label: 'Grok', namePrefix: 'Grok', models: ['grok-build'], subtitle: 'Grok ACP 运行时' },
+  { id: 'pi-cli', label: 'Pi', namePrefix: 'Pi', models: [], subtitle: 'Pi Coding Agent（轻量多模型编码代理）' },
   { id: 'codex-sdk', label: 'Codex SDK（兼容模式）', namePrefix: 'Codex', models: [], subtitle: '无停止、无本机实时流；模型可留空跟随账号默认或手填', advanced: true, advancedOf: 'codex-app-server' },
 ];
 
@@ -675,8 +676,8 @@ export interface QuickCreatePrimaryAction {
   steps: QuickCreateRecoveryStep[];
 }
 
-const LOGIN_PRIORITY = ['codex-app-server', 'claude-code-cli', 'antigravity-acp', 'grok-build-acp', 'codex-sdk'] as const;
-const INSTALL_PRIORITY = ['codex-app-server', 'claude-code-cli', 'opencode-cli', 'antigravity-acp', 'grok-build-acp', 'codex-sdk'] as const;
+const LOGIN_PRIORITY = ['codex-app-server', 'claude-code-cli', 'antigravity-acp', 'grok-build-acp', 'pi-cli', 'codex-sdk'] as const;
+const INSTALL_PRIORITY = ['codex-app-server', 'claude-code-cli', 'opencode-cli', 'antigravity-acp', 'grok-build-acp', 'pi-cli', 'codex-sdk'] as const;
 
 function pickPrioritizedRuntime(
   candidates: readonly ClassifiedQuickRuntime[],

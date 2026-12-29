@@ -21,11 +21,13 @@ export const RUNTIME_MODEL_SUGGESTIONS: Record<string, string[]> = {
   // 2026-11-20 真机（负责人 agy 1.5.13，session/new 的 availableModels 27 个真实 id；
   // Antigravity 是多厂商聚合：Gemini 4 系列 + Claude 5.5 + gpt-oss）。
   'antigravity-acp': ['gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low', 'gemini-4-argon-medium', 'gemini-4-argon-high', 'gemini-4-argon-low', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon', 'gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low', 'claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gpt-oss-120b-medium'],
+  'pi-cli': [],
 };
 
 /** Suggested model ids for a runtime; unknown/missing runtime → []. */
 export function suggestedModels(runtime: string | null | undefined): string[] {
   if (!runtime) return [];
   if (runtime === 'antigravity-sdk') return RUNTIME_MODEL_SUGGESTIONS['antigravity-acp'] ?? [];
+  if (runtime === 'pi' || runtime === 'pi-coding-agent') return RUNTIME_MODEL_SUGGESTIONS['pi-cli'] ?? [];
   return RUNTIME_MODEL_SUGGESTIONS[runtime] ?? [];
 }

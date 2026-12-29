@@ -1,6 +1,7 @@
 // #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
 import { CommandBar } from './CommandBar';
+import { formatRuntimeBrandLabel } from './runtime-brand';
 import { setActiveStudioChromePalette, useStudioPalette } from './studio-appearance';
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -976,7 +977,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 <StudioPersonMark alias={node.member.alias} avatarUrl={node.member.avatarUrl}
                   size={24} working={node.isWorkingLive} offline={node.isFaulted} />
                 <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: P.text }}>{node.displayName}</Text>
-                <Text numberOfLines={1} style={{ maxWidth: '38%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.member.runtime || node.member.code}</Text>
+                <Text numberOfLines={1} style={{ maxWidth: '38%', fontSize: 11, color: P.textSecondary }}>{node.member.role || formatRuntimeBrandLabel(node.member.runtime) || node.member.code}</Text>
                 {canCallNode(node.nodeId) && (
                   <Pressable testID={`studio-search-call-${node.nodeId}`} accessibilityRole="button"
                     accessibilityLabel={t('studio.call.callNode', { name: node.displayName })}

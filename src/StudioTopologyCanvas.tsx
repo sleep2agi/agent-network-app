@@ -6,6 +6,7 @@
 //   - Silky glowing cubic Bézier handoff curves with ambient glow + bright flow beads + refined chevrons
 //   - Floating `edge-toast` callouts (left semantic bar) & `mini-win` deliverable preview window (macOS 3-dot bar)
 import { useStudioPalette } from './studio-appearance';
+import { formatRuntimeBrandLabel } from './runtime-brand';
 import type { StudioPalette } from './studio-palette';
 import { StudioTransferLights } from './StudioTransferLights';
 import { shouldSeparateCanvasCallAction } from './studio-layout';
@@ -739,7 +740,7 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
           </Text>
         </View>}
         {peer && node.member.runtime && (
-          <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, marginTop: 5 }}>{node.member.runtime}</Text>
+          <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, marginTop: 5 }}>{formatRuntimeBrandLabel(node.member.runtime) ?? node.member.runtime}</Text>
         )}
       </View>
     </Pressable>

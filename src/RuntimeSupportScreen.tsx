@@ -28,6 +28,7 @@ import {
   type RuntimeSupportEntry,
   type SupportLevel,
 } from './runtime-support';
+import { formatRuntimeBrandLabel } from './runtime-brand';
 import type { HubConfig } from './api';
 import { colors, onThemeChange, radius, spacing, type, weight } from './theme';
 
@@ -164,7 +165,7 @@ export default function RuntimeSupportPane({
 
 function RuntimeRow({ entry, selected, onPress }: { entry: RuntimeSupportEntry; selected: boolean; onPress: () => void }) {
   const { t } = useTranslation();
-  const title = entry.labelKey ? t(entry.labelKey) : entry.id;
+  const title = entry.labelKey ? t(entry.labelKey) : (formatRuntimeBrandLabel(entry.id) ?? entry.id);
   return (
     <Pressable
       testID={`runtime-support-row-${entry.id}`}
@@ -201,7 +202,7 @@ function RuntimeDetail({
   language: 'zh' | 'en';
 }) {
   const { t } = useTranslation();
-  const title = entry.labelKey ? t(entry.labelKey) : entry.id;
+  const title = entry.labelKey ? t(entry.labelKey) : (formatRuntimeBrandLabel(entry.id) ?? entry.id);
   const probe = hostProbe(host, entry.id, Date.now());
   const generation = entry.id === 'opencode-cli' ? 'v2' as const : undefined;
   const providerDisplay = host.kind === 'daemon'

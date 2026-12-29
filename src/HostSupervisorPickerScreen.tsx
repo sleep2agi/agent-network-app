@@ -45,7 +45,7 @@ import { colors, onThemeChange, radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
 import { usePoll } from './usePoll';
 
-const BRAND_ORDER: RuntimeBrand[] = ['codex', 'opencode', 'claude', 'antigravity', 'grok'];
+const BRAND_ORDER: RuntimeBrand[] = ['codex', 'opencode', 'claude', 'antigravity', 'grok', 'pi'];
 const brandTitle = (brand: RuntimeBrand) => brand === 'antigravity' ? 'AGY' : runtimeBrandMeta(brand).label;
 
 // #6160 — Compact Apple-grouped single-tap server picker ("选服务器"):

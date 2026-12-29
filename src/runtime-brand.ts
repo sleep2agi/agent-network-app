@@ -1,7 +1,7 @@
-// AI 运行时品牌识别与 LOGO 元数据（Antigravity / Claude / Codex / OpenCode / Grok）。
+// AI 运行时品牌识别与 LOGO 元数据（Antigravity / Claude / Codex / OpenCode / Grok / Pi）。
 // 供节点详情页头胶囊及后续运行时选择场景复用；未知运行时返回 null，由调用方优雅回退纯文本。
 
-export type RuntimeBrand = 'antigravity' | 'claude' | 'codex' | 'opencode' | 'grok';
+export type RuntimeBrand = 'antigravity' | 'claude' | 'codex' | 'opencode' | 'grok' | 'pi';
 
 export interface RuntimeBrandMeta {
   brand: RuntimeBrand;
@@ -16,6 +16,7 @@ const BRAND_META: Record<RuntimeBrand, RuntimeBrandMeta> = {
   codex: { brand: 'codex', label: 'Codex', colorLight: '#18181B', colorDark: '#F4F4F5' },
   opencode: { brand: 'opencode', label: 'OpenCode', colorLight: '#18181B', colorDark: '#F4F4F5' },
   grok: { brand: 'grok', label: 'Grok', colorLight: '#18181B', colorDark: '#F4F4F5' },
+  pi: { brand: 'pi', label: 'Pi', colorLight: '#7C3AED', colorDark: '#A78BFA' },
 };
 
 /** 将节点上报的运行时字符串归类为已知品牌；未识别时返回 null。 */
@@ -27,6 +28,7 @@ export function resolveRuntimeBrand(runtime?: string | null): RuntimeBrand | nul
   if (raw === 'codex' || raw.includes('codex')) return 'codex';
   if (raw === 'opencode' || raw.includes('opencode')) return 'opencode';
   if (raw === 'grok' || raw.includes('grok')) return 'grok';
+  if (raw === 'pi' || raw === 'pi-cli' || raw === 'pi-coding-agent' || /^pi([-_\s]|$)/.test(raw) || raw.includes('pi-coding-agent')) return 'pi';
   return null;
 }
 

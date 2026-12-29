@@ -38,6 +38,7 @@ export type OnboardingRuntime =
   | 'grok-build-acp'
   | 'grok-build-cli'
   | 'antigravity-acp'
+  | 'pi-cli'
   | 'unknown';
 
 export type FirstChatSendSource = 'starter_cta' | 'manual';
@@ -86,6 +87,7 @@ const VALID_RUNTIMES: ReadonlySet<string> = new Set<OnboardingRuntime>([
   'grok-build-acp',
   'grok-build-cli',
   'antigravity-acp',
+  'pi-cli',
   'unknown',
 ]);
 

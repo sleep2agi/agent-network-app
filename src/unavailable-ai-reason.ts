@@ -14,7 +14,8 @@ export function unavailableAiReason(state: string | null | undefined, supported:
  */
 export function unavailableAiCommand(aiId: string, state: string | null | undefined): string | undefined {
   const claude = aiId.startsWith('claude'), codex = aiId.startsWith('codex'), agy = aiId.startsWith('antigravity');
-  if (state === 'not_logged_in') return codex ? 'codex login --device-auth' : agy ? 'agy acp --login' : claude ? 'claude' : undefined;
-  if (state === 'missing_cli') return claude ? 'npm i -g @anthropic-ai/claude-code' : codex ? 'npm i -g @openai/codex' : undefined;
+  const pi = aiId === 'pi-cli' || aiId === 'pi' || aiId === 'pi-coding-agent';
+  if (state === 'not_logged_in') return codex ? 'codex login --device-auth' : agy ? 'agy acp --login' : claude ? 'claude' : pi ? 'pi' : undefined;
+  if (state === 'missing_cli') return claude ? 'npm i -g @anthropic-ai/claude-code' : codex ? 'npm i -g @openai/codex' : pi ? 'npm i -g @mariozechner/pi-coding-agent' : undefined;
   return undefined;
 }

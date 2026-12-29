@@ -8,7 +8,7 @@ import { SKIPPED_PARAMS_TEXT, wizardSteps } from './create-node-steps';
 let passed = 0, total = 0;
 const check = (name: string, ok: boolean) => { total++; if (ok) { passed++; console.log('✅', name); } else { console.error('❌', name); } };
 
-const ALL = ['claude-agent-sdk', 'codex-sdk', 'grok-build-acp', 'claude-code-cli', 'codex-app-server', 'grok-build-cli', 'opencode-cli'];
+const ALL = ['claude-agent-sdk', 'codex-sdk', 'grok-build-acp', 'claude-code-cli', 'codex-app-server', 'grok-build-cli', 'opencode-cli', 'pi-cli'];
 
 // ── 适用矩阵 ──
 check('🔴 claude-agent-sdk → permissionMode + maxTurns + budget (in that order)',
@@ -37,7 +37,7 @@ check('🔴 Codex（TUI 共存）: copresence + yolo defaults even if stale Clau
   JSON.stringify(codexCo.flags) === '{"copresence":true,"approvalPolicy":"never","sandboxMode":"danger-full-access","skipGitRepoCheck":true,"copresenceFullAccess":true}' && !('model' in codexCo));
 const codexSdk = buildCreateNodeSpec({ ...typed, runtimeId: 'codex-sdk', runtimeModels: ['gpt-5.5'] });
 check('🔴 codex-sdk sends yolo flags by default', JSON.stringify(codexSdk.flags) === '{"approvalPolicy":"never","sandboxMode":"danger-full-access","skipGitRepoCheck":true}');
-for (const rt of ['grok-build-acp', 'claude-code-cli', 'grok-build-cli', 'opencode-cli']) {
+for (const rt of ['grok-build-acp', 'claude-code-cli', 'grok-build-cli', 'opencode-cli', 'pi-cli']) {
   const s = buildCreateNodeSpec({ ...typed, runtimeId: rt, runtimeModels: ['m1'] });
   check(`🔴 ${rt}: no flags key at all (nothing applicable, hub flags are optional)`, !('flags' in s) && s.runtime === rt);
 }
