@@ -9,6 +9,7 @@ import {
 } from './org-goal-editor-model';
 import {
   canOpenOrgGoalWindow,
+  closeWebviewWindowForcefully,
   isMatchingOrgGoalSavedEvent,
   ORG_GOAL_WINDOW_MIN,
   ORG_GOAL_WINDOW_SIZE,
@@ -68,6 +69,27 @@ const run = async () => {
 
   ck('Outside Tauri (Web / Mobile), canOpenOrgGoalWindow and openOrgGoalWindow return false cleanly',
     !canOpenOrgGoalWindow() && (await openOrgGoalWindow(scope)) === false);
+
+  // Regression (#6989): closeOrgGoalWindow prefers destroy() so force-close bypasses onCloseRequested,
+  // and falls back to close() when destroy() is unavailable or throws.
+  const calls1: string[] = [];
+  await closeWebviewWindowForcefully({
+    destroy: async () => { calls1.push('destroy'); },
+    close: async () => { calls1.push('close'); },
+  });
+  const calls2: string[] = [];
+  await closeWebviewWindowForcefully({
+    close: async () => { calls2.push('close'); },
+  });
+  const calls3: string[] = [];
+  await closeWebviewWindowForcefully({
+    destroy: async () => { calls3.push('destroy-err'); throw new Error('acl denied'); },
+    close: async () => { calls3.push('close'); },
+  });
+  ck('closeWebviewWindowForcefully prefers destroy() and falls back to close() when unavailable or rejected',
+    JSON.stringify(calls1) === JSON.stringify(['destroy'])
+    && JSON.stringify(calls2) === JSON.stringify(['close'])
+    && JSON.stringify(calls3) === JSON.stringify(['destroy-err', 'close']));
 
   const parsedEv = parseOrgGoalSavedEvent({
     profileId: 'prof_1',

@@ -133,5 +133,23 @@ ck('task window: drag-drop left to the page (images drop into the description)',
 ck('App routes ?taskWindow=1 to the task page (Tauri only)', app.includes('readTaskWindowRoute(') && app.includes('<TaskWindow />'));
 ck('drawer falls back: window failed → stays in the drawer with a note', read('src/TaskDetailPanel.tsx').includes("else if (!ok) setError({ field: 'submit', message: tr('taskWin.failed') });"));
 
+// ── Tauri v2 onCloseRequested → core:window:allow-destroy contract (#6989) ──
+// In Tauri v2 (@tauri-apps/api/window), registering `.onCloseRequested(...)` makes the SDK call
+// `this.destroy()` whenever `preventDefault()` is not invoked, requiring `core:window:allow-destroy`.
+const onCloseRequestedCallers = tsFiles
+  .filter(f => /\.onCloseRequested\s*\(/.test(read(f)))
+  .map(f => posix(relative('.', f)));
+const checkOnCloseDestroyContract = (callers: string[], grantedPerms: string[]) =>
+  callers.length === 0 || grantedPerms.includes('core:window:allow-destroy');
+
+ck('onCloseRequested scanner sees src/OrgGoalEditorWindow.tsx (fail-closed against broken scan)',
+  onCloseRequestedCallers.includes('src/OrgGoalEditorWindow.tsx'),
+  JSON.stringify(onCloseRequestedCallers));
+ck('whenever src/ calls .onCloseRequested(, capabilities/default.json permissions include core:window:allow-destroy',
+  checkOnCloseDestroyContract(onCloseRequestedCallers, perms),
+  `callers=${onCloseRequestedCallers.join(', ')}`);
+ck('onCloseRequested contract guard rejects manifests missing core:window:allow-destroy',
+  checkOnCloseDestroyContract(['src/OrgGoalEditorWindow.tsx'], ['core:default', 'core:window:allow-close']) === false);
+
 console.log(`\nwindow-capabilities-contract: ${p}/${t} passed`);
 if (p !== t) process.exit(1);

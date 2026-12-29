@@ -84,10 +84,29 @@ export async function openOrgGoalWindow(scope: OrgGoalWindowScope, title?: strin
   } catch { return false; }
 }
 
+type CloseableWindow = {
+  destroy?: () => Promise<void>;
+  close?: () => Promise<void>;
+};
+
+export async function closeWebviewWindowForcefully(win: CloseableWindow): Promise<void> {
+  if (typeof win.destroy === 'function') {
+    try {
+      await win.destroy();
+      return;
+    } catch {
+      // Fall back to close() when destroy() is unavailable or rejected by the host.
+    }
+  }
+  if (typeof win.close === 'function') {
+    await win.close();
+  }
+}
+
 export async function closeOrgGoalWindow(): Promise<void> {
   if (!isTauriShell()) return;
   const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-  await getCurrentWebviewWindow().close();
+  await closeWebviewWindowForcefully(getCurrentWebviewWindow());
 }
 
 export async function emitOrgGoalWindowSaved(payload: Omit<OrgGoalSavedEventPayload, 'from'>): Promise<void> {
