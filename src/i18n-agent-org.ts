@@ -293,6 +293,11 @@ export const agentOrgTranslations = {
   'orgGoal.discardAndClose': ['放弃并关闭', 'Discard & close'],
   'orgGoal.shortcutHint': ['⌘/Ctrl + S 快捷保存', '⌘/Ctrl + S to save'],
   'orgGoal.windowAccountMissing': ['当前账号会话已失效，请回到主窗口重新打开', 'Account session unavailable. Reopen from the main window.'],
+  // #6991 — 组织页独立原生桌面窗口
+  'agentOrg.openWindow': ['独立窗口打开', 'Open in new window'],
+  'agentOrg.windowTitle': ['组织 · ANet', 'Organization · ANet'],
+  'agentOrg.windowAccountMissing': ['当前账号会话已失效，请回到主窗口重新打开组织窗口', 'Account session unavailable. Reopen Organization from the main window.'],
+  'agentOrg.windowClose': ['关闭窗口', 'Close window'],
 } as const;
 
 registerTranslations(agentOrgTranslations);

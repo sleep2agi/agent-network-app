@@ -11,7 +11,8 @@
     "settings",
     "task-*",
     "daemon-settings-*",
-    "org-goal-*"
+    "org-goal-*",
+    "org-workspace-*"
   ],
   "permissions": [
     "core:default",

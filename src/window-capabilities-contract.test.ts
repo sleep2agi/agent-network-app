@@ -17,6 +17,7 @@ import { IMAGE_WINDOW_LABEL } from './image-window-model';
 import { taskWindowLabel } from './task-window-model';
 import { daemonSettingsWindowLabel } from './daemon-settings-window';
 import { orgGoalWindowLabel } from './org-goal-window';
+import { orgWorkspaceWindowLabel } from './org-workspace-window';
 
 let p = 0, t = 0;
 const ck = (name: string, cond: boolean, detail = '') => { t++; if (cond) { p++; console.log(`PASS: ${name}`); } else console.log(`FAIL: ${name}${detail ? ` — ${detail}` : ''}`); };
@@ -39,6 +40,7 @@ function walk(dir: string, keep: (f: string) => boolean): string[] {
 const KNOWN: Record<string, string[]> = {
   'src/daemon-settings-window.ts': [daemonSettingsWindowLabel({ profileId: 'p1', networkId: 'net1', alias: 'daemon-a' })],
   'src/org-goal-window.ts': [orgGoalWindowLabel({ profileId: 'p1', serverUrl: 'https://hub.example.com', networkId: 'net1', scopeId: 'root' })],
+  'src/org-workspace-window.ts': [orgWorkspaceWindowLabel({ profileId: 'p1', serverUrl: 'https://hub.example.com', networkId: 'net1' })],
   'src/desktop-chat-menu.ts': [chatWindowLabel('示例-A', 'p-1'), workspaceWindowLabel('p-1')],
   'src/image-window.ts': [IMAGE_WINDOW_LABEL],
   'src/desktop-settings-window.ts': [SETTINGS_WINDOW_LABEL],

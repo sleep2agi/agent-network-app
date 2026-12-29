@@ -18,6 +18,7 @@ import { fetchAuthMe } from './user-admin-api';
 import { canManageUsers, currentNetworkRow, pickDefaultNetworkId, type AuthMe } from './user-admin';
 import { mobileGlowActive } from './glow-mode';
 import { pointerUi } from './pointer-ui';
+import { canOpenOrgWorkspaceWindow, openOrgWorkspaceWindow } from './org-workspace-window';
 
 type WorkspaceProps = { cfg: HubConfig; phone?: boolean; onOpenStudio?: () => void; onChangePassword?: () => void; onOpenScheduled?: (request: ScheduleOpenRequest) => void; onOpenAgentChat?: (target: { alias: string; networkId?: string }) => void };
 export default function OrgWorkspace(props: WorkspaceProps) {
@@ -48,6 +49,15 @@ function OrgScope({ cfg, phone = false, onOpenStudio, onOpenScheduled, onOpenAge
   const openChat = onOpenAgentChat ? (alias: string) => onOpenAgentChat({ alias, networkId }) : undefined;
   const scope = `${cfg.serverUrl}|${authMe?.user?.user_id ?? ''}|${networkId ?? ''}`;
   const networkName = currentNetworkRow(authMe, networkId)?.network_name || networkId || '';
+  const canPopOut = !phone && !!networkId && canOpenOrgWorkspaceWindow();
+  const handlePopOut = canPopOut
+    ? () => {
+        void openOrgWorkspaceWindow(
+          { profileId: cfg.profileId, serverUrl: cfg.serverUrl, networkId: networkId!, networkName: networkName || undefined },
+          t('agentOrg.windowTitle'),
+        );
+      }
+    : undefined;
   return (
     <View style={[styles.shell, mobileGlowActive() && { backgroundColor: 'transparent' }]} testID="org-workspace">
       {/* 管理员 2026-11-15「做的更好一下」:左边整条侧栏(标题「组织」+「成员与权限」+ 部门树),右边内容;不再套标题行和页签。 */}
@@ -73,6 +83,7 @@ function OrgScope({ cfg, phone = false, onOpenStudio, onOpenScheduled, onOpenAge
         ) : (
         <AgentOrgScreen cfg={cfg} networkId={networkId} phone={false} canManageStructure={canManage} fullWidth onOpenAgent={setOpenAlias} onOpenChat={openChat}
           title={t('nav.org')}
+          onPopOut={handlePopOut}
           renderMembers={canManage ? () => <UserManagementPanel key={scope} cfg={cfg} me={authMe} networkId={networkId} hideOrg onChangePassword={onChangePassword} /> : undefined}
           renderPeople={canManage && networkId ? (deptId, onSelect, onOpenAccounts) => <OrgDeptPeople key={scope} cfg={cfg} networkId={networkId} networkName={networkName} deptId={deptId} onSelect={onSelect} canManage={canManage} onOpenAccounts={canManage ? onOpenAccounts : undefined} /> : undefined} />
         )}

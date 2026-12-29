@@ -14,6 +14,7 @@ import { chatWindowLabel, workspaceWindowLabel } from './desktop-chat-menu';
 import { taskWindowLabel } from './task-window-model';
 import { daemonSettingsWindowLabel } from './daemon-settings-window';
 import { orgGoalWindowLabel } from './org-goal-window';
+import { orgWorkspaceWindowLabel } from './org-workspace-window';
 
 let p = 0, t = 0;
 const ck = (name: string, cond: boolean, extra = '') => { t++; if (cond) { p++; console.log(`PASS: ${name}`); } else console.log(`FAIL: ${name}${extra ? ` (${extra})` : ''}`); };
@@ -76,6 +77,7 @@ for (const file of [...walk('src'), 'App.tsx']) {
 const REGISTRY: Record<string, { name: string; label: string }> = {
   'src/daemon-settings-window.ts daemonSettingsWindowLabel()': { name: 'Daemon 设置窗', label: daemonSettingsWindowLabel({ profileId: 'p1', networkId: 'net1', alias: 'daemon-a' }) },
   'src/org-goal-window.ts orgGoalWindowLabel()': { name: '近期大目标编辑窗', label: orgGoalWindowLabel({ profileId: 'p1', serverUrl: 'https://hub.example.com', networkId: 'net1', scopeId: 'root' }) },
+  'src/org-workspace-window.ts orgWorkspaceWindowLabel()': { name: '组织独立窗(#6991)', label: orgWorkspaceWindowLabel({ profileId: 'p1', serverUrl: 'https://hub.example.com', networkId: 'net1' }) },
   'src/desktop-settings-window.ts SETTINGS_WINDOW_LABEL': { name: '设置窗(#483)', label: SETTINGS_WINDOW_LABEL },
   'src/image-window.ts IMAGE_WINDOW_LABEL': { name: '看图窗(#464)', label: IMAGE_WINDOW_LABEL },
   'src/desktop-chat-menu.ts chatWindowLabel()': { name: '分离聊天窗', label: chatWindowLabel('示例', 'p1') },

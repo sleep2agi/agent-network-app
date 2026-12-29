@@ -45,6 +45,8 @@ type Props = { cfg: HubConfig; networkId?: string; phone: boolean; canManageStru
   onOpenChat?: (alias: string) => void;
   /** 一级栏整页:侧栏顶上的标题(「组织」)。 */
   title?: string;
+  /** #6991: 桌面端「组织」页顶栏「独立窗口打开」入口（移动端/Web/独立窗内不传）。 */
+  onPopOut?: () => void;
   /** 一级栏整页:有权管成员时,侧栏多一项「成员与权限」,右侧画这个(代替原来的两个页签)。 */
   renderMembers?: () => ReactNode;
   /** 一级栏整页:部门详情的「成员」页签画什么(人在这个部门里的管理;管理员 2026-11-15「这个 UI/UX 体验非常不好」)。 */
@@ -74,7 +76,7 @@ export default function AgentOrgScreen(p: Props) {
     <AgentOrgErrorActionsContext.Provider value={errorActions}>
       <View testID="agent-org-page" style={[styles.page, p.fullWidth && styles.pageFill, p.phone && styles.pagePhone]}>
         {p.networkId
-          ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.profileId, p.cfg.username, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
+          ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.profileId, p.cfg.username, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} onPopOut={p.onPopOut} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
           : <>{p.phoneHeader}<NoNetwork /></>}
       </View>
     </AgentOrgErrorActionsContext.Provider>
@@ -113,7 +115,7 @@ function firstOrgFrame(cfg: HubConfig, networkId: string): OrgPhase {
   return data ? { kind: 'ready', data } : { kind: 'loading', departments: peekAgentDepartments(cfg, networkId) };
 }
 
-function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; phoneHeader?: ReactNode; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void, onOpenAccounts?: () => void) => ReactNode }) {
+function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; phoneHeader?: ReactNode; onScrollTop?: () => void; title?: string; onPopOut?: () => void; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void, onOpenAccounts?: () => void) => ReactNode }) {
   const { t } = useTranslation();
   const win = useWindowDimensions();
   const narrowFill = !!p.fill && win.width < 920;
@@ -421,6 +423,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                   ]}
                   onMenu={preview ? undefined : (dept, x, y) => { openDeptMenu(dept, x, y, !pointerUi()); }}
                   summary={data ? t('agentOrg.summary', { departments: data.departments.length, unowned: agentCount(placed, data, null) }) : t('agentOrg.departmentTotal', { count: navigation.departments.length })}
+                  onPopOut={p.onPopOut}
                   onCreateRoot={canCreateRoot ? () => runMenu('createRoot', null) : undefined} />
                 {data ? <View testID="agent-org-info" style={[styles.treeFooter, mobileGlowActive() && { borderTopColor: colors.border + '66' }]}>
                   {/* 右键能编辑这件事要一直看得见（不然管理员不知道能改）；只这一行小字，其余说明仍收在「关于这棵树」里。 */}
@@ -731,7 +734,7 @@ function DepartmentEditor(p: { cfg: HubConfig; networkId: string; data: AgentOrg
 function DepartmentTree(p: { data: Pick<AgentOrgData, 'departments'>; pending?: boolean; placed: PlacedAgent[]; focus: string | null | undefined; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void;
   /** 一级栏整页:列头带统计 / 新建,未归属置顶,可折叠,行更紧,树撑满列高。 */
   fill?: boolean; onOpenAgent?: (alias: string) => void; onSelectAgent?: (agent: PlacedAgent) => void; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
-  title?: string; nav?: { key: string; label: string; icon: 'git-network-outline' | 'people-outline'; selected: boolean; onPress: () => void }[] }) {
+  title?: string; onPopOut?: () => void; nav?: { key: string; label: string; icon: 'git-network-outline' | 'people-outline'; selected: boolean; onPress: () => void }[] }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -783,6 +786,7 @@ function DepartmentTree(p: { data: Pick<AgentOrgData, 'departments'>; pending?: 
           <Text style={p.title ? styles.sidebarTitle : styles.treeHeadTitle} accessibilityRole={p.title ? 'header' : undefined}>{p.title ?? t('agentOrg.departments')}</Text>
           {p.summary ? <Text testID="agent-org-summary" numberOfLines={1} style={styles.treeHeadSub}>{p.summary}</Text> : null}
         </View>
+        {p.onPopOut ? <IconAction testID="agent-org-popout-window" icon="open-outline" label={t('agentOrg.openWindow')} onPress={() => p.onPopOut!()} /> : null}
         {p.onCreateRoot ? <IconAction testID="agent-org-create-root" icon="add" label={t('agentOrg.newDepartmentAction')} onPress={() => p.onCreateRoot!()} /> : null}
       </View>
       <View style={[styles.search, styles.directorySearch, searchFocused && { borderColor: colors.accent }]}>
@@ -1017,7 +1021,7 @@ function PhoneDepartmentList(p: { data: Pick<AgentOrgData, 'departments'>; pendi
   </View>;
 }
 
-function IconAction(p: { testID: string; icon: 'add' | 'ellipsis-horizontal'; label: string; onPress: (x: number, y: number) => void; size?: number }) {
+function IconAction(p: { testID: string; icon: 'add' | 'ellipsis-horizontal' | 'open-outline'; label: string; onPress: (x: number, y: number) => void; size?: number }) {
   return <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.label} {...({ title: p.label } as object)}
     onPress={e => p.onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}
     style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [styles.iconAction, (hovered || pressed) && { backgroundColor: colors.rowActive }]}>
