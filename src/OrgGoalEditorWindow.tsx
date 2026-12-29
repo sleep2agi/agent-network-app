@@ -14,7 +14,7 @@ import { followThemeInSettingsTitleBar, SETTINGS_SESSION_EVENT } from './desktop
 import MacTitleStrip from './mac-title-strip';
 import OrgGoalEditorPane from './OrgGoalEditorPane';
 import { fetchOrgGoalDetail, isOrgGoalForbiddenError, ORG_GOAL_DOC_MAX_CHARS, ORG_GOAL_MAX_CHARS, ORG_ROOT_SCOPE_ID, putOrgGoal, resolveOrgGoalSavePayload, type OrgGoalEditorDocState } from './org-goals';
-import { hasUnsavedOrgGoalChanges } from './org-goal-editor-model';
+import { applyFetchedOrgGoalDetailToDraft, hasUnsavedOrgGoalChanges, sameOrgGoalEditorCfg } from './org-goal-editor-model';
 import { closeOrgGoalWindow, emitOrgGoalWindowSaved, readOrgGoalWindow } from './org-goal-window';
 
 export default function OrgGoalEditorWindow() {
@@ -35,6 +35,11 @@ export default function OrgGoalEditorWindow() {
 
   const initialRef = useRef({ goal: '', doc: '' });
   const touchedRef = useRef({ goal: false, doc: false });
+  const goalDraftRef = useRef(goalDraft);
+  const docDraftRef = useRef(docDraft);
+  goalDraftRef.current = goalDraft;
+  docDraftRef.current = docDraft;
+  const loadedKeyRef = useRef('');
   const dirtyRef = useRef(false);
   const allowCloseRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -71,30 +76,43 @@ export default function OrgGoalEditorWindow() {
     void loader.then(stored => {
       if (!alive) return;
       if (!stored || !sameServer(stored.serverUrl, scope.serverUrl) || (scope.profileId && stored.profileId !== scope.profileId)) {
-        setCfg(null);
-        setAccountErr(t('orgGoal.windowAccountMissing'));
+        if (dirtyRef.current) setSaveErr(t('orgGoal.windowAccountMissing'));
+        else { setCfg(null); setAccountErr(t('orgGoal.windowAccountMissing')); }
         return;
       }
       setAccountErr('');
-      setCfg({ ...stored, networkId: scope.networkId });
-    }).catch(() => { if (alive) { setCfg(null); setAccountErr(t('orgGoal.windowAccountMissing')); } });
+      const nextCfg: HubConfig = { ...stored, networkId: scope.networkId };
+      setCfg(prev => (sameOrgGoalEditorCfg(prev, nextCfg) ? prev : nextCfg));
+    }).catch(() => {
+      if (!alive) return;
+      if (dirtyRef.current) setSaveErr(t('orgGoal.windowAccountMissing'));
+      else { setCfg(null); setAccountErr(t('orgGoal.windowAccountMissing')); }
+    });
     return () => { alive = false; };
   }, [scope, sessionRev, t]);
 
   useEffect(() => {
     if (!cfg || !scope) return;
+    const loadKey = `${scope.profileId ?? ''}|${scope.serverUrl}|${scope.networkId}|${scope.scopeId}|${retrySeq}`;
+    if (loadedKeyRef.current === loadKey) return;
     let alive = true;
     setDocState('loading');
     setSaveErr('');
     void fetchOrgGoalDetail(cfg, scope.networkId, scope.scopeId).then(detail => {
       if (!alive) return;
       if (!detail) { setDocState('error'); return; }
-      const goal = detail.goal ?? '';
-      const doc = detail.doc ?? '';
-      initialRef.current = { goal, doc };
-      if (!touchedRef.current.goal) setGoalDraft(goal);
-      setDocDraft(doc);
-      touchedRef.current.doc = false;
+      const merged = applyFetchedOrgGoalDetailToDraft({
+        currentGoal: goalDraftRef.current,
+        currentDoc: docDraftRef.current,
+        fetchedGoal: detail.goal ?? '',
+        fetchedDoc: detail.doc ?? '',
+        touched: touchedRef.current,
+      });
+      initialRef.current = merged.initial;
+      touchedRef.current = merged.nextTouched;
+      setGoalDraft(merged.nextGoal);
+      setDocDraft(merged.nextDoc);
+      loadedKeyRef.current = loadKey;
       setDocState('ready');
     }).catch(() => { if (alive) setDocState('error'); });
     return () => { alive = false; };

@@ -25,6 +25,49 @@ export function hasUnsavedOrgGoalChanges(
   return (touched.goal && current.goal !== initial.goal) || (touched.doc && current.doc !== initial.doc);
 }
 
+export type OrgGoalEditorCfgIdentity = {
+  profileId?: string;
+  serverUrl: string;
+  token: string;
+  networkId?: string;
+};
+
+export function sameOrgGoalEditorCfg(
+  prev: OrgGoalEditorCfgIdentity | null,
+  next: OrgGoalEditorCfgIdentity | null,
+): boolean {
+  if (!prev || !next) return false;
+  return (prev.profileId ?? '') === (next.profileId ?? '')
+    && prev.serverUrl === next.serverUrl
+    && prev.token === next.token
+    && (prev.networkId ?? '') === (next.networkId ?? '');
+}
+
+export function applyFetchedOrgGoalDetailToDraft(input: {
+  currentGoal: string;
+  currentDoc: string;
+  fetchedGoal: string;
+  fetchedDoc: string;
+  touched: { goal: boolean; doc: boolean };
+}): {
+  initial: { goal: string; doc: string };
+  nextGoal: string;
+  nextDoc: string;
+  nextTouched: { goal: boolean; doc: boolean };
+} {
+  const nextGoal = input.touched.goal ? input.currentGoal : input.fetchedGoal;
+  const nextDoc = input.touched.doc ? input.currentDoc : input.fetchedDoc;
+  return {
+    initial: { goal: input.fetchedGoal, doc: input.fetchedDoc },
+    nextGoal,
+    nextDoc,
+    nextTouched: {
+      goal: input.touched.goal && nextGoal !== input.fetchedGoal,
+      doc: input.touched.doc && nextDoc !== input.fetchedDoc,
+    },
+  };
+}
+
 export function applyOrgGoalMarkdownAction(
   doc: string,
   selection: TextSelectionRange | null,

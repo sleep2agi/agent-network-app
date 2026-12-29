@@ -3,6 +3,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  applyFetchedOrgGoalDetailToDraft,
+  hasUnsavedOrgGoalChanges,
+  sameOrgGoalEditorCfg,
+} from './org-goal-editor-model';
+import {
   canOpenOrgGoalWindow,
   isMatchingOrgGoalSavedEvent,
   ORG_GOAL_WINDOW_MIN,
@@ -106,6 +111,50 @@ const run = async () => {
     && winSrc.includes('stored.profileId !== scope.profileId')
     && winSrc.includes('onCloseRequested')
     && winSrc.includes('emitOrgGoalWindowSaved'));
+
+  // Regression (#2554 review): SETTINGS_SESSION_EVENT must not reset cfg or wipe dirty doc draft
+  const cfg1 = { profileId: 'prof_1', serverUrl: 'https://hub.example.com', token: 'utok_a', networkId: 'net_alpha' };
+  const cfg1Clone = { ...cfg1 };
+  const cfgNewToken = { ...cfg1, token: 'utok_b' };
+  const cfgNewNet = { ...cfg1, networkId: 'net_beta' };
+  const cfgNewProf = { ...cfg1, profileId: 'prof_2' };
+  ck('sameOrgGoalEditorCfg keeps identical session untouched across SETTINGS_SESSION_EVENT and detects real changes',
+    sameOrgGoalEditorCfg(cfg1, cfg1Clone) === true
+    && sameOrgGoalEditorCfg(null, cfg1) === false
+    && sameOrgGoalEditorCfg(cfg1, cfgNewToken) === false
+    && sameOrgGoalEditorCfg(cfg1, cfgNewNet) === false
+    && sameOrgGoalEditorCfg(cfg1, cfgNewProf) === false);
+
+  const dirtyMerge = applyFetchedOrgGoalDetailToDraft({
+    currentGoal: '旧目标',
+    currentDoc: '## 未保存的重点草稿\n- 绝不能被 session 重载覆盖',
+    fetchedGoal: '远端目标',
+    fetchedDoc: '## 远端旧正文',
+    touched: { goal: false, doc: true },
+  });
+  ck('applyFetchedOrgGoalDetailToDraft preserves dirty docDraft and keeps dirty=true when detail arrives',
+    dirtyMerge.nextDoc === '## 未保存的重点草稿\n- 绝不能被 session 重载覆盖'
+    && dirtyMerge.nextGoal === '远端目标'
+    && dirtyMerge.nextTouched.doc === true
+    && dirtyMerge.nextTouched.goal === false
+    && hasUnsavedOrgGoalChanges(dirtyMerge.initial, { goal: dirtyMerge.nextGoal, doc: dirtyMerge.nextDoc }, dirtyMerge.nextTouched) === true);
+
+  const cleanMerge = applyFetchedOrgGoalDetailToDraft({
+    currentGoal: '',
+    currentDoc: '',
+    fetchedGoal: '初始目标',
+    fetchedDoc: '## 初始正文',
+    touched: { goal: false, doc: false },
+  });
+  ck('applyFetchedOrgGoalDetailToDraft populates untouched fields cleanly on initial load',
+    cleanMerge.nextGoal === '初始目标'
+    && cleanMerge.nextDoc === '## 初始正文'
+    && !hasUnsavedOrgGoalChanges(cleanMerge.initial, { goal: cleanMerge.nextGoal, doc: cleanMerge.nextDoc }, cleanMerge.nextTouched));
+
+  ck('OrgGoalEditorWindow gates setCfg with sameOrgGoalEditorCfg and merges fetched detail without wiping dirty docDraft',
+    winSrc.includes('sameOrgGoalEditorCfg(')
+    && winSrc.includes('applyFetchedOrgGoalDetailToDraft(')
+    && !winSrc.includes('touchedRef.current.doc = false;'));
 
   ck('org-goal-window.ts never touches tokens and App.tsx routes readOrgGoalWindow() to OrgGoalEditorWindow',
     !/token/i.test(openerSrc.replace(/\/\/.*$/gm, ''))
