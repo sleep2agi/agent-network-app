@@ -366,6 +366,17 @@ export function getHubStorageSnapshot(): HubStorageConfigState {
   return snapshot;
 }
 
+function activeStorageScope(cfg: HubConfig): boolean {
+  return !!activeCfg && activeCfg.token === cfg.token && profileIdOf(activeCfg) === profileIdOf(cfg)
+    && hubStorageScopeKey(activeCfg) === hubStorageScopeKey(cfg);
+}
+
+/** Membership/admin flags from other features are not a storage authorization. */
+export function canManageHubStorage(cfg: HubConfig): boolean {
+  return snapshot.loaded && snapshot.supported && snapshot.canManage === true
+    && activeStorageScope(cfg) && snapshot.scopeKey === hubStorageScopeKey(cfg);
+}
+
 export function subscribeHubStorage(cb: () => void): () => void {
   listeners.add(cb);
   return () => { listeners.delete(cb); };
@@ -381,14 +392,14 @@ export function __resetHubStorageForTest(): void {
 
 export function setActiveHubStorageConfig(cfg: HubConfig | null, opts?: { fetchImpl?: HubStorageFetchLike }): void {
   const nextScope = hubStorageScopeKey(cfg);
-  const prevScope = hubStorageScopeKey(activeCfg);
+  const changed = !cfg || !activeStorageScope(cfg);
   activeCfg = cfg;
   if (!cfg || !nextScope) {
     storeEpoch++;
     setSnapshot(EMPTY_HUB_STORAGE);
     return;
   }
-  if (nextScope !== prevScope) {
+  if (changed) {
     storeEpoch++;
     setSnapshot({ ...EMPTY_HUB_STORAGE, scopeKey: nextScope });
     void refreshHubStorageConfig(cfg, opts);
@@ -424,7 +435,9 @@ export async function fetchHubStorageConfig(
     unsupportedScopes.delete(scopeKey);
     return parsed;
   } catch {
-    return snapshot.scopeKey === scopeKey ? snapshot : { ...EMPTY_HUB_STORAGE, scopeKey };
+    // A cached transfer route is not a fresh management grant.
+    return activeStorageScope(cfg) && snapshot.scopeKey === scopeKey
+      ? { ...snapshot, canManage: false } : { ...EMPTY_HUB_STORAGE, scopeKey };
   }
 }
 
@@ -440,12 +453,12 @@ export async function refreshHubStorageConfig(
   }
   if (!opts?.force && unsupportedScopes.has(scopeKey)) {
     const unsupported = { ...EMPTY_HUB_STORAGE, scopeKey, supported: false, loaded: true };
-    if (hubStorageScopeKey(activeCfg) === scopeKey) setSnapshot(unsupported);
+    if (activeStorageScope(target)) setSnapshot(unsupported);
     return unsupported;
   }
   const reqEpoch = storeEpoch;
   const next = await fetchHubStorageConfig(target, opts);
-  if (hubStorageScopeKey(activeCfg) === scopeKey && reqEpoch === storeEpoch) {
+  if (activeStorageScope(target) && reqEpoch === storeEpoch) {
     setSnapshot(next);
   }
   return reqEpoch === storeEpoch ? next : snapshot;
@@ -472,7 +485,7 @@ export async function saveHubStorageConfig(
     if (res.status >= 200 && res.status < 300) {
       const parsed = parsePublicConfig(scopeKey, body);
       if (parsed) {
-        if (hubStorageScopeKey(activeCfg) === scopeKey) {
+        if (activeStorageScope(cfg)) {
           storeEpoch++;
           setSnapshot(parsed);
         }
@@ -559,7 +572,7 @@ export async function clearHubStorageConfig(
     if (res.status >= 200 && res.status < 300) {
       const parsed = parsePublicConfig(scopeKey, body);
       if (parsed) {
-        if (hubStorageScopeKey(activeCfg) === scopeKey) {
+        if (activeStorageScope(cfg)) {
           storeEpoch++;
           setSnapshot(parsed);
         }

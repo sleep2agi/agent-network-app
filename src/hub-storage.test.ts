@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { HubConfig } from './api';
 import {
   __resetHubStorageForTest,
+  canManageHubStorage,
   clearHubStorageConfig,
   EMPTY_HUB_STORAGE,
   getHubStorageSnapshot,
@@ -255,11 +256,26 @@ const run = async () => {
       return { status: 404, ok: false, json: async () => ({ ok: false }) };
     };
 
+    ck('No storage admin entry before a grant arrives', !canManageHubStorage(cfgA));
     setActiveHubStorageConfig(cfgA, { fetchImpl: okFetch });
     await refreshHubStorageConfig(cfgA, { fetchImpl: okFetch, force: true });
     const snapA = getHubStorageSnapshot();
     ck('Loads ModelScope config state from Hub', snapA.supported && snapA.enabled && snapA.provider === 'modelscope' && snapA.repoId === 'team/anet-files' && snapA.maxFileBytes === 150 * 1024 * 1024);
 
+    ck('Grant only applies to the exact Hub, network, profile and session', canManageHubStorage(cfgA)
+      && ['serverUrl', 'networkId', 'profileId', 'token'].every(key => !canManageHubStorage({ ...cfgA, [key]: 'other' })));
+    await refreshHubStorageConfig(cfgA, { fetchImpl: async () => { throw new Error('offline'); } });
+    ck('Offline keeps the upload route without authorizing management', getHubStorageSnapshot().enabled && !canManageHubStorage(cfgA));
+    await refreshHubStorageConfig(cfgA, { fetchImpl: okFetch });
+    await refreshHubStorageConfig({ ...cfgA, profileId: 'inactive' }, { fetchImpl: async () => ({ status: 403, json: async () => ({}) }) });
+    ck('A response for a different profile cannot replace the active grant', canManageHubStorage(cfgA));
+    for (const grant of [undefined, false, 'true']) {
+      await refreshHubStorageConfig(cfgA, { fetchImpl: async () => ({ status: 200, json: async () => ({
+        ok: true, enabled: true, configured: true, can_manage: grant,
+      }) }) });
+      ck('Enabled relay alone does not grant access: ' + grant, !canManageHubStorage(cfgA));
+    }
+    await refreshHubStorageConfig(cfgA, { fetchImpl: okFetch });
     const testRes = await testHubStorageConfig(cfgA, null, { fetchImpl: okFetch });
     ck('Test endpoint surfaces public_storage_forbidden hard rejection', !testRes.ok && testRes.error === 'public_storage_forbidden' && testRes.latencyMs === 42 && testRes.visibility === 'public');
 
@@ -857,10 +873,19 @@ const run = async () => {
     const appSrc = read('App.tsx');
     ck('App.tsx wires setActiveHubStorageConfig and refreshHubStorageConfig', appSrc.includes('setActiveHubStorageConfig(cfg)') && appSrc.includes('refreshHubStorageConfig(cfg)'));
     const settingsSrc = read('src/SettingsScreen.tsx');
-    ck('SettingsScreen renders HubStorageSettingsCard', settingsSrc.includes('<HubStorageSettingsCard />'));
-    const phoneSrc = read('src/SettingsPhonePages.tsx');
-    ck('SettingsPhonePages wires HubStoragePhoneGroup and HubStorageEditPage', phoneSrc.includes('<HubStoragePhoneGroup') && phoneSrc.includes('<HubStorageEditPage />'));
+    for (const source of [settingsSrc, read('src/SettingsPhonePages.tsx')]) {
+      ck('Account settings links to the server editor without embedding another form',
+        source.includes('placement="settings"') && !source.includes('<HubStorageSettingsCard') && !source.includes('HubStorageEditPage'));
+    }
+    const daemon = read('src/DaemonManagementScreen.tsx');
+    ck('Server overview, sidebar and daemon management all expose the editor',
+      read('src/ServerScreen.tsx').includes('placement="server"') && read('src/ServerSidebar.tsx').includes('placement="nav"')
+      && daemon.includes('placement="mobile"') && daemon.includes('placement="daemon"'));
+    const standalone = read('src/DaemonSettingsWindow.tsx');
+    ck('Dedicated daemon window binds and releases the scoped storage store',
+      standalone.includes('setActiveHubStorageConfig(cfg)') && standalone.includes('setActiveHubStorageConfig(null)'));
     const cardSrc = read('src/HubStorageSettingsCard.tsx');
+    ck('No provider message or warning is echoed into the UI', !cardSrc.includes('res.message') && !cardSrc.includes('text: res.warning'));
     ck('HubStorageSettingsCard removes public_base_url input (strict private-only)', !cardSrc.includes('hub-storage-public-url') && !cardSrc.includes('publicUrlLabel'));
     ck('HubStorageSettingsCard re-enables ModelScope selection, restores ModelScope form fields, and surfaces Hub streaming relay hint',
       cardSrc.includes('SELECTABLE_HUB_STORAGE_PROVIDERS')

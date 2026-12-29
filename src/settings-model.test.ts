@@ -6,6 +6,11 @@ let p = 0, t = 0;
 const ck = (n: string, c: boolean) => { t++; if (c) { p++; console.log(`  ✓ ${n}`); } else console.log(`  ✗ ${n}`); };
 const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').replace(/\r\n?/g, '\n');
 
+for (const q of ['文件存储', 'S3', 'OSS', 'ModelScope']) {
+  const hit = (storage?: boolean) => visibleRowKeys(q, filterSettings(q, { storage, users: true }))?.has('account.storage');
+  ck(`存储搜索仅按当前网络的中转管理权限显示 · ${q}`, !!hit(true) && !hit() && !hit(false));
+}
+
 // —— 结构:每类非空、键不重复、图标都给了 ——
 {
   const keys = SETTINGS_CATEGORIES.map((c) => c.key);

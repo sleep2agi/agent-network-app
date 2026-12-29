@@ -69,7 +69,7 @@ import { refreshNotifyDiagnostics, sendTestNotification } from './notifier-runti
 import { useEdgeSwipeBackBlock, useEdgeSwipeBackOverride } from './edge-swipe-back-store';
 import XiaomiGuideModal from './XiaomiGuideModal';
 import VoiceSettingsSection from './VoiceSettingsSection';
-import { HubStorageSettingsCard } from './HubStorageSettingsCard';
+import { HubStorageEntry, useManagedStorage } from './HubStorageSettingsCard';
 import { getHubVoiceSnapshot, hasHubVoiceSettings, subscribeHubVoice } from './hub-voice';
 import UiScaleSettings from './UiScaleSettings';
 import LanguageSettings from './LanguageSettings';
@@ -461,6 +461,7 @@ export default function SettingsScreen({
   const tauriDesktop = !!(globalThis as any).__TAURI_INTERNALS__;
   const aboutPlatform = aboutPlatformLabel(Platform.OS, tauriDesktop, (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? '', isHarmonyShell());
   const platform = notifyPreview?.platform ?? settingsPlatform(Platform.OS, tauriDesktop);
+  const storageAvailable = !!useManagedStorage(cfg);
   const usersAvailable = canManageUsers(authMe, me.networkId);
   const railHidden = useRailHidden();
   // 「组织与权限」记住的页签按账号 + 网络区分(换账号不沿用上一个人的页签)。
@@ -471,12 +472,12 @@ export default function SettingsScreen({
   const hubVoice = useSyncExternalStore(subscribeHubVoice, getHubVoiceSnapshot, getHubVoiceSnapshot);
   const harmonyVoiceLocal = isHarmonyShell();
   const voiceAvailableOnWeb = harmonyVoiceLocal || hasHubVoiceSettings(hubVoice);
-  const filtered = useMemo(() => filterSettings(query, { localHub: !!localHub, users: usersAvailable, voice: voiceAvailableOnWeb, voiceLocal: harmonyVoiceLocal }, undefined, platform), [query, localHub, usersAvailable, voiceAvailableOnWeb, harmonyVoiceLocal, platform, language]);
+  const filtered = useMemo(() => filterSettings(query, { localHub: !!localHub, users: usersAvailable, voice: voiceAvailableOnWeb, voiceLocal: harmonyVoiceLocal, storage: storageAvailable }, undefined, platform), [query, localHub, usersAvailable, voiceAvailableOnWeb, harmonyVoiceLocal, storageAvailable, platform, language]);
   const searching = query.trim().length > 0;
   const visible = useMemo(() => visibleRowKeys(query, filtered), [query, filtered]);
   const active = activeCategoryKey(category, filtered);
   // 行要同时满足:在本平台存在(filtered 已按平台筛掉安卓专属行)且命中搜索(visible 为 null = 不在搜索)。
-  const onPlatform = useMemo(() => new Set(filterSettings('', { localHub: true, users: true, voice: voiceAvailableOnWeb, voiceLocal: harmonyVoiceLocal }, undefined, platform).flatMap(c => c.rows.map(r => `${c.key}.${r.key}`))), [platform, voiceAvailableOnWeb, harmonyVoiceLocal]);
+  const onPlatform = useMemo(() => new Set(filterSettings('', { localHub: true, users: true, voice: voiceAvailableOnWeb, voiceLocal: harmonyVoiceLocal, storage: storageAvailable }, undefined, platform).flatMap(c => c.rows.map(r => `${c.key}.${r.key}`))), [platform, voiceAvailableOnWeb, harmonyVoiceLocal, storageAvailable]);
   const show = (cat: SettingsCategoryKey, row: string) => onPlatform.has(`${cat}.${row}`) && (visible === null || visible.has(`${cat}.${row}`));
   // 不在搜索:只画选中的那一类;搜索中:把所有命中的类都画出来(各带小标题)。
   const sectionsToRender = searching ? filtered.map(c => c.key) : [active];
@@ -1151,7 +1152,7 @@ export default function SettingsScreen({
                   />
                 </SettingsGroup>
               ) : null}
-              {show('account', 'storage') ? <HubStorageSettingsCard /> : null}
+              {show('account', 'storage') ? <HubStorageEntry cfg={cfg} placement="settings" /> : null}
               {show('account', 'logout') && canLogout ? (
                 // 危险操作单独最后一组(和上面隔开),整行红字居中。
                 <View testID="settings-account-danger">

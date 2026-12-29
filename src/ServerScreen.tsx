@@ -4,6 +4,7 @@ import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import * as Clipboard from 'expo-clipboard';
 import { fetchHostSupervisors, fetchNodeStatus, fetchServerVersion, fetchStatus, HubConfig, Session, type HostSupervisorDaemon } from './api';
+import { HubStorageEntry } from './HubStorageSettingsCard';
 import { hostLevels, HOSTS_COLLAPSED, type HostLevel, type LevelTone, type Meter } from './host-levels';
 import { probeHealth, resolveHubMetrics } from './server-ping';
 import { displayHubAddress, maskHubAddress } from './mask-hub-address';
@@ -511,6 +512,7 @@ export default function ServerScreen({
         </View>
       ) : null}
       {overview}
+      <HubStorageEntry cfg={cfg} placement="server" />
       {wide && hostPanel ? (
         <View style={styles.columns} testID="server-two-column">
           <View style={styles.colMain}>

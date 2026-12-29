@@ -6,6 +6,8 @@ import { useTranslation } from './i18n-react';
 import './i18n-daemon';
 import { loadHubProfile, onDesktopThemeStorageChange } from './storage';
 import type { HostSupervisorDaemon, HubConfig } from './api';
+import { refreshHubStorageConfig, setActiveHubStorageConfig } from './hub-storage';
+import { usePoll } from './usePoll';
 import { readDaemonSettingsWindow } from './daemon-settings-window';
 import { closeSettingsWindow, followThemeInSettingsTitleBar } from './desktop-settings-window';
 import ChatScreen from './ChatScreen';
@@ -40,11 +42,17 @@ export default function DaemonSettingsWindow() {
     // Never fall back to the main window's active account when this profile is gone.
     void loadHubProfile(scope.profileId).then(stored => {
       if (!alive) return;
-      if (!stored || stored.profileId !== scope.profileId) { setError(t('daemon.window.accountMissing')); return; }
+      if (!stored || stored.profileId !== scope.profileId) { setCfg(null); setError(t('daemon.window.accountMissing')); return; }
       setCfg({ ...stored, networkId: scope.networkId });
-    }).catch(() => { if (alive) setError(t('daemon.window.accountMissing')); });
+    }).catch(() => { if (alive) { setCfg(null); setError(t('daemon.window.accountMissing')); } });
     return () => { alive = false; };
   }, [scope, attempt, t]);
+  // This webview bypasses the main app's storage subscription. Only bind its own profile.
+  useEffect(() => {
+    setActiveHubStorageConfig(cfg);
+    return () => setActiveHubStorageConfig(null);
+  }, [cfg]);
+  usePoll(first => { if (cfg && !first) return refreshHubStorageConfig(cfg); }, 30000, [cfg]);
   const back = () => { setCreating(null); setPage('management'); setChatAlias(null); };
   const openNode = (logs = false) => {
     if (!scope || !cfg) return;

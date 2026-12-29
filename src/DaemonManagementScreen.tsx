@@ -4,6 +4,7 @@
 // Runtime logs stay on the node page (same handoff the old notice used).
 // Unconnected provider, skills, key, and env entries stay a local demo on this page.
 // That panel does not replace create, start, stop, restart, delete, or the disabled Probe button.
+import { HubStorageEntry } from './HubStorageSettingsCard';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
@@ -427,6 +428,7 @@ export default function DaemonManagementScreen({
         {header}
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl }}>
           <Text style={{ color: colors.text, fontSize: type.title, fontWeight: weight.strong }}>{t('daemon.mgmt.loadFailed')}</Text>
+          <HubStorageEntry cfg={cfg} placement="mobile" />
           <Pressable testID="daemon-mgmt-retry" accessibilityRole="button" onPress={refresh} style={({ pressed }) => [buttonStyle('primary'), pressed && { opacity: 0.85 }]}>
             <Text style={buttonTextStyle('primary')}>{t('daemon.mgmt.retry')}</Text>
           </Pressable>
@@ -559,6 +561,7 @@ export default function DaemonManagementScreen({
         <Ionicons name="speedometer-outline" size={18} color={section === 'overview' ? colors.accent : colors.textSecondary} />
         <Text style={[screenStyles.sectionItemText, section === 'overview' && screenStyles.sectionItemTextActive]} numberOfLines={1}>{t('daemon.overview.nav')}</Text>
       </Pressable>
+      <HubStorageEntry cfg={cfg} placement="daemon" />
       <Text style={screenStyles.sectionLabel}>{t('daemon.mgmt.kicker')}</Text>
       <Pressable
         testID="daemon-section-nodes"
@@ -636,6 +639,7 @@ export default function DaemonManagementScreen({
         </Pressable>
       </View>
 
+      <HubStorageEntry cfg={cfg} placement="mobile" />
       <SettingsGroup testID="daemon-mobile-group-runtime" title={t('daemon.mobile.groupRuntime')}>
         <SettingsRow
           testID="daemon-section-nodes"
