@@ -4,6 +4,7 @@ import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { fetchStatus, type HubConfig } from './api';
 import { HubStorageEntry } from './HubStorageSettingsCard';
+import { HubDataTransferEntry } from './HubDataTransferCard';
 import { railBadgeText } from './rail-nav';
 import { colors, onThemeChange, spacing, radius } from './theme';
 import { useGlassChrome } from './glass-chrome';
@@ -149,6 +150,7 @@ export default function ServerSidebar({ cfg, active, onSelect }: {
         <Text style={styles.sectionLabel} testID="server-nav-hub">{t('server.hub')}</Text>
         <View style={styles.items}>
           <HubStorageEntry cfg={cfg} placement="nav" />
+          <HubDataTransferEntry cfg={cfg} placement="nav" />
           {HUB_ITEMS.map(item => (
             <Pressable
               key={item.key}
