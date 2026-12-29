@@ -5,6 +5,13 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.826:",
+  "- **组织工作区（#2567）**：桌面端可将组织工作区打开为独立原生窗口。",
+  "- **服务器数据（#2568）**：服务器设置新增 Hub 数据导出与分两步确认的导入入口。",
+  "- **运行时（#2569）**：支持识别 Pi Coding Agent，并可在创建向导中选择 `pi-cli`。",
+  "- **桌面本地服务（#2570）**：安装器配套 CLI 2.3.13 与 agent-node 2.5.13。",
+  "- **文件中转（#2571）**：ModelScope 配置页增加操作路径说明和直达链接。",
+  "",
   "What's new in 0.2.825:",
   "- **组织目标窗口（#2564）**：修复桌面「近期大目标」独立窗口点击关闭按钮后无法关闭的问题。",
   "- **桌面本地服务（#2558、#2559）**：安装器配套 CLI 2.3.12 与 agent-node 2.5.12，内置本地 Hub 更新到 0.9.22。",
@@ -3566,6 +3573,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.825": "2026-12-29T12:50:39Z",
   "0.2.824": "2026-12-29T02:53:04Z",
   "0.2.822": "2026-12-28T18:43:37Z",
   "0.2.821": "2026-12-28T15:22:09Z",
