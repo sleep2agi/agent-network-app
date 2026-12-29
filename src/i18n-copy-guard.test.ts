@@ -121,6 +121,7 @@ migrated.push('src/NodeInboxSection.tsx');
 migrated.push('src/SystemVoiceSetting.tsx');
 migrated.push('src/CloudQuickEntry.tsx');
 migrated.push('src/LocalTunnelCard.tsx');
+migrated.push('src/OrgGoalEditorPane.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

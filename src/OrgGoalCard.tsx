@@ -4,24 +4,22 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { Text, TextInput } from './ui-text';
+import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { fetchScopedStatus, sendTask, type HubConfig } from './api';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { useTranslation } from './i18n-react';
 import './i18n-agent-org';
-import './i18n-project-doc';
 import DialogFrame from './DialogFrame';
 import MarkdownMessage from './MarkdownMessage';
+import OrgGoalEditorPane from './OrgGoalEditorPane';
 import type { Department } from './org-model';
 import type { PlacedAgent } from './agent-org-model';
 import {
   buildOrgGoalBroadcast,
   canEditOrgGoal,
-  charCount,
-  DEFAULT_ORG_GOAL_TEMPLATE,
-  deriveOrgGoalAncestors,
   createOrgGoalDetailReader,
+  deriveOrgGoalAncestors,
   isOrgGoalForbiddenError,
   isSameOrgGoalSession,
   ORG_GOAL_DOC_MAX_CHARS,
@@ -38,6 +36,7 @@ import {
   type OrgGoalsSnapshot,
   type OrgGoalSyncMode,
 } from './org-goals';
+import { hasUnsavedOrgGoalChanges } from './org-goal-editor-model';
 
 export interface OrgGoalCardProps {
   cfg: HubConfig;
@@ -85,9 +84,10 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const [editorDocState, setEditorDocState] = useState<OrgGoalEditorDocState>('ready');
   const [goalDraft, setGoalDraft] = useState('');
   const [docDraft, setDocDraft] = useState('');
-  const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState('');
+  const [savedToast, setSavedToast] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncMode, setSyncMode] = useState<OrgGoalSyncMode>('inclusive');
   const [syncStatusMap, setSyncStatusMap] = useState<ReadonlyMap<string, string> | null>(null);
@@ -99,6 +99,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   const initialFields = useRef({ goal: '', doc: '' });
   const goalTouchedRef = useRef(false);
   const docTouchedRef = useRef(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const scopeDetail = useMemo(
     () => resolveFreshOrgGoalDetail({ scopeId: p.scopeId, summary, detail }),
@@ -115,14 +116,18 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     initialFields.current = { goal: '', doc: '' };
     goalTouchedRef.current = false;
     docTouchedRef.current = false;
+    clearTimeout(toastTimerRef.current);
     setLoaded(null);
     setDocExpanded(false);
     setDocLoadFailed(false);
     setEditorDocState('ready');
     setEditorOpen(false);
+    setConfirmDiscard(false);
+    setSavedToast(false);
     setSyncOpen(false);
     setSyncNote('');
     setSaveErr('');
+    return () => { clearTimeout(toastTimerRef.current); };
   }, [p.cfg.serverUrl, p.cfg.token, p.networkId, p.scopeId]);
 
   const loadDetail = async (): Promise<OrgGoalDetail | null> => {
@@ -171,7 +176,6 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
   };
 
   const openEditor = () => {
-    setPreview(false);
     if (!canEdit) return;
     const epoch = ++editEpochRef.current;
     const session: OrgGoalEditorSession = { scopeKey, epoch };
@@ -185,6 +189,8 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     setGoalDraft(goal);
     setDocDraft(doc);
     setSaveErr('');
+    setSavedToast(false);
+    setConfirmDiscard(false);
     setEditorDocState(needsDoc ? 'loading' : 'ready');
     editorOpenRef.current = true;
     setEditorOpen(true);
@@ -197,8 +203,19 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     if (saving) return;
     editEpochRef.current += 1;
     editorOpenRef.current = false;
+    setConfirmDiscard(false);
+    setSavedToast(false);
     setEditorOpen(false);
     setEditorDocState('ready');
+  };
+
+  const requestCloseEditor = () => {
+    if (saving) return;
+    if (hasUnsavedOrgGoalChanges(initialFields.current, { goal: goalDraft, doc: docDraft }, { goal: goalTouchedRef.current, doc: docTouchedRef.current })) {
+      setConfirmDiscard(true);
+      return;
+    }
+    closeEditor();
   };
 
   const retryEditorDoc = () => {
@@ -265,7 +282,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (opts?: { keepOpen?: boolean }) => {
     if (saving || editorDocState !== 'ready') return;
     const check = resolveOrgGoalSavePayload({
       goalDraft,
@@ -279,7 +296,7 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
       setSaveErr(t(check.error === 'goal_too_long' ? 'orgGoal.goalTooLong' : 'orgGoal.docTooLong', { max: check.error === 'goal_too_long' ? ORG_GOAL_MAX_CHARS : ORG_GOAL_DOC_MAX_CHARS }));
       return;
     }
-    if (!Object.keys(check.changes).length) { closeEditor(); return; }
+    if (!Object.keys(check.changes).length) { if (!opts?.keepOpen) closeEditor(); return; }
     const session: OrgGoalEditorSession = { scopeKey, epoch: editEpochRef.current };
     setSaving(true);
     setSaveErr('');
@@ -288,10 +305,19 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
       if (!isSameOrgGoalSession(session, { scopeKey: scopeKeyRef.current, epoch: editEpochRef.current })) return;
       reader.cancel();
       setLoaded({ scopeKey, value: saved });
+      initialFields.current = { goal: saved.goal ?? '', doc: saved.doc ?? '' };
+      goalTouchedRef.current = false;
       docTouchedRef.current = false;
+      setConfirmDiscard(false);
       p.onSaved(saved);
-      editorOpenRef.current = false;
-      setEditorOpen(false);
+      if (opts?.keepOpen) {
+        setSavedToast(true);
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setSavedToast(false), 2600);
+      } else {
+        editorOpenRef.current = false;
+        setEditorOpen(false);
+      }
     } catch (e) {
       if (!isSameOrgGoalSession(session, { scopeKey: scopeKeyRef.current, epoch: editEpochRef.current })) return;
       setSaveErr(isOrgGoalForbiddenError(e) ? t('orgGoal.saveForbidden') : t('orgGoal.saveFailed'));
@@ -328,9 +354,11 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
     setSyncNote(fail === 0 ? t('orgGoal.syncDoneOk', { ok }) : t('orgGoal.syncDoneMixed', { ok, fail }));
   };
 
-  const goalLen = charCount(goalDraft.replace(/[\r\n\t]+/g, ' ').trim());
-  const goalTooLong = goalLen > ORG_GOAL_MAX_CHARS;
-  const editorDocLocked = editorDocState !== 'ready' || saving;
+  const editorDirty = hasUnsavedOrgGoalChanges(
+    initialFields.current,
+    { goal: goalDraft, doc: docDraft },
+    { goal: goalTouchedRef.current, doc: docTouchedRef.current },
+  );
 
   return (
     <View testID="org-goal-card" style={[styles.card, isCompact && styles.cardCompact, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -409,96 +437,31 @@ export default function OrgGoalCard(p: OrgGoalCardProps) {
           testID="org-goal-editor-dialog"
           title={t(isRoot ? 'orgGoal.editorRootTitle' : 'orgGoal.editorTitle', { name: p.scopeName })}
           closeLabel={t('agentOrg.close')}
-          onClose={closeEditor}
-          compact={isCompact}
-          maxWidth={560}
-          footer={(
-            <View style={styles.footerRow}>
-              <Pressable testID="org-goal-cancel-btn" accessibilityRole="button" disabled={saving} onPress={closeEditor}
-                style={[styles.secondaryBtn, isCompact && styles.touchRowBtn, { borderColor: colors.border }]}>
-                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>{t('orgGoal.cancel')}</Text>
-              </Pressable>
-              <Pressable testID="org-goal-save-btn" accessibilityRole="button" disabled={saving || goalTooLong || editorDocLocked} onPress={() => void handleSave()}
-                style={[styles.primaryBtn, isCompact && styles.touchRowBtn, { backgroundColor: colors.accent, opacity: saving || goalTooLong || editorDocLocked ? 0.5 : 1 }]}>
-                <Text style={[styles.primaryBtnText, { color: colors.onAccent }]}>{t(saving ? 'agentOrg.saving' : 'orgGoal.save')}</Text>
-              </Pressable>
-            </View>
-          )}
+          onClose={requestCloseEditor}
+          maxWidth={1160}
+          height={860}
+          scroll={false}
+          sectioned
+          trapFocus
         >
-          <View style={styles.field}>
-            <View style={styles.fieldHead}>
-              <Text style={[styles.fieldLabel, { color: colors.text }]}>{t('orgGoal.goalLabel')}</Text>
-              <Text style={[styles.counter, { color: goalTooLong ? colors.failed : colors.textMuted }]}>{`${goalLen} / ${ORG_GOAL_MAX_CHARS}`}</Text>
-            </View>
-            <TextInput
-              testID="org-goal-input"
-              value={goalDraft}
-              onChangeText={v => { goalTouchedRef.current = true; setGoalDraft(v); if (saveErr) setSaveErr(''); }}
-              placeholder={t('orgGoal.goalPlaceholder')}
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { color: colors.text, backgroundColor: colors.inputBg, borderColor: goalTooLong ? colors.failed : colors.border }]}
-            />
-          </View>
-          <View style={styles.field}>
-            <View style={styles.fieldHead}>
-              <Text style={[styles.fieldLabel, { color: colors.text, flexShrink: 1 }]}>{t('orgGoal.docLabel')}</Text>
-              <Pressable
-                testID="org-goal-template-btn"
-                accessibilityRole="button"
-                disabled={editorDocLocked}
-                onPress={() => {
-                  if (editorDocLocked) return;
-                  docTouchedRef.current = true;
-                  setDocDraft(prev => (prev.trim() ? `${prev.trim()}\n\n${DEFAULT_ORG_GOAL_TEMPLATE}` : DEFAULT_ORG_GOAL_TEMPLATE));
-                }}
-                style={({ pressed }) => [styles.actionBtn, isCompact && styles.touchActionBtn, editorDocLocked && { opacity: 0.45 }, pressed && !editorDocLocked && { opacity: 0.72 }]}
-              >
-                <Text dense style={[styles.actionText, { color: colors.accent }]}>{t('orgGoal.fillTemplate')}</Text>
-              </Pressable>
-            </View>
-            {editorDocState === 'loading' ? (
-              <View testID="org-goal-doc-loading" style={[styles.docStatusRow, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
-                <ActivityIndicator size="small" color={colors.accent} />
-                <Text style={[styles.statusText, { color: colors.textSecondary }]}>{t('orgGoal.docLoading')}</Text>
-              </View>
-            ) : editorDocState === 'error' ? (
-              <View testID="org-goal-doc-load-error" style={[styles.docStatusRow, { backgroundColor: colors.inputBg, borderColor: colors.failed }]}>
-                <Text style={[styles.errText, { color: colors.failed, flex: 1 }]}>{t('orgGoal.docLoadFailed')}</Text>
-                <Pressable
-                  testID="org-goal-doc-retry"
-                  accessibilityRole="button"
-                  onPress={retryEditorDoc}
-                  style={({ pressed }) => [styles.actionBtn, isCompact && styles.touchActionBtn, { backgroundColor: colors.tonalBg }, pressed && { opacity: 0.78 }]}
-                >
-                  <Text dense style={[styles.actionText, { color: colors.accent }]}>{t('orgGoal.retry')}</Text>
-                </Pressable>
-              </View>
-            ) : null}
-            <Pressable accessibilityRole="button" disabled={editorDocLocked} onPress={() => setPreview(v => !v)}
-              style={{ minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' }}>
-              <Text style={{ color: colors.accent }}>{t(preview ? 'projDoc.edit' : 'projDoc.preview')}</Text>
-            </Pressable>
-            {preview ? <MarkdownMessage>{docDraft}</MarkdownMessage> : <TextInput
-              testID="org-goal-doc-input"
-              value={docDraft}
-              editable={!editorDocLocked}
-              onChangeText={v => {
-                if (editorDocLocked) return;
-                docTouchedRef.current = true;
-                setDocDraft(v);
-                if (saveErr) setSaveErr('');
-              }}
-              placeholder={editorDocState === 'loading' ? t('orgGoal.docLoading') : t('orgGoal.docPlaceholder')}
-              placeholderTextColor={colors.textMuted}
-              multiline
-              textAlignVertical="top"
-              style={[styles.textarea, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border, opacity: editorDocLocked ? 0.6 : 1 }]}
-            />}
-          </View>
-          <Text testID="org-goal-visibility" style={[styles.statusText, { color: colors.textSecondary }]}>
-            {t('orgGoal.boardVisibility')}
-          </Text>
-          {saveErr ? <Text testID="org-goal-save-error" style={[styles.errText, { color: colors.failed }]}>{saveErr}</Text> : null}
+          <OrgGoalEditorPane
+            goalDraft={goalDraft}
+            docDraft={docDraft}
+            editorDocState={editorDocState}
+            saving={saving}
+            saveErr={saveErr}
+            savedToast={savedToast}
+            dirty={editorDirty}
+            confirmDiscard={confirmDiscard}
+            compact={isCompact}
+            onChangeGoal={v => { goalTouchedRef.current = true; setGoalDraft(v); if (saveErr) setSaveErr(''); setSavedToast(false); }}
+            onChangeDoc={v => { docTouchedRef.current = true; setDocDraft(v); if (saveErr) setSaveErr(''); setSavedToast(false); }}
+            onRetryDoc={retryEditorDoc}
+            onSave={opts => { void handleSave(opts); }}
+            onRequestClose={requestCloseEditor}
+            onCancelDiscard={() => setConfirmDiscard(false)}
+            onConfirmDiscard={closeEditor}
+          />
         </DialogFrame>
       ) : null}
 
@@ -577,12 +540,6 @@ const makeStyles = () => StyleSheet.create({
   statusText: { fontSize: typeScale.small, flexShrink: 1 },
   emptyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   emptyText: { flex: 1, minWidth: 0, fontSize: typeScale.small, lineHeight: 18 },
-  field: { gap: 6 },
-  fieldHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs },
-  fieldLabel: { fontSize: typeScale.small, fontWeight: weight.strong },
-  counter: { fontSize: typeScale.caption },
-  input: { borderRadius: radius.control, borderWidth: 1, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: typeScale.body },
-  textarea: { borderRadius: radius.control, borderWidth: 1, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: typeScale.small, minHeight: 150, lineHeight: 20 },
   errText: { fontSize: typeScale.small },
   footerRow: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: spacing.sm },
   secondaryBtn: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.control, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

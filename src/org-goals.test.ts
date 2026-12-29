@@ -280,6 +280,7 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
 {
   const screenSrc = readFileSync(join(import.meta.dir, 'AgentOrgScreen.tsx'), 'utf8');
   const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
+  const paneSrc = readFileSync(join(import.meta.dir, 'OrgGoalEditorPane.tsx'), 'utf8');
 
   ck('AgentOrgScreen 已接入 loadOrgGoals、根/部门 OrgGoalCard 挂载及右键 editGoal/editRootGoal 联动',
     screenSrc.includes('loadOrgGoals(p.cfg, p.networkId)')
@@ -289,9 +290,11 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     && screenSrc.includes('<OrgGoalCard'));
 
   ck('OrgGoalCard 遵守全仓规范：复用 DialogFrame 与 ./ui-text，零裸 <Modal> / <ModalKeyboardAvoider>',
-    cardSrc.includes("import { Text, TextInput } from './ui-text'")
+    cardSrc.includes("import { Text } from './ui-text'")
+    && paneSrc.includes("import { Text, TextInput } from './ui-text'")
     && cardSrc.includes('<DialogFrame')
     && !cardSrc.includes('<Modal')
+    && !paneSrc.includes('<Modal')
     && cardSrc.includes('testID="org-goal-card"')
     && cardSrc.includes('testID="org-goal-editor-dialog"')
     && cardSrc.includes('testID="org-goal-sync-dialog"'));
@@ -361,21 +364,27 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     && isSameOrgGoalSession({ scopeKey: 's1', epoch: 2 }, { scopeKey: 's1', epoch: 3 }) === false);
 
   const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
+  const paneSrc = readFileSync(join(import.meta.dir, 'OrgGoalEditorPane.tsx'), 'utf8');
+  const combinedSrc = `${cardSrc}\n${paneSrc}`;
   ck('P1-1 OrgGoalCard 编辑器在详情读完前锁定模板/正文/保存，提供加载与失败重试态并绑定范围和轮次',
     cardSrc.includes('shouldLoadOrgGoalDocForEditor')
     && cardSrc.includes('resolveOrgGoalSavePayload')
     && cardSrc.includes('isSameOrgGoalSession')
-    && cardSrc.includes('testID="org-goal-doc-loading"')
-    && cardSrc.includes('testID="org-goal-doc-load-error"')
-    && cardSrc.includes('testID="org-goal-doc-retry"')
-    && cardSrc.includes('editable={!editorDocLocked}')
-    && cardSrc.includes('disabled={editorDocLocked}'));
+    && paneSrc.includes('testID="org-goal-doc-loading"')
+    && paneSrc.includes('testID="org-goal-doc-load-error"')
+    && paneSrc.includes('testID="org-goal-doc-retry"')
+    && paneSrc.includes('editable={!editorDocLocked}')
+    && paneSrc.includes('disabled={editorDocLocked}')
+    && combinedSrc.includes('editorDocLocked'));
 }
 
 // 8. #94029 P1-2: Phone actual touch box >= 44x44 & wrap layout
 {
   const cardSrc = readFileSync(join(import.meta.dir, 'OrgGoalCard.tsx'), 'utf8');
-  const hasMin44 = /minHeight:\s*44/.test(cardSrc) && /minWidth:\s*44/.test(cardSrc);
+  const paneSrc = readFileSync(join(import.meta.dir, 'OrgGoalEditorPane.tsx'), 'utf8');
+  const combinedSrc = `${cardSrc}\n${paneSrc}`;
+  const hasMin44 = /minHeight:\s*44/.test(cardSrc) && /minWidth:\s*44/.test(cardSrc)
+    && /minHeight:\s*44/.test(paneSrc) && /minWidth:\s*44/.test(paneSrc);
   const touchButtons = [
     'org-goal-toggle-doc',
     'org-goal-edit-btn',
@@ -391,17 +400,18 @@ const cfgB: HubConfig = { serverUrl: 'https://hub-a.example', token: 'utok_b', n
     'org-goal-sync-mode-${m}',
   ];
   const allWiredTouch = touchButtons.every(id => {
-    const idx = cardSrc.indexOf(id);
+    const idx = combinedSrc.indexOf(id);
     if (idx < 0) return false;
-    const closeIdx = cardSrc.indexOf('</Pressable>', idx);
+    const closeIdx = combinedSrc.indexOf('</Pressable>', idx);
     if (closeIdx < 0) return false;
-    const snippet = cardSrc.slice(idx, closeIdx);
+    const snippet = combinedSrc.slice(idx, closeIdx);
     return snippet.includes('touchActionBtn') || snippet.includes('touchRowBtn');
   });
 
   ck('P1-2 手机态全部卡片与弹窗按钮实际容器盒尺寸 >= 44x44（非仅靠 hitSlop），支持换行不横溢',
     hasMin44
     && cardSrc.includes('useWindowDimensions')
+    && paneSrc.includes('useWindowDimensions')
     && cardSrc.includes('compact={isCompact}')
     && allWiredTouch);
 }
