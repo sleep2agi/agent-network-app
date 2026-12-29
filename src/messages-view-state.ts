@@ -1,3 +1,7 @@
+import type { HubMessage } from './api';
+import { stripDuplicateAliasPrefix } from './agent-row-model';
+import { plainTextForNotification } from './notify-text';
+
 // Messages 页视图状态选择(纯函数·可单测)。App战线① PR2(通信龙 08-13/18)。
 //
 // 🔴 三态必须分开,不能合成一种(通信龙 补充要求 2):
@@ -21,4 +25,33 @@ export function messagesViewState(
   if (!loaded) return 'loading';
   if (count > 0) return 'list';
   return lastLoadFailed ? 'failed' : 'empty';
+}
+
+export const MESSAGE_PAGE = 30;
+export const MESSAGE_LIMIT = 500; // GET /api/messages clamps the one-hour window.
+export type FeedFilter = 'team' | 'scheduled' | 'all';
+
+export const isScheduler = (alias?: string) => alias?.trim().toLowerCase() === 'scheduler';
+
+export function isScheduledMessage(row: HubMessage): boolean {
+  // Only the actual route identifies a scheduled exchange. A person may quote
+  // a scheduler header, and broadcasts should always stay with collaboration.
+  return row.type !== 'broadcast' && (isScheduler(row.from_alias) || isScheduler(row.to_alias));
+}
+
+export function messagePreview(row: HubMessage): string {
+  let body = row.content?.slice(0, 600).trim() ?? '';
+  if (isScheduler(row.from_alias)) body = body.replace(/^\[scheduled by agent\b[^\]]*\]\s*/i, '');
+  return plainTextForNotification(stripDuplicateAliasPrefix(body, row.from_alias), 160);
+}
+
+export function filterMessages(rows: readonly HubMessage[], filter: FeedFilter, search: string) {
+  const query = search.trim().toLowerCase();
+  const matches = query ? rows.filter(row =>
+    [row.from_alias, row.to_alias, row.content].some(value => value?.toLowerCase().includes(query))
+  ) : rows;
+  const scheduled = matches.filter(isScheduledMessage);
+  const counts = { all: matches.length, scheduled: scheduled.length, team: matches.length - scheduled.length };
+  const visible = filter === 'all' ? matches : filter === 'scheduled' ? scheduled : matches.filter(row => !isScheduledMessage(row));
+  return { counts, visible };
 }

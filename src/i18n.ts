@@ -10,7 +10,7 @@ const tables: TranslationTable = {
   'language.label': ['语言', 'Language'],
   'language.system': ['跟随系统', 'Follow system'],
   'nav.agents': ['Agent', 'Agents'],
-  'nav.messages': ['消息', 'Messages'],
+  'nav.messages': ['协作动态', 'Activity'],
   // 2026-11-15 管理员「移到一级啊」:组织与权限进桌面左侧一级栏。
   'nav.org': ['组织', 'Org'],
   'nav.studio': ['协同作战台', 'Studio'],

@@ -24,6 +24,10 @@ const fixture = () => {
     if (p === '/api/auth/me') return { ok: true, user: { user_id: 'u_me', username: 'tester', role: 'admin' }, current_network: NET, networks: [{ network_id: NET, network_name: '网络', member_role: 'owner' }] };
     if (p === '/api/dm/threads') return { ok: true, threads: [] };
     if (p === '/api/status') return { ok: true, sessions: [] };
+    if (p === '/api/messages' && u.search === '?limit=30') return { ok: true, messages: [
+      { id: 'hello', type: 'task', from_alias: '编辑', to_alias: '设计', content: '核对 **插画**' },
+      { id: 'check', type: 'reply', from_alias: '运维', to_alias: 'scheduler', content: '[运维] 巡检通过' },
+    ] };
     if (p === '/api/nodes') return { ok: true, nodes: [] };
     if (p === `/api/networks/${NET}/departments`) return { ok: true, departments: departments.map(d => ({ ...d, viewer_can: { manage: true, create_child: true }, member_count: 0 })), members: [] };
     if (p === `/api/networks/${NET}/humans`) return { ok: true, humans: [{ user_id: 'u_me', username: 'tester' }] };
@@ -56,6 +60,15 @@ const open = async (hidden) => {
   const { ctx, page, errors } = await open(null);
   const tabs = await railTabs(page);
   record('① 一级栏有「组织」,紧跟在「服务器」后面', tabs.indexOf('组织') > 0 && tabs.indexOf('组织') === tabs.indexOf('服务器') + 1, tabs);
+  const feed = page.getByTestId('desktop-rail-messages');
+  record('协作动态沿用原消息入口', await feed.getAttribute('aria-label') === '协作动态', tabs);
+  await feed.click();
+  await page.getByTestId('messages-row-hello').waitFor();
+  const scheduled = page.getByTestId('messages-row-check');
+  record('默认聚焦协作，定时回执单列', await scheduled.count() === 0);
+  await page.getByTestId('messages-filter-scheduled').click();
+  await scheduled.click();
+  record('展开定时回执时保留原文', await page.getByTestId('messages-original').innerText() === '[运维] 巡检通过');
   await page.getByRole('tab', { name: '组织', exact: true }).click();
   await page.locator('[data-testid="org-workspace"]').waitFor();
   await page.getByText('前端', { exact: true }).first().waitFor({ timeout: 8000 }).catch(() => {});
@@ -72,7 +85,8 @@ const open = async (hidden) => {
   const { ctx, page, errors } = await open(['org', 'messages', 'agents', 'settings']);
   const tabs = await railTabs(page);
   await page.screenshot({ path: `${OUT}/rail-hidden.png` });
-  record('② 关掉的「组织」「消息」不在一级栏', !tabs.includes('组织') && !tabs.includes('消息'), tabs);
+  record('② 隐藏组织和协作动态后不再显示入口', !tabs.includes('组织') &&
+    await page.getByTestId('desktop-rail-messages').count() === 0, tabs);
   record('② Agent 和设置关不掉', tabs.includes('Agent') || tabs.some(x => /Agent|会话/.test(x)), tabs);
   record('no page errors (hidden)', errors.length === 0, errors);
   await ctx.close();

@@ -218,7 +218,7 @@ const DESKTOP_TABS = [
   { key: 'agents', label: 'nav.agents', icon: 'people-outline', iconActive: 'people' },
   { key: 'tasks', label: 'nav.tasks', icon: 'list-outline', iconActive: 'list' },
   { key: 'scheduled', label: 'nav.scheduled', icon: 'time-outline', iconActive: 'time' },
-  { key: 'messages', label: 'nav.messages', icon: 'chatbubble-ellipses-outline', iconActive: 'chatbubble-ellipses' },
+  { key: 'messages', label: 'nav.messages', icon: 'newspaper-outline', iconActive: 'newspaper' },
   { key: 'server', label: 'nav.server', icon: 'server-outline', iconActive: 'server' },
   // 2026-11-15 管理员「移到一级啊」:组织与权限进一级栏,在 Hub 下面。设置 → 外观 →「左侧栏」可以关掉(rail-prefs.ts)。
   { key: 'org', label: 'nav.org', icon: 'git-network-outline', iconActive: 'git-network' },
