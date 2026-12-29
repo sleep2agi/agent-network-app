@@ -7,7 +7,8 @@ import { colors, onThemeChange, radius, spacing, type as typeScale, weight } fro
 import { useTranslation } from './i18n-react';
 import './i18n-call';
 import type { HubConfig } from './api';
-import { detectCallSwitchConflict, type GlobalCallSnapshot, type GlobalCallSwitchRequest } from './global-call-model';
+import { detectCallSwitchConflict, shouldShowFloatingCallPill, type GlobalCallSnapshot, type GlobalCallSwitchRequest } from './global-call-model';
+import FloatingCallPill from './FloatingCallPill';
 import * as callStore from './useAgentCall';
 
 export interface GlobalCallContextValue {
@@ -39,11 +40,15 @@ const snapshotSafe = (): GlobalCallSnapshot | null => callStore.getGlobalCallSna
 export function GlobalCallProvider({
   cfg,
   enabled = true,
+  currentRoute = { screen: 'other', alias: null },
+  topInset = 0,
   onOpenCallChat,
   children,
 }: {
   cfg: HubConfig | null;
   enabled?: boolean;
+  currentRoute?: { screen: string; alias?: string | null };
+  topInset?: number;
   onOpenCallChat: (alias: string, networkId?: string | null) => void;
   children: ReactNode;
 }) {
@@ -104,9 +109,20 @@ export function GlobalCallProvider({
     returnToCall,
   }), [activeCall, getConflict, requestSwitchCall, returnToCall]);
 
+  const showFloatingPill = enabled && !!activeCall && shouldShowFloatingCallPill(activeCall, currentRoute);
+
   return (
     <GlobalCallContext.Provider value={value}>
       {children}
+      {showFloatingPill && activeCall ? (
+        <FloatingCallPill
+          call={activeCall}
+          topInset={topInset}
+          onReturn={returnToCall}
+          onToggleMute={value.toggleMute}
+          onEnd={value.endCall}
+        />
+      ) : null}
       {pendingSwitch ? (
         <DialogFrame
           testID="global-call-switch-dialog"

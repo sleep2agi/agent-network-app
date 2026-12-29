@@ -1238,10 +1238,12 @@ function AppRoot() {
     setScreen({ name: 'chat', alias: callAlias, networkId: callNetworkId ?? cfg?.networkId });
   };
   const globalCallEnabled = !!cfg && !settingsWindow && !dedicatedChatWindow;
+  const globalCallRoute = { screen: screen.name, alias: screen.name === 'chat' ? screen.alias : null };
+  const globalCallTopInset = Math.max(insets.top, rootInset.paddingTop);
 
   if (desktop && cfg && screen.name !== 'login') {
     return (
-      <GlobalCallProvider cfg={cfg} enabled={globalCallEnabled} onOpenCallChat={openGlobalCallChat}>
+      <GlobalCallProvider cfg={cfg} enabled={globalCallEnabled} currentRoute={globalCallRoute} topInset={globalCallTopInset} onOpenCallChat={openGlobalCallChat}>
       {/* 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。 */}
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
@@ -1256,7 +1258,7 @@ function AppRoot() {
   }
 
   return (
-    <GlobalCallProvider cfg={cfg} enabled={globalCallEnabled} onOpenCallChat={openGlobalCallChat}>
+    <GlobalCallProvider cfg={cfg} enabled={globalCallEnabled} currentRoute={globalCallRoute} topInset={globalCallTopInset} onOpenCallChat={openGlobalCallChat}>
     <StudioAppearance.Provider value={studioPalette}>
     <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, mobileStudioActive ? { backgroundColor: studioPalette.shellBg } : mobileGlowActive() && { backgroundColor: 'transparent' }]}>
       <StatusBar

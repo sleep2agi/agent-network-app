@@ -221,9 +221,15 @@ registerTranslations({
   'call.vision.localSent': ['已本机零上云直传画面，正在处理…', 'Snapshot sent directly via local IPC (zero cloud). Working…'],
   'call.vision.localBadge': ['本机零上云直连', 'Zero-cloud Local IPC'],
   'call.vision.attachedSnapshot': ['已附带当前画面快照', 'Snapshot attached'],
-  // #6997 — 全局语音通话跨会话切换确认
+  // #6997 — 全局语音通话跨会话切换确认 & 悬浮通话球
   'call.switch.title': ['切换语音通话', 'Switch voice call'],
   'call.switch.body': ['正在与「{current}」通话中，是否挂断并切换到「{target}」？', 'You are on a call with {current}. Hang up and switch to {target}?'],
   'call.switch.keep': ['继续当前通话', 'Keep current call'],
   'call.switch.confirm': ['挂断并切换', 'Hang up & switch'],
+  'call.floating.live': ['通话中', 'In call'],
+  'call.floating.muted': ['已静音', 'Muted'],
+  'call.floating.speaking': ['说话中', 'Speaking'],
+  'call.floating.thinking': ['思考中', 'Thinking'],
+  'call.floating.return': ['返回与 {name} 的通话', 'Return to call with {name}'],
+  'call.floating.dragHint': ['可拖动调整位置', 'Drag to reposition'],
 });
