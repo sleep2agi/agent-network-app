@@ -53,7 +53,7 @@ function Status({ hub, testID }: { hub: HubStorageConfigState; testID?: string }
   );
 }
 
-type EntryProps = { cfg: HubConfig; placement: 'nav' | 'daemon' | 'mobile' | 'server' | 'settings' };
+type EntryProps = { cfg: HubConfig; placement: 'nav' | 'daemon' | 'mobile' | 'server' | 'settings' | 'features' };
 
 /** All launchers open the same server editor. Losing permission also unmounts the private draft. */
 export function HubStorageEntry(props: EntryProps) {
@@ -68,7 +68,9 @@ function StorageLauncher({ cfg, placement, hub }: EntryProps & { hub: HubStorage
   const title = tr('hubStorage.title');
   const trigger = { testID: placement + '-storage-entry', onPress: () => setOpenedFor(cfg) };
   return <>
-    {placement === 'settings' ? (
+    {placement === 'features' ? (
+      <SettingsRow {...trigger} label={tr('hubStorage.fileRelay')} icon="cloud-upload-outline" />
+    ) : placement === 'settings' ? (
       <SettingsGroup>
         <SettingsRow {...trigger} label={title} icon="cloud-upload-outline" value={tr('nav.server')} />
       </SettingsGroup>

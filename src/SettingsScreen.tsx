@@ -620,8 +620,8 @@ export default function SettingsScreen({
           ③ 每个分类一个图标色(PHONE_ICON_COLOR),外观行右侧显示当前偏好;
           ④ 「切换账号 / 退出登录」合成最下面一组两行:切换 = 主色,退出 = 红色,退出照旧先弹确认。 */}
       {(() => {
-        const groups = phoneSettingsGroups(filtered);
-        const accountCat = groups.flatMap(g => g.rows).find(c => c.key === 'account');
+        const groups = phoneSettingsGroups(filtered, platform);
+        const accountCat = filtered.find(c => c.key === 'account');
         const serverRow = onOpenServer ? (
           <SettingsRow
             testID={`settings-row-${PHONE_SETTINGS_SERVER_ENTRY.key}`}
@@ -696,7 +696,9 @@ export default function SettingsScreen({
               if (!rows.length) return null;
               return (
                 <SettingsGroup key={group.title ?? `g${gi}`} title={group.title ? settingsText(group.title) : undefined} testID={`settings-group-${gi}`}>
-                  {rows.map(cat => (
+                  {rows.map(cat => cat.key === 'storage' ? (
+                    <HubStorageEntry key={cat.key} cfg={cfg} placement="features" />
+                  ) : (
                     <SettingsRow
                       key={cat.key}
                       testID={`settings-row-${cat.key}`}

@@ -324,15 +324,24 @@ export const PHONE_ICON_COLOR: Partial<Record<SettingsCategoryKey | 'server', st
 export const PHONE_ROW_LABEL: Partial<Record<SettingsCategoryKey, string>> = { about: '关于 ANet' };
 export const phoneRowLabel = (cat: Pick<SettingsCategory, 'key' | 'label'>): string => PHONE_ROW_LABEL[cat.key] ?? cat.label;
 
+type PhoneSettingsRow = Pick<SettingsCategory, 'key' | 'label'> | { readonly key: 'storage' };
+
 /**
  * 按当前可见的分类(filterSettings 的结果:已按平台与本地 Hub 是否存在筛过)排出手机分组;
  * 本平台没有的分类不出行,整组都没有就连标题一起不出。
  */
-export function phoneSettingsGroups(available: readonly Pick<SettingsCategory, 'key' | 'label'>[]): { title: string | null; rows: Pick<SettingsCategory, 'key' | 'label'>[] }[] {
+export function phoneSettingsGroups(available: readonly SettingsCategory[], platform?: SettingsPlatform) {
   const byKey = new Map(available.map((c) => [c.key, c] as const));
-  const out: { title: string | null; rows: Pick<SettingsCategory, 'key' | 'label'>[] }[] = [];
+  const relay = platform !== 'desktop' && byKey.get('account')?.rows.some(row => row.key === 'storage');
+  const out: { title: string | null; rows: PhoneSettingsRow[] }[] = [];
   for (const g of PHONE_SETTINGS_GROUPS) {
-    const rows = g.keys.map((k) => byKey.get(k)).filter((c): c is Pick<SettingsCategory, 'key' | 'label'> => !!c);
+    const rows: PhoneSettingsRow[] = [];
+    for (const key of g.keys) {
+      const category = byKey.get(key);
+      if (category) rows.push(category);
+      // 语音仅是排序位置，手机网页没有语音行时仍可单独展示中转。
+      if (key === 'voice' && relay) rows.push({ key: 'storage' });
+    }
     if (rows.length) out.push({ title: g.title, rows });
   }
   return out;

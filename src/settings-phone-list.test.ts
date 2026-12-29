@@ -48,6 +48,20 @@ const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').r
   ck('网页仍有 通用 与 帮助与关于', web.some((g) => g.title === '通用') && web.some((g) => g.title === '帮助与关于'));
 }
 
+// 文件中转是手机快捷入口，授权取自筛选后的账号存储行，和语音权限无关。
+{
+  const features = (os: 'ios' | 'android' | 'web' | 'desktop', storage?: boolean, voice?: boolean) =>
+    phoneSettingsGroups(filterSettings('', { storage, voice }, undefined, os), os)
+      .find(g => g.title === '功能')?.rows.map(r => r.key).join(',');
+  for (const os of ['ios', 'android'] as const) {
+    ck(`${os} 管理员的文件中转紧跟语音输入`, features(os, true) === 'voice,storage');
+    ck(`${os} 成员或尚未授权时隐藏文件中转`, features(os, false) === 'voice' && features(os) === 'voice');
+  }
+  ck('手机网页没有语音权限也能单独管理文件中转', features('web', true, false) === 'storage');
+  ck('手机网页只有语音管理权限时不显示文件中转', features('web', false, true) === 'voice');
+  ck('桌面窄窗保持原来的功能列表', features('desktop', true) === 'voice,shortcuts');
+}
+
 // —— 子页记忆 ——
 {
   resetSettingsViewMemory();

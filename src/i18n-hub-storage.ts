@@ -4,6 +4,7 @@ import { registerTranslations } from './i18n';
 // Note: avoid directional words like 下面/below in footer strings (settings-redesign guard).
 registerTranslations({
   'hubStorage.title': ['文件存储中转', 'File storage relay'],
+  'hubStorage.fileRelay': ['文件中转', 'File Relay'],
   'hubStorage.hubManagedSummary': ['{target} · 单文件上限 {mb} MB。自定义后仅替换当前网络的存储。', '{target} · Up to {mb} MB per file. Custom settings apply only to this network.'],
   'hubStorage.hubManagedFooter': ['当前网络使用 Hub 平台托管的私有外部存储（按网络目录隔离，鉴权直传不占 Hub 带宽）。如需换用独立存储桶，可随时填写自定义覆盖。', 'This network uses Hub-managed private external storage (per-network isolation, authenticated direct transfer). Override with custom credentials anytime if needed.'],
   'hubStorage.customizeShowPhone': ['为当前网络自定义存储', 'Customize storage for this network'],
