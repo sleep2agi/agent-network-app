@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.829:",
+  "- **Codex 切换失败提示（#7028）**：当节点拒绝更改模型或思考程度时，客户端会显示 Hub 返回的原因。提示会遮盖敏感内容，并截短过长的错误信息。",
+  "- **Codex settings (#7028)**: If a node rejects a change to the model or reasoning effort, the app now shows the reason reported by the Hub, with sensitive details redacted and long messages shortened.",
+  "- **多网络节点（#7031）**：打开非默认网络中的节点时，详情、密钥和规则页现在使用该节点所属的网络，避免误报需要升级，并恢复「从密钥库授权」。",
+  "- **Nodes on other networks (#7031)**: Node details, keys and rules now use the node’s own network rather than your default network. This fixes incorrect upgrade prompts and restores authorization from the vault.",
+  "",
   "What's new in 0.2.828:",
   "- **切回上次会话（#7016）**：每个账号分别记住上次打开的会话。快速连续切换时仍恢复当前账号的会话；跨 Hub 切换时，不再误弹上一个 Hub 的置顶提示或显示其 UUID。",
   "- **Resume a conversation (#7016)**: Switch back to an account to pick up its last conversation, even after switching accounts several times in quick succession. Switching hubs no longer shows the previous hub’s pin banner or UUID.",
@@ -3585,6 +3591,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.828": "2026-12-30T07:25:27Z",
   "0.2.827": "2026-12-30T05:30:21Z",
   "0.2.826": "2026-12-29T14:18:17Z",
   "0.2.825": "2026-12-29T12:50:39Z",

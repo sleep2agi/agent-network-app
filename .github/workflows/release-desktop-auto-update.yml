@@ -647,6 +647,12 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.829:
+            - **Codex 切换失败提示（#7028）**：当节点拒绝更改模型或思考程度时，客户端会显示 Hub 返回的原因。提示会遮盖敏感内容，并截短过长的错误信息。
+            - **Codex settings (#7028)**: If a node rejects a change to the model or reasoning effort, the app now shows the reason reported by the Hub, with sensitive details redacted and long messages shortened.
+            - **多网络节点（#7031）**：打开非默认网络中的节点时，详情、密钥和规则页现在使用该节点所属的网络，避免误报需要升级，并恢复「从密钥库授权」。
+            - **Nodes on other networks (#7031)**: Node details, keys and rules now use the node’s own network rather than your default network. This fixes incorrect upgrade prompts and restores authorization from the vault.
+
             What's new in 0.2.828:
             - **切回上次会话（#7016）**：每个账号分别记住上次打开的会话。快速连续切换时仍恢复当前账号的会话；跨 Hub 切换时，不再误弹上一个 Hub 的置顶提示或显示其 UUID。
             - **Resume a conversation (#7016)**: Switch back to an account to pick up its last conversation, even after switching accounts several times in quick succession. Switching hubs no longer shows the previous hub’s pin banner or UUID.
@@ -2070,16 +2076,6 @@ jobs:
 
             What's new in 0.2.560:
             - 手机「组织」页：顶部可以搜索 Agent、部门或负责人；首屏只列一级部门，点进去再看子部门和成员；有 Agent 阻塞或出错时，顶部出现「需要关注」，点开就能直接处理。
-
-            What's new in 0.2.559:
-            - 手机上的「架构图」不再是缩小的桌面海报：顶部一行四个数（Agent / 部门 / 运行中 / 负责人），每个部门一张整宽卡片，子部门收在卡片里，点卡片往下钻。
-
-            What's new in 0.2.558:
-            - 手机「组织」页重新排版：顶部一张「架构图」卡片，顺带显示部门、Agent 和运行中的总数；每个部门一行，显示几位成员的头像和「N 个 Agent · M 个运行中」；「未归属」单独一组；说明文字收成底部一行。
-
-            What's new in 0.2.557:
-            - 头像状态动效：Agent 工作中时头像外圈有一段弧线慢慢转；阻塞或出错时外圈琥珀色 / 红色呼吸闪烁；空闲时不动。在 Agent 列表和聊天页顶部都有，系统开了「减少动态效果」时只显示静止的圈。
-            - 本机 daemon 升级到运行时 2.5.0-preview.210 + CLI 2.3.0-preview.242：创建或克隆节点时不再改写你自己的 .anet/config.json（用户目录下）；已经装过的，在「选服务器」的本机卡片里点一次「重新注册并启动本机 daemon」就会升级到新版本。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
