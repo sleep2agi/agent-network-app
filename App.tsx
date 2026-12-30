@@ -135,7 +135,7 @@ import OrgGoalEditorWindow from './src/OrgGoalEditorWindow';
 import { readOrgWorkspaceWindow } from './src/org-workspace-window';
 import OrgWorkspaceWindow from './src/OrgWorkspaceWindow';
 import { GlobalCallProvider } from './src/GlobalCallHost';
-import { otherProfilePins, loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, savePinnedChats } from './src/desktop-chat-menu';
+import { loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, sameHubOtherProfilePins, savePinnedChats, type PinCarryCandidate } from './src/desktop-chat-menu';
 import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, SETTINGS_WINDOW_LABEL, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, sameSessionSnapshot, settingsCategoryFromQuery, shouldApplySessionEvent, type SessionChangedPayload } from './src/desktop-settings-window';
 import { loadChatPins, saveChatPins, togglePinned } from './src/chat-pins';
 import { ROW_MENU_EMPTY_HINT } from './src/agent-row-menu';
@@ -169,6 +169,7 @@ import { comboChips, comboFromEvent, shortcutAction, shortcutForCombo } from './
 import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive, subscribeShortcuts } from './src/shortcuts-store';
 import AccountSwitcher, { accountAvatarTone, accountLabel } from './src/AccountSwitcher';
 import { accountMruSnapshot, hydrateAccountMru, pickQuickSwitchTarget, recordAccountUsed } from './src/account-mru';
+import { forgetAccountLastChat, hydrateAccountLastChats, recallAccountLastChatScreen, rememberAccountLastChat } from './src/account-last-chat';
 import {
   installWindowFullscreenListeners,
   isWindowFullscreenSupported,
@@ -593,7 +594,7 @@ function AppRoot() {
   const [accountSwitcherOpen, setAccountSwitcherOpen] = useState(false);
   const [switcherProfiles, setSwitcherProfiles] = useState<HubProfile[]>([]);
   const [accountSwitchToast, setAccountSwitchToast] = useState<string | null>(null);
-  useEffect(() => { void hydrateAccountMru(); }, []);
+  useEffect(() => { void hydrateAccountMru(); void hydrateAccountLastChats(); }, []);
   useEffect(() => {
     const id = sessionIdOf(cfg);
     if (id) recordAccountUsed(id);
@@ -602,6 +603,13 @@ function AppRoot() {
     void listHubProfiles().then(reg => { if (live) setSwitcherProfiles(reg.profiles); }).catch(() => {});
     return () => { live = false; };
   }, [cfg]);
+  useEffect(() => {
+    const id = sessionIdOf(cfg);
+    if (!cfg || !id) return;
+    if (screen.name === 'chat' || screen.name === 'dm' || screen.name === 'group') {
+      rememberAccountLastChat(id, cfg, screen);
+    }
+  }, [cfg, screen]);
   useEffect(() => {
     if (!accountSwitchToast) return;
     const id = setTimeout(() => setAccountSwitchToast(null), 2200);
@@ -838,7 +846,10 @@ function AppRoot() {
     setCfg(next);
     setShowRemoteLogin(false);
     setReauthProfile(null);
-    if (resetScreen) setScreen(next ? { name: 'agents' } : { name: 'login' });
+    if (resetScreen) {
+      const restored = next ? recallAccountLastChatScreen(sessionIdOf(next), next) : null;
+      setScreen(next ? ((restored ?? { name: 'agents' }) as Screen) : { name: 'login' });
+    }
     else if (!next) setScreen({ name: 'login' });
   };
   useEffect(() => {
@@ -909,6 +920,7 @@ function AppRoot() {
   };
 
   const removeActiveProfile = async () => {
+    forgetAccountLastChat(sessionIdOf(cfg));
     clearChatConversationCache(cfg?.profileId, cfg?.serverUrl);
     clearConditionalReads();
     clearSwrMemoryCaches();
@@ -948,7 +960,10 @@ function AppRoot() {
     await hydrateProfileLocalState(next);
     setCfg(next);
     revalidateNetworkId(next);
-    if (!stay) setScreen({ name: 'agents' });
+    if (!stay) {
+      const restored = recallAccountLastChatScreen(sessionIdOf(next), next);
+      setScreen((restored ?? { name: 'agents' }) as Screen);
+    }
     prefetchStatus(next);
     if (settingsWindow || (trayWindow && !initialWorkspaceProfile)) {
       await notifySessionChanged(settingsWindow ? SETTINGS_WINDOW_LABEL : 'main');
@@ -1885,16 +1900,20 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
 
   const [pinnedAliases, setPinnedAliases] = useState(() => loadPinnedChats(cfg.profileId));
   useEffect(() => setPinnedAliases(loadPinnedChats(cfg.profileId)), [cfg.profileId]);
-  // 当前 profile 一条置顶都没有、但别的 profile 有 ⇒ 提示「要不要沿用」。
-  // 只提示一次(用户点了任一按钮就记下),避免每次启动都打扰。
-  const [pinCarry, setPinCarry] = useState<{ profileId: string | null; aliases: string[] } | null>(null);
+  // 当前 profile 一条置顶都没有、且同一 Hub 的其他已保存账号有置顶 ⇒ 提示「要不要沿用」。
+  // 跨不同 Hub 不弹横幅，展示可读账号标签，绝不暴露原始 profileId UUID。
+  const [pinCarry, setPinCarry] = useState<PinCarryCandidate | null>(null);
   useEffect(() => {
     if (pinnedAliases.length) { setPinCarry(null); return; }
-    const other = otherProfilePins(cfg.profileId);
-    if (!other) return;
-    if (globalThis.localStorage?.getItem(PIN_CARRY_DISMISSED) === `${cfg.profileId ?? ''}|${other.profileId ?? ''}`) return;
+    const curId = sessionIdOf(cfg) ?? cfg.profileId ?? '';
+    const dismissed = globalThis.localStorage?.getItem(PIN_CARRY_DISMISSED) ?? '';
+    const other = sameHubOtherProfilePins(
+      { profileId: curId, serverUrl: cfg.serverUrl },
+      accountProfiles,
+      sourceId => dismissed === `${cfg.profileId ?? ''}|${sourceId}`,
+    );
     setPinCarry(other);
-  }, [cfg.profileId, pinnedAliases.length]);
+  }, [cfg.profileId, cfg.serverUrl, pinnedAliases.length, accountProfiles]);
   const togglePin = (alias: string) => setPinnedAliases(current => {
     const next = current.includes(alias) ? current.filter(item => item !== alias) : [alias, ...current];
     savePinnedChats(next, cfg.profileId);
@@ -2235,21 +2254,21 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
         {pinCarry ? (
           <View testID="pin-carry-banner" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.subtleFill }}>
             <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 12 }} numberOfLines={2}>
-              上次在 {pinCarry.profileId ?? '另一个账号'} 下置顶了 {pinCarry.aliases.length} 个会话，要沿用到当前账号吗？
+              {t('accounts.pinCarryPrompt', { name: accountLabel(pinCarry.sourceProfile, accountProfiles), count: String(pinCarry.aliases.length) })}
             </Text>
             <Pressable accessibilityRole="button" testID="pin-carry-accept" onPress={() => {
               savePinnedChats([...pinCarry.aliases, ...pinnedAliases], cfg.profileId);
               setPinnedAliases(loadPinnedChats(cfg.profileId));
-              globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId ?? ''}`);
+              globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId}`);
               setPinCarry(null);
             }} style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-              <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>沿用</Text>
+              <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>{t('accounts.pinCarryAccept')}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" testID="pin-carry-dismiss" onPress={() => {
-              globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId ?? ''}`);
+              globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId}`);
               setPinCarry(null);
             }} style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-              <Text style={{ color: colors.textMuted, fontSize: 12 }}>忽略</Text>
+              <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('accounts.pinCarryDismiss')}</Text>
             </Pressable>
           </View>
         ) : null}
