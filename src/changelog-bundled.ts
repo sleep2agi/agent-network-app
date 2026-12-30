@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.827:",
+  "- **切换账号（#7015 / #2574）**：从主界面打开账号列表，最近使用的账号排在前面。支持键盘导航，以及 `⌘⇧A` 和 `⌘⇧]` 快捷键。",
+  "- **Account switching (#7015 / #2574)**: Open the account list from the main screen. Recently used accounts appear first. Navigate with the keyboard or use the `⌘⇧A` and `⌘⇧]` shortcuts.",
+  "- **Android 发布校验（#2573）**：从镜像核验 APK 时允许更长的下载时间，传输意外中断后会重试。",
+  "- **Android release verification (#2573)**: APK mirror checks allow more time for downloads and retry interrupted transfers.",
+  "",
   "What's new in 0.2.826:",
   "- **组织工作区（#2567）**：桌面端可将组织工作区打开为独立原生窗口。",
   "- **服务器数据（#2568）**：服务器设置新增 Hub 数据导出与分两步确认的导入入口。",
@@ -3573,6 +3579,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.826": "2026-12-29T14:18:17Z",
   "0.2.825": "2026-12-29T12:50:39Z",
   "0.2.824": "2026-12-29T02:53:04Z",
   "0.2.822": "2026-12-28T18:43:37Z",
