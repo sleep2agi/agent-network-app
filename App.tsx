@@ -26,8 +26,10 @@ import { HARMONY_INSETS_EVENT, installHarmonyBackHandlerShim, installHarmonyClip
 if (Platform.OS === 'web') installHarmonyBackHandlerShim(BackHandler);
 import { mainWindowTopPadding, rootDirectContentInsets, rootSafeAreaEdges } from './src/modal-safe-area';
 import { purgeLegacyAttachmentCache } from './src/AuthedThumb';
-import { prefetchStatus, login, fetchHubNodes, fetchNetworkId, setNetworkIdPersister, HubConfig, type Session } from './src/api';
+import { fetchStatus, prefetchStatus, login, fetchHubNodes, fetchNetworkId, setNetworkIdPersister, HubConfig, type Session } from './src/api';
 import { fetchAuthMe, registerHubAccount } from './src/user-admin-api';
+import { fetchHumans } from './src/human-dm-api';
+import { fetchConversationThreads } from './src/group-chat-api';
 import { loadModelDisplayPrefs, watchModelDisplayPrefs } from './src/model-display-prefs';
 import { clientLabelForLogin } from './src/login-sessions';
 import { isWindowsTauriShell, popoutChatChrome, tauriShellPlatform } from './src/window-shell';
@@ -135,7 +137,7 @@ import OrgGoalEditorWindow from './src/OrgGoalEditorWindow';
 import { readOrgWorkspaceWindow } from './src/org-workspace-window';
 import OrgWorkspaceWindow from './src/OrgWorkspaceWindow';
 import { GlobalCallProvider } from './src/GlobalCallHost';
-import { loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, sameHubOtherProfilePins, savePinnedChats, type PinCarryCandidate } from './src/desktop-chat-menu';
+import { formatPinCarrySourceLabel, loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, sameHubOtherProfilePins, savePinnedChats, type AccountSwitchOrigin, type PinCarryCandidate } from './src/desktop-chat-menu';
 import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, SETTINGS_WINDOW_LABEL, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, sameSessionSnapshot, settingsCategoryFromQuery, shouldApplySessionEvent, type SessionChangedPayload } from './src/desktop-settings-window';
 import { loadChatPins, saveChatPins, togglePinned } from './src/chat-pins';
 import { ROW_MENU_EMPTY_HINT } from './src/agent-row-menu';
@@ -169,7 +171,7 @@ import { comboChips, comboFromEvent, shortcutAction, shortcutForCombo } from './
 import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive, subscribeShortcuts } from './src/shortcuts-store';
 import AccountSwitcher, { accountAvatarTone, accountLabel } from './src/AccountSwitcher';
 import { accountMruSnapshot, hydrateAccountMru, pickQuickSwitchTarget, recordAccountUsed } from './src/account-mru';
-import { forgetAccountLastChat, hydrateAccountLastChats, recallAccountLastChatScreen, rememberAccountLastChat } from './src/account-last-chat';
+import { forgetAccountLastChat, hydrateAccountLastChats, isAccountChatTargetAccessible, isSameAccountChatScreen, recallAccountLastChatScreen, rememberAccountLastChat, type AccountChatAccessibility, type AccountChatScreen } from './src/account-last-chat';
 import {
   installWindowFullscreenListeners,
   isWindowFullscreenSupported,
@@ -594,6 +596,8 @@ function AppRoot() {
   const [accountSwitcherOpen, setAccountSwitcherOpen] = useState(false);
   const [switcherProfiles, setSwitcherProfiles] = useState<HubProfile[]>([]);
   const [accountSwitchToast, setAccountSwitchToast] = useState<string | null>(null);
+  const [lastAccountSwitch, setLastAccountSwitch] = useState<AccountSwitchOrigin | null>(null);
+  const accountRestoreGenRef = useRef(0);
   useEffect(() => { void hydrateAccountMru(); void hydrateAccountLastChats(); }, []);
   useEffect(() => {
     const id = sessionIdOf(cfg);
@@ -836,9 +840,46 @@ function AppRoot() {
   const cfgRef = useRef<HubConfig | null>(cfg);
   cfgRef.current = cfg;
   const reloadMainSession = useRef<(resetScreen?: boolean) => Promise<void>>(async () => {});
+  const verifyRestoredAccountChat = (gen: number, targetProfileId: string, targetCfg: HubConfig, restored: AccountChatScreen) => {
+    void (async () => {
+      const me = await fetchAuthMe(targetCfg).catch(() => null);
+      const access: AccountChatAccessibility = {
+        accessibleNetworkIds: Array.isArray(me?.networks)
+          ? me.networks.map(n => n.network_id).filter((id): id is string => Boolean(id))
+          : undefined,
+      };
+      if (restored.name === 'chat') {
+        const st = await fetchStatus(targetCfg).catch(() => null);
+        if (Array.isArray(st?.sessions)) {
+          access.chatTargets = st.sessions.map(s => ({ alias: s.alias, networkId: s.network_id ?? null }));
+        }
+      } else if (restored.name === 'dm' && targetCfg.networkId) {
+        const humans = await fetchHumans(targetCfg, targetCfg.networkId).catch(() => null);
+        if (Array.isArray(humans)) access.dmUserIds = humans.map(h => h.user_id);
+      } else if (restored.name === 'group' && targetCfg.networkId) {
+        const threads = await fetchConversationThreads(targetCfg, targetCfg.networkId).catch(() => null);
+        if (threads) access.groupIds = Array.isArray(threads.groupThreads) ? threads.groupThreads.map(g => g.group_id) : [];
+      }
+      if (accountRestoreGenRef.current !== gen || sessionIdOf(cfgRef.current) !== targetProfileId) return;
+      if (!isAccountChatTargetAccessible(restored, targetCfg, access)) {
+        forgetAccountLastChat(targetProfileId);
+        setScreen(curr => (isSameAccountChatScreen(curr, restored) ? { name: 'agents' } : curr));
+      }
+    })();
+  };
+
   reloadMainSession.current = async (resetScreen = true) => {
     const next = await loadConfig();
     if (sameSessionSnapshot(cfgRef.current, next)) return;
+    const gen = ++accountRestoreGenRef.current;
+    const prevCfg = cfgRef.current;
+    const prevId = sessionIdOf(prevCfg);
+    const nextId = sessionIdOf(next);
+    if (prevCfg && next && prevId && nextId && prevId !== nextId) {
+      setLastAccountSwitch({ fromProfileId: prevId, fromServerUrl: prevCfg.serverUrl, toProfileId: nextId, toServerUrl: next.serverUrl });
+    } else if (!next) {
+      setLastAccountSwitch(null);
+    }
     clearConditionalReads();
     clearSwrMemoryCaches();
     clearWarmResumeState();
@@ -847,8 +888,9 @@ function AppRoot() {
     setShowRemoteLogin(false);
     setReauthProfile(null);
     if (resetScreen) {
-      const restored = next ? recallAccountLastChatScreen(sessionIdOf(next), next) : null;
+      const restored = next && nextId ? recallAccountLastChatScreen(nextId, next) : null;
       setScreen(next ? ((restored ?? { name: 'agents' }) as Screen) : { name: 'login' });
+      if (next && nextId && restored) verifyRestoredAccountChat(gen, nextId, next, restored);
     }
     else if (!next) setScreen({ name: 'login' });
   };
@@ -920,6 +962,8 @@ function AppRoot() {
   };
 
   const removeActiveProfile = async () => {
+    accountRestoreGenRef.current += 1;
+    setLastAccountSwitch(null);
     forgetAccountLastChat(sessionIdOf(cfg));
     clearChatConversationCache(cfg?.profileId, cfg?.serverUrl);
     clearConditionalReads();
@@ -953,16 +997,24 @@ function AppRoot() {
     // Local workspace:先启动本地 Hub(钥匙串凭据丢了会在这里自动恢复),再切 profile。
     // 工作区窗口里切账号只换这个窗口,不改主窗口的「当前账号」。
     // #467:条件 GET 记着的正文按账号分开,换账号时仍整个清掉(conditional-get.ts)。
+    const gen = ++accountRestoreGenRef.current;
+    const prevCfg = cfgRef.current;
     clearConditionalReads();
     clearSwrMemoryCaches();
     clearWarmResumeState();
     const next = await activateHubProfile(profileId, { isDesktop: () => tauriDesktop, startLocalHub, switchHubProfile: initialWorkspaceProfile ? loadHubProfile : switchHubProfile });
+    const prevId = sessionIdOf(prevCfg);
+    const nextId = sessionIdOf(next);
+    if (prevCfg && prevId && nextId && prevId !== nextId) {
+      setLastAccountSwitch({ fromProfileId: prevId, fromServerUrl: prevCfg.serverUrl, toProfileId: nextId, toServerUrl: next.serverUrl });
+    }
     await hydrateProfileLocalState(next);
     setCfg(next);
     revalidateNetworkId(next);
     if (!stay) {
-      const restored = recallAccountLastChatScreen(sessionIdOf(next), next);
+      const restored = nextId ? recallAccountLastChatScreen(nextId, next) : null;
       setScreen((restored ?? { name: 'agents' }) as Screen);
+      if (nextId && restored) verifyRestoredAccountChat(gen, nextId, next, restored);
     }
     prefetchStatus(next);
     if (settingsWindow || (trayWindow && !initialWorkspaceProfile)) {
@@ -973,6 +1025,7 @@ function AppRoot() {
   const reloadEditedProfile = (profileId: string) => activateProfile(profileId, true);
 
   const requestProfileReauth = (profile: Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'>) => {
+    accountRestoreGenRef.current += 1;
     clearChatConversationCache(profile.profileId, profile.serverUrl);
     clearConditionalReads();
     clearSwrMemoryCaches();
@@ -1320,7 +1373,7 @@ function AppRoot() {
       {/* 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。 */}
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
-        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} onToggleAccountSwitcher={() => { void toggleAccountSwitcher(); }} onQuickSwitchAccount={() => { void quickSwitchPreviousAccount(); }} accountSwitchToast={accountSwitchToast} accountProfiles={switcherProfiles} />
+        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} onToggleAccountSwitcher={() => { void toggleAccountSwitcher(); }} onQuickSwitchAccount={() => { void quickSwitchPreviousAccount(); }} accountSwitchToast={accountSwitchToast} accountProfiles={switcherProfiles} lastAccountSwitch={lastAccountSwitch} />
         <AccountSwitcher
           visible={accountSwitcherOpen}
           variant="dialog"
@@ -1862,7 +1915,7 @@ const makeBootStyles = () => StyleSheet.create({
 let bootStyles = makeBootStyles();
 onThemeChange(() => { bootStyles = makeBootStyles(); });
 
-function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure, onToggleAccountSwitcher, onQuickSwitchAccount, accountSwitchToast, accountProfiles }: {
+function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure, onToggleAccountSwitcher, onQuickSwitchAccount, accountSwitchToast, accountProfiles, lastAccountSwitch }: {
   cfg: HubConfig;
   screen: Screen;
   setScreen: (screen: Screen) => void;
@@ -1882,6 +1935,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   onQuickSwitchAccount: () => void;
   accountSwitchToast?: string | null;
   accountProfiles?: readonly Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'>[];
+  lastAccountSwitch?: AccountSwitchOrigin | null;
 }) {
   const { t } = useTranslation();
   // AppRoot is keyed by theme, so this component remounts after every theme
@@ -1900,8 +1954,8 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
 
   const [pinnedAliases, setPinnedAliases] = useState(() => loadPinnedChats(cfg.profileId));
   useEffect(() => setPinnedAliases(loadPinnedChats(cfg.profileId)), [cfg.profileId]);
-  // 当前 profile 一条置顶都没有、且同一 Hub 的其他已保存账号有置顶 ⇒ 提示「要不要沿用」。
-  // 跨不同 Hub 不弹横幅，展示可读账号标签，绝不暴露原始 profileId UUID。
+  // 当前 profile 一条置顶都没有、且绑定本次切换来源为同一 Hub 的上一个账号有置顶 ⇒ 提示「要不要沿用」。
+  // 跨不同 Hub（即使目标 Hub 另存第三账号有置顶）不弹横幅，展示可读账号标签，绝不暴露原始 profileId UUID。
   const [pinCarry, setPinCarry] = useState<PinCarryCandidate | null>(null);
   useEffect(() => {
     if (pinnedAliases.length) { setPinCarry(null); return; }
@@ -1911,9 +1965,10 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
       { profileId: curId, serverUrl: cfg.serverUrl },
       accountProfiles,
       sourceId => dismissed === `${cfg.profileId ?? ''}|${sourceId}`,
+      lastAccountSwitch,
     );
     setPinCarry(other);
-  }, [cfg.profileId, cfg.serverUrl, pinnedAliases.length, accountProfiles]);
+  }, [cfg.profileId, cfg.serverUrl, pinnedAliases.length, accountProfiles, lastAccountSwitch]);
   const togglePin = (alias: string) => setPinnedAliases(current => {
     const next = current.includes(alias) ? current.filter(item => item !== alias) : [alias, ...current];
     savePinnedChats(next, cfg.profileId);
@@ -2251,27 +2306,35 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
       )}
       <GlassContent style={desktopStyles.content}>
         {/* #653 弱密码横幅:右侧内容栏顶上;点了打开设置窗口的「修改密码」(没有桌面壳时嵌在主窗口)。 */}
-        {pinCarry ? (
-          <View testID="pin-carry-banner" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.subtleFill }}>
-            <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 12 }} numberOfLines={2}>
-              {t('accounts.pinCarryPrompt', { name: accountLabel(pinCarry.sourceProfile, accountProfiles), count: String(pinCarry.aliases.length) })}
-            </Text>
-            <Pressable accessibilityRole="button" testID="pin-carry-accept" onPress={() => {
-              savePinnedChats([...pinCarry.aliases, ...pinnedAliases], cfg.profileId);
-              setPinnedAliases(loadPinnedChats(cfg.profileId));
-              globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId}`);
-              setPinCarry(null);
-            }} style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-              <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>{t('accounts.pinCarryAccept')}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" testID="pin-carry-dismiss" onPress={() => {
-              globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId}`);
-              setPinCarry(null);
-            }} style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-              <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('accounts.pinCarryDismiss')}</Text>
-            </Pressable>
-          </View>
-        ) : null}
+        {pinCarry ? (() => {
+          const sourceName = pinCarry.sourceProfile.profileId === LOCAL_HUB_PROFILE_ID
+            ? accountLabel(pinCarry.sourceProfile, accountProfiles)
+            : formatPinCarrySourceLabel(pinCarry.sourceProfile, accountProfiles);
+          const promptKey = pinCarry.aliases.length === 1 ? 'accounts.pinCarryPromptOne' : 'accounts.pinCarryPrompt';
+          return (
+            <View testID="pin-carry-banner" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 6, paddingVertical: 4, backgroundColor: colors.subtleFill }}>
+              <Text style={{ flex: 1, minWidth: 0, color: colors.textSecondary, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>
+                {t(promptKey, { name: sourceName, count: String(pinCarry.aliases.length) })}
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <Pressable accessibilityRole="button" testID="pin-carry-accept" onPress={() => {
+                  savePinnedChats([...pinCarry.aliases, ...pinnedAliases], cfg.profileId);
+                  setPinnedAliases(loadPinnedChats(cfg.profileId));
+                  globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId}`);
+                  setPinCarry(null);
+                }} style={({ pressed }) => [{ minWidth: 44, minHeight: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control }, pressed && { opacity: 0.65 }]}>
+                  <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>{t('accounts.pinCarryAccept')}</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" testID="pin-carry-dismiss" onPress={() => {
+                  globalThis.localStorage?.setItem(PIN_CARRY_DISMISSED, `${cfg.profileId ?? ''}|${pinCarry.profileId}`);
+                  setPinCarry(null);
+                }} style={({ pressed }) => [{ minWidth: 44, minHeight: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control }, pressed && { opacity: 0.65 }]}>
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('accounts.pinCarryDismiss')}</Text>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })() : null}
         {screen.name !== 'settings' ? (
           <WeakPasswordBanner cfg={cfg} desktop onOpen={() => { void openSettingsWindow('account', 'changePassword').then(opened => { if (!opened) { requestSettingsDetail('changePassword'); setScreen({ name: 'settings' }); } }); }} />
         ) : null}

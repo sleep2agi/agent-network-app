@@ -6,7 +6,8 @@ registerTranslations({
   'accounts.switch': ['切换账号', 'Switch account'],
   'accounts.switchedToast': ['已切换至 {name}', 'Switched to {name}'],
   'accounts.switchTooltip': ['{name} · 切换账号（{shortcut}）', '{name} · Switch account ({shortcut})'],
-  'accounts.pinCarryPrompt': ['上次在 {name} 下置顶了 {count} 个会话，要沿用到当前账号吗？', 'You pinned {count} chats under {name}. Carry them over to this account?'],
+  'accounts.pinCarryPromptOne': ['上次在 {name} 置顶了 1 个会话，要沿用吗？', 'Carry over 1 pinned chat from {name}?'],
+  'accounts.pinCarryPrompt': ['上次在 {name} 置顶了 {count} 个会话，要沿用吗？', 'Carry over {count} pinned chats from {name}?'],
   'accounts.pinCarryAccept': ['沿用', 'Carry over'],
   'accounts.pinCarryDismiss': ['忽略', 'Dismiss'],
   // 设置 → 账号 重新设计(#427):分组标题 · ⋯ 菜单。

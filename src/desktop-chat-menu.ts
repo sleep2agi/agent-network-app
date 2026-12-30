@@ -1,6 +1,6 @@
 import { POPOUT_TRAFFIC_LIGHT_X, POPOUT_TRAFFIC_LIGHT_Y, chatPopoutDecorations, tauriShellPlatform } from './window-shell';
 import { maskedHubHost } from './mask-hub-address';
-import { canonicalHubKey } from './account-mru';
+import { canonicalHubKey, disambiguatedAccountTag } from './account-mru';
 
 const PIN_KEY = 'anet_chat_pin_v1';
 const pinKey = (profileId?: string) => profileId ? `${PIN_KEY}:${profileId}` : PIN_KEY;
@@ -33,28 +33,58 @@ export interface PinCarryCandidate {
   sourceProfile: PinCarryProfile;
 }
 
+export interface AccountSwitchOrigin {
+  fromProfileId: string;
+  fromServerUrl: string;
+  toProfileId?: string;
+  toServerUrl?: string;
+}
+
 /**
- * #7016: 仅在同一 Hub（规范化 serverUrl 相同）的已保存账号间寻找可沿用的置顶会话。
- * 跨不同 Hub 切换账号不弹横幅，且忽略孤立/未知 UUID 键，避免将原始 profileId 暴露到 UI。
+ * #7016: 仅在绑定本次切换来源（from -> to）且同一 Hub（规范化 serverUrl 相同）的已保存账号间提示沿用置顶。
+ * 跨 Hub 切换（即使目标 Hub 另存第三账号有置顶）、冷启动无来源、或孤立/未知 UUID 键均保持静默。
  */
 export function sameHubOtherProfilePins(
   current: Pick<PinCarryProfile, 'profileId' | 'serverUrl'>,
   allProfiles: readonly PinCarryProfile[] | undefined,
   isDismissed?: (sourceProfileId: string) => boolean,
+  switchOrigin?: AccountSwitchOrigin | null,
 ): PinCarryCandidate | null {
   if (typeof localStorage === 'undefined') return null;
   const curHub = canonicalHubKey(current.serverUrl);
   if (!curHub || !allProfiles?.length) return null;
-  for (const candidate of allProfiles) {
-    if (!candidate.profileId || candidate.profileId === current.profileId) continue;
-    if (canonicalHubKey(candidate.serverUrl) !== curHub) continue;
-    if (isDismissed?.(candidate.profileId)) continue;
-    const aliases = loadPinnedChats(candidate.profileId);
-    if (aliases.length > 0) {
-      return { profileId: candidate.profileId, aliases, sourceProfile: candidate };
-    }
-  }
-  return null;
+  if (!switchOrigin?.fromProfileId || !switchOrigin.fromServerUrl) return null;
+  if (switchOrigin.toProfileId && switchOrigin.toProfileId !== current.profileId) return null;
+  if (switchOrigin.toServerUrl && canonicalHubKey(switchOrigin.toServerUrl) !== curHub) return null;
+  if (canonicalHubKey(switchOrigin.fromServerUrl) !== curHub) return null;
+  if (switchOrigin.fromProfileId === current.profileId) return null;
+  if (isDismissed?.(switchOrigin.fromProfileId)) return null;
+  const source = allProfiles.find(
+    p => p.profileId === switchOrigin.fromProfileId && canonicalHubKey(p.serverUrl) === curHub,
+  );
+  if (!source) return null;
+  const aliases = loadPinnedChats(source.profileId);
+  if (!aliases.length) return null;
+  return { profileId: source.profileId, aliases, sourceProfile: source };
+}
+
+/**
+ * #7016: 格式化 pinCarry 来源账号展示文案。
+ * 仅截断过长用户名，完整保留脱敏主机与碰撞区分 `#xxxx` 标识，避免 860px 窄窗裁掉标识或询问动作。
+ */
+export function formatPinCarrySourceLabel(
+  profile: PinCarryProfile,
+  allProfiles?: readonly PinCarryProfile[],
+  maxUsernameChars = 16,
+): string {
+  const rawName = (profile.username || profile.displayName || '?').trim() || '?';
+  const chars = [...rawName];
+  const shortName = chars.length > maxUsernameChars
+    ? `${chars.slice(0, Math.max(1, maxUsernameChars - 1)).join('')}…`
+    : rawName;
+  const host = maskedHubHost(profile.serverUrl);
+  const tag = disambiguatedAccountTag(profile, allProfiles);
+  return tag ? `${shortName} @ ${host} ${tag}` : `${shortName} @ ${host}`;
 }
 
 export function chatWindowLabel(alias: string, profileId = ''): string {

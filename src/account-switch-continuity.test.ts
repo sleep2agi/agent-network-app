@@ -7,11 +7,13 @@ import {
   MAX_LAST_CHAT_ENTRIES,
   __resetAccountLastChatsForTest,
   forgetAccountLastChat,
+  isAccountChatTargetAccessible,
+  isSameAccountChatScreen,
   onAccountLastChatStorageChange,
   recallAccountLastChatScreen,
   rememberAccountLastChat,
 } from './account-last-chat';
-import { loadPinnedChats, sameHubOtherProfilePins, savePinnedChats } from './desktop-chat-menu';
+import { formatPinCarrySourceLabel, loadPinnedChats, sameHubOtherProfilePins, savePinnedChats } from './desktop-chat-menu';
 import { disambiguatedAccountTag } from './account-mru';
 import { maskedHubHost } from './mask-hub-address';
 import { setLanguagePreference, t } from './i18n';
@@ -164,17 +166,43 @@ function installMockLocalStorage() {
     { profileId: uuidC, serverUrl: 'https://hub2.example.org', username: 'carol', displayName: 'Carol' },
   ];
 
-  // Put pins on hub1 (uuidA) and an orphaned unknown UUID
+  // Put pins on hub1 (uuidA), hub2 (uuidD - 3rd account on Hub2), and an orphaned unknown UUID
+  const uuidD = 'prof_5e4d3c2b-7745-4e34-6d4d-444444444444';
+  const profilesWithC = [
+    ...profiles,
+    { profileId: uuidD, serverUrl: 'https://hub2.example.org', username: 'dave', displayName: 'Dave' },
+  ];
   savePinnedChats(['通信鸽', '运维牛'], uuidA);
+  savePinnedChats(['hub2-bot-1', 'hub2-bot-2'], uuidD);
   savePinnedChats(['ghost-bot'], uuidOrphan);
   ck('pins saved under hub1 profile', loadPinnedChats(uuidA).length === 2);
 
-  // Cross-Hub: hub2 (uuidC) has 0 pins, hub1 (uuidA) has 2 pins -> MUST return null!
-  const crossHub = sameHubOtherProfilePins({ profileId: uuidC, serverUrl: 'https://hub2.example.org' }, profiles);
-  ck('cross-Hub switch never suggests carrying pins from another Hub', crossHub === null, crossHub);
+  // P1-1: A@Hub1 (pinned) -> C@Hub2 (0 pins), even though D@Hub2 has 2 pins -> MUST stay silent!
+  const crossHubWithThird = sameHubOtherProfilePins(
+    { profileId: uuidC, serverUrl: 'https://hub2.example.org' },
+    profilesWithC,
+    undefined,
+    { fromProfileId: uuidA, fromServerUrl: 'https://hub1.example.org', toProfileId: uuidC, toServerUrl: 'https://hub2.example.org' },
+  );
+  ck('P1-1: cross-Hub A@Hub1->C@Hub2 stays silent even when 3rd account D@Hub2 has pins', crossHubWithThird === null, crossHubWithThird);
 
-  // Same-Hub: hub1 (uuidB) has 0 pins, hub1 (uuidA) has 2 pins -> returns uuidA with sourceProfile!
-  const sameHub = sameHubOtherProfilePins({ profileId: uuidB, serverUrl: 'https://hub1.example.org/' }, profiles);
+  // P1-1: D@Hub2 (pinned) -> C@Hub2 (0 pins) -> prompts D!
+  const sameHubFromD = sameHubOtherProfilePins(
+    { profileId: uuidC, serverUrl: 'https://hub2.example.org' },
+    profilesWithC,
+    undefined,
+    { fromProfileId: uuidD, fromServerUrl: 'https://hub2.example.org', toProfileId: uuidC, toServerUrl: 'https://hub2.example.org' },
+  );
+  ck('P1-1: same-Hub D@Hub2->C@Hub2 prompts source D specifically',
+    sameHubFromD !== null && sameHubFromD.profileId === uuidD && sameHubFromD.aliases.length === 2);
+
+  // Same-Hub: hub1 (uuidA) -> hub1 (uuidB) with trailing slash difference -> prompts A with readable label & zero raw UUID!
+  const sameHub = sameHubOtherProfilePins(
+    { profileId: uuidB, serverUrl: 'https://hub1.example.org/' },
+    profiles,
+    undefined,
+    { fromProfileId: uuidA, fromServerUrl: 'https://hub1.example.org', toProfileId: uuidB, toServerUrl: 'https://hub1.example.org/' },
+  );
   const tag = sameHub ? disambiguatedAccountTag(sameHub.sourceProfile, profiles) : '';
   const readableLabel = sameHub
     ? `${sameHub.sourceProfile.username} @ ${maskedHubHost(sameHub.sourceProfile.serverUrl)}${tag ? ` ${tag}` : ''}`
@@ -192,49 +220,125 @@ function installMockLocalStorage() {
     { profileId: uuidB, serverUrl: 'https://hub1.example.org/' },
     profiles,
     id => id === uuidA,
+    { fromProfileId: uuidA, fromServerUrl: 'https://hub1.example.org', toProfileId: uuidB, toServerUrl: 'https://hub1.example.org/' },
   );
   ck('dismissed same-Hub pinCarry source is skipped', dismissed === null);
 
-  // Orphaned UUID key in localStorage is never surfaced even if no other profile has pins
+  // No switch origin (cold start) or orphaned UUID -> never triggers pinCarry
+  const noOrigin = sameHubOtherProfilePins({ profileId: uuidB, serverUrl: 'https://hub1.example.org' }, profiles, undefined, null);
   mem.clear();
   savePinnedChats(['ghost-bot'], uuidOrphan);
-  const orphanCheck = sameHubOtherProfilePins({ profileId: uuidB, serverUrl: 'https://hub1.example.org' }, profiles);
-  ck('orphaned localStorage pin key with unknown UUID never triggers pinCarry', orphanCheck === null);
+  const orphanCheck = sameHubOtherProfilePins(
+    { profileId: uuidB, serverUrl: 'https://hub1.example.org' },
+    profiles,
+    undefined,
+    { fromProfileId: uuidOrphan, fromServerUrl: 'https://hub1.example.org', toProfileId: uuidB, toServerUrl: 'https://hub1.example.org' },
+  );
+  ck('cold start (no origin) and orphaned UUID key never trigger pinCarry', noOrigin === null && orphanCheck === null);
+
+  // P2-2: Long username truncation keeps @ maskedHost and collision #tag intact
+  const longProfile1 = { profileId: 'p_l1', serverUrl: 'https://hub1.example.org', username: 'international.design.operations' };
+  const longProfile2 = { profileId: 'p_l2', serverUrl: 'https://hub2.example.org', username: 'international.design.operations' };
+  const longTag = disambiguatedAccountTag(longProfile1, [longProfile1, longProfile2]);
+  const compactSource = formatPinCarrySourceLabel(longProfile1, [longProfile1, longProfile2]);
+  const shortSource = formatPinCarrySourceLabel(profiles[0], profiles);
+  ck('P2-2: long username is truncated cleanly while preserving masked host and #tag; short username stays intact',
+    compactSource.includes('…')
+    && compactSource.includes('@ h.e****.org')
+    && compactSource.endsWith(longTag)
+    && compactSource.length <= 42
+    && shortSource.startsWith('alice @ h.e****.org'));
 
   delete (globalThis as any).localStorage;
 }
 
-// ── 3. 文案 i18n 与 App.tsx 接线守卫 ──
+// ── 2b. P1-2: 恢复目标可访问性校验（合法子网保留 / 不可访问旧网回退 / 已删目标回退）──
+{
+  installMockLocalStorage();
+  __resetAccountLastChatsForTest();
+
+  const cfgA = { profileId: 'prof-a', serverUrl: 'https://hub-a.example.org', networkId: 'net9' };
+  rememberAccountLastChat('prof-a', cfgA, { name: 'chat', alias: 'sub-bot', networkId: 'net0' }, 1000);
+
+  // Fixture 1: Valid accessible sub-network (account default is net9, but net0 is still accessible & sub-bot exists in net0)
+  const validSubNet = recallAccountLastChatScreen('prof-a', cfgA, {
+    accessibleNetworkIds: ['net9', 'net0'],
+    chatTargets: [{ alias: 'sub-bot', networkId: 'net0' }, { alias: 'main-bot', networkId: 'net9' }],
+  });
+  ck('P1-2 fixture 1: valid accessible sub-network chat (net0) is preserved even when default network is net9',
+    validSubNet?.name === 'chat' && validSubNet.alias === 'sub-bot' && validSubNet.networkId === 'net0');
+
+  // Fixture 2: Inaccessible old network (net0 removed from accessibleNetworkIds -> falls back to null / agents)
+  const revokedNet = recallAccountLastChatScreen('prof-a', cfgA, {
+    accessibleNetworkIds: ['net9'],
+    chatTargets: [{ alias: 'main-bot', networkId: 'net9' }],
+  });
+  ck('P1-2 fixture 2: inaccessible old network (net0 not in accessibleNetworkIds) falls back to agents',
+    revokedNet === null);
+
+  // Fixture 3: Deleted / revoked target (net0 still accessible, but sub-bot no longer in chatTargets -> falls back to agents)
+  const deletedChat = recallAccountLastChatScreen('prof-a', cfgA, {
+    accessibleNetworkIds: ['net9', 'net0'],
+    chatTargets: [{ alias: 'other-bot', networkId: 'net0' }],
+  });
+  ck('P1-2 fixture 3: deleted chat target falls back to agents', deletedChat === null);
+
+  // DM and Group deleted-target checks
+  ck('P1-2: deleted dm peer or group target returns false from isAccountChatTargetAccessible',
+    !isAccountChatTargetAccessible({ name: 'dm', alias: 'bob', userId: 'u-deleted' }, cfgA, { accessibleNetworkIds: ['net9'], dmUserIds: ['u-alive'] })
+    && isAccountChatTargetAccessible({ name: 'dm', alias: 'alice', userId: 'u-alive' }, cfgA, { accessibleNetworkIds: ['net9'], dmUserIds: ['u-alive'] })
+    && !isAccountChatTargetAccessible({ name: 'group', alias: 'grp-gone' }, cfgA, { accessibleNetworkIds: ['net9'], groupIds: ['grp-alive'] })
+    && isAccountChatTargetAccessible({ name: 'group', alias: 'grp-alive' }, cfgA, { accessibleNetworkIds: ['net9'], groupIds: ['grp-alive'] }));
+
+  ck('isSameAccountChatScreen accurately matches restored screens for safe async fallback',
+    isSameAccountChatScreen({ name: 'chat', alias: 'sub-bot', networkId: 'net0' }, { name: 'chat', alias: 'sub-bot', networkId: 'net0' })
+    && !isSameAccountChatScreen({ name: 'chat', alias: 'other-bot', networkId: 'net0' }, { name: 'chat', alias: 'sub-bot', networkId: 'net0' })
+    && !isSameAccountChatScreen({ name: 'agents' }, { name: 'chat', alias: 'sub-bot', networkId: 'net0' }));
+
+  delete (globalThis as any).localStorage;
+  __resetAccountLastChatsForTest();
+}
+
+// ── 3. 文案 i18n（含单复数 P2-1）与 App.tsx 接线守卫（含 P2-3 44×44 热区）──
 {
   setLanguagePreference('zh');
-  const zhPrompt = t('accounts.pinCarryPrompt', { name: 'alice @ h.e****.org', count: '2' });
+  const zhOne = t('accounts.pinCarryPromptOne', { name: 'alice @ h.e****.org' });
+  const zhMany = t('accounts.pinCarryPrompt', { name: 'alice @ h.e****.org', count: '2' });
   const zhAccept = t('accounts.pinCarryAccept');
   const zhDismiss = t('accounts.pinCarryDismiss');
   setLanguagePreference('en');
-  const enPrompt = t('accounts.pinCarryPrompt', { name: 'alice @ h.e****.org', count: '2' });
+  const enOne = t('accounts.pinCarryPromptOne', { name: 'alice @ h.e****.org' });
+  const enMany = t('accounts.pinCarryPrompt', { name: 'alice @ h.e****.org', count: '2' });
   const enAccept = t('accounts.pinCarryAccept');
   const enDismiss = t('accounts.pinCarryDismiss');
   setLanguagePreference('zh');
 
-  ck('pinCarry i18n strings exist in zh and en without stray braces',
-    zhPrompt.includes('alice @ h.e****.org') && zhPrompt.includes('2') && zhAccept === '沿用' && zhDismiss === '忽略'
-    && enPrompt.includes('alice @ h.e****.org') && enPrompt.includes('2') && !/\p{Script=Han}/u.test(enPrompt)
+  ck('P2-1: pinCarry i18n handles singular (1 pinned chat) and plural (2 pinned chats) cleanly in zh and en',
+    zhOne.includes('1') && zhMany.includes('2') && zhAccept === '沿用' && zhDismiss === '忽略'
+    && enOne === 'Carry over 1 pinned chat from alice @ h.e****.org?'
+    && enMany === 'Carry over 2 pinned chats from alice @ h.e****.org?'
+    && !/\p{Script=Han}/u.test(enOne)
     && enAccept !== 'accounts.pinCarryAccept' && enDismiss !== 'accounts.pinCarryDismiss');
 
   const app = read('App.tsx');
   const lastChatSrc = read('src/account-last-chat.ts');
 
-  ck('App wires per-account last-chat hydrate, remember, restore in activateProfile, and forget on remove',
+  ck('App wires per-account last-chat hydrate, remember, restore + async target validation with generation guard, and forget on remove',
     app.includes('hydrateAccountLastChats()')
     && app.includes('rememberAccountLastChat(')
     && app.includes('recallAccountLastChatScreen(')
+    && app.includes('isAccountChatTargetAccessible(')
+    && app.includes('accountRestoreGenRef')
     && app.includes('forgetAccountLastChat('));
 
-  ck('App uses sameHubOtherProfilePins and accountLabel for pinCarry banner, never raw pinCarry.profileId in UI text',
+  ck('App binds pinCarry to lastAccountSwitch, uses compact source label & singular/plural prompt & >=44x44 buttons, never raw UUID',
     app.includes('sameHubOtherProfilePins(')
-    && app.includes('accountLabel(pinCarry.sourceProfile, accountProfiles)')
-    && !app.includes("pinCarry.profileId ?? '另一个账号'")
-    && app.includes("t('accounts.pinCarryPrompt'"));
+    && app.includes('lastAccountSwitch')
+    && app.includes('formatPinCarrySourceLabel(')
+    && app.includes('accounts.pinCarryPromptOne')
+    && app.includes('minWidth: 44')
+    && app.includes('minHeight: 44')
+    && !app.includes("pinCarry.profileId ?? '另一个账号'"));
 
   ck('zero console.* in src/account-last-chat.ts',
     !/\bconsole\.(log|info|warn|error|debug)\s*\(/.test(lastChatSrc));

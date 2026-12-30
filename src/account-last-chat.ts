@@ -21,6 +21,17 @@ type AccountChatContext = {
   networkId?: string | null;
 };
 
+export interface AccountChatAccessibility {
+  /** 当前账号可访问的网络 ID 列表（来自 /api/auth/me；undefined/null 表示未获取/离线）。 */
+  accessibleNetworkIds?: readonly string[] | null;
+  /** 当前账号可见的 Agent 会话列表（来自 /api/status；undefined/null 表示未获取/离线）。 */
+  chatTargets?: ReadonlyArray<{ alias: string; networkId?: string | null }> | null;
+  /** 当前网络可见的私信联系人 userId 列表（undefined/null 表示未获取/离线）。 */
+  dmUserIds?: readonly string[] | null;
+  /** 当前网络可见的群聊 group_id 列表（undefined/null 表示未获取/离线）。 */
+  groupIds?: readonly string[] | null;
+}
+
 const webStorage = (): Storage | null => {
   try {
     const ls = (globalThis as { localStorage?: Storage }).localStorage;
@@ -172,10 +183,57 @@ export function rememberAccountLastChat(
   commitMap({ ...readMap(), [profileId]: entry });
 }
 
-/** 按 profileId 恢复上次停留的会话；若无记录、Hub 已变或 dm/group 缺少/不匹配 networkId，则返回 null 安全回退 agents。 */
+/** 按当前账号可访问网络与目标清单校验待恢复会话：保留合法子网，确认失效/已删/不可访问时返回 false。 */
+export function isAccountChatTargetAccessible(
+  screen: AccountChatScreen,
+  ctx: AccountChatContext,
+  access?: AccountChatAccessibility | null,
+): boolean {
+  if (!access) return true;
+  if (Array.isArray(access.accessibleNetworkIds)) {
+    const allowed = new Set(access.accessibleNetworkIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0));
+    if (screen.name === 'chat') {
+      if (screen.networkId && !allowed.has(screen.networkId)) return false;
+    } else {
+      const targetNet = nonEmptyString(ctx.networkId);
+      if (!targetNet || !allowed.has(targetNet)) return false;
+    }
+  }
+  if (screen.name === 'chat' && Array.isArray(access.chatTargets)) {
+    const matched = access.chatTargets.some(t =>
+      t.alias === screen.alias && (!screen.networkId || !t.networkId || t.networkId === screen.networkId),
+    );
+    if (!matched) return false;
+  }
+  if (screen.name === 'dm' && Array.isArray(access.dmUserIds)) {
+    if (!access.dmUserIds.includes(screen.userId)) return false;
+  }
+  if (screen.name === 'group' && Array.isArray(access.groupIds)) {
+    if (!access.groupIds.includes(screen.alias)) return false;
+  }
+  return true;
+}
+
+/** 判断当前屏幕是否仍停留在同一条刚恢复的会话，防止异步校验回退误伤用户后续手动导航。 */
+export function isSameAccountChatScreen(
+  current: { name: string; alias?: string; networkId?: string; userId?: string },
+  restored: AccountChatScreen,
+): boolean {
+  if (current.name !== restored.name) return false;
+  if (restored.name === 'chat') {
+    return current.alias === restored.alias && (current.networkId ?? undefined) === (restored.networkId ?? undefined);
+  }
+  if (restored.name === 'dm') {
+    return current.userId === restored.userId;
+  }
+  return current.alias === restored.alias;
+}
+
+/** 按 profileId 恢复上次停留的会话；若无记录、Hub 已变、dm/group 缺少/不匹配 networkId 或目标不可访问，则返回 null 安全回退 agents。 */
 export function recallAccountLastChatScreen(
   profileId: string | undefined,
   ctx: AccountChatContext,
+  access?: AccountChatAccessibility | null,
 ): AccountChatScreen | null {
   if (!profileId) return null;
   const saved = readMap()[profileId];
@@ -183,32 +241,35 @@ export function recallAccountLastChatScreen(
   const targetHub = canonicalHubKey(ctx.serverUrl);
   if (saved.hubKey && targetHub && saved.hubKey !== targetHub) return null;
 
+  let candidate: AccountChatScreen;
   if (saved.name === 'chat') {
-    return {
+    candidate = {
       name: 'chat',
       alias: saved.alias,
       ...(saved.networkId ? { networkId: saved.networkId } : {}),
       ...(saved.daemonMgmt ? { daemonMgmt: true } : {}),
     };
+  } else {
+    const targetNet = nonEmptyString(ctx.networkId);
+    if (!targetNet) return null;
+    if (saved.networkId && saved.networkId !== targetNet) return null;
+    if (saved.name === 'dm') {
+      candidate = {
+        name: 'dm',
+        alias: saved.alias,
+        userId: saved.userId,
+        ...(saved.displayName !== undefined ? { displayName: saved.displayName } : {}),
+        ...(saved.avatarUrl !== undefined ? { avatarUrl: saved.avatarUrl } : {}),
+      };
+    } else {
+      candidate = {
+        name: 'group',
+        alias: saved.alias,
+        ...(saved.groupName ? { groupName: saved.groupName } : {}),
+      };
+    }
   }
-  const targetNet = nonEmptyString(ctx.networkId);
-  if (!targetNet) return null;
-  if (saved.networkId && saved.networkId !== targetNet) return null;
-
-  if (saved.name === 'dm') {
-    return {
-      name: 'dm',
-      alias: saved.alias,
-      userId: saved.userId,
-      ...(saved.displayName !== undefined ? { displayName: saved.displayName } : {}),
-      ...(saved.avatarUrl !== undefined ? { avatarUrl: saved.avatarUrl } : {}),
-    };
-  }
-  return {
-    name: 'group',
-    alias: saved.alias,
-    ...(saved.groupName ? { groupName: saved.groupName } : {}),
-  };
+  return isAccountChatTargetAccessible(candidate, ctx, access) ? candidate : null;
 }
 
 export function forgetAccountLastChat(profileId: string | undefined): void {
