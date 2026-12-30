@@ -70,7 +70,9 @@ import { fetchStatus, fetchUserMessages, takeStatusPrefetch, type HubConfig, typ
   fetchTasks,
   fetchHubNodes,
 } from './api';
-import { loadSessionsCache, saveSessionsCache } from './storage';
+import { loadSessionsCache, saveSessionsCache, sessionIdOf } from './storage';
+import { accountAvatarTone, accountLabel } from './AccountSwitcher';
+import { LOCAL_HUB_PROFILE_ID } from './local-hub';
 import RegisteredAgentsSection from './RegisteredAgentsSection';
 import { searchCountLabel } from './registered-agents-view';
 import { useAgentDirectory } from './agent-directory-hook';
@@ -187,10 +189,13 @@ export default function AgentsScreen({
   onOpenChatWindow,
   mutedAliases = [],
   onToggleMute,
+  onOpenAccountSwitcher,
   preview,
   filter,
 }: {
   cfg: HubConfig;
+  /** #7015 — 移动端顶栏当前账号头像入口：点一下直接唤起底部 AccountSwitcher Sheet。 */
+  onOpenAccountSwitcher?: () => void;
   /** #769: networkId = 点的那一行所在网络(会话要打到它,不是当前网络)。 */
   onOpenChat: (alias: string, networkId?: string) => void;
   /** #338 — top-right `+` opens the host_supervisor picker modal. */
@@ -1538,6 +1543,31 @@ export default function AgentsScreen({
       ) : (
         <View testID="agents-list-head" style={[rowStyles.head, isNarrow && rowStyles.headNarrow, { paddingHorizontal: outerInset, paddingBottom: 0, backgroundColor: listChromeBg }]}>
           <View style={rowStyles.headRow}>
+            {!preview && onOpenAccountSwitcher ? (() => {
+              const curProfile = {
+                profileId: sessionIdOf(cfg) ?? cfg.profileId ?? '',
+                serverUrl: cfg.serverUrl,
+                username: cfg.username ?? '',
+                displayName: cfg.displayName,
+              };
+              const isLocal = curProfile.profileId === LOCAL_HUB_PROFILE_ID;
+              const { fill, ink } = accountAvatarTone(curProfile, false);
+              const initial = [...(curProfile.username || curProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
+              return (
+                <Pressable
+                  testID="mobile-account-switcher-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel={`${accountLabel(curProfile)} · ${t('accounts.switch')}`}
+                  hitSlop={6}
+                  onPress={onOpenAccountSwitcher}
+                  style={({ pressed }) => [rowStyles.phoneAccountBtn, { backgroundColor: fill, borderColor: colors.border }, pressed && { opacity: 0.7 }]}
+                >
+                  {isLocal
+                    ? <Ionicons name="desktop-outline" size={16} color={ink} />
+                    : <Text fixedSize style={[rowStyles.phoneAccountText, { color: ink }]}>{initial}</Text>}
+                </Pressable>
+              );
+            })() : null}
             {!preview && <CommandBar cfg={cfg} network={cfg.networkId || orgNetworkId} />}
             {/* 与紧凑布局保持一致：一旦有查询词就必须显示搜索框，否则清不掉筛选；窄态(<=210dp)无查询词时自动隐藏搜索框与分组胶囊 */}
             {isNarrow && !query ? (
@@ -2538,6 +2568,8 @@ const makeRowStyles = () => ({
   head: { paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingBottom: spacing.xs },
   headNarrow: { paddingHorizontal: ds(10), paddingTop: spacing.xs, paddingBottom: spacing.xs },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: ds(36) },
+  phoneAccountBtn: { width: 32, height: 32, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  phoneAccountText: { fontSize: 13, fontWeight: '600', lineHeight: 16 },
   narrowTabBar: { flexDirection: 'row', paddingHorizontal: ds(10), paddingBottom: spacing.xs },
   narrowTabResetTouch: { minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, minWidth: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, justifyContent: 'center', alignItems: 'flex-start' },
   narrowTabChip: { minHeight: ds(28), borderRadius: radius.pill, paddingHorizontal: ds(10), alignItems: 'center', justifyContent: 'center' },

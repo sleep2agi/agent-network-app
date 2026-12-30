@@ -22,6 +22,8 @@ export const SHORTCUT_GROUPS: readonly { key: ShortcutGroupKey; label: string }[
 export type ShortcutId =
   | 'nav.search'
   | 'nav.settings'
+  | 'nav.switchAccount'
+  | 'nav.quickSwitchAccount'
   | 'nav.tab.agents'
   | 'nav.tab.tasks'
   | 'nav.tab.scheduled'
@@ -46,6 +48,8 @@ export type ShortcutDef = { id: ShortcutId; group: ShortcutGroupKey; label: stri
 export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'nav.search', group: 'nav', label: '搜索会话', defaultCombo: 'Mod+K' },
   { id: 'nav.settings', group: 'nav', label: '打开设置', defaultCombo: 'Mod+,' },
+  { id: 'nav.switchAccount', group: 'nav', label: '切换账号', defaultCombo: 'Mod+Shift+A' },
+  { id: 'nav.quickSwitchAccount', group: 'nav', label: '切回上个账号', defaultCombo: 'Mod+Shift+]' },
   { id: 'nav.tab.agents', group: 'nav', label: '切换到 会话', defaultCombo: 'Mod+1' },
   { id: 'nav.tab.tasks', group: 'nav', label: '切换到 任务', defaultCombo: 'Mod+2' },
   { id: 'nav.tab.scheduled', group: 'nav', label: '切换到 定时任务', defaultCombo: 'Mod+3' },
@@ -304,9 +308,16 @@ export function shortcutForCombo(bindings: Readonly<Record<ShortcutId, string>>,
  * 可改快捷键 → 要做的事。App.tsx DesktopWorkspace 照此执行。
  * voice:聊天页开着时由它先接住(window 捕获阶段),能落到 DesktopWorkspace 就说明没有输入框 → 提示先打开会话。
  */
-export type ShortcutAction = { kind: 'screen'; screen: string } | { kind: 'agentSearch' } | { kind: 'voice'; mode: 'hold' | 'toggle' };
+export type ShortcutAction =
+  | { kind: 'screen'; screen: string }
+  | { kind: 'agentSearch' }
+  | { kind: 'accountSwitcher' }
+  | { kind: 'quickSwitchAccount' }
+  | { kind: 'voice'; mode: 'hold' | 'toggle' };
 export function shortcutAction(id: ShortcutId): ShortcutAction {
   if (id === 'nav.search') return { kind: 'agentSearch' };
+  if (id === 'nav.switchAccount') return { kind: 'accountSwitcher' };
+  if (id === 'nav.quickSwitchAccount') return { kind: 'quickSwitchAccount' };
   if (id === 'input.voiceHold') return { kind: 'voice', mode: 'hold' };
   if (id === 'input.voiceToggle') return { kind: 'voice', mode: 'toggle' };
   if (id === 'nav.settings') return { kind: 'screen', screen: 'settings' };

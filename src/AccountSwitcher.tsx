@@ -1,7 +1,7 @@
 import { t } from './i18n';
 import './i18n-accounts';
 import { useTranslation } from './i18n-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -13,6 +13,7 @@ import { ds, fs } from './ui-scale';
 import { listenEscapeClose } from './escape-close';
 import { elevated } from './elevation';
 import { useModalSafePadding } from './safe-area-runtime';
+import { accountMruSnapshot, accountSwitcherKeyAction, orderProfilesByMru, subscribeAccountMru } from './account-mru';
 
 type Profile = Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName' | 'requiresReauth'>;
 
@@ -82,19 +83,50 @@ export default function AccountSwitcher({
   currentId: string | undefined;
   onPick: (profile: Profile) => void;
   onAdd: () => void;
-  onRemove: (profile: Profile) => void;
+  onRemove?: (profile: Profile) => void;
   onClose: () => void;
 }) {
   useTranslation();
   const safe = useModalSafePadding('overlay');
   const { height, width } = useWindowDimensions();
   const [managing, setManaging] = useState(false);
-  const close = useCallback(() => { setManaging(false); onClose(); }, [onClose]);
+  const [focusIdx, setFocusIdx] = useState(0);
+  const [kbdNavActive, setKbdNavActive] = useState(false);
+  const close = useCallback(() => { setManaging(false); setKbdNavActive(false); onClose(); }, [onClose]);
   // RN Web 直到入场动画结束才接管 Esc。期间也只关闭这个面板。
   useEffect(() => visible ? listenEscapeClose(close) : undefined, [visible, close]);
   const dialog = variant === 'dialog';
-  const active = profiles.find(p => p.profileId === currentId);
-  const ordered = active ? [active, ...profiles.filter(p => p !== active)] : profiles;
+  const mru = useSyncExternalStore(subscribeAccountMru, accountMruSnapshot, accountMruSnapshot);
+  const ordered = orderProfilesByMru(profiles, currentId, mru);
+  const active = ordered.find(p => p.profileId === currentId);
+  useEffect(() => {
+    if (visible) { setFocusIdx(0); setKbdNavActive(false); }
+  }, [visible]);
+  useEffect(() => {
+    if (focusIdx >= ordered.length && ordered.length > 0) setFocusIdx(ordered.length - 1);
+  }, [focusIdx, ordered.length]);
+  useEffect(() => {
+    if (!visible || !dialog) return;
+    const doc = (globalThis as { document?: { addEventListener?: (t: string, fn: (e: KeyboardEvent) => void, c?: boolean) => void; removeEventListener?: (t: string, fn: (e: KeyboardEvent) => void, c?: boolean) => void } }).document;
+    if (!doc?.addEventListener) return;
+    const onKey = (e: KeyboardEvent) => {
+      const act = accountSwitcherKeyAction(e, ordered.length, focusIdx, managing);
+      if (!act) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (act.kind === 'move') {
+        setKbdNavActive(true);
+        setFocusIdx(act.index);
+        return;
+      }
+      const target = ordered[act.index];
+      if (!target) return;
+      close();
+      if (target !== active || target.requiresReauth) onPick(target);
+    };
+    doc.addEventListener('keydown', onKey, true);
+    return () => doc.removeEventListener?.('keydown', onKey, true);
+  }, [visible, dialog, ordered, focusIdx, managing, active, close, onPick]);
   const innerWidth = width - safe.paddingLeft - safe.paddingRight;
   const compact = (dialog ? Math.min(innerWidth - 2 * spacing.xl, 420) : innerWidth) < fs(336, true);
 
@@ -109,7 +141,7 @@ export default function AccountSwitcher({
     <>
       <View style={styles.header}>
         <Text dense accessibilityRole="header" style={[styles.title, compact && styles.compactTitle]}>{managing ? t('accounts.manageTitle') : t('accounts.switch')}</Text>
-        {profiles.some(removable) ? (
+        {onRemove && profiles.some(removable) ? (
           <Pressable testID="account-switch-manage" accessibilityRole="button" onPress={() => setManaging(m => !m)}
             style={({ pressed }) => [styles.manage, pressed && styles.pressed]}>
             <Text dense style={styles.manageText}>{managing ? t('accounts.done') : t('accounts.manage')}</Text>
@@ -126,7 +158,7 @@ export default function AccountSwitcher({
         contentContainerStyle={styles.listContent}
         persistentScrollbar={ordered.length > fit}
       >
-        {ordered.map(profile => {
+        {ordered.map((profile, idx) => {
           const current = profile === active;
           const name = accountLabel(profile);
           const label = removable(profile) && profile.displayName && profile.username && profile.username !== profile.displayName
@@ -137,12 +169,13 @@ export default function AccountSwitcher({
           ) : null;
           // 窄屏与大字号下，重登动作靠齐首行，给脱敏地址和端口留出完整的第二行。
           const identity = <AccountIdentity profile={profile} current={current} action={compact && relogin} />;
-          const rowStyle = [styles.row, { minHeight: rowHeight }, current && styles.selected];
+          const kbdFocused = dialog && !managing && kbdNavActive && focusIdx === idx;
+          const rowStyle = [styles.row, { minHeight: rowHeight }, current && styles.selected, kbdFocused && styles.kbdFocused];
           if (managing) {
             return (
               <View key={profile.profileId} testID={rowId} style={rowStyle}>
                 {identity}
-                {removable(profile) ? (
+                {onRemove && removable(profile) ? (
                   <Pressable testID={`account-switch-remove-${profile.profileId}`} accessibilityRole="button"
                     accessibilityLabel={t('accounts.removeLabel', { name: label })}
                     onPress={() => { close(); onRemove(profile); }}
@@ -166,6 +199,11 @@ export default function AccountSwitcher({
             >
               {identity}
               {!compact && relogin}
+              {dialog && idx < 9 ? (
+                <View testID={`account-switch-kbd-${idx + 1}`} style={styles.kbdBadge}>
+                  <Text fixedSize style={styles.kbdBadgeText}>{String(idx + 1)}</Text>
+                </View>
+              ) : null}
               {current && !profile.requiresReauth ? (
                 <View testID="account-switch-current" style={styles.checked}>
                   <Ionicons name="checkmark" size={16} color={colors.onAccent} />
@@ -228,8 +266,11 @@ const makeStyles = () => StyleSheet.create({
   listContent: { paddingHorizontal: spacing.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderRadius: radius.control, paddingLeft: spacing.md, paddingRight: spacing.sm },
   selected: { backgroundColor: colors.tonalBg },
+  kbdFocused: { borderWidth: 1.5, borderColor: colors.accent, backgroundColor: colors.rowHover },
   hovered: { backgroundColor: colors.rowHover },
   rowPressed: { backgroundColor: colors.groupedRowPressed },
+  kbdBadge: { minWidth: 22, height: 22, paddingHorizontal: 5, borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.inputBg, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs },
+  kbdBadgeText: { color: colors.textMuted, fontSize: 11, fontWeight: '600', lineHeight: 14 },
   rowCopy: { flex: 1, minWidth: 0, gap: 2 },
   nameLine: { flexDirection: 'row', gap: spacing.sm, alignItems: 'baseline' },
   rowTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '600' },

@@ -4,6 +4,8 @@ import { registerTranslations } from './i18n';
 registerTranslations({
   'accounts.httpAddressHint': ['这个地址没有加密，建议只在公司内网或可信网络使用', 'This address is not encrypted. Use it only on a company or trusted network.'],
   'accounts.switch': ['切换账号', 'Switch account'],
+  'accounts.switchedToast': ['已切换至 {name}', 'Switched to {name}'],
+  'accounts.switchTooltip': ['{name} · 切换账号（{shortcut}）', '{name} · Switch account ({shortcut})'],
   // 设置 → 账号 重新设计(#427):分组标题 · ⋯ 菜单。
   'accounts.groupCurrent': ['当前账号', 'Current account'],
   'accounts.groupOthers': ['其他账号', 'Other accounts'],

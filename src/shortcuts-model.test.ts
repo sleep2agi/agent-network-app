@@ -39,7 +39,7 @@ ck('默认:⌘K 搜索 / ⌘, 设置 / ⌘1..5 切 tab', defs['nav.search'] === 
 ck('默认组合互不重复', new Set(Object.values(defs)).size === M.SHORTCUTS.length);
 ck('默认组合都能通过自己的录入校验', M.SHORTCUTS.every(s => M.judgeCapture(s.id, s.defaultCombo, defs, true).ok));
 ck('默认组合不碰保留 / 固定', M.SHORTCUTS.every(s => !M.RESERVED_COMBOS[s.defaultCombo] && !M.FIXED_SHORTCUTS.some(f => f.combos.includes(s.defaultCombo))));
-ck('每个 id 都有动作', M.SHORTCUTS.every(s => { const a = M.shortcutAction(s.id); return a.kind === 'agentSearch' || a.kind === 'voice' || !!a.screen; }));
+ck('每个 id 都有动作', M.SHORTCUTS.every(s => { const a = M.shortcutAction(s.id); return a.kind === 'agentSearch' || a.kind === 'accountSwitcher' || a.kind === 'quickSwitchAccount' || a.kind === 'voice' || !!a.screen; }));
 ck('动作:⌘K=搜索、⌘,=设置、⌘3=定时', M.shortcutAction('nav.search').kind === 'agentSearch' && JSON.stringify(M.shortcutAction('nav.settings')) === '{"kind":"screen","screen":"settings"}' && JSON.stringify(M.shortcutAction('nav.tab.scheduled')) === '{"kind":"screen","screen":"scheduled"}');
 
 // ── 语音两条(输入组)──

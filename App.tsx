@@ -165,8 +165,10 @@ import { GlassChromeProvider } from './src/glass-chrome';
 import { loadRailLabels, loadTwoPanePrefs, onRailLabelsChange, railLabelsNow, saveListPaneWidth, saveTwoPanePrefs, type RailLabels } from './src/agent-list-prefs';
 import { bumpLayoutGeneration } from './src/layout-handoff';
 import MobileNavRail from './src/MobileNavRail';
-import { comboFromEvent, shortcutAction, shortcutForCombo } from './src/shortcuts-model';
-import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive } from './src/shortcuts-store';
+import { comboChips, comboFromEvent, shortcutAction, shortcutForCombo } from './src/shortcuts-model';
+import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive, subscribeShortcuts } from './src/shortcuts-store';
+import AccountSwitcher, { accountAvatarTone, accountLabel } from './src/AccountSwitcher';
+import { accountMruSnapshot, hydrateAccountMru, pickQuickSwitchTarget, recordAccountUsed } from './src/account-mru';
 import {
   installWindowFullscreenListeners,
   isWindowFullscreenSupported,
@@ -588,6 +590,19 @@ function AppRoot() {
   const [booting, setBooting] = useState(true);
   const [newDesktopUser, setNewDesktopUser] = useState(false);
   const [reauthProfile, setReauthProfile] = useState<Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'> | null>(null);
+  const [accountSwitcherOpen, setAccountSwitcherOpen] = useState(false);
+  const [switcherProfiles, setSwitcherProfiles] = useState<HubProfile[]>([]);
+  const [accountSwitchToast, setAccountSwitchToast] = useState<string | null>(null);
+  useEffect(() => { void hydrateAccountMru(); }, []);
+  useEffect(() => {
+    const id = sessionIdOf(cfg);
+    if (id) recordAccountUsed(id);
+  }, [cfg]);
+  useEffect(() => {
+    if (!accountSwitchToast) return;
+    const id = setTimeout(() => setAccountSwitchToast(null), 2200);
+    return () => clearTimeout(id);
+  }, [accountSwitchToast]);
   const [showRemoteLogin, setShowRemoteLogin] = useState(false);
   const [localHubStarting, setLocalHubStarting] = useState(false);
   const [localHubStage, setLocalHubStage] = useState<'preparing' | 'starting' | 'migrating' | 'daemon' | null>(null);
@@ -947,6 +962,39 @@ function AppRoot() {
     setScreen({ name: 'login' });
   };
 
+  const loadSwitcherProfiles = async () => {
+    try {
+      const reg = await listHubProfiles();
+      setSwitcherProfiles(reg.profiles);
+      return reg.profiles;
+    } catch {
+      return switcherProfiles;
+    }
+  };
+  const openAccountSwitcher = async () => {
+    await loadSwitcherProfiles();
+    setAccountSwitcherOpen(true);
+  };
+  const toggleAccountSwitcher = async () => {
+    if (accountSwitcherOpen) { setAccountSwitcherOpen(false); return; }
+    await openAccountSwitcher();
+  };
+  const pickAccountFromSwitcher = (profile: Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName' | 'requiresReauth'>) => {
+    if (profile.requiresReauth) { requestProfileReauth(profile); return; }
+    if (profile.profileId === sessionIdOf(cfg)) return;
+    void activateProfile(profile.profileId);
+  };
+  const quickSwitchPreviousAccount = async () => {
+    const curId = sessionIdOf(cfg);
+    if (!curId) return;
+    const profiles = await loadSwitcherProfiles();
+    const target = pickQuickSwitchTarget(profiles, curId, accountMruSnapshot());
+    if (!target) return;
+    setAccountSwitcherOpen(false);
+    await activateProfile(target.profileId);
+    setAccountSwitchToast(t('accounts.switchedToast', { name: accountLabel(target) }));
+  };
+
   // 手机 / 网页上迁移过来的账号 cfg 没有 profileId,它的 401 按 legacy 上报(api.ts authProfileId)——
   // 用 sessionIdOf 比,否则那些账号的登录过期永远没有人接,app 只是一直读失败。
   useEffect(() => onProfileUnauthorized(profileId => {
@@ -1253,7 +1301,16 @@ function AppRoot() {
       {/* 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。 */}
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
-        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} />
+        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} onToggleAccountSwitcher={() => { void toggleAccountSwitcher(); }} onQuickSwitchAccount={() => { void quickSwitchPreviousAccount(); }} accountSwitchToast={accountSwitchToast} />
+        <AccountSwitcher
+          visible={accountSwitcherOpen}
+          variant="dialog"
+          profiles={switcherProfiles}
+          currentId={sessionIdOf(cfg)}
+          onPick={pickAccountFromSwitcher}
+          onAdd={() => { setReauthProfile(null); setScreen({ name: 'login' }); }}
+          onClose={() => setAccountSwitcherOpen(false)}
+        />
         {profileCardHost}
         <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} />
         {trayWindow ? <DesktopNotifier onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={(id, net) => openTaskRef(id, net, cfg, setScreen)} profileKey={notifyProfileKey(cfg)} /> : null}
@@ -1450,6 +1507,7 @@ function AppRoot() {
                       onTogglePin={toggleMobilePin}
                       mutedAliases={mutedAliases}
                       onToggleMute={toggleMute}
+                      onOpenAccountSwitcher={() => { void openAccountSwitcher(); }}
                     />
                   </View>
                   <View style={[styles.twoPaneDetail, screen.name !== 'chat' && screen.name !== 'dm' && screen.name !== 'group' && { paddingBottom: tabBarInset }]} testID="two-pane-detail">
@@ -1686,11 +1744,21 @@ function AppRoot() {
                       onTogglePin={toggleMobilePin}
                       mutedAliases={mutedAliases}
                       onToggleMute={toggleMute}
+                      onOpenAccountSwitcher={() => { void openAccountSwitcher(); }}
                     />
                   )}
                 </View>
               )}
               </EdgeSwipeBack>
+              <AccountSwitcher
+                visible={accountSwitcherOpen}
+                variant="sheet"
+                profiles={switcherProfiles}
+                currentId={sessionIdOf(cfg)}
+                onPick={pickAccountFromSwitcher}
+                onAdd={() => { setReauthProfile(null); setScreen({ name: 'login' }); }}
+                onClose={() => setAccountSwitcherOpen(false)}
+              />
               {/* 连接状态(App战线①):手机上是内容区右上角一个小圆点(绝对定位,不推内容),点按看全文;
                   有左栏时它在左栏版本号旁边(MobileNavRail)。见 src/ConnectivityIndicator.tsx。 */}
               {railShown ? null : <ConnectivityIndicator placement="corner" />}
@@ -1773,7 +1841,7 @@ const makeBootStyles = () => StyleSheet.create({
 let bootStyles = makeBootStyles();
 onThemeChange(() => { bootStyles = makeBootStyles(); });
 
-function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure }: {
+function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure, onToggleAccountSwitcher, onQuickSwitchAccount, accountSwitchToast }: {
   cfg: HubConfig;
   screen: Screen;
   setScreen: (screen: Screen) => void;
@@ -1789,6 +1857,9 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   onProfileEdited: (profileId: string) => void | Promise<void>;
   initialDaemonFailure?: LocalDaemonInitialFailure | null;
   onClearDaemonFailure?: () => void;
+  onToggleAccountSwitcher: () => void;
+  onQuickSwitchAccount: () => void;
+  accountSwitchToast?: string | null;
 }) {
   const { t } = useTranslation();
   // AppRoot is keyed by theme, so this component remounts after every theme
@@ -1840,6 +1911,21 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   const fullscreenSupported = isWindowFullscreenSupported(Platform.OS);
   const fullscreenShortcut = windowFullscreenShortcutLabel(isMacKeyboard());
   const fullscreenLabel = t(fullscreen ? 'nav.fullscreenExit' : 'nav.fullscreenEnter', { shortcut: fullscreenShortcut });
+  const liveShortcuts = useSyncExternalStore(subscribeShortcuts, shortcutBindings, shortcutBindings);
+  const macKbd = isMacKeyboard();
+  const switchShortcutText = comboChips(liveShortcuts['nav.switchAccount'], macKbd).join(macKbd ? '' : '+');
+  const railProfile = {
+    profileId: sessionIdOf(cfg) ?? cfg.profileId ?? '',
+    serverUrl: cfg.serverUrl,
+    username: cfg.username ?? '',
+    displayName: cfg.displayName,
+  };
+  const railAccountLocal = railProfile.profileId === LOCAL_HUB_PROFILE_ID;
+  const railAccountTone = accountAvatarTone(railProfile, false);
+  const railAccountInitial = [...(railProfile.username || railProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
+  const railAccountLabel = t('accounts.switchTooltip', { name: accountLabel(railProfile), shortcut: switchShortcutText });
+  const accountActionsRef = useRef({ toggle: onToggleAccountSwitcher, quick: onQuickSwitchAccount });
+  accountActionsRef.current = { toggle: onToggleAccountSwitcher, quick: onQuickSwitchAccount };
   // Leave room for Help + Fullscreen above Settings in a short window at comfortable density.
   const compactDesktopRail = useWindowDimensions().height < ds(652);
   useSyncExternalStore(subscribeNodeRoles, nodeRolesVersion, nodeRolesVersion);
@@ -1849,7 +1935,10 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
     && (screen.daemonMgmt || isHostSupervisorAlias(screen.alias));
   // 设置 → 快捷键(src/shortcuts-model.ts):主窗口的全局键盘快捷键。组合可改,读的是最新存储;
   // 设置页正在录入新组合时不执行。⌘K:列表栏是服务器侧栏时先切回 Agents,再请求聚焦搜索框。
-  const [shortcutToast, setShortcutToast] = useState<string | null>(null);
+  const [shortcutToast, setShortcutToast] = useState<string | null>(() => accountSwitchToast ?? null);
+  useEffect(() => {
+    if (accountSwitchToast) setShortcutToast(accountSwitchToast);
+  }, [accountSwitchToast]);
   useEffect(() => {
     if (!shortcutToast) return;
     const id = setTimeout(() => setShortcutToast(null), 2000);
@@ -1877,6 +1966,14 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
       if (action.kind === 'agentSearch') {
         if (serverWorkspaceRef.current) setScreen({ name: 'agents' });
         requestAgentSearchFocus();
+        return;
+      }
+      if (action.kind === 'accountSwitcher') {
+        if (!event.repeat) accountActionsRef.current.toggle();
+        return;
+      }
+      if (action.kind === 'quickSwitchAccount') {
+        if (!event.repeat) accountActionsRef.current.quick();
         return;
       }
       if (action.kind === 'screen' && action.screen === 'settings') {
@@ -2060,6 +2157,35 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
             ) : null}
           </View>
         )}
+        <View style={desktopStyles.railToolSlot}>
+          <Pressable
+            testID="desktop-rail-account"
+            accessibilityLabel={railAccountLabel}
+            accessibilityRole="button"
+            onPress={onToggleAccountSwitcher}
+            onHoverIn={() => setRailHover('account')}
+            onHoverOut={() => setRailHover(null)}
+            onFocus={() => setRailHover('account')}
+            onBlur={() => setRailHover(null)}
+            style={state => {
+              const surface = railSurface({ active: false, hovered: (state as { hovered?: boolean }).hovered, focused: (state as { focused?: boolean }).focused, pressed: state.pressed });
+              return [desktopStyles.railButton,
+                surface === 'hover' && desktopStyles.railButtonHover,
+                studioWorkspace && surface === 'hover' && { backgroundColor: studioPalette.cardHoverBg }];
+            }}
+          >
+            <View style={[desktopStyles.railAccountAvatar, { backgroundColor: railAccountTone.fill, borderColor: studioWorkspace ? studioPalette.railBorder : colors.border }]}>
+              {railAccountLocal
+                ? <Ionicons name="desktop-outline" size={16} color={railAccountTone.ink} />
+                : <Text fixedSize style={[desktopStyles.railAccountInitial, { color: railAccountTone.ink }]}>{railAccountInitial}</Text>}
+            </View>
+          </Pressable>
+          {railTooltipVisible(railHover === 'account' ? 'account' : null, 'account', true) ? (
+            <View style={desktopStyles.railTooltip} pointerEvents="none">
+              <Text style={desktopStyles.railTooltipText} numberOfLines={1}>{railAccountLabel}</Text>
+            </View>
+          ) : null}
+        </View>
         <RailButton
           studio={studioWorkspace}
           tab={DESKTOP_SETTINGS_TAB}
@@ -2224,6 +2350,8 @@ const makeDesktopStyles = () => StyleSheet.create({
   // 提示条在两套主题下都是深底:数字用浅红,深底上读得清(纯红 #dc2626 在深底上发闷)。
   railTooltipCount: { color: '#fca5a5', fontWeight: '600' },
   railSettings: { marginBottom: 0 },
+  railAccountAvatar: { width: ds(30, 26), height: ds(30, 26), borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  railAccountInitial: { fontSize: 13, fontWeight: '600', lineHeight: 16 },
   railVersion: { marginTop: 8 },
   railVersionText: { color: colors.textMuted, fontSize: 10, textAlign: 'center' },
   // 任务页左栏只是筛选,不需要会话列表那么宽:窄一些,看板三列拿到更多宽度。

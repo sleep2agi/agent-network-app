@@ -321,6 +321,8 @@ const copy = [
   ['模型显示', 'Show model info'],
   // 末尾追加(编号按位置):#6769 人类成员近期目标与 OKR。
   ['近期目标与 OKR', 'Recent goals & OKR'],
+  // 末尾追加(编号按位置):#7015 高频切换账号快捷键。
+  ['切回上个账号', 'Switch to previous account'],
 ] as const;
 export const settingsTranslations = Object.fromEntries(copy.map((pair, index) => [`settings.copy.${index}`, pair]));
 registerTranslations(settingsTranslations);
