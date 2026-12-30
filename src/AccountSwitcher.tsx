@@ -159,6 +159,7 @@ export default function AccountSwitcher({
   useEffect(() => {
     if (visible) {
       setFocusIdx(0);
+      setEditingId(null);
       setOpenWinTipId(null);
       setKbdNavActive(false);
       scrollYRef.current = 0;
@@ -269,7 +270,7 @@ export default function AccountSwitcher({
       >
         {ordered.map((profile, idx) => {
           const current = profile === active;
-          const name = accountLabel(profile, ordered);
+          const name = accountLabel(profile, ordered, nicknames);
           const label = removable(profile) && profile.displayName && profile.username && profile.username !== profile.displayName && !accountNicknameFor(profile.profileId, nicknames)
             ? `${profile.displayName}, ${name}` : name;
           const rowId = `account-switch-row-${profile.profileId}`;
@@ -420,7 +421,7 @@ export default function AccountSwitcher({
   );
 
   return (
-    <Modal transparent visible={visible} animationType={dialog ? 'fade' : 'slide'} onRequestClose={close}>
+    <Modal transparent visible={visible} animationType={dialog ? 'fade' : 'slide'} onRequestClose={onEscape}>
       <ModalKeyboardAvoider
         scrim={SCRIM_BG}
         style={[styles.root, dialog ? styles.rootCenter : styles.rootBottom, dialog ? { paddingTop: safe.paddingTop + spacing.xl, paddingBottom: safe.paddingBottom + spacing.xl, paddingLeft: safe.paddingLeft + spacing.xl, paddingRight: safe.paddingRight + spacing.xl } : { paddingTop: safe.paddingTop }]}

@@ -59,6 +59,7 @@ import { describeAndroidUpdateRow } from './android-update-core';
 import { backupLocalHubData, deleteLocalHubData, LOCAL_HUB_PROFILE_ID, localHubStatus, openLocalHubLogs, restartLocalHub, stopLocalHub, type LocalHubResult } from './local-hub';
 import LocalTunnelCard from './LocalTunnelCard';
 import { openWorkspaceWindow } from './desktop-chat-menu';
+import { forgetAccountNickname } from './account-nicknames';
 import { loadNotifySettings, mutedAgents, notifyProfileKey, saveNotifySettings, subscribeNotifySettings, toggleAgentMuted, type NotifySettings } from './notify-settings';
 import { permissionOnUserAction, type PermissionStatus } from './mobile-notify-model';
 import { dndAccessGranted, mobileNotificationsSupported, notificationPermission, openAppNotificationSettings, openDndAccessSettings, requestNotificationPermission } from './mobile-notifications';
@@ -561,7 +562,7 @@ export default function SettingsScreen({
   const runProfileAction = (action: AccountRowAction, profile: HubProfile) => {
     if (action === 'copy') void copyAccountLine(profile).then(() => setToast(tr('accounts.copied')), error => setToast(tr('accounts.copyFailed', { msg: String(error) })));
     else if (action === 'edit') setEditTarget(profile);
-    else if (action === 'openWindow') void openWorkspaceWindow(profile).catch(reportError);
+    else if (action === 'openWindow') void openWorkspaceWindow(profile, profiles).catch(reportError);
     else setRemoveTarget(profile);
   };
   // ⋯(#427):鼠标 = 锚在 ⋯ 下面的菜单;手指 = 底部 action sheet(和以前「管理账号」页同一个)。
@@ -783,7 +784,7 @@ export default function SettingsScreen({
     currentProfileId: currentId,
     currentAvatarUrl: authMe?.user?.avatar_url ?? undefined,
     onPickProfile: pickProfile,
-    onOpenProfileWindow: profile => { void openWorkspaceWindow(profile).catch(reportError); },
+    onOpenProfileWindow: profile => { void openWorkspaceWindow(profile, profiles).catch(reportError); },
     onRemoveProfile: profile => setRemoveTarget(profile),
     onProfileMore: openProfileMore,
     pointer,
@@ -1613,7 +1614,7 @@ export default function SettingsScreen({
                   void activateLocalIpcScope(null);
                   void Promise.resolve(onLogout()).catch(error => setProfileError(String(error)));
                 }
-                else void removeHubProfile(target.profileId).then(() => setProfiles(current => current.filter(item => item.profileId !== target.profileId))).catch(error => setProfileError(String(error)));
+                else void removeHubProfile(target.profileId).then(() => { forgetAccountNickname(target.profileId); setProfiles(current => current.filter(item => item.profileId !== target.profileId)); }).catch(error => setProfileError(String(error)));
               }}><Text style={styles.dangerText}>{tr('settings.copy.81')}</Text></Pressable>
             </View>
           </View>

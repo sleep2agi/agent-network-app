@@ -250,6 +250,13 @@ function installMockLocalStorage() {
     && app.includes('forgetAccountNickname(')
     && settings.includes('onOpenWindow={tauriDesktop ?'));
 
+  ck('Settings cleans up removed non-current account nicknames and passes profiles to every openWorkspaceWindow call; AccountSwitcher routes Android back via onEscape and passes nicknames explicitly',
+    settings.includes('forgetAccountNickname(target.profileId)')
+    && !settings.includes('openWorkspaceWindow(profile).')
+    && (settings.match(/openWorkspaceWindow\(profile, profiles\)/g) ?? []).length >= 3
+    && switcher.includes('onRequestClose={onEscape}')
+    && switcher.includes('accountLabel(profile, ordered, nicknames)'));
+
   ck('AgentsScreen subscribes to nicknames for mobile account button display',
     agents.includes('subscribeAccountNicknames'));
 

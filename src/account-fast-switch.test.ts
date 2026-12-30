@@ -276,7 +276,7 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8').replace(/\r\
   const agents = read('src/AgentsScreen.tsx');
   ck('list host, hover tooltip, mobile button, and quick-switch toast all pass profiles for collision disambiguation',
     switcher.includes('disambiguatedMaskedHost(')
-    && switcher.includes('accountLabel(profile, ordered)')
+    && switcher.includes('accountLabel(profile, ordered')
     && app.includes('accountLabel(target, profiles)')
     && app.includes('accountLabel(railProfile, accountProfiles)')
     && agents.includes('accountLabel(curProfile, accountProfiles)'));
