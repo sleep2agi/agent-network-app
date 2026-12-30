@@ -10,6 +10,7 @@ import {
   isAccountChatTargetAccessible,
   isSameAccountChatScreen,
   onAccountLastChatStorageChange,
+  recallAccountLastChatEntry,
   recallAccountLastChatScreen,
   rememberAccountLastChat,
 } from './account-last-chat';
@@ -295,6 +296,38 @@ function installMockLocalStorage() {
     && !isSameAccountChatScreen({ name: 'chat', alias: 'other-bot', networkId: 'net0' }, { name: 'chat', alias: 'sub-bot', networkId: 'net0' })
     && !isSameAccountChatScreen({ name: 'agents' }, { name: 'chat', alias: 'sub-bot', networkId: 'net0' }));
 
+  // P1-2 Race 2 (Compare-and-Delete): restore old -> user manually picks fresh -> late check for old MUST NOT wipe fresh!
+  __resetAccountLastChatsForTest();
+  rememberAccountLastChat('prof-a', cfgA, { name: 'chat', alias: 'old-bot', networkId: 'net0' }, 2000);
+  const restoredEntry = recallAccountLastChatEntry('prof-a', cfgA);
+  // Idempotent re-remember of same restored screen (from useEffect([cfg, screen])) preserves version
+  rememberAccountLastChat('prof-a', cfgA, { name: 'chat', alias: 'old-bot', networkId: 'net0' }, 2050);
+  const afterIdempotent = recallAccountLastChatEntry('prof-a', cfgA);
+  ck('P1-2 Race 2: idempotent rememberAccountLastChat preserves stored version for restored screen',
+    restoredEntry !== null && afterIdempotent !== null && afterIdempotent.updatedAt === restoredEntry.updatedAt);
+
+  // User manually switches to fresh while async verification of old-bot is still in flight
+  rememberAccountLastChat('prof-a', cfgA, { name: 'chat', alias: 'fresh-bot', networkId: 'net9' }, 2050);
+  const deletedFresh = forgetAccountLastChat('prof-a', restoredEntry!.screen, restoredEntry!.updatedAt);
+  const recalledAfterLateOld = recallAccountLastChatScreen('prof-a', cfgA);
+  ck('P1-2 Race 2: late invalidation of old does NOT delete manually selected fresh; A->B->A restores fresh',
+    deletedFresh === false
+    && recalledAfterLateOld?.name === 'chat'
+    && recalledAfterLateOld.alias === 'fresh-bot'
+    && recalledAfterLateOld.networkId === 'net9');
+
+  // If user re-opens old-bot later (new version), stale earlier version still does NOT delete it
+  rememberAccountLastChat('prof-a', cfgA, { name: 'chat', alias: 'old-bot', networkId: 'net0' }, 2050);
+  const staleVersionDel = forgetAccountLastChat('prof-a', restoredEntry!.screen, restoredEntry!.updatedAt);
+  const latestOldEntry = recallAccountLastChatEntry('prof-a', cfgA);
+  const exactVersionDel = latestOldEntry ? forgetAccountLastChat('prof-a', latestOldEntry.screen, latestOldEntry.updatedAt) : false;
+  ck('P1-2 Race 2: stale version cannot delete newer same-target record, while exact identity+version deletes cleanly',
+    staleVersionDel === false
+    && latestOldEntry !== null
+    && latestOldEntry.updatedAt > restoredEntry!.updatedAt
+    && exactVersionDel === true
+    && recallAccountLastChatScreen('prof-a', cfgA) === null);
+
   delete (globalThis as any).localStorage;
   __resetAccountLastChatsForTest();
 }
@@ -323,13 +356,31 @@ function installMockLocalStorage() {
   const app = read('App.tsx');
   const lastChatSrc = read('src/account-last-chat.ts');
 
-  ck('App wires per-account last-chat hydrate, remember, restore + async target validation with generation guard, and forget on remove',
+  ck('App wires per-account last-chat hydrate, remember, restore + async target validation with generation guard, and compare-and-delete',
     app.includes('hydrateAccountLastChats()')
     && app.includes('rememberAccountLastChat(')
-    && app.includes('recallAccountLastChatScreen(')
+    && app.includes('recallAccountLastChatEntry(')
     && app.includes('isAccountChatTargetAccessible(')
     && app.includes('accountRestoreGenRef')
-    && app.includes('forgetAccountLastChat('));
+    && app.includes('forgetAccountLastChat(targetProfileId, restored, restoredEntry.updatedAt)')
+    && app.includes('forgetAccountLastChat(sessionIdOf(cfg))'));
+
+  // P1-2 Race 1 wiring: hydrateProfileLocalState checks generation before binding local state,
+  // and activateProfile / reloadMainSession check generation before committing lastAccountSwitch, setCfg, and setScreen
+  const hydrateSlice = app.slice(app.indexOf('const hydrateProfileLocalState = async'), app.indexOf('const removeActiveProfile = async'));
+  const activateSlice = app.slice(app.indexOf('const activateProfile = async'), app.indexOf('const reloadEditedProfile ='));
+  const reloadSlice = app.slice(app.indexOf('reloadMainSession.current = async'), app.indexOf('useEffect(() => {\n    if (!trayWindow && !settingsWindow)'));
+  ck('P1-2 Race 1: hydrateProfileLocalState guards local-state bindings with generation check',
+    hydrateSlice.includes('accountRestoreGenRef.current !== startGen')
+    && hydrateSlice.indexOf('accountRestoreGenRef.current !== startGen') < hydrateSlice.indexOf('initLocalAvatars(')
+    && hydrateSlice.indexOf('accountRestoreGenRef.current !== startGen') < hydrateSlice.indexOf('bindUnreadProfile('));
+  ck('P1-2 Race 1: activateProfile and reloadMainSession abort stale switch before committing local state, lastAccountSwitch, setCfg, or setScreen',
+    activateSlice.includes('if (accountRestoreGenRef.current !== gen) return;')
+    && activateSlice.includes('!(await hydrateProfileLocalState(next, gen))')
+    && activateSlice.indexOf('!(await hydrateProfileLocalState(next, gen))') < activateSlice.indexOf('setLastAccountSwitch(')
+    && activateSlice.indexOf('!(await hydrateProfileLocalState(next, gen))') < activateSlice.indexOf('setCfg(next)')
+    && reloadSlice.includes('!(await hydrateProfileLocalState(next, gen))')
+    && reloadSlice.indexOf('!(await hydrateProfileLocalState(next, gen))') < reloadSlice.indexOf('setCfg(next)'));
 
   ck('App binds pinCarry to lastAccountSwitch, uses compact source label & singular/plural prompt & >=44x44 buttons, never raw UUID',
     app.includes('sameHubOtherProfilePins(')

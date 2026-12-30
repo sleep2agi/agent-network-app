@@ -100,7 +100,7 @@ const root = join(import.meta.dir, '..');
 const app = readFileSync(join(root, 'App.tsx'), 'utf8');
 const storage = readFileSync(join(root, 'src/storage.ts'), 'utf8');
 ck('I4 the whole signed-in tree is keyed by account → old SSE/pollers unmount, new ones mount', app.includes('const workspaceKey = `${theme}:${scaleKey}:${cfg?.profileId ?? cfg?.serverUrl ?? \'login\'}`;'));
-ck('I4 switching hydrates that account\'s local state (outbox / avatars / forwards / unread) before setCfg', /const activateProfile = async[\s\S]*?await hydrateProfileLocalState\(next\);\s*setCfg\(next\);/.test(app));
+ck('I4 switching hydrates that account\'s local state (outbox / avatars / forwards / unread) before setCfg', /const activateProfile = async[\s\S]*?await hydrateProfileLocalState\(next(?:,\s*gen)?\)[\s\S]*?setCfg\(next\);/.test(app));
 ck('I4 hydrate binds the unread store to the account', /const hydrateProfileLocalState[\s\S]*?bindUnreadProfile\(profileId\);/.test(app));
 for (const base of ['SESSIONS_CACHE', 'AVATAR_LOCAL', 'OUTBOX_FILE', 'FORWARD_FILE']) {
   const raw = (storage.match(new RegExp(`FileSystem\\.(?:writeAsStringAsync|readAsStringAsync|getInfoAsync)\\(${base}\\b`, 'g')) ?? []).length;

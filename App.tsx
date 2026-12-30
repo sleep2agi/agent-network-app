@@ -171,7 +171,7 @@ import { comboChips, comboFromEvent, shortcutAction, shortcutForCombo } from './
 import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive, subscribeShortcuts } from './src/shortcuts-store';
 import AccountSwitcher, { accountAvatarTone, accountLabel } from './src/AccountSwitcher';
 import { accountMruSnapshot, hydrateAccountMru, pickQuickSwitchTarget, recordAccountUsed } from './src/account-mru';
-import { forgetAccountLastChat, hydrateAccountLastChats, isAccountChatTargetAccessible, isSameAccountChatScreen, recallAccountLastChatScreen, rememberAccountLastChat, type AccountChatAccessibility, type AccountChatScreen } from './src/account-last-chat';
+import { forgetAccountLastChat, hydrateAccountLastChats, isAccountChatTargetAccessible, isSameAccountChatScreen, recallAccountLastChatEntry, rememberAccountLastChat, type AccountChatAccessibility, type RecalledAccountLastChat } from './src/account-last-chat';
 import {
   installWindowFullscreenListeners,
   isWindowFullscreenSupported,
@@ -840,7 +840,8 @@ function AppRoot() {
   const cfgRef = useRef<HubConfig | null>(cfg);
   cfgRef.current = cfg;
   const reloadMainSession = useRef<(resetScreen?: boolean) => Promise<void>>(async () => {});
-  const verifyRestoredAccountChat = (gen: number, targetProfileId: string, targetCfg: HubConfig, restored: AccountChatScreen) => {
+  const verifyRestoredAccountChat = (gen: number, targetProfileId: string, targetCfg: HubConfig, restoredEntry: RecalledAccountLastChat) => {
+    const restored = restoredEntry.screen;
     void (async () => {
       const me = await fetchAuthMe(targetCfg).catch(() => null);
       const access: AccountChatAccessibility = {
@@ -862,17 +863,23 @@ function AppRoot() {
       }
       if (accountRestoreGenRef.current !== gen || sessionIdOf(cfgRef.current) !== targetProfileId) return;
       if (!isAccountChatTargetAccessible(restored, targetCfg, access)) {
-        forgetAccountLastChat(targetProfileId);
+        forgetAccountLastChat(targetProfileId, restored, restoredEntry.updatedAt);
         setScreen(curr => (isSameAccountChatScreen(curr, restored) ? { name: 'agents' } : curr));
       }
     })();
   };
 
   reloadMainSession.current = async (resetScreen = true) => {
+    const startGen = accountRestoreGenRef.current;
+    const prevCfg = cfgRef.current;
     const next = await loadConfig();
+    if (accountRestoreGenRef.current !== startGen) return;
     if (sameSessionSnapshot(cfgRef.current, next)) return;
     const gen = ++accountRestoreGenRef.current;
-    const prevCfg = cfgRef.current;
+    clearConditionalReads();
+    clearSwrMemoryCaches();
+    clearWarmResumeState();
+    if (!(await hydrateProfileLocalState(next, gen)) || accountRestoreGenRef.current !== gen) return;
     const prevId = sessionIdOf(prevCfg);
     const nextId = sessionIdOf(next);
     if (prevCfg && next && prevId && nextId && prevId !== nextId) {
@@ -880,17 +887,13 @@ function AppRoot() {
     } else if (!next) {
       setLastAccountSwitch(null);
     }
-    clearConditionalReads();
-    clearSwrMemoryCaches();
-    clearWarmResumeState();
-    await hydrateProfileLocalState(next);
     setCfg(next);
     setShowRemoteLogin(false);
     setReauthProfile(null);
     if (resetScreen) {
-      const restored = next && nextId ? recallAccountLastChatScreen(nextId, next) : null;
-      setScreen(next ? ((restored ?? { name: 'agents' }) as Screen) : { name: 'login' });
-      if (next && nextId && restored) verifyRestoredAccountChat(gen, nextId, next, restored);
+      const restoredEntry = next && nextId ? recallAccountLastChatEntry(nextId, next) : null;
+      setScreen(next ? ((restoredEntry?.screen ?? { name: 'agents' }) as Screen) : { name: 'login' });
+      if (next && nextId && restoredEntry) verifyRestoredAccountChat(gen, nextId, next, restoredEntry);
     }
     else if (!next) setScreen({ name: 'login' });
   };
@@ -951,18 +954,21 @@ function AppRoot() {
   }, []);
   const workspaceKey = `${theme}:${scaleKey}:${cfg?.profileId ?? cfg?.serverUrl ?? 'login'}`;
 
-  const hydrateProfileLocalState = async (profileCfg: HubConfig | null) => {
+  const hydrateProfileLocalState = async (profileCfg: HubConfig | null, expectedGen?: number): Promise<boolean> => {
+    const startGen = expectedGen ?? accountRestoreGenRef.current;
     const profileId = profileCfg?.profileId;
     const [localAvatars, outbox, forwards] = await Promise.all([loadLocalAvatars(profileId), loadOutbox(profileId), loadForwardOperations(profileId), loadModelDisplayPrefs()]);
+    if (accountRestoreGenRef.current !== startGen) return false;
     initLocalAvatars(localAvatars, (map) => { void saveLocalAvatars(map, profileId); });
     initOutbox(outbox, (all) => { void saveOutbox(all, profileId); });
     initForwardController(forwards, createForwardPersistence(saveForwardOperations, profileId));
     // app#275:回复未读水位线按账号分 key(应用多开时两个账号窗口各算各的)。
     bindUnreadProfile(profileId);
+    return true;
   };
 
   const removeActiveProfile = async () => {
-    accountRestoreGenRef.current += 1;
+    const gen = ++accountRestoreGenRef.current;
     setLastAccountSwitch(null);
     forgetAccountLastChat(sessionIdOf(cfg));
     clearChatConversationCache(cfg?.profileId, cfg?.serverUrl);
@@ -972,7 +978,8 @@ function AppRoot() {
     if (cfg?.profileId) await removeHubProfile(cfg.profileId);
     else await clearConfig();
     const next = await loadConfig();
-    await hydrateProfileLocalState(next);
+    if (accountRestoreGenRef.current !== gen) return;
+    if (!(await hydrateProfileLocalState(next, gen)) || accountRestoreGenRef.current !== gen) return;
     setCfg(next);
     setScreen(next ? { name: 'agents' } : { name: 'login' });
     if (settingsWindow || trayWindow) {
@@ -982,11 +989,13 @@ function AppRoot() {
   };
 
   const finishLocalDataDeletion = async () => {
+    const gen = ++accountRestoreGenRef.current;
     clearConditionalReads();
     clearSwrMemoryCaches();
     clearWarmResumeState();
     const next = await loadConfig();
-    await hydrateProfileLocalState(next);
+    if (accountRestoreGenRef.current !== gen) return;
+    if (!(await hydrateProfileLocalState(next, gen)) || accountRestoreGenRef.current !== gen) return;
     setCfg(next);
     setShowRemoteLogin(false);
     setScreen(next ? { name: 'agents' } : { name: 'login' });
@@ -1003,18 +1012,19 @@ function AppRoot() {
     clearSwrMemoryCaches();
     clearWarmResumeState();
     const next = await activateHubProfile(profileId, { isDesktop: () => tauriDesktop, startLocalHub, switchHubProfile: initialWorkspaceProfile ? loadHubProfile : switchHubProfile });
+    if (accountRestoreGenRef.current !== gen) return;
+    if (!(await hydrateProfileLocalState(next, gen)) || accountRestoreGenRef.current !== gen) return;
     const prevId = sessionIdOf(prevCfg);
     const nextId = sessionIdOf(next);
     if (prevCfg && prevId && nextId && prevId !== nextId) {
       setLastAccountSwitch({ fromProfileId: prevId, fromServerUrl: prevCfg.serverUrl, toProfileId: nextId, toServerUrl: next.serverUrl });
     }
-    await hydrateProfileLocalState(next);
     setCfg(next);
     revalidateNetworkId(next);
     if (!stay) {
-      const restored = nextId ? recallAccountLastChatScreen(nextId, next) : null;
-      setScreen((restored ?? { name: 'agents' }) as Screen);
-      if (nextId && restored) verifyRestoredAccountChat(gen, nextId, next, restored);
+      const restoredEntry = nextId ? recallAccountLastChatEntry(nextId, next) : null;
+      setScreen((restoredEntry?.screen ?? { name: 'agents' }) as Screen);
+      if (nextId && restoredEntry) verifyRestoredAccountChat(gen, nextId, next, restoredEntry);
     }
     prefetchStatus(next);
     if (settingsWindow || (trayWindow && !initialWorkspaceProfile)) {
@@ -1063,8 +1073,11 @@ function AppRoot() {
     const target = pickQuickSwitchTarget(profiles, curId, accountMruSnapshot());
     if (!target) return;
     setAccountSwitcherOpen(false);
+    const beforeGen = accountRestoreGenRef.current;
     await activateProfile(target.profileId);
-    setAccountSwitchToast(t('accounts.switchedToast', { name: accountLabel(target, profiles) }));
+    if (accountRestoreGenRef.current === beforeGen + 1) {
+      setAccountSwitchToast(t('accounts.switchedToast', { name: accountLabel(target, profiles) }));
+    }
   };
 
   // 手机 / 网页上迁移过来的账号 cfg 没有 profileId,它的 401 按 legacy 上报(api.ts authProfileId)——

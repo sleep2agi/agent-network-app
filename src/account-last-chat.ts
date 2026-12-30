@@ -172,7 +172,10 @@ export function rememberAccountLastChat(
   if (!profileId) return;
   const hubKey = canonicalHubKey(ctx.serverUrl);
   if (!hubKey) return;
-  const ts = Number.isFinite(now) && now > 0 ? now : Date.now();
+  const prev = readMap();
+  const existing = prev[profileId];
+  const baseTs = Number.isFinite(now) && now > 0 ? now : Date.now();
+  const ts = existing ? Math.max(baseTs, existing.updatedAt + 1) : baseTs;
   const entry = parseEntry({
     ...screen,
     networkId: screen.name === 'chat' ? screen.networkId : (ctx.networkId ?? undefined),
@@ -180,7 +183,17 @@ export function rememberAccountLastChat(
     updatedAt: ts,
   });
   if (!entry) return;
-  commitMap({ ...readMap(), [profileId]: entry });
+  // 幂等保护：恢复后 useEffect 再次写入同一会话时不刷新版本号，避免破坏异步校验的 Compare-and-Delete 版本比对。
+  if (
+    existing
+    && existing.hubKey === entry.hubKey
+    && (existing.networkId ?? undefined) === (entry.networkId ?? undefined)
+    && isSameAccountChatScreen(existing, entry)
+    && (existing.name !== 'chat' || entry.name !== 'chat' || Boolean(existing.daemonMgmt) === Boolean(entry.daemonMgmt))
+  ) {
+    return;
+  }
+  commitMap({ ...prev, [profileId]: entry });
 }
 
 /** 按当前账号可访问网络与目标清单校验待恢复会话：保留合法子网，确认失效/已删/不可访问时返回 false。 */
@@ -229,12 +242,17 @@ export function isSameAccountChatScreen(
   return current.alias === restored.alias;
 }
 
-/** 按 profileId 恢复上次停留的会话；若无记录、Hub 已变、dm/group 缺少/不匹配 networkId 或目标不可访问，则返回 null 安全回退 agents。 */
-export function recallAccountLastChatScreen(
+export interface RecalledAccountLastChat {
+  screen: AccountChatScreen;
+  updatedAt: number;
+}
+
+/** 按 profileId 恢复上次停留的会话及版本号；若无记录、Hub 已变、dm/group 缺少/不匹配 networkId 或目标不可访问，则返回 null。 */
+export function recallAccountLastChatEntry(
   profileId: string | undefined,
   ctx: AccountChatContext,
   access?: AccountChatAccessibility | null,
-): AccountChatScreen | null {
+): RecalledAccountLastChat | null {
   if (!profileId) return null;
   const saved = readMap()[profileId];
   if (!saved) return null;
@@ -269,16 +287,42 @@ export function recallAccountLastChatScreen(
       };
     }
   }
-  return isAccountChatTargetAccessible(candidate, ctx, access) ? candidate : null;
+  return isAccountChatTargetAccessible(candidate, ctx, access)
+    ? { screen: candidate, updatedAt: saved.updatedAt }
+    : null;
 }
 
-export function forgetAccountLastChat(profileId: string | undefined): void {
-  if (!profileId) return;
+/** 按 profileId 恢复上次停留的会话；若无记录、Hub 已变、dm/group 缺少/不匹配 networkId 或目标不可访问，则返回 null 安全回退 agents。 */
+export function recallAccountLastChatScreen(
+  profileId: string | undefined,
+  ctx: AccountChatContext,
+  access?: AccountChatAccessibility | null,
+): AccountChatScreen | null {
+  return recallAccountLastChatEntry(profileId, ctx, access)?.screen ?? null;
+}
+
+/**
+ * 清理指定账号的上次会话记录。
+ * 传入 `expected`（及可选 `expectedUpdatedAt`）时执行 Compare-and-Delete：
+ * 仅当当前存储记录仍匹配该目标身份与版本时才清理，防止迟到的异步校验误删用户已手动打开的新会话。
+ */
+export function forgetAccountLastChat(
+  profileId: string | undefined,
+  expected?: AccountChatScreen,
+  expectedUpdatedAt?: number,
+): boolean {
+  if (!profileId) return false;
   const prev = readMap();
-  if (!(profileId in prev)) return;
+  const current = prev[profileId];
+  if (!current) return false;
+  if (expected) {
+    if (!isSameAccountChatScreen(current, expected)) return false;
+    if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) return false;
+  }
   const next = { ...prev };
   delete next[profileId];
   commitMap(next);
+  return true;
 }
 
 export function onAccountLastChatStorageChange(key: string | null): boolean {
