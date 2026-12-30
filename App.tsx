@@ -863,7 +863,7 @@ function AppRoot() {
       }
       if (accountRestoreGenRef.current !== gen || sessionIdOf(cfgRef.current) !== targetProfileId) return;
       if (!isAccountChatTargetAccessible(restored, targetCfg, access)) {
-        forgetAccountLastChat(targetProfileId, restored, restoredEntry.updatedAt);
+        if (!forgetAccountLastChat(targetProfileId, restored, restoredEntry.updatedAt)) return;
         setScreen(curr => (isSameAccountChatScreen(curr, restored) ? { name: 'agents' } : curr));
       }
     })();

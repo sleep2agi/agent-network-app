@@ -362,7 +362,7 @@ function installMockLocalStorage() {
     && app.includes('recallAccountLastChatEntry(')
     && app.includes('isAccountChatTargetAccessible(')
     && app.includes('accountRestoreGenRef')
-    && app.includes('forgetAccountLastChat(targetProfileId, restored, restoredEntry.updatedAt)')
+    && app.includes('if (!forgetAccountLastChat(targetProfileId, restored, restoredEntry.updatedAt)) return;')
     && app.includes('forgetAccountLastChat(sessionIdOf(cfg))'));
 
   // P1-2 Race 1 wiring: hydrateProfileLocalState checks generation before binding local state,
