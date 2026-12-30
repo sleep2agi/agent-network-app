@@ -72,6 +72,7 @@ import { fetchStatus, fetchUserMessages, takeStatusPrefetch, type HubConfig, typ
 } from './api';
 import { loadSessionsCache, saveSessionsCache, sessionIdOf, type HubProfile } from './storage';
 import { accountAvatarTone, accountLabel } from './AccountSwitcher';
+import { accountNicknameFor, accountNicknamesSnapshot, subscribeAccountNicknames } from './account-nicknames';
 import { LOCAL_HUB_PROFILE_ID } from './local-hub';
 import RegisteredAgentsSection from './RegisteredAgentsSection';
 import { searchCountLabel } from './registered-agents-view';
@@ -241,6 +242,7 @@ export default function AgentsScreen({
 }) {
   const { t } = useTranslation();
   const { width: windowWidth } = useWindowDimensions();
+  const accountNicknames = useSyncExternalStore(subscribeAccountNicknames, accountNicknamesSnapshot, accountNicknamesSnapshot);
   const showModelInfo = useShowModelInfo();
   const isNarrow = !compact && narrow;
   const narrowAvatarSize = Math.min(rowGeom().avatar, ds(34));
@@ -1557,7 +1559,8 @@ export default function AgentsScreen({
               };
               const isLocal = curProfile.profileId === LOCAL_HUB_PROFILE_ID;
               const { fill, ink } = accountAvatarTone(curProfile, false);
-              const initial = [...(curProfile.username || curProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
+              const curNick = isLocal ? '' : accountNicknameFor(curProfile.profileId, accountNicknames);
+              const initial = [...(curNick || curProfile.username || curProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
               return (
                 <Pressable
                   testID="mobile-account-switcher-btn"

@@ -1,6 +1,7 @@
 import { POPOUT_TRAFFIC_LIGHT_X, POPOUT_TRAFFIC_LIGHT_Y, chatPopoutDecorations, tauriShellPlatform } from './window-shell';
 import { maskedHubHost } from './mask-hub-address';
-import { canonicalHubKey, disambiguatedAccountTag } from './account-mru';
+import { canonicalHubKey, disambiguatedAccountTag, disambiguatedMaskedHost } from './account-mru';
+import { accountNicknameFor, accountNicknamesSnapshot, type AccountNicknamesMap } from './account-nicknames';
 
 const PIN_KEY = 'anet_chat_pin_v1';
 const pinKey = (profileId?: string) => profileId ? `${PIN_KEY}:${profileId}` : PIN_KEY;
@@ -69,15 +70,17 @@ export function sameHubOtherProfilePins(
 }
 
 /**
- * #7016: 格式化 pinCarry 来源账号展示文案。
- * 仅截断过长用户名，完整保留脱敏主机与碰撞区分 `#xxxx` 标识，避免 860px 窄窗裁掉标识或询问动作。
+ * #7016 / #7017: 格式化 pinCarry 来源账号展示文案。
+ * 优先展示本地备注名，仅截断过长前置名，完整保留脱敏主机与碰撞区分 `#xxxx` 标识，避免 860px 窄窗裁掉标识或询问动作。
  */
 export function formatPinCarrySourceLabel(
   profile: PinCarryProfile,
   allProfiles?: readonly PinCarryProfile[],
   maxUsernameChars = 16,
+  nicknames: AccountNicknamesMap = accountNicknamesSnapshot(),
 ): string {
-  const rawName = (profile.username || profile.displayName || '?').trim() || '?';
+  const nick = accountNicknameFor(profile.profileId, nicknames);
+  const rawName = (nick || profile.username || profile.displayName || '?').trim() || '?';
   const chars = [...rawName];
   const shortName = chars.length > maxUsernameChars
     ? `${chars.slice(0, Math.max(1, maxUsernameChars - 1)).join('')}…`
@@ -170,27 +173,40 @@ export function requestedWorkspaceProfileId(search = typeof location === 'undefi
   return profileId || null;
 }
 
-/** 窗口标题:「账号 · Hub 主机 · ANet」,让两个窗口在 Dock / 任务栏里一眼分得开。 */
-export function workspaceWindowTitle(profile: { displayName?: string; username?: string; serverUrl: string }): string {
-  const who = profile.displayName?.trim() || profile.username?.trim() || 'Hub 账号';
-  // #649:窗口标题会出现在 Dock / 任务栏 / 录屏里,主机打码。
-  const host = maskedHubHost(profile.serverUrl);
+/** 窗口标题:「备注名/账号 · Hub 主机 · ANet」,让多个窗口在 Dock / 任务栏里一眼分得开。 */
+export function workspaceWindowTitle(
+  profile: { profileId?: string; displayName?: string; username?: string; serverUrl: string },
+  allProfiles?: readonly { profileId: string; serverUrl: string; username?: string; displayName?: string }[],
+  nicknames: AccountNicknamesMap = accountNicknamesSnapshot(),
+): string {
+  if (profile.profileId === 'local') return '本地工作区 · ANet';
+  const nick = accountNicknameFor(profile.profileId, nicknames);
+  const who = nick || profile.displayName?.trim() || profile.username?.trim() || 'Hub 账号';
+  // #649 / #7017: 窗口标题会出现在 Dock / 任务栏 / 录屏里，主机打码，碰撞时附稳定 #tag。
+  const host = allProfiles?.length && profile.profileId
+    ? disambiguatedMaskedHost({ profileId: profile.profileId, serverUrl: profile.serverUrl, username: profile.username, displayName: profile.displayName }, allProfiles)
+    : maskedHubHost(profile.serverUrl);
   return `${who} · ${host} · ANet`;
 }
 
-export async function openWorkspaceWindow(profile: { profileId: string; displayName?: string; username?: string; serverUrl: string }): Promise<void> {
+export async function openWorkspaceWindow(
+  profile: { profileId: string; displayName?: string; username?: string; serverUrl: string },
+  allProfiles?: readonly { profileId: string; serverUrl: string; username?: string; displayName?: string }[],
+): Promise<void> {
   if (!(globalThis as any).__TAURI_INTERNALS__) return;
   const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
   const label = workspaceWindowLabel(profile.profileId);
+  const title = workspaceWindowTitle(profile, allProfiles);
   const existing = await WebviewWindow.getByLabel(label);
   if (existing) {
+    await existing.setTitle(title).catch(() => {});
     await existing.show();
     await existing.setFocus();
     return;
   }
   new WebviewWindow(label, {
     url: workspaceWindowUrl(profile.profileId),
-    title: workspaceWindowTitle(profile),
+    title,
     width: 1200,
     height: 800,
     minWidth: 420,

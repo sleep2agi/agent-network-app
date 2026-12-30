@@ -1689,6 +1689,7 @@ export default function SettingsScreen({
         onPick={pickProfile}
         onAdd={onAddAccount}
         onRemove={profile => setRemoveTarget(profiles.find(p => p.profileId === profile.profileId) ?? null)}
+        onOpenWindow={tauriDesktop ? profile => { void openWorkspaceWindow(profile, profiles).catch(reportError); } : undefined}
         onClose={() => setSwitcherOpen(false)}
       />
       <AccountMoreMenu

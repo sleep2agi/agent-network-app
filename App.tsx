@@ -137,7 +137,7 @@ import OrgGoalEditorWindow from './src/OrgGoalEditorWindow';
 import { readOrgWorkspaceWindow } from './src/org-workspace-window';
 import OrgWorkspaceWindow from './src/OrgWorkspaceWindow';
 import { GlobalCallProvider } from './src/GlobalCallHost';
-import { formatPinCarrySourceLabel, loadPinnedChats, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, sameHubOtherProfilePins, savePinnedChats, type AccountSwitchOrigin, type PinCarryCandidate } from './src/desktop-chat-menu';
+import { formatPinCarrySourceLabel, loadPinnedChats, openWorkspaceWindow, requestedChatAlias, requestedChatProfileId, requestedWorkspaceProfileId, sameHubOtherProfilePins, savePinnedChats, workspaceWindowTitle, type AccountSwitchOrigin, type PinCarryCandidate } from './src/desktop-chat-menu';
 import { SETTINGS_CATEGORY_EVENT, SETTINGS_SESSION_EVENT, SETTINGS_WINDOW_LABEL, closeSettingsWindow, followThemeInSettingsTitleBar, notifySessionChanged, openSettingsWindow, requestedSettingsCategory, requestedSettingsDetail, requestedSettingsWindow, sameSessionSnapshot, settingsCategoryFromQuery, shouldApplySessionEvent, type SessionChangedPayload } from './src/desktop-settings-window';
 import { loadChatPins, saveChatPins, togglePinned } from './src/chat-pins';
 import { ROW_MENU_EMPTY_HINT } from './src/agent-row-menu';
@@ -172,6 +172,7 @@ import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptu
 import AccountSwitcher, { accountAvatarTone, accountLabel } from './src/AccountSwitcher';
 import { accountMruSnapshot, hydrateAccountMru, pickQuickSwitchTarget, recordAccountUsed } from './src/account-mru';
 import { forgetAccountLastChat, hydrateAccountLastChats, isAccountChatTargetAccessible, isSameAccountChatScreen, recallAccountLastChatEntry, rememberAccountLastChat, type AccountChatAccessibility, type RecalledAccountLastChat } from './src/account-last-chat';
+import { accountNicknameFor, accountNicknamesSnapshot, forgetAccountNickname, hydrateAccountNicknames, subscribeAccountNicknames } from './src/account-nicknames';
 import {
   installWindowFullscreenListeners,
   isWindowFullscreenSupported,
@@ -598,7 +599,8 @@ function AppRoot() {
   const [accountSwitchToast, setAccountSwitchToast] = useState<string | null>(null);
   const [lastAccountSwitch, setLastAccountSwitch] = useState<AccountSwitchOrigin | null>(null);
   const accountRestoreGenRef = useRef(0);
-  useEffect(() => { void hydrateAccountMru(); void hydrateAccountLastChats(); }, []);
+  const accountNicknames = useSyncExternalStore(subscribeAccountNicknames, accountNicknamesSnapshot, accountNicknamesSnapshot);
+  useEffect(() => { void hydrateAccountMru(); void hydrateAccountLastChats(); void hydrateAccountNicknames(); }, []);
   useEffect(() => {
     const id = sessionIdOf(cfg);
     if (id) recordAccountUsed(id);
@@ -825,6 +827,20 @@ function AppRoot() {
   // 0.2.76 系统栏托盘:只有主窗口接(分离聊天窗/工作区窗/设置窗不接,否则一个 app 多个托盘项)。
   // 托盘点某个 agent → 打开那个会话。
   const trayWindow = tauriDesktop && !initialChat && !initialWorkspaceProfile && !settingsWindow;
+  // #7017: 主窗口与独立工作区窗口标题同步展示本地备注名 + 脱敏 Hub，便于双窗并行一眼区分。
+  useEffect(() => {
+    if (!cfg || dedicatedChatWindow || settingsWindow) return;
+    const curId = sessionIdOf(cfg) ?? cfg.profileId ?? '';
+    const title = workspaceWindowTitle(
+      { profileId: curId, serverUrl: cfg.serverUrl, username: cfg.username ?? '', displayName: cfg.displayName },
+      switcherProfiles,
+      accountNicknames,
+    );
+    if (Platform.OS === 'web' && typeof document !== 'undefined') document.title = title;
+    if (tauriDesktop) {
+      void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title)).catch(() => {});
+    }
+  }, [cfg, switcherProfiles, accountNicknames, tauriDesktop, dedicatedChatWindow, settingsWindow]);
   // #429 任务 tab 的未读角标:主窗口 / 工作区窗口各数自己账号的;分离聊天窗、设置窗没有导航栏,不读。
   useTaskUnreadDriver(dedicatedChatWindow || settingsWindow ? null : cfg, screen.name === 'tasks' || screen.name === 'taskDetail');
   const taskUnread = railBadgeText(useTaskUnreadCount());
@@ -971,6 +987,7 @@ function AppRoot() {
     const gen = ++accountRestoreGenRef.current;
     setLastAccountSwitch(null);
     forgetAccountLastChat(sessionIdOf(cfg));
+    forgetAccountNickname(sessionIdOf(cfg));
     clearChatConversationCache(cfg?.profileId, cfg?.serverUrl);
     clearConditionalReads();
     clearSwrMemoryCaches();
@@ -1394,6 +1411,7 @@ function AppRoot() {
           currentId={sessionIdOf(cfg)}
           onPick={pickAccountFromSwitcher}
           onAdd={() => { setReauthProfile(null); setScreen({ name: 'login' }); }}
+          onOpenWindow={tauriDesktop ? profile => { void openWorkspaceWindow(profile, switcherProfiles); } : undefined}
           onClose={() => setAccountSwitcherOpen(false)}
         />
         {profileCardHost}
@@ -2006,6 +2024,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   const fullscreenShortcut = windowFullscreenShortcutLabel(isMacKeyboard());
   const fullscreenLabel = t(fullscreen ? 'nav.fullscreenExit' : 'nav.fullscreenEnter', { shortcut: fullscreenShortcut });
   const liveShortcuts = useSyncExternalStore(subscribeShortcuts, shortcutBindings, shortcutBindings);
+  const desktopNicknames = useSyncExternalStore(subscribeAccountNicknames, accountNicknamesSnapshot, accountNicknamesSnapshot);
   const macKbd = isMacKeyboard();
   const switchShortcutText = comboChips(liveShortcuts['nav.switchAccount'], macKbd).join(macKbd ? '' : '+');
   const railProfile = {
@@ -2016,7 +2035,8 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   };
   const railAccountLocal = railProfile.profileId === LOCAL_HUB_PROFILE_ID;
   const railAccountTone = accountAvatarTone(railProfile, false);
-  const railAccountInitial = [...(railProfile.username || railProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
+  const railAccountNick = railAccountLocal ? '' : accountNicknameFor(railProfile.profileId, desktopNicknames);
+  const railAccountInitial = [...(railAccountNick || railProfile.username || railProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
   const railAccountLabel = t('accounts.switchTooltip', { name: accountLabel(railProfile, accountProfiles), shortcut: switchShortcutText });
   const accountActionsRef = useRef({ toggle: onToggleAccountSwitcher, quick: onQuickSwitchAccount });
   accountActionsRef.current = { toggle: onToggleAccountSwitcher, quick: onQuickSwitchAccount };
@@ -2321,8 +2341,8 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
         {/* #653 弱密码横幅:右侧内容栏顶上;点了打开设置窗口的「修改密码」(没有桌面壳时嵌在主窗口)。 */}
         {pinCarry ? (() => {
           const sourceName = pinCarry.sourceProfile.profileId === LOCAL_HUB_PROFILE_ID
-            ? accountLabel(pinCarry.sourceProfile, accountProfiles)
-            : formatPinCarrySourceLabel(pinCarry.sourceProfile, accountProfiles);
+            ? accountLabel(pinCarry.sourceProfile, accountProfiles, desktopNicknames)
+            : formatPinCarrySourceLabel(pinCarry.sourceProfile, accountProfiles, 16, desktopNicknames);
           const promptKey = pinCarry.aliases.length === 1 ? 'accounts.pinCarryPromptOne' : 'accounts.pinCarryPrompt';
           return (
             <View testID="pin-carry-banner" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 6, paddingVertical: 4, backgroundColor: colors.subtleFill }}>

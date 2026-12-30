@@ -120,7 +120,8 @@ for (const f of files) {
 // 2026-12-14 — #6198 Codex 模型来源与模型共享选择器（CodexModelSourcePicker）带搜索框，包了 ModalKeyboardAvoider 且遮罩由 scrim 画在避让层外 → 14 处。
 // #6344 决策助手的安装、设置和建议共用一个 ModalKeyboardAvoider，遮罩只在外层。
 // #6756 作战室语音选人框的遮罩由 ModalKeyboardAvoider 在键盘避让层外绘制。
-const EXPECTED_AVOIDERS = 16;
+// #7017 账号切换弹层（AccountSwitcher）管理态含行内备注名输入框，包 ModalKeyboardAvoider 且遮罩由 scrim 画在避让层外 → 17 处。
+const EXPECTED_AVOIDERS = 17;
 ck(`取集:src 下 <ModalKeyboardAvoider> 共 ${avoiders} 处(审过的是 ${EXPECTED_AVOIDERS})`, avoiders === EXPECTED_AVOIDERS);
 ck(`遮罩都画在避让层外面${bad.length ? ` —— ${bad.join('; ')}` : ''}`, bad.length === 0);
 
