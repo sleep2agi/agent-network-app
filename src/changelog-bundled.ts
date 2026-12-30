@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.828:",
+  "- **切回上次会话（#7016）**：每个账号分别记住上次打开的会话。快速连续切换时仍恢复当前账号的会话；跨 Hub 切换时，不再误弹上一个 Hub 的置顶提示或显示其 UUID。",
+  "- **Resume a conversation (#7016)**: Switch back to an account to pick up its last conversation, even after switching accounts several times in quick succession. Switching hubs no longer shows the previous hub’s pin banner or UUID.",
+  "- **在新窗口打开账号（#7017）**：桌面账号切换器的每行都有独立的新窗口按钮。可按 Tab 聚焦，再按 Enter 或空格打开。给 Hub 设置本地备注名后，可通过窗口标题区分多个 Hub。",
+  "- **Open an account in a new window (#7017)**: Use the button beside an account in the desktop switcher, or focus it with Tab and press Enter or Space. Give hubs local nicknames to tell their windows apart by title.",
+  "",
   "What's new in 0.2.827:",
   "- **切换账号（#7015 / #2574）**：从主界面打开账号列表，最近使用的账号排在前面。支持键盘导航，以及 `⌘⇧A` 和 `⌘⇧]` 快捷键。",
   "- **Account switching (#7015 / #2574)**: Open the account list from the main screen. Recently used accounts appear first. Navigate with the keyboard or use the `⌘⇧A` and `⌘⇧]` shortcuts.",
@@ -3579,6 +3585,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.827": "2026-12-30T05:30:21Z",
   "0.2.826": "2026-12-29T14:18:17Z",
   "0.2.825": "2026-12-29T12:50:39Z",
   "0.2.824": "2026-12-29T02:53:04Z",
