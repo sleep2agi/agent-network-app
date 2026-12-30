@@ -14,23 +14,23 @@ export interface ResolvedNodeDetailScope {
 
 /**
  * Resolve effective networkId, HubConfig, nodeId, daemonId, and secrets capabilities
- * for NodeDetailScreen (`#6112`).
+ * for NodeDetailScreen (`#6112`, `#7031`).
  *
- * When a profile lacks `cfg.networkId` or `GET /api/nodes` has not returned the authoritative
- * `HubNode` row yet, falls back to the live session's `network_id` and `node_id` so
- * `ScopedSecretsSection`, `fetchOrg`, `fetchHubNodes`, and `NodeDepartmentPicker` stay scoped
- * instead of collapsing to daemon-level copy / "unbound" / "no departments".
+ * Always prefers the target node's own network (`session.network_id`, then `node.network_id`)
+ * before falling back to the user's default `cfg.networkId`, so multi-network users inspecting
+ * a node in a non-default network scope every Hub read/write to that node's network instead of
+ * hitting the wrong default network.
  */
 export function resolveNodeDetailScope(params: {
   cfg: HubConfig;
-  node: Pick<HubNode, 'node_id' | 'lifecycle_daemon_node_id'> | null | undefined;
+  node: (Pick<HubNode, 'node_id' | 'lifecycle_daemon_node_id'> & { network_id?: string | null }) | null | undefined;
   session:
     | Pick<Session, 'node_id' | 'network_id' | 'node_secrets_capable' | 'secrets_hot_capable'>
     | null
     | undefined;
 }): ResolvedNodeDetailScope {
   const { cfg, node, session } = params;
-  const networkId = nonEmpty(cfg.networkId) ?? nonEmpty(session?.network_id);
+  const networkId = nonEmpty(session?.network_id) ?? nonEmpty(node?.network_id) ?? nonEmpty(cfg.networkId);
   const effectiveCfg = networkId && networkId !== cfg.networkId ? { ...cfg, networkId } : cfg;
   const nodeId = nonEmpty(node?.node_id) ?? nonEmpty(session?.node_id);
   const daemonId = nonEmpty(node?.lifecycle_daemon_node_id);

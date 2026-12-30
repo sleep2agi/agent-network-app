@@ -910,7 +910,7 @@ export default function NodeDetailScreen({
   const online = s.status !== 'offline';
   const danger = dangerActions({ lifecycleControllable: node?.lifecycle_controllable, online, configUpdateCapable, lifecycleState: node?.lifecycle_state, alias });
   const control = node ? nodeControlView({ node, danger, online, hostname: node.hostname ?? s.hostname, daemons: hostDaemons, networkId: effectiveNetworkId }) : null;
-  const backgroundTarget = sessionControlTarget(cfg, s, alias);
+  const backgroundTarget = sessionControlTarget(effectiveCfg, s, alias);
   const chipColor = statusColor(s.status, online);
   const worktreeMeta = extractWorktreeMetadata(node, s);
   const executeLifecycle = async () => {
@@ -1065,7 +1065,7 @@ export default function NodeDetailScreen({
   const nodeTokenUsage = resolveSessionTokenUsage(
     { node_id: node?.node_id ?? s.node_id, alias: s.alias, network_id: s.network_id },
     tokenUsageIndex,
-    cfg.networkId,
+    effectiveNetworkId ?? cfg.networkId,
   );
   const nodeOpencodeUsage = extractOpencodeUsage(node) ?? extractOpencodeUsage(s);
   const hasHeaderQuotaPill = formatAgyQuotaHeaderSummary(agyQuota) !== null
@@ -1594,7 +1594,7 @@ export default function NodeDetailScreen({
         {/* admin 2026-11-15:职责介绍放在概览最上面 —— 别的节点、同事打开这个节点最先想知道的就是「它负责什么」。
             Hub 不支持（没有 description 键）就不画；readOnly 只读视图仅展示，不放行编辑入口（#6369）。 */}
         {node && 'description' in node ? (
-          <NodeDescriptionCard key={node.node_id} cfg={cfg} node={node} desktopOverview={workspace} canEdit={!readOnly}
+          <NodeDescriptionCard key={node.node_id} cfg={effectiveCfg} node={node} desktopOverview={workspace} canEdit={!readOnly}
             onSaved={(description, attrsRevision) => { if (readOnly) return; setNode(prev => prev ? { ...prev, description, attrs_revision: attrsRevision } : prev); }}
             onConflict={() => { void load(); }} />
         ) : null}
@@ -1607,7 +1607,7 @@ export default function NodeDetailScreen({
         {/* #6174 —— Grok 诚实额度卡片（同槽位于 Token 用量上方，无数据静默不占位）。 */}
         <GrokQuotaCard quota={grokQuota} agyQuota={agyQuota} codexQuota={codexQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-overview-grok-quota" />
         {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（紧接职责/额度卡，无数据时静默不占位）。 */}
-        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={effectiveCfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={effectiveNetworkId ?? s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         {/* #6138 —— Codex 脱敏账号与一键 Device Code 登录卡（非 Codex 或老节点无数据时静默不占位）。 */}
         <CodexLoginCard
           projection={codexProjection}
@@ -1702,7 +1702,7 @@ export default function NodeDetailScreen({
         </View>}
         {!workspace && <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />}
         {/* #6369 —— 重启 / 停止仅在非 readOnly「节点详情」渲染；只读「节点信息」视图严格隐藏写操作，保留任务快捷入口。 */}
-        {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
+        {backgroundTarget ? <NodeSessionControl key={JSON.stringify([effectiveCfg.serverUrl, effectiveCfg.token, backgroundTarget])} cfg={effectiveCfg} target={backgroundTarget} /> : null}
         {!readOnly && control ? (
           <View>
             {!workspace && <SectionTitle title={t('nodeControl.title')} />}
@@ -1715,7 +1715,7 @@ export default function NodeDetailScreen({
               onStop={() => { if (readOnly) return; setPendingAction('stop_node'); }}
               onAdopt={() => { if (readOnly) return; setAdoptOpen(true); }}
               adoptOpen={adoptOpen && control.mode !== 'managed'}
-              adoptSlot={node ? <NodeAdoptionControls key={JSON.stringify(['overview', cfg.serverUrl, cfg.token, cfg.networkId, node.node_id])} cfg={cfg} node={node} online={online} hostname={node.hostname ?? s.hostname} initialDialog="adopt" onRefresh={() => { void load(); }} /> : null}
+              adoptSlot={node ? <NodeAdoptionControls key={JSON.stringify(['overview', effectiveCfg.serverUrl, effectiveCfg.token, effectiveCfg.networkId, node.node_id])} cfg={effectiveCfg} node={node} online={online} hostname={node.hostname ?? s.hostname} initialDialog="adopt" onRefresh={() => { void load(); }} /> : null}
               message={actionMessage && section === 'overview' ? (
                 <Text testID="node-control-action-message" style={{ color: { ok: colors.running, warn: colors.blocked, error: colors.failed }[actionMessageTone(actionMessage)], fontSize: typeScale.small, lineHeight: 18 }}>{actionMessage}</Text>
               ) : null}
@@ -1860,7 +1860,7 @@ export default function NodeDetailScreen({
           </View>
         </View>}
         {/* R2 avatar editor (pool picker + custom URL; pre-disclosure for session-only) */}
-        {!readOnly ? <AvatarEditSection cfg={cfg} alias={s.alias} /> : null}
+        {!readOnly ? <AvatarEditSection cfg={effectiveCfg} alias={s.alias} /> : null}
       </View>
     );
     if (section === 'model') return (
@@ -1918,7 +1918,7 @@ export default function NodeDetailScreen({
           />
         ) : null}
         {/* RFC-024 —— 不经 LLM 直接改模型;需要权威 node_id。 */}
-        {node && !daemonProviderNodeRuntime(node.runtime) ? <NodeModelSection cfg={cfg} node={node} runtimeVersion={s.version} /> : null}
+        {node && !daemonProviderNodeRuntime(node.runtime) ? <NodeModelSection cfg={effectiveCfg} node={node} runtimeVersion={s.version} /> : null}
         {/* 2026-11-20 / #6115 — agy 登录弹层统一挂载在 NodeDetailScreen 层级，避免重复 Modal；
             当节点尚未上报 agy_quota 时仍保留轻量入口按钮，有额度卡时直接由 AgyQuotaCard 右上角触发。 */}
         {canAgyRelogin && !agyQuota ? (
@@ -1972,15 +1972,15 @@ export default function NodeDetailScreen({
           testID="node-model-codex-login"
         />
         {/* #6045 / #6054 —— 模型与运行时 Tab 复用极简 Token 用量卡片与微图表。 */}
-        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={effectiveCfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={effectiveNetworkId ?? s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
         {showModelInfo && node && daemonProviderNodeRuntime(node.runtime) ? (
-          <NodeDaemonProviderSection cfg={cfg} node={node} onManageBinding={() => setActiveSection('overview')} />
+          <NodeDaemonProviderSection cfg={effectiveCfg} node={node} onManageBinding={() => setActiveSection('overview')} />
         ) : null}
         {showModelInfo && !readOnly && node && isOpenCodeV2Node(node) ? (
           <View testID="node-detail-opencode-v2-provider" style={{ marginTop: spacing.lg, gap: spacing.xs }}>
             <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>OpenCode V2 Provider</Text>
             <OpenCodeV2ProviderPanel
-              cfg={cfg}
+              cfg={effectiveCfg}
               node={{ ...node, version: node.version ?? (s as Session & { version?: string | null }).version ?? null }}
               embedded
               onCatalogChanged={() => { void load(); }}
@@ -1989,8 +1989,8 @@ export default function NodeDetailScreen({
         ) : null}
         {node && (node.runtime === 'codex-app-server' || node.runtime === 'codex-app-server-sdk' || node.runtime === 'codex-sdk') ? (
           <>
-            <NodeCodexExecutionSection cfg={cfg} node={node} />
-            <NodeCodexReasoningSection cfg={cfg} node={node} />
+            <NodeCodexExecutionSection cfg={effectiveCfg} node={node} />
+            <NodeCodexReasoningSection cfg={effectiveCfg} node={node} />
           </>
         ) : null}
         {showModelInfo && !readOnly && node && isCodexRuntime(node.runtime) && !daemonProviderNodeRuntime(node.runtime) ? (
@@ -2022,20 +2022,20 @@ export default function NodeDetailScreen({
         {/* app#225 —— 节点规则文件（CLAUDE.md / AGENTS.md）查看/编辑。显示条件与请求目标见
             node-rules.ts rulesFileTarget:会话上报 rules_file_capable 时详情/只读页都显示
             (claude-code 会话没有 nodes 行也能按 alias 发);否则保持原行为。 */}
-        {rulesTarget ? <NodeRulesSection cfg={cfg} node={rulesTarget} session={s} onDirtyChange={setRulesDirty} /> : null}
+        {rulesTarget ? <NodeRulesSection cfg={effectiveCfg} node={rulesTarget} session={s} onDirtyChange={setRulesDirty} /> : null}
       </View>
     );
     if (section === 'skills') return (
       <View>
         <SectionTitle title="技能" />
-        <NodeSkillsSection cfg={cfg} alias={alias} node={rulesTarget} session={s} readOnly={readOnly} />
+        <NodeSkillsSection cfg={effectiveCfg} alias={alias} node={rulesTarget} session={s} readOnly={readOnly} />
       </View>
     );
     if (section === 'files') return (
       <View>
         <SectionTitle title="项目文件夹" />
         {/* 节点工作目录的只读文件树。有 nodes 行按 node_id 发(rulesTarget 带权威 node_id),否则按 alias。 */}
-        <NodeFilesSection cfg={cfg} alias={alias} node={rulesTarget} session={s} treeMode={filesTree} />
+        <NodeFilesSection cfg={effectiveCfg} alias={alias} node={rulesTarget} session={s} treeMode={filesTree} />
       </View>
     );
     if (section === 'schedules') {
@@ -2059,7 +2059,7 @@ export default function NodeDetailScreen({
             <ActivityIndicator color={colors.textMuted} style={{ alignSelf: 'flex-start' }} />
           ) : (
             <NodeSchedulesSection
-              cfg={cfg}
+              cfg={effectiveCfg}
               nodeId={scheduleNodeId}
               editable={!!onOpenScheduled}
               createSeq={scheduleCreateSeq}
@@ -2073,7 +2073,7 @@ export default function NodeDetailScreen({
       <View style={{ flex: 1, minHeight: 0 }}>
         <SectionTitle title="运行日志" badge={logSourceBadgeLabel(logSource)} />
         {/* 节点自己的 agent-node 运行日志末尾(只读;桌面端自动同机直连,非同机静默回退远程)。 */}
-        <NodeLogsSection cfg={cfg} alias={alias} node={rulesTarget} nodeId={node?.node_id ?? s.node_id ?? null} session={s} pointer={pointerUi(desktop)} onSourceChange={setLogSource} />
+        <NodeLogsSection cfg={effectiveCfg} alias={alias} node={rulesTarget} nodeId={node?.node_id ?? s.node_id ?? null} session={s} pointer={pointerUi(desktop)} onSourceChange={setLogSource} />
       </View>
     );
     if (section === 'tasks') return (
@@ -2085,7 +2085,7 @@ export default function NodeDetailScreen({
     if (section === 'permissions' && node) return (
       <View>
         <SectionTitle title="权限" />
-        <NodePermissionSection cfg={cfg} node={node} compact={compact}
+        <NodePermissionSection cfg={effectiveCfg} node={node} compact={compact}
           onChanged={mode => setNode(prev => prev ? { ...prev, permission_mode: mode } : prev)} />
       </View>
     );
@@ -2094,7 +2094,7 @@ export default function NodeDetailScreen({
       <View>
         <SectionTitle title="危险操作" hint="操作通过公开 CommHub/anet 契约执行。停止不会删除配置；有任务处理中时 Hub 会拒绝，不会自动强制。" />
         {!readOnly ? <View style={[localStyles.dangerZone, { borderColor: colors.failed }]}>
-          {node && <NodeAdoptionControls key={JSON.stringify([cfg.serverUrl, cfg.token, cfg.networkId, node.node_id])} cfg={cfg} node={node} online={online} hostname={node.hostname ?? s.hostname} onRefresh={() => { void load(); }} />}
+          {node && <NodeAdoptionControls key={JSON.stringify([effectiveCfg.serverUrl, effectiveCfg.token, effectiveCfg.networkId, node.node_id])} cfg={effectiveCfg} node={node} online={online} hostname={node.hostname ?? s.hostname} onRefresh={() => { void load(); }} />}
           {node && isAdopted(node) ? null : node ? (
             <View style={{ gap: spacing.md }}>
               {/* app#196 —— hub 明确说不可控时置灰。

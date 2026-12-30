@@ -202,7 +202,7 @@ ck('formatHotEffortLabel maps known tiers to Chinese labels and preserves unknow
 
   ck('NodeDetailScreen mounts Codex execution/reasoning sections for codex-app-server-sdk and keeps exact NodeModelSection signature',
     detailSrc.includes("node.runtime === 'codex-app-server' || node.runtime === 'codex-app-server-sdk' || node.runtime === 'codex-sdk'")
-    && detailSrc.includes('{node && !daemonProviderNodeRuntime(node.runtime) ? <NodeModelSection cfg={cfg} node={node} runtimeVersion={s.version} />')
+    && detailSrc.includes('{node && !daemonProviderNodeRuntime(node.runtime) ? <NodeModelSection cfg={effectiveCfg} node={node} runtimeVersion={s.version} />')
     && detailSrc.includes('.sectionHint(readOnly)'));
 
   ck('NodeCodexReasoningSection recognizes config_snapshot codex_hot_config_capable, hot polling, >=44x44 hit boxes, and AA contrast',

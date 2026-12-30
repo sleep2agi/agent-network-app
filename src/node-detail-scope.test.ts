@@ -56,20 +56,61 @@ const baseCfg: HubConfig = { serverUrl: 'https://hub.example.test', token: 'utok
     scope.nodeSecretsCapable === true && scope.secretsHotCapable === true);
 }
 
-// 3. Authoritative HubNode & cfg.networkId take precedence and keep cfg reference stable.
+// 3. #7031: Multi-network user (personal default cfg.networkId !== team session.network_id)
+//    MUST prefer the target node's own session.network_id and derive a new effectiveCfg,
+//    while still preferring authoritative node.node_id / lifecycle_daemon_node_id.
 {
-  const scopedCfg: HubConfig = { ...baseCfg, networkId: 'net_cfg' };
+  const scopedCfg: HubConfig = { ...baseCfg, networkId: 'net_f930a82e2c01' };
   const scope = resolveNodeDetailScope({
     cfg: scopedCfg,
     node: { node_id: 'n_auth', lifecycle_daemon_node_id: 'node_daemon_1' },
-    session: { node_id: 'n_sess', network_id: 'net_sess', node_secrets_capable: false },
+    session: { node_id: 'n_sess', network_id: 'net_19e8da72cef5', node_secrets_capable: true },
   });
-  ck('cfg.networkId 与 node.node_id 优先，且 cfg 引用不变',
-    scope.networkId === 'net_cfg'
-    && scope.cfg === scopedCfg
+  ck('#7031 多网络用户 cfg.networkId !== session.network_id 时优先用 session.network_id 并派生新 effectiveCfg',
+    scope.networkId === 'net_19e8da72cef5'
+    && scope.cfg !== scopedCfg
+    && scope.cfg.networkId === 'net_19e8da72cef5'
     && scope.nodeId === 'n_auth'
     && scope.daemonId === 'node_daemon_1'
-    && scope.nodeSecretsCapable === false);
+    && scope.nodeSecretsCapable === true);
+}
+
+// 3b. #7031: Missing/empty session.network_id falls back to node.network_id, then cfg.networkId (reusing cfg ref).
+{
+  const scopedCfg: HubConfig = { ...baseCfg, networkId: 'net_cfg' };
+  const fromNode = resolveNodeDetailScope({
+    cfg: scopedCfg,
+    node: { node_id: 'n_auth', lifecycle_daemon_node_id: null, network_id: 'net_node' },
+    session: { node_id: 'n_sess', network_id: '   ' },
+  });
+  ck('#7031 session.network_id 为空时优先回退 node.network_id 并派生新 effectiveCfg',
+    fromNode.networkId === 'net_node'
+    && fromNode.cfg !== scopedCfg
+    && fromNode.cfg.networkId === 'net_node');
+
+  const fromCfg = resolveNodeDetailScope({
+    cfg: scopedCfg,
+    node: { node_id: 'n_auth', lifecycle_daemon_node_id: 'node_daemon_1' },
+    session: { node_id: 'n_sess', network_id: null, node_secrets_capable: false },
+  });
+  ck('#7031 session.network_id 缺失时回退 cfg.networkId 且复用原 cfg 引用',
+    fromCfg.networkId === 'net_cfg'
+    && fromCfg.cfg === scopedCfg
+    && fromCfg.nodeId === 'n_auth'
+    && fromCfg.daemonId === 'node_daemon_1'
+    && fromCfg.nodeSecretsCapable === false);
+}
+
+// 3c. #7031: When cfg.networkId matches session.network_id, reuse the original cfg reference.
+{
+  const scopedCfg: HubConfig = { ...baseCfg, networkId: 'net_same' };
+  const scope = resolveNodeDetailScope({
+    cfg: scopedCfg,
+    node: { node_id: 'n_auth', lifecycle_daemon_node_id: null },
+    session: { node_id: 'n_auth', network_id: ' net_same ' },
+  });
+  ck('#7031 cfg.networkId 与 session.network_id 相同时复用原 cfg 引用',
+    scope.networkId === 'net_same' && scope.cfg === scopedCfg);
 }
 
 // 4. Whitespace-only networkId in cfg falls back to session.network_id.
@@ -105,6 +146,21 @@ ck('NodeDetailScreen ScopedSecretsSection 传入 effectiveCfg、effectiveNodeId 
   /<ScopedSecretsSection[\s\S]*?cfg=\{effectiveCfg\}[\s\S]*?nodeId=\{effectiveNodeId\}[\s\S]*?nodeSecretsCapable=\{resolvedScope\.nodeSecretsCapable\}[\s\S]*?secretsHotCapable=\{s\.secrets_hot_capable === true\}/.test(detailSrc));
 ck('NodeDetailScreen NodeDepartmentPicker 传入 effectiveCfg、effectiveNetworkId 与 effectiveNodeId',
   /<NodeDepartmentPicker[\s\S]*?cfg=\{effectiveCfg\}[\s\S]*?networkId=\{effectiveNetworkId\s*\?\?\s*''\}[\s\S]*?nodeId=\{effectiveNodeId\s*\?\?\s*null\}/.test(detailSrc));
+ck('#7031 NodeDetailScreen 同页节点作用域子区块统一传入 effectiveCfg（不误传默认网络 cfg）',
+  detailSrc.includes('<NodeRulesSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeSkillsSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeFilesSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodePermissionSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeModelSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeDaemonProviderSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeCodexExecutionSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeCodexReasoningSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeDescriptionCard key={node.node_id} cfg={effectiveCfg}')
+  && detailSrc.includes('<AvatarEditSection cfg={effectiveCfg}')
+  && detailSrc.includes('<NodeLogsSection cfg={effectiveCfg} alias={alias} node={rulesTarget}')
+  && /<NodeSchedulesSection\s+cfg=\{effectiveCfg\}/.test(detailSrc)
+  && /<OpenCodeV2ProviderPanel\s+cfg=\{effectiveCfg\}/.test(detailSrc)
+  && (detailSrc.match(/<NodeAdoptionControls\b[^>]*cfg=\{effectiveCfg\}/g) ?? []).length === 2);
 ck('ScopedSecretsSection 当 nodeRuntimeVersion 为空时不向模板传 undefined 文本',
   /nodeRuntimeVersion\s*\?\s*<Text[^>]*>\{t\('scopedSecrets\.nodeRuntimeVersion'/.test(secretsSrc));
 

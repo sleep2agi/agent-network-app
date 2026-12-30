@@ -111,7 +111,7 @@ try {
   ck('组件不显示时直接 return null(由 skillsTarget 决定)', /const target = skillsTarget\(\{ node: node \?\? null, session: \{ \.\.\.session, alias: session\.alias \|\| alias \|\| '' \} \}\);\s*if \(!target\) return null;/.test(comp));
   ck('徽章用 skillBadge,说明用 skillsInfoText,不按 scope 画团队', /skillBadge\(sk\)/.test(comp) && /skillsInfoText\(phase === 'ready' \? roots : null\)/.test(comp) && !/scope === 'team'/.test(comp));
   const screen = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
-  ck('节点页「技能」分区挂载,带权威 node(rulesTarget)与 readOnly', /section === 'skills'[\s\S]{0,300}<NodeSkillsSection cfg=\{cfg\} alias=\{alias\} node=\{rulesTarget\} session=\{s\} readOnly=\{readOnly\} \/>/.test(screen));
+  ck('节点页「技能」分区挂载,带权威 node(rulesTarget)与 readOnly', /section === 'skills'[\s\S]{0,300}<NodeSkillsSection cfg=\{effectiveCfg\} alias=\{alias\} node=\{rulesTarget\} session=\{s\} readOnly=\{readOnly\} \/>/.test(screen));
   ck('只挂载一次', (screen.match(/<NodeSkillsSection /g) ?? []).length === 1);
 }
 

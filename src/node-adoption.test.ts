@@ -42,7 +42,7 @@ const cfg:HubConfig={serverUrl:'https://fixture.invalid',token:'user-fixture',ne
 const guarded=await runNodeLifecycleAction(cfg,'restart_node',{...node,managed:'adopted'});
 ck('restart locally refused before network',!guarded.ok&&guarded.error==='adopted_restart_requires_daemon');
 const source=readFileSync(new URL('./NodeDetailScreen.tsx',import.meta.url),'utf8').replace(/\r\n/g,'\n');
-ck('detail isolates accounts and nodes',source.includes('key={JSON.stringify([cfg.serverUrl, cfg.token, cfg.networkId, node.node_id])}'));
+ck('detail isolates accounts and nodes',source.includes('key={JSON.stringify([effectiveCfg.serverUrl, effectiveCfg.token, effectiveCfg.networkId, node.node_id])}'));
 ck('adopted skips legacy restart UI',source.includes('node && isAdopted(node) ? null : node ?'));
 setLanguagePreference('zh');
 ck('restart refusal readable',adoptionError('adopted_restart_requires_daemon')==='收编节点请先停止再启动。');

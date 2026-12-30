@@ -99,8 +99,8 @@ try {
     && infoSrc.includes('variant="panel"')
     && infoSrc.includes('key={JSON.stringify([cfg.serverUrl, cfg.token, sessionControlTarget])}'));
   ck('NodeDetailScreen still scopes and keys NodeSessionControl',
-    nodeDetailSrc.includes('sessionControlTarget(cfg,')
-    && nodeDetailSrc.includes('key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])}'));
+    nodeDetailSrc.includes('sessionControlTarget(effectiveCfg,')
+    && nodeDetailSrc.includes('key={JSON.stringify([effectiveCfg.serverUrl, effectiveCfg.token, backgroundTarget])}'));
   ck('#6149 Ctrl+B hint is copy-only and never registered as a global keyboard shortcut',
     !component.includes('addEventListener') && !infoSrc.includes("key === 'b'"));
 } finally { globalThis.fetch = original; }
