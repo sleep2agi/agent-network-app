@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchNodeConfig, updateNodeConfig, type HubConfig, type NodeConfigRead } from './api';
-import { codexChangeStatus, type CodexChange, type PendingCodexChange } from './codex-reasoning-effort';
+import { codexChangeStatus, formatCodexChangeNotice, type CodexChange, type PendingCodexChange } from './codex-reasoning-effort';
 import { isUncertainNodeConfigWriteResult } from './composer-variant-state';
 import { t } from './i18n';
 
@@ -62,8 +62,15 @@ export function useCodexComposerChange(cfg: HubConfig, session: object, nodeId: 
         const status = codexChangeStatus(fresh, expected);
         if (!fresh || status === 'pending' || (status === 'superseded' && target)) continue;
         onReadback(fresh);
-        setState(status === 'applied' ? null : { scope, before, notice:
-          t(status === 'rejected' ? 'chat.persist.notApplied' : 'chat.modelPicker.conflict') });
+        setState(status === 'applied' ? null : { scope, before, notice: formatCodexChangeNotice(
+          status,
+          fresh.last_update?.error,
+          {
+            notApplied: () => t('chat.persist.notApplied'),
+            notAppliedWithReason: reason => t('chat.persist.notAppliedReason', { reason }),
+            conflict: () => t('chat.modelPicker.conflict'),
+          },
+        ) });
         return;
       }
     } catch {

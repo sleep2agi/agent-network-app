@@ -1,13 +1,17 @@
 import { readFileSync } from 'node:fs';
 import {
+  CODEX_REJECT_ERROR_MAX_LEN,
   codexChangeStatus,
   codexEffortOptions,
   codexEffortsForModel,
   codexModelChoices,
+  formatCodexChangeNotice,
+  formatCodexRejectedError,
   isCodexModelPaletteRuntime,
   isCodexReasoningEffort,
   parseCodexModelEfforts,
 } from './codex-reasoning-effort';
+import { chatTranslations } from './i18n-chat';
 
 let passed = 0, total = 0;
 const ck = (name: string, ok: boolean, detail?: unknown) => {
@@ -85,6 +89,46 @@ ck('ComposerModelPalette renders Codex model + effort panel',
 const reasoningSrc = readFileSync(new URL('./NodeCodexReasoningSection.tsx', import.meta.url), 'utf8');
 ck('NodeCodexReasoningSection enables hot apply when codex_hot_config_capable',
   reasoningSrc.includes('hotModel: codexHotCapable') && reasoningSrc.includes('codexEffortsForModel'));
+
+// #7028: surface sanitized/truncated Hub last_update.error when rejected
+ck('formatCodexRejectedError returns empty string for null/empty/whitespace',
+  formatCodexRejectedError(null) === ''
+  && formatCodexRejectedError(undefined) === ''
+  && formatCodexRejectedError('   \n\t\r  ') === '');
+
+ck('formatCodexRejectedError collapses newlines/control chars and masks URLs',
+  formatCodexRejectedError('  unsupported\n\tlevel\u0000 from https://hub.example.com:9300/api/secret  ')
+    === 'unsupported level from https://h.e****.com:9300/****');
+
+const longRaw = '错'.repeat(CODEX_REJECT_ERROR_MAX_LEN + 25);
+const truncated = formatCodexRejectedError(longRaw);
+ck('formatCodexRejectedError truncates overlong errors cleanly within max length',
+  Array.from(truncated).length === CODEX_REJECT_ERROR_MAX_LEN && truncated.endsWith('…'));
+
+const noticeCopy = {
+  notApplied: () => 'GENERIC_NOT_APPLIED',
+  notAppliedWithReason: (reason: string) => `REASON:${reason}`,
+  conflict: () => 'CONFLICT',
+};
+ck('formatCodexChangeNotice surfaces last_update.error when rejected',
+  formatCodexChangeNotice('rejected', 'model gpt-9 does not support ultra', noticeCopy)
+    === 'REASON:model gpt-9 does not support ultra');
+ck('formatCodexChangeNotice falls back to generic copy when error is empty',
+  formatCodexChangeNotice('rejected', '  \n ', noticeCopy) === 'GENERIC_NOT_APPLIED'
+  && formatCodexChangeNotice('rejected', null, noticeCopy) === 'GENERIC_NOT_APPLIED');
+ck('formatCodexChangeNotice keeps conflict copy on superseded even if error is set',
+  formatCodexChangeNotice('superseded', 'ignored error', noticeCopy) === 'CONFLICT');
+
+const reasonCopy = chatTranslations['chat.persist.notAppliedReason'];
+ck('i18n defines zh/en chat.persist.notAppliedReason with {reason}',
+  Array.isArray(reasonCopy) && reasonCopy[0].includes('{reason}') && reasonCopy[1].includes('{reason}'));
+
+const composerChangeSrc = readFileSync(new URL('./use-codex-composer-change.ts', import.meta.url), 'utf8');
+ck('use-codex-composer-change wires fresh.last_update?.error into formatCodexChangeNotice',
+  composerChangeSrc.includes('formatCodexChangeNotice')
+  && composerChangeSrc.includes('fresh.last_update?.error')
+  && composerChangeSrc.includes("'chat.persist.notAppliedReason'")
+  && composerChangeSrc.includes("'chat.persist.notApplied'"));
 
 console.log(`codex catalog ui: ${passed}/${total} checks passed`);
 if (passed !== total) process.exit(1);

@@ -246,6 +246,7 @@ export const chatTranslations = {
   'chat.persist.next': ['下轮生效', 'Applies next turn'],
   'chat.persist.restart': ['需重启节点', 'Restart required'],
   'chat.persist.notApplied': ['节点未应用这次修改，已刷新当前设置。', 'The change was not applied. Current settings have been refreshed.'],
+  'chat.persist.notAppliedReason': ['节点未应用这次修改：{reason}（已刷新当前设置）', 'The change was not applied: {reason} (current settings refreshed)'],
   'chat.persist.pending': ['待确认', 'Pending'],
   'chat.persist.unconfirmed': ['等待节点确认，点击刷新状态', 'Awaiting confirmation. Refresh to check before retrying.'],
   'chat.persist.incompatible': ['该模型不支持持续模式。请先切回常规档位。', 'Select a regular effort first. This model has no persistent mode.'],

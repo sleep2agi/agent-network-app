@@ -1,4 +1,5 @@
 // Codex 推理档位与动态模型目录解析 —— 与 agent-network `flags.modelReasoningEffort` / `codex_models` / `codex_model_efforts` 对齐。
+import { maskUrlsInText } from './mask-hub-address';
 
 export const CODEX_REASONING_EFFORTS = [
   'none',
@@ -157,4 +158,39 @@ export function codexChangeStatus(
     ? view.flags?.modelReasoningEffort === target.effort
     : view.model === target.model;
   return matches ? 'applied' : 'pending';
+}
+
+export const CODEX_REJECT_ERROR_MAX_LEN = 160;
+
+/** Normalize a node-reported `last_update.error` into a safe single-line summary. */
+export function formatCodexRejectedError(
+  raw: string | null | undefined,
+  maxLen = CODEX_REJECT_ERROR_MAX_LEN,
+): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const masked = maskUrlsInText(cleaned);
+  const limit = Math.max(1, Math.floor(maxLen));
+  const chars = Array.from(masked);
+  if (chars.length <= limit) return masked;
+  return `${chars.slice(0, limit - 1).join('').trimEnd()}…`;
+}
+
+export function formatCodexChangeNotice(
+  status: Exclude<CodexConfigStatus, 'pending' | 'applied'>,
+  error: string | null | undefined,
+  copy: {
+    notApplied: () => string;
+    notAppliedWithReason: (reason: string) => string;
+    conflict: () => string;
+  },
+): string {
+  if (status === 'superseded') return copy.conflict();
+  const reason = formatCodexRejectedError(error);
+  return reason ? copy.notAppliedWithReason(reason) : copy.notApplied();
 }
