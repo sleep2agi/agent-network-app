@@ -190,6 +190,23 @@ export function accountSwitcherKeyAction(
   return idx >= 0 && idx < itemCount ? { kind: 'pick', index: idx } : null;
 }
 
+/**
+ * 判断当前触发 Enter 的焦点元素是否是 AccountSwitcher 内的独立操作按钮（如新窗口打开、管理、关闭、添加账号等），
+ * 若是则放行元素自身的键盘激活，避免被弹层全局捕获监听器劫持成切换主账号。
+ */
+export function isIndependentSwitcherControl(targetTestId: string | null | undefined): boolean {
+  if (!targetTestId) return false;
+  return (
+    targetTestId.startsWith('account-switch-open-window-')
+    || targetTestId === 'account-switch-manage'
+    || targetTestId === 'account-switch-close'
+    || targetTestId === 'account-switch-add'
+    || targetTestId.startsWith('account-switch-edit-nick-')
+    || targetTestId.startsWith('account-switch-remove-')
+    || targetTestId.startsWith('account-switch-nick-')
+  );
+}
+
 /** 计算让目标行完整落入可视区的最小垂直滚动偏移；已在可视区内返回 null。 */
 export function computeMinimalScrollOffset(params: {
   scrollTop: number;

@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isIndependentSwitcherControl } from './account-mru';
 import {
   ACCOUNT_NICKNAMES_KEY,
   ACCOUNT_NICKNAME_MAX_LEN,
@@ -214,14 +215,31 @@ function installMockLocalStorage() {
   const agents = read('src/AgentsScreen.tsx');
   const nickSrc = read('src/account-nicknames.ts');
 
-  ck('AccountSwitcher mounts desktop new-window button (44x44 sibling) and inline nickname editor in managing mode',
+  ck('AccountSwitcher mounts desktop new-window button (44x44 sibling), explicit tooltip, keyboard passthrough, secondary username row, and inline nickname editor',
     switcher.includes('canOpenAccountInNewWindow(')
+    && switcher.includes('isIndependentSwitcherControl(')
+    && switcher.includes('fullTextTitleRef(')
     && switcher.includes('account-switch-open-window-')
+    && switcher.includes('account-switch-open-window-tooltip-')
+    && switcher.includes('account-switch-username-')
     && switcher.includes('account-switch-edit-nick-')
     && switcher.includes('account-switch-nick-input')
     && switcher.includes('account-switch-nick-save')
     && switcher.includes('account-switch-nick-cancel')
     && switcher.includes('setAccountNickname('));
+
+  // P1: isIndependentSwitcherControl lets action buttons handle their own Enter/Space activation
+  ck('P1: isIndependentSwitcherControl yields Enter to independent action buttons and preserves Enter on list rows',
+    isIndependentSwitcherControl('account-switch-open-window-p2') === true
+    && isIndependentSwitcherControl('account-switch-manage') === true
+    && isIndependentSwitcherControl('account-switch-close') === true
+    && isIndependentSwitcherControl('account-switch-add') === true
+    && isIndependentSwitcherControl('account-switch-edit-nick-p2') === true
+    && isIndependentSwitcherControl('account-switch-remove-p2') === true
+    && isIndependentSwitcherControl('account-switch-nick-save') === true
+    && isIndependentSwitcherControl('account-switch-pick-p2') === false
+    && isIndependentSwitcherControl('account-switch-row-p2') === false
+    && isIndependentSwitcherControl(null) === false);
 
   ck('App & Settings wire openWorkspaceWindow only when tauriDesktop, hydrate nicknames, and sync desktop window title',
     app.includes('hydrateAccountNicknames()')
