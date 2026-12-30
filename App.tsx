@@ -597,6 +597,10 @@ function AppRoot() {
   useEffect(() => {
     const id = sessionIdOf(cfg);
     if (id) recordAccountUsed(id);
+    if (!cfg) { setSwitcherProfiles([]); return; }
+    let live = true;
+    void listHubProfiles().then(reg => { if (live) setSwitcherProfiles(reg.profiles); }).catch(() => {});
+    return () => { live = false; };
   }, [cfg]);
   useEffect(() => {
     if (!accountSwitchToast) return;
@@ -992,7 +996,7 @@ function AppRoot() {
     if (!target) return;
     setAccountSwitcherOpen(false);
     await activateProfile(target.profileId);
-    setAccountSwitchToast(t('accounts.switchedToast', { name: accountLabel(target) }));
+    setAccountSwitchToast(t('accounts.switchedToast', { name: accountLabel(target, profiles) }));
   };
 
   // 手机 / 网页上迁移过来的账号 cfg 没有 profileId,它的 401 按 legacy 上报(api.ts authProfileId)——
@@ -1301,7 +1305,7 @@ function AppRoot() {
       {/* 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。 */}
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
-        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} onToggleAccountSwitcher={() => { void toggleAccountSwitcher(); }} onQuickSwitchAccount={() => { void quickSwitchPreviousAccount(); }} accountSwitchToast={accountSwitchToast} />
+        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} onToggleAccountSwitcher={() => { void toggleAccountSwitcher(); }} onQuickSwitchAccount={() => { void quickSwitchPreviousAccount(); }} accountSwitchToast={accountSwitchToast} accountProfiles={switcherProfiles} />
         <AccountSwitcher
           visible={accountSwitcherOpen}
           variant="dialog"
@@ -1508,6 +1512,7 @@ function AppRoot() {
                       mutedAliases={mutedAliases}
                       onToggleMute={toggleMute}
                       onOpenAccountSwitcher={() => { void openAccountSwitcher(); }}
+                      accountProfiles={switcherProfiles}
                     />
                   </View>
                   <View style={[styles.twoPaneDetail, screen.name !== 'chat' && screen.name !== 'dm' && screen.name !== 'group' && { paddingBottom: tabBarInset }]} testID="two-pane-detail">
@@ -1745,6 +1750,7 @@ function AppRoot() {
                       mutedAliases={mutedAliases}
                       onToggleMute={toggleMute}
                       onOpenAccountSwitcher={() => { void openAccountSwitcher(); }}
+                      accountProfiles={switcherProfiles}
                     />
                   )}
                 </View>
@@ -1841,7 +1847,7 @@ const makeBootStyles = () => StyleSheet.create({
 let bootStyles = makeBootStyles();
 onThemeChange(() => { bootStyles = makeBootStyles(); });
 
-function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure, onToggleAccountSwitcher, onQuickSwitchAccount, accountSwitchToast }: {
+function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure, onToggleAccountSwitcher, onQuickSwitchAccount, accountSwitchToast, accountProfiles }: {
   cfg: HubConfig;
   screen: Screen;
   setScreen: (screen: Screen) => void;
@@ -1860,6 +1866,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   onToggleAccountSwitcher: () => void;
   onQuickSwitchAccount: () => void;
   accountSwitchToast?: string | null;
+  accountProfiles?: readonly Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'>[];
 }) {
   const { t } = useTranslation();
   // AppRoot is keyed by theme, so this component remounts after every theme
@@ -1923,7 +1930,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   const railAccountLocal = railProfile.profileId === LOCAL_HUB_PROFILE_ID;
   const railAccountTone = accountAvatarTone(railProfile, false);
   const railAccountInitial = [...(railProfile.username || railProfile.displayName || '?')][0]?.toUpperCase() ?? '?';
-  const railAccountLabel = t('accounts.switchTooltip', { name: accountLabel(railProfile), shortcut: switchShortcutText });
+  const railAccountLabel = t('accounts.switchTooltip', { name: accountLabel(railProfile, accountProfiles), shortcut: switchShortcutText });
   const accountActionsRef = useRef({ toggle: onToggleAccountSwitcher, quick: onQuickSwitchAccount });
   accountActionsRef.current = { toggle: onToggleAccountSwitcher, quick: onQuickSwitchAccount };
   // Leave room for Help + Fullscreen above Settings in a short window at comfortable density.

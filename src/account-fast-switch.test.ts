@@ -7,6 +7,9 @@ import {
   __resetAccountMruForTest,
   accountMruSnapshot,
   accountSwitcherKeyAction,
+  computeMinimalScrollOffset,
+  disambiguatedAccountTag,
+  disambiguatedMaskedHost,
   onAccountMruStorageChange,
   orderProfilesByMru,
   pickQuickSwitchTarget,
@@ -16,6 +19,7 @@ import {
 import * as SM from './shortcuts-model';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-accounts';
+import './i18n-chat';
 import { settingsText } from './i18n-settings';
 
 let pass = 0;
@@ -203,6 +207,97 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8').replace(/\r\
   ck('zero console.* in src/account-mru.ts and src/AccountSwitcher.tsx',
     !/\bconsole\.(log|info|warn|error|debug)\s*\(/.test(mruSrc)
     && !/\bconsole\.(log|info|warn|error|debug)\s*\(/.test(switcher));
+}
+
+// ── 6. P1: 键盘焦框跟随滚动（12 账号最小滚动、首尾环绕、短窗）──
+{
+  // 1440x900: 12 rows (height=64, total=768), viewport shows 8 rows (512)
+  ck('visible rows (0..7) need no scroll from top',
+    computeMinimalScrollOffset({ scrollTop: 0, viewportHeight: 512, itemTop: 0, itemHeight: 64, contentHeight: 768 }) === null
+    && computeMinimalScrollOffset({ scrollTop: 0, viewportHeight: 512, itemTop: 448, itemHeight: 64, contentHeight: 768 }) === null);
+
+  ck('9th row (↓×8, y=512..576) scrolls minimally to 64 so focus ring is fully inside viewport',
+    computeMinimalScrollOffset({ scrollTop: 0, viewportHeight: 512, itemTop: 512, itemHeight: 64, contentHeight: 768 }) === 64);
+
+  ck('wrapping ↑ from first row to 12th row scrolls to bottom (256), wrapping ↓ back to row 0 scrolls to 0',
+    computeMinimalScrollOffset({ scrollTop: 0, viewportHeight: 512, itemTop: 704, itemHeight: 64, contentHeight: 768 }) === 256
+    && computeMinimalScrollOffset({ scrollTop: 256, viewportHeight: 512, itemTop: 0, itemHeight: 64, contentHeight: 768 }) === 0);
+
+  ck('scrolling up from bottom keeps already-visible rows stable and scrolls minimally when above viewport',
+    computeMinimalScrollOffset({ scrollTop: 256, viewportHeight: 512, itemTop: 256, itemHeight: 64, contentHeight: 768 }) === null
+    && computeMinimalScrollOffset({ scrollTop: 256, viewportHeight: 512, itemTop: 192, itemHeight: 64, contentHeight: 768 }) === 192);
+
+  ck('short window (1-row viewport) aligns focused row top cleanly',
+    computeMinimalScrollOffset({ scrollTop: 0, viewportHeight: 64, itemTop: 128, itemHeight: 64, contentHeight: 768 }) === 128
+    && computeMinimalScrollOffset({ scrollTop: 128, viewportHeight: 50, itemTop: 192, itemHeight: 64, contentHeight: 768 }) === 192);
+
+  const switcher = read('src/AccountSwitcher.tsx');
+  ck('AccountSwitcher wires ScrollView ref + row measurement + computeMinimalScrollOffset on keyboard focus',
+    switcher.includes('computeMinimalScrollOffset(')
+    && switcher.includes('listRef')
+    && /scrollTo(?:\?\.)?\(/.test(switcher));
+}
+
+// ── 7. P2: 同名不同 Hub 打码碰撞稳定脱敏区分标识 ──
+{
+  const p1 = { profileId: 'p_hub1', username: 'alice', serverUrl: 'https://hub1.example.org' };
+  const p2 = { profileId: 'p_hub2', username: 'alice', serverUrl: 'https://hub2.example.org' };
+  const pOther = { profileId: 'p_corp', username: 'alice', serverUrl: 'https://dev.corp.net' };
+  const pSameHubBob = { profileId: 'p_hub1_bob', username: 'bob', serverUrl: 'https://hub1.example.org' };
+
+  const tag1 = disambiguatedAccountTag(p1, [p1, p2]);
+  const tag2 = disambiguatedAccountTag(p2, [p1, p2]);
+  const host1 = disambiguatedMaskedHost(p1, [p1, p2]);
+  const host2 = disambiguatedMaskedHost(p2, [p1, p2]);
+
+  ck('colliding masked hubs get distinct, non-empty, privacy-safe tags without leaking raw host',
+    /^#[0-9a-f]{4,8}$/.test(tag1)
+    && /^#[0-9a-f]{4,8}$/.test(tag2)
+    && tag1 !== tag2
+    && host1.startsWith('h.e****.org ')
+    && host2.startsWith('h.e****.org ')
+    && host1 !== host2
+    && !host1.includes('hub1') && !host2.includes('hub2'));
+
+  // Order-independence: swapping MRU order MUST keep exact same tag per Hub!
+  ck('collision tags are stable across MRU order changes',
+    disambiguatedAccountTag(p1, [p2, p1]) === tag1
+    && disambiguatedAccountTag(p2, [p2, p1]) === tag2);
+
+  // Non-colliding hubs or same Hub different users -> no extra tag
+  ck('non-colliding hubs and same-hub distinct users stay clean without suffix',
+    disambiguatedAccountTag(p1, [p1, pOther]) === ''
+    && disambiguatedAccountTag(pOther, [p1, pOther]) === ''
+    && disambiguatedAccountTag(p1, [p1, pSameHubBob]) === ''
+    && disambiguatedMaskedHost(p1, [p1, pOther]) === 'h.e****.org');
+
+  const switcher = read('src/AccountSwitcher.tsx');
+  const app = read('App.tsx');
+  const agents = read('src/AgentsScreen.tsx');
+  ck('list host, hover tooltip, mobile button, and quick-switch toast all pass profiles for collision disambiguation',
+    switcher.includes('disambiguatedMaskedHost(')
+    && switcher.includes('accountLabel(profile, ordered)')
+    && app.includes('accountLabel(target, profiles)')
+    && app.includes('accountLabel(railProfile, accountProfiles)')
+    && agents.includes('accountLabel(curProfile, accountProfiles)'));
+}
+
+// ── 8. P2: 360px 窄屏搜索短提示 + 完整无障碍名 + 10 会话单行头 ──
+{
+  setLanguagePreference('zh');
+  const zhShort = t('chat.searchShort');
+  setLanguagePreference('en');
+  const enShort = t('chat.searchShort');
+  setLanguagePreference('zh');
+  ck('chat.searchShort exists in zh and en as concise placeholder',
+    zhShort === '搜索' && enShort === 'Search');
+
+  const agents = read('src/AgentsScreen.tsx');
+  ck('mobile compact phone header uses short search placeholder while keeping full accessibilityLabel and 1-line count',
+    agents.includes("t('chat.searchShort')")
+    && agents.includes("accessibilityLabel={t('chat.searchAgent')}")
+    && agents.includes('searchBoxCompact')
+    && agents.includes('compactPhoneHead'));
 }
 
 console.log(`\naccount-fast-switch (#7015): ${pass}/${total} passed`);

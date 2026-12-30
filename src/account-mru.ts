@@ -1,5 +1,6 @@
 // #7015 (parent #7014): 账号 MRU 最近使用排序、⌘⇧] 上一账号秒切与 AccountSwitcher 键盘导航纯模型。
 // 纯逻辑（不顶层 import react-native），供 App.tsx、AccountSwitcher.tsx 与单测共用。
+import { maskedHubHost } from './mask-hub-address';
 
 export const ACCOUNT_MRU_KEY = 'anet_account_mru_v1';
 const NATIVE_MRU_FILE = 'account_mru_v1.json';
@@ -187,4 +188,123 @@ export function accountSwitcherKeyAction(
   if (!digitStr) return null;
   const idx = Number(digitStr) - 1;
   return idx >= 0 && idx < itemCount ? { kind: 'pick', index: idx } : null;
+}
+
+/** 计算让目标行完整落入可视区的最小垂直滚动偏移；已在可视区内返回 null。 */
+export function computeMinimalScrollOffset(params: {
+  scrollTop: number;
+  viewportHeight: number;
+  itemTop: number;
+  itemHeight: number;
+  contentHeight?: number;
+}): number | null {
+  const scrollTop = Math.max(0, params.scrollTop);
+  const { viewportHeight, itemTop, itemHeight, contentHeight } = params;
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0 || !Number.isFinite(itemHeight) || itemHeight <= 0) {
+    return null;
+  }
+  const itemBottom = itemTop + itemHeight;
+  const viewBottom = scrollTop + viewportHeight;
+  let next: number;
+  if (itemHeight >= viewportHeight || itemTop < scrollTop) {
+    next = itemTop;
+  } else if (itemBottom > viewBottom) {
+    next = itemBottom - viewportHeight;
+  } else {
+    return null;
+  }
+  next = Math.max(0, next);
+  if (contentHeight !== undefined && Number.isFinite(contentHeight)) {
+    const maxScroll = Math.max(0, contentHeight - viewportHeight);
+    if (next > maxScroll) next = maxScroll;
+  }
+  if (Math.abs(next - scrollTop) < 0.5) return null;
+  return Math.round(next);
+}
+
+export type AccountIdentityLike = {
+  profileId: string;
+  serverUrl: string;
+  username?: string;
+  displayName?: string;
+};
+
+export function canonicalHubKey(serverUrl: string): string {
+  return (serverUrl ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+}
+
+function fnv1aHex(input: string, length: number): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (c + i) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).slice(0, length);
+}
+
+function uniqueStableTag(targetKey: string, groupKeys: readonly string[]): string {
+  for (const len of [4, 6, 8]) {
+    const seen = new Set<string>();
+    let unique = true;
+    for (const k of groupKeys) {
+      const code = fnv1aHex(k, len);
+      if (seen.has(code)) { unique = false; break; }
+      seen.add(code);
+    }
+    if (unique) return `#${fnv1aHex(targetKey, len)}`;
+  }
+  return `#${fnv1aHex(targetKey, 8)}`;
+}
+
+/**
+ * 当不同 Hub 打码后撞成同一串（如 hub1.example.org 与 hub2.example.org 均打码为 h.e****.org），
+ * 或同 Hub 同用户名存在多条 profile 时，返回与颜色/MRU 顺序无关的稳定脱敏区分标识（如 `#7a3c`）。
+ * 无碰撞时返回空串，保持原有极简展示。
+ */
+export function disambiguatedAccountTag(
+  profile: AccountIdentityLike,
+  allProfiles?: readonly AccountIdentityLike[],
+): string {
+  if (!allProfiles?.length || !profile.serverUrl || profile.profileId === 'local') return '';
+  const myMask = maskedHubHost(profile.serverUrl);
+  const myHub = canonicalHubKey(profile.serverUrl);
+  if (!myMask || !myHub) return '';
+
+  const distinctHubs = new Set<string>([myHub]);
+  for (const p of allProfiles) {
+    if (!p.serverUrl || p.profileId === 'local') continue;
+    if (maskedHubHost(p.serverUrl) === myMask) {
+      const hub = canonicalHubKey(p.serverUrl);
+      if (hub) distinctHubs.add(hub);
+    }
+  }
+  if (distinctHubs.size >= 2) {
+    return uniqueStableTag(myHub, [...distinctHubs]);
+  }
+
+  const myName = profile.username || profile.displayName || '?';
+  const sameNameIds = new Set<string>([profile.profileId]);
+  for (const p of allProfiles) {
+    if (!p.serverUrl || p.profileId === 'local') continue;
+    if (canonicalHubKey(p.serverUrl) === myHub && (p.username || p.displayName || '?') === myName) {
+      sameNameIds.add(p.profileId);
+    }
+  }
+  if (sameNameIds.size >= 2) {
+    return uniqueStableTag(profile.profileId, [...sameNameIds]);
+  }
+  return '';
+}
+
+export function disambiguatedMaskedHost(
+  profile: AccountIdentityLike,
+  allProfiles?: readonly AccountIdentityLike[],
+): string {
+  const base = maskedHubHost(profile.serverUrl);
+  const tag = disambiguatedAccountTag(profile, allProfiles);
+  return tag ? `${base} ${tag}` : base;
 }

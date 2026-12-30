@@ -385,6 +385,7 @@ export const chatTranslations = {
   'chat.clearOnly': ['仅清除状态', 'Clear status only'],
   'chat.clearNoResend': ['仅清除待确认状态（不会重发）', 'Clear unconfirmed status (do not resend)'],
   'chat.searchAgent': ['搜索 agent…', 'Search agents…'],
+  'chat.searchShort': ['搜索', 'Search'],
   // board #449 会话列表顶部「全部 / 未读 N」(飞书同款,「标记」暂缓)。
   'chat.tabAll': ['全部', 'All'],
   'chat.tabUnread': ['未读', 'Unread'],
