@@ -3,6 +3,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, weight } from './theme';
+import { useTranslation } from './i18n-react';
+import './i18n-chat';
 import { ds } from './ui-scale';
 
 export function ChatLiveStreamToggle({
@@ -16,6 +18,7 @@ export function ChatLiveStreamToggle({
   compact?: boolean;
   iconOnly?: boolean;
 }) {
+  const { t } = useTranslation();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
@@ -27,7 +30,7 @@ export function ChatLiveStreamToggle({
       accessibilityRole="switch"
       accessibilityState={{ checked: enabled }}
       aria-checked={enabled}
-      accessibilityLabel={enabled ? '实时输出已开启，点击切换为经典回执' : '实时输出已关闭，点击开启实时 thinking 和内容流'}
+      accessibilityLabel={t(enabled ? 'chat.live.a11yOn' : 'chat.live.a11yOff')}
       onPress={onToggle}
       hitSlop={iconOnly ? 0 : 6}
       style={({ pressed, hovered, focused }: any) => [
@@ -45,14 +48,14 @@ export function ChatLiveStreamToggle({
         <Text dense numberOfLines={1} style={{
           color, fontSize: 13, lineHeight: 18, fontWeight: enabled ? weight.strong : weight.medium,
         }}>
-          实时流
+          {t('chat.live.label')}
         </Text>
       )}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   toggle: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -74,3 +77,6 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
 });
+
+let styles = makeStyles();
+onThemeChange(() => { styles = makeStyles(); });

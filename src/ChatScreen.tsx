@@ -5877,7 +5877,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       const source = prior && recorded > size ? prior : turn;
       const endedAtMs = parseHubTimestampMs(row.completed_at) ?? Date.now();
       const doneTurn: ChatProcessTurn = {
-        ...source, taskId, status: finalStatus, headline: '已思考', endedAtMs,
+        ...source, taskId, status: finalStatus, headline: t('chat.live.completed'), endedAtMs,
         durationMs: Math.max(500, endedAtMs - (source.startedAtMs || endedAtMs)),
         steps: source.steps.map(step => step.status === 'running' ? { ...step, status: 'done' } : step),
       };
@@ -7783,7 +7783,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     const rowHasEarlierActive = hasEarlierActiveTaskInMessages(messages, item, waitingNowMs);
                     const rowTaskId = item.task_id ?? null;
                     const liveTurn = liveStreamEnabled && !isLocalChatNode ? remoteLiveProcessTurn : null;
-                    const resolvedProcess = resolveRowProcessTurn({
+                    const activeProcessTurn = resolveRowProcessTurn({
                       rowKey,
                       rowTaskId,
                       executingKey: activeExecutingKey,
@@ -7791,9 +7791,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       executingStage: executingWaitingState?.stage ?? null,
                       liveLocalProcess,
                       activeRemoteProcess: liveTurn ?? activeRemoteProcess,
-                    });
-                    // A queued follow-up must not duplicate the executing row's stream.
-                    const activeProcessTurn: ChatProcessTurn | null = resolvedProcess ?? (
+                    }) ?? (
+                      // A queued follow-up must not duplicate the executing row's stream.
                       liveTurn && (rowKey === liveFallbackKey
                         || (rowTaskId !== null && rowTaskId === liveTurn.taskId))
                         ? liveTurn : null

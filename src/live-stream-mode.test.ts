@@ -1,9 +1,15 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LIVE_STREAM_PREF_KEY, isMirrorStreamFresh, mirrorAliasForTarget,
   mergeLiveTurnPreservingThinking, mirrorToProcessTurn, parseMirrorOutput, readLiveStreamPref, subscribeLiveStreamPref, writeLiveStreamPref,
 } from './live-stream-mode.ts';
+
+let passed = 0;
+function test(name: string, check: () => void) {
+  check();
+  passed++;
+  console.log('PASS:', name);
+}
 
 const nowMs = Date.parse('2026-01-01T00:00:00Z');
 const sample = {
@@ -461,3 +467,5 @@ test('fresh summary replaces old steps without resurrecting removed tools', () =
   assert.equal(merged.streamedText, prev.streamedText);
   assert.equal(merged.steps[0].detail, '前后');
 });
+
+console.log(passed + ' live-stream checks passed');

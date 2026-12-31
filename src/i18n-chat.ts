@@ -1,5 +1,9 @@
 import { registerTranslations } from './i18n';
 export const chatTranslations = {
+  'chat.live.completed': ['已思考', 'Finished thinking'],
+  'chat.live.label': ['实时流', 'Live'],
+  'chat.live.a11yOn': ['实时输出已开启，点击切换为经典回执', 'Live output is on. Switch to final replies only.'],
+  'chat.live.a11yOff': ['实时输出已关闭，点击开启实时摘要和正文', 'Live output is off. Show live summaries and replies.'],
   'chat.queue.idleOne': ['节点已空闲，1 条任务未开工', 'Node idle · 1 task never started'],
   'chat.queue.idleMany': ['节点已空闲，{n} 条任务未开工', 'Node idle · {n} tasks never started'],
   'chat.queue.locate': ['查看原消息', 'View message'],
