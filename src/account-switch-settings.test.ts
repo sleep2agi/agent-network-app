@@ -66,6 +66,10 @@ ck('S14 the current account is resolved for migrated sessions too (no profileId 
 // ── 退出登录 ──
 const logout = app.slice(app.indexOf('const removeActiveProfile = async'), app.indexOf('const finishLocalDataDeletion'));
 ck('S15 移除当前账号 removes only the current account', logout.includes('await removeHubProfile(cfg.profileId)') && logout.includes('await clearConfig()'));
+ck('S15b keep nickname and recent chat if the account could not be removed',
+  ['forgetAccountNickname(sessionIdOf(cfg))', 'forgetAccountLastChat(sessionIdOf(cfg))'].every(cleanup =>
+    logout.indexOf(cleanup) > logout.indexOf('await removeHubProfile(cfg.profileId)')
+    && logout.indexOf(cleanup) > logout.indexOf('await clearConfig()')));
 ck('S16 …then continues with the remaining account, or the login page when none is left', logout.includes('const next = await loadConfig();') && logout.includes("setScreen(next ? { name: 'agents' } : { name: 'login' });"));
 ck('S17 phone clearConfig removes the active account only (not every saved one)', /export const clearConfig = async[\s\S]*?const index = await mobileSessions\.loadIndex\(\);\s*if \(index\.active\) await removeHubProfile\(index\.active\);/.test(storage));
 

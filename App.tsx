@@ -1010,14 +1010,15 @@ function AppRoot() {
   const removeActiveProfile = async () => {
     const gen = ++accountRestoreGenRef.current;
     setLastAccountSwitch(null);
-    forgetAccountLastChat(sessionIdOf(cfg));
-    forgetAccountNickname(sessionIdOf(cfg));
     clearChatConversationCache(cfg?.profileId, cfg?.serverUrl);
     clearConditionalReads();
     clearSwrMemoryCaches();
     clearWarmResumeState();
     if (cfg?.profileId) await removeHubProfile(cfg.profileId);
     else await clearConfig();
+    // 删除失败时账号仍在，保留它的本机备注和最近会话。
+    forgetAccountLastChat(sessionIdOf(cfg));
+    forgetAccountNickname(sessionIdOf(cfg));
     const next = await loadConfig();
     if (accountRestoreGenRef.current !== gen) return;
     if (!(await hydrateProfileLocalState(next, gen)) || accountRestoreGenRef.current !== gen) return;
