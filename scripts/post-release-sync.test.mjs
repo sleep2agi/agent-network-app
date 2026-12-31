@@ -113,25 +113,84 @@ test('slow full APK read gets a separate budget while version probes stay short'
   assert.deepEqual(e.apkRead, { bytes: bytes.length, elapsedMs: 180_000 });
   assert.equal(e.verified, true);
 });
-test('a partial body is discarded before retry and the complete APK is checked', async () => {
-  const { d, logs } = harness(); channels(d);
-  const fetch = d.fetch; let reads = 0, verified = 0;
-  d.fetch = async url => {
-    if (url.endsWith('.apk') && ++reads === 1) return { ok: true, body: (async function* () {
-      yield bytes.subarray(0, 4);
+function interrupted(start, end, status = 200, headers = {}) {
+  return {
+    ok: true, status,
+    headers: new Headers({ 'Content-Length': String(bytes.length - start), ...headers }),
+    body: (async function* () {
+      yield bytes.subarray(start, end);
       throw new DOMException('interrupted', 'TimeoutError');
-    })() };
-    return fetch(url);
+    })(),
   };
+}
+
+function mirrorFixture(responses) {
+  const { d, logs } = harness(); channels(d);
+  const fetch = d.fetch, ranges = [];
+  d.fetch = async (url, timeout, headers) => {
+    if (!url.endsWith('.apk')) return fetch(url, timeout, headers);
+    assert.equal(headers['Accept-Encoding'], 'identity');
+    ranges.push(headers.Range);
+    return responses.shift() ?? new Response(bytes);
+  };
+  return { d, logs, ranges };
+}
+const suffix = start => ({ 'Content-Range': 'bytes ' + start + '-' + (bytes.length - 1) + '/' + bytes.length });
+
+test('APK resumes from the last received byte across multiple interruptions, verifying once', async () => {
+  const { d, logs, ranges } = mirrorFixture([
+    interrupted(0, 4), interrupted(4, 11, 206, suffix(4)),
+    new Response(bytes.subarray(11), { status: 206, headers: suffix(11) }),
+  ]);
+  let verified = 0;
   d.verify = async () => { verified++; };
   const e = {};
   await waitForChannels(d, { version: '0.2.613', digest }, e, true);
   assert.ok(logs.some(s => /APK.*4 字节.*TimeoutError/.test(s)));
-  assert.equal(reads, 2);
+  assert.deepEqual(ranges, [undefined, 'bytes=4-', 'bytes=11-']);
   assert.equal(verified, 1);
   assert.equal(e.lastError, undefined);
+  assert.deepEqual(e.apkRead, { bytes: bytes.length, elapsedMs: 60_000, resumes: 2 });
+});
+
+test('a mirror ignoring Range with HTTP 200 restarts the hash from byte zero', async () => {
+  const { d, ranges } = mirrorFixture([interrupted(0, 4), new Response(bytes, { headers: suffix(0) })]);
+  const e = {};
+  await waitForChannels(d, { version: '0.2.613', digest }, e, false);
+  assert.deepEqual(ranges, [undefined, 'bytes=4-']);
+  assert.equal(e.verified, true);
   assert.equal(e.apkRead.bytes, bytes.length);
 });
+
+test('invalid suffix responses discard the prefix before restarting', async () => {
+  for (const bad of [
+    new Response(null, { status: 416 }),
+    new Response('bad', { status: 206 }),
+    new Response('bad', { status: 206, headers: suffix(5) }),
+    new Response('bad', { status: 206, headers: { 'Content-Range': 'bytes 4-99/100' } }),
+    new Response('bad', { status: 206, headers: { ...suffix(4), 'Content-Length': '3' } }),
+    new Response('bad', { status: 206, headers: { ...suffix(4), 'Content-Encoding': 'gzip' } }),
+    new Response(bytes, { status: 206, headers: suffix(4) }),
+  ]) {
+    const { d, ranges } = mirrorFixture([interrupted(0, 4), bad]);
+    const e = {};
+    await waitForChannels(d, { version: '0.2.613', digest }, e, true);
+    assert.deepEqual(ranges, [undefined, 'bytes=4-', undefined]);
+    assert.equal(e.verified, true);
+  }
+});
+
+test('short suffix is incomplete, and wrong content at the correct offset fails immediately', async () => {
+  const { d, ranges } = mirrorFixture([
+    interrupted(0, 4),
+    new Response(bytes.subarray(4, 8), { status: 206, headers: suffix(4) }),
+    new Response(Buffer.alloc(bytes.length - 8), { status: 206, headers: suffix(8) }),
+  ]);
+  d.verify = async () => assert.fail('corrupt APK must never reach the verifier');
+  await assert.rejects(waitForChannels(d, { version: '0.2.613', digest }, {}, true), DigestMismatch);
+  assert.deepEqual(ranges, [undefined, 'bytes=4-', 'bytes=8-']);
+});
+
 test('a late APK attempt cannot extend the 35-minute channel deadline', async () => {
   const { d } = harness(); channels(d);
   const fetch = d.fetch, start = d.now(), budgets = [];

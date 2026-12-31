@@ -43,7 +43,7 @@ export function defaults() {
     gh: (args, token = process.env.GH_TOKEN) => execFileSync('gh', args, {
       env: { ...process.env, GH_TOKEN: token }, encoding: 'utf8', timeout: 60000, maxBuffer: GH_MAX_BUFFER,
     }).trim(),
-    fetch: (url, timeoutMs = PROBE_TIMEOUT_MS) => fetch(url, { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(timeoutMs) }),
+    fetch: (url, timeoutMs = PROBE_TIMEOUT_MS, headers) => fetch(url, { headers: { 'Cache-Control': 'no-cache', ...headers }, signal: AbortSignal.timeout(timeoutMs) }),
     now: () => Date.now(),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     log: text => console.log(text),
@@ -52,8 +52,8 @@ export function defaults() {
   };
 }
 
-async function get(d, url, timeoutMs = PROBE_TIMEOUT_MS) {
-  const response = await d.fetch(url, timeoutMs);
+async function get(d, url, timeoutMs = PROBE_TIMEOUT_MS, headers) {
+  const response = await d.fetch(url, timeoutMs, headers);
   if (!response.ok) throw Object.assign(new Error(`${url}: HTTP ${response.status}`), { status: response.status });
   return response;
 }
@@ -106,9 +106,79 @@ export async function ensureDesktopMirror(d, release, id, evidence) {
   await dispatchAndProve(d, APP, 'modelscope-mirror.yml', { commit: id.sha, tag: release.tag_name }, d.env.GH_TOKEN, evidence);
 }
 
+// ModelScope includes a full Content-Range even on some 200 responses.
+// A 206 must cover the exact suffix requested, with the same total size.
+function apkSpan({ status, headers }, prefix) {
+  const encoding = headers.get('content-encoding');
+  const length = headers.get('content-length');
+  const range = headers.get('content-range');
+  if (encoding && encoding !== 'identity') return null;
+  if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(+length) || +length < 1)) return null;
+  if (status === 200 && range === null) return { total: length === null ? null : +length };
+  if (status !== 200 && (status !== 206 || !prefix?.bytes)) return null;
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range || '');
+  if (!match) return null;
+  const offset = status === 200 ? 0 : prefix.bytes;
+  const total = Number(match[3]);
+  if (!Number.isSafeInteger(total) || total <= offset || +match[1] !== offset || +match[2] !== total - 1) return null;
+  if (length !== null && +length !== total - offset) return null;
+  if (offset && prefix.total !== null && prefix.total !== total) return null;
+  return { total };
+}
+
+// Keep one in-memory prefix per release. A retry may append only the exact
+// suffix; GitHub's full digest is still the sole proof of APK contents.
+function mirrorApkReader(d, id, deadline) {
+  const url = `${MIRROR}/android/agent-network-${id.version}.apk`;
+  let state;
+  return async () => {
+    const started = d.now();
+    const timeoutMs = Math.min(APK_TIMEOUT_MS, deadline - started);
+    if (timeoutMs <= 0) throw new Error('安卓镜像整包校验前已到渠道核验时限');
+    const offset = state?.bytes || 0;
+    const headers = { 'Accept-Encoding': 'identity' };
+    if (offset) headers.Range = 'bytes=' + offset + '-';
+    try {
+      const response = await get(d, url, timeoutMs, headers);
+      const span = apkSpan(response, state);
+      if (!span) {
+        state = undefined;
+        await response.body?.cancel().catch(() => {});
+        throw new RangeError('invalid APK response');
+      }
+      if (response.status === 206) {
+        state.total = span.total;
+        state.resumes++;
+      } else {
+        // The mirror may ignore Range. Never concatenate a full body to a prefix.
+        state = { hash: createHash('sha256'), bytes: 0, total: span.total, resumes: 0, started };
+      }
+      for await (const chunk of response.body) {
+        if (state.total !== null && state.bytes + chunk.byteLength > state.total) {
+          state = undefined;
+          throw new RangeError('APK body exceeds declared size');
+        }
+        state.hash.update(chunk);
+        state.bytes += chunk.byteLength;
+      }
+      if (state.total !== null && state.bytes !== state.total) throw new Error('incomplete APK body');
+    } catch (error) {
+      const bytes = state?.bytes ?? 0;
+      if (error.status === 416 || !bytes || bytes === state?.total) state = undefined;
+      const reason = error.status ? `HTTP ${error.status}` : error.name;
+      throw new Error(`安卓镜像 APK 读取中断（${bytes} 字节，${d.now() - started} ms）：${reason}`, { cause: error });
+    }
+    const { hash, bytes, resumes, started: firstRead } = state;
+    state = undefined;
+    if (hash.digest('hex') !== id.digest) throw new DigestMismatch('APK 摘要不一致：镜像与 GitHub canonical APK 不同，立即停止');
+    return { bytes, elapsedMs: d.now() - firstRead, ...(resumes ? { resumes } : {}) };
+  };
+}
+
 export async function waitForChannels(d, id, evidence, missingHub) {
   const recovery = `gh workflow run desktop-fallback-sync.yml --repo ${HUB} --ref main -f version=${id.version}`;
   const deadline = d.now() + 35 * 60 * 1000;
+  const readApk = mirrorApkReader(d, id, deadline);
   while (d.now() < deadline) {
     try {
       const [feed, desktop, android] = await Promise.all([
@@ -119,23 +189,7 @@ export async function waitForChannels(d, id, evidence, missingHub) {
       const pointers = { feed: feed.version, desktop: desktop.trim(), android: android.trim(), fallback: null };
       // Verify App channels independently of unavailable Hub credentials/fallback.
       if ([pointers.feed, pointers.desktop, pointers.android].every(v => v === id.version)) {
-        const started = d.now();
-        const timeoutMs = Math.min(APK_TIMEOUT_MS, deadline - started);
-        if (timeoutMs <= 0) throw new Error('安卓镜像整包校验前已到渠道核验时限');
-        const hash = createHash('sha256');
-        let bytes = 0;
-        try {
-          const response = await get(d, `${MIRROR}/android/agent-network-${id.version}.apk`, timeoutMs);
-          for await (const chunk of response.body) {
-            hash.update(chunk);
-            bytes += chunk.byteLength;
-          }
-        } catch (error) {
-          const reason = error.status ? `HTTP ${error.status}` : error.name;
-          throw new Error(`安卓镜像 APK 读取中断（${bytes} 字节，${d.now() - started} ms）：${reason}`, { cause: error });
-        }
-        if (hash.digest('hex') !== id.digest) throw new DigestMismatch('APK 摘要不一致：镜像与 GitHub canonical APK 不同，立即停止');
-        evidence.apkRead = { bytes, elapsedMs: d.now() - started };
+        evidence.apkRead = await readApk();
         evidence.appChannelsVerifiedAt = new Date(d.now()).toISOString(); d.save(evidence);
         if (missingHub) {
           // 没有跨仓凭据时，App 侧三个指针已经核过；剩下的只是官网兜底文件要人工合/触发。
