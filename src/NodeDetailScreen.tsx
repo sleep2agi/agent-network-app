@@ -2086,7 +2086,8 @@ export default function NodeDetailScreen({
       <View>
         <SectionTitle title="权限" />
         <NodePermissionSection cfg={effectiveCfg} node={node} compact={compact}
-          onChanged={mode => setNode(prev => prev ? { ...prev, permission_mode: mode } : prev)} />
+          onChanged={mode => setNode(prev => prev ? { ...prev, permission_mode: mode } : prev)}
+          onOwnerChanged={ownerUserId => setNode(prev => prev ? { ...prev, owner_user_id: ownerUserId } : prev)} />
       </View>
     );
     // danger

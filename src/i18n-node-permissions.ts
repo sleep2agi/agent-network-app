@@ -147,6 +147,26 @@ export const nodePermissionTranslations = {
   'nodePerm.report.byReason': ['按原因', 'By reason'],
   'nodePerm.report.byRoute': ['按操作', 'By action'],
   'nodePerm.report.hits': ['{count} 次', '{count}×'],
+
+  'nodePerm.owner.title': ['人类负责人', 'Human owner'],
+  'nodePerm.owner.hint': ['负责人可管理此节点的独立环境密钥与权限设置，无需授予全网管理员。', 'The owner can manage this node’s independent environment secrets and permissions without full network admin access.'],
+  'nodePerm.owner.unassigned': ['未指定', 'Unassigned'],
+  'nodePerm.owner.assign': ['指定', 'Assign'],
+  'nodePerm.owner.change': ['更换', 'Change'],
+  'nodePerm.owner.close': ['收起', 'Close'],
+  'nodePerm.owner.clear': ['清除负责人', 'Clear owner'],
+  'nodePerm.owner.searchPlaceholder': ['搜索成员姓名或用户名…', 'Search member name or username…'],
+  'nodePerm.owner.empty': ['没有可选的非只读成员', 'No assignable non-readonly members'],
+  'nodePerm.owner.noMatch': ['没有匹配的成员', 'No matching members'],
+  'nodePerm.owner.loadFailed': ['读取成员列表失败，请重试', 'Failed to load network members. Try again.'],
+  'nodePerm.owner.retry': ['重试', 'Retry'],
+  'nodePerm.owner.role.owner': ['所有者', 'Owner'],
+  'nodePerm.owner.role.admin': ['管理员', 'Admin'],
+  'nodePerm.owner.role.member': ['成员', 'Member'],
+  'nodePerm.owner.errReadonly': ['只读成员不能设为节点负责人，请选择普通成员或管理员', 'Read-only members cannot be assigned as node owner. Choose a member or admin.'],
+  'nodePerm.owner.errPermissionDenied': ['只有网络所有者或管理员可以修改节点负责人', 'Only a network owner or admin can change the node owner'],
+  'nodePerm.owner.errOutOfScope': ['该节点不在你的管理部门范围内，无法修改负责人', 'This node is outside your managed department scope'],
+  'nodePerm.owner.errUserNotFound': ['找不到该成员（可能已移出当前网络）', 'Member not found in this network'],
 } as const;
 
 registerTranslations(nodePermissionTranslations);

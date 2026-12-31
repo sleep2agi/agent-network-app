@@ -21,11 +21,15 @@ import {
 } from './api';
 import { fetchHumans } from './human-dm-api';
 import { fetchOrg } from './org-api';
+import { fetchAuthMe, fetchNetworkMembers } from './user-admin-api';
+import type { AuthMe, NetworkMember } from './user-admin';
 import NodeGrantsCard from './NodeGrantsCard';
 import NodeLifecycleAuditCard from './NodeLifecycleAuditCard';
 import NodeLifecycleGrantsCard from './NodeLifecycleGrantsCard';
+import NodeOwnerPickerCard from './NodeOwnerPickerCard';
 import NodePermissionSimple from './NodePermissionSimple';
-import { NODE_GRANTS_CAPABILITY, NODE_LIFECYCLE_GRANTS_CAPABILITY } from './api';
+import { NODE_GRANTS_CAPABILITY, NODE_LIFECYCLE_GRANTS_CAPABILITY, NODE_OWNER_ASSIGN_CAPABILITY } from './api';
+import { canAssignNodeOwner, supportsNodeOwnerAssign } from './node-owner-model';
 import type { Human } from './human-dm';
 import {
   ALWAYS_TOOLS, ANY_PERSON_ENTRY, INBOX_DEPT_CAPABILITY, deptChoices, deptEntry, type DeptChoice, PERMISSION_REASON_CODES, allowlistErrorText, allowlistSummary, allowlistText, entryLabel, isAlwaysTool, isStrict,
@@ -54,11 +58,12 @@ import { colors, radius, spacing, type as typeScale, weight } from './theme';
 type ListKind = 'peer' | 'inbox' | 'tool';
 type ListStatus = { error?: string; note?: string };
 
-export default function NodePermissionSection({ cfg, node, compact, onChanged }: {
+export default function NodePermissionSection({ cfg, node, compact, onChanged, onOwnerChanged }: {
   cfg: HubConfig;
   node: HubNode;
   compact: boolean;
   onChanged?: (mode: NodePermissionMode) => void;
+  onOwnerChanged?: (ownerUserId: string | null) => void;
 }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<NodePermissionMode>(normalizeMode(node.permission_mode));
@@ -87,6 +92,14 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
   const [grantsSupported, setGrantsSupported] = useState(false);
   /** #5975 代理生命周期授权与审计(Hub 报 node_lifecycle_grants 才画，旧 Hub 静默隐藏)。 */
   const [lifecycleGrantsSupported, setLifecycleGrantsSupported] = useState(false);
+  /** #7047 节点人类负责人设置能力位（Hub /health 报 node_owner_assign 才允许编辑）。 */
+  const [ownerAssignSupported, setOwnerAssignSupported] = useState(false);
+  const [ownerUserId, setOwnerUserId] = useState<string | null>(node.owner_user_id ?? null);
+  const [authMe, setAuthMe] = useState<AuthMe | null>(null);
+  const [members, setMembers] = useState<NetworkMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersFailed, setMembersFailed] = useState(false);
+  const [membersRetryTick, setMembersRetryTick] = useState(0);
   const [depts, setDepts] = useState<DeptChoice[]>([]);
   // 任一授权卡片保存后，通知另外两张同页授权卡同步最新 grants，自身不重复重拉。
   const [grantsVersion, setGrantsVersion] = useState(0);
@@ -96,6 +109,12 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   useEffect(() => { setMode(normalizeMode(node.permission_mode)); }, [node.node_id, node.permission_mode]);
+  useEffect(() => { setOwnerUserId(node.owner_user_id ?? null); }, [node.node_id, node.owner_user_id]);
+  useEffect(() => {
+    let alive = true;
+    void fetchAuthMe(cfg).then(m => { if (alive) setAuthMe(m); }).catch(() => { if (alive) setAuthMe(null); });
+    return () => { alive = false; };
+  }, [cfg.serverUrl, cfg.token]);
   useEffect(() => {
     let alive = true;
     void fetchHubNodes(cfg, { light: true })
@@ -107,17 +126,34 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
         setDeptSupported(caps.includes(INBOX_DEPT_CAPABILITY));
         setGrantsSupported(caps.includes(NODE_GRANTS_CAPABILITY));
         setLifecycleGrantsSupported(caps.includes(NODE_LIFECYCLE_GRANTS_CAPABILITY));
+        setOwnerAssignSupported(supportsNodeOwnerAssign(caps) && caps.includes(NODE_OWNER_ASSIGN_CAPABILITY));
       }
     });
     return () => { alive = false; };
   }, [cfg, node.node_id, node.alias]);
+  const canEditOwner = canAssignNodeOwner({ ownerAssignSupported, me: authMe, networkId: cfg.networkId });
   useEffect(() => {
-    if (!inboxSupported || !cfg.networkId) return;
+    if ((!inboxSupported && !ownerAssignSupported) || !cfg.networkId) return;
     let alive = true;
     void fetchHumans(cfg, cfg.networkId).then(h => { if (alive) setHumans(h); }).catch(() => { if (alive) setHumans([]); });
-    if (deptSupported || grantsSupported) void fetchOrg(cfg, cfg.networkId).then(o => { if (alive) setDepts(deptChoices(o?.departments ?? [])); }).catch(() => { if (alive) setDepts([]); });
+    if (inboxSupported && (deptSupported || grantsSupported)) void fetchOrg(cfg, cfg.networkId).then(o => { if (alive) setDepts(deptChoices(o?.departments ?? [])); }).catch(() => { if (alive) setDepts([]); });
     return () => { alive = false; };
-  }, [cfg, inboxSupported, deptSupported, grantsSupported]);
+  }, [cfg, inboxSupported, ownerAssignSupported, deptSupported, grantsSupported]);
+  useEffect(() => {
+    if (!canEditOwner || !cfg.networkId) {
+      setMembers([]);
+      setMembersLoading(false);
+      setMembersFailed(false);
+      return;
+    }
+    let alive = true;
+    setMembersLoading(true);
+    setMembersFailed(false);
+    void fetchNetworkMembers(cfg, cfg.networkId)
+      .then(list => { if (alive) { setMembers(list); setMembersLoading(false); } })
+      .catch(() => { if (alive) { setMembers([]); setMembersLoading(false); setMembersFailed(true); } });
+    return () => { alive = false; };
+  }, [cfg, canEditOwner, membersRetryTick]);
 
   useEffect(() => {
     setPeers(node.peer_allowlist ?? null);
@@ -187,11 +223,29 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
     }
   }, [advancedOpen, layout, showInbox]);
   const strict = isStrict(inbox);
+  const nodeWithOwner = ownerUserId === (node.owner_user_id ?? null) ? node : { ...node, owner_user_id: ownerUserId };
   const card = { backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md } as const;
 
   return (
     <View style={{ paddingTop: spacing.xl, gap: spacing.md }} testID="node-perm-section">
       <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{t('nodePerm.intro')}</Text>
+
+      <NodeOwnerPickerCard
+        cfg={cfg}
+        nodeId={node.node_id}
+        ownerUserId={ownerUserId}
+        humans={humans}
+        members={members}
+        membersLoading={membersLoading}
+        membersFailed={membersFailed}
+        onRetryMembers={() => setMembersRetryTick(v => v + 1)}
+        canEdit={canEditOwner}
+        compact={compact}
+        onOwnerChanged={nextOwner => {
+          setOwnerUserId(nextOwner);
+          onOwnerChanged?.(nextOwner);
+        }}
+      />
 
       {/* 一行摘要:模式 + 名单,不用展开就知道当前限制到什么程度。 */}
       {/* 有「两个问题」时它已经说清了现状,概要行只在旧 Hub(没有收件名单)上出现。 */}
@@ -202,7 +256,7 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
       </Text>}
 
       {showInbox ? (
-        <NodePermissionSimple cfg={cfg} node={node} mode={mode} inbox={inbox} humans={humans} depts={depts} grantsSupported={grantsSupported} grantsRefreshKey={simpleGrantsVersion}
+        <NodePermissionSimple cfg={cfg} node={nodeWithOwner} mode={mode} inbox={inbox} humans={humans} depts={depts} grantsSupported={grantsSupported} grantsRefreshKey={simpleGrantsVersion}
           onModeSaved={m => { setMode(m); onChanged?.(m); }}
           onInboxSaved={list => setInbox(list)}
           onGrantsSaved={() => { setGrantsVersion(v => v + 1); setLifecycleGrantsVersion(v => v + 1); }} />

@@ -1430,6 +1430,45 @@ export const putNodeInboxAllowlist = async (cfg: HubConfig, nodeId: string, send
 export const NODE_GRANTS_CAPABILITY = 'node_grants';
 /** #5975 —— 节点代理生命周期授权与审计能力位（Hub /health capabilities 声明）。旧 Hub 无此位时隐藏新能力与审计面板。 */
 export const NODE_LIFECYCLE_GRANTS_CAPABILITY = 'node_lifecycle_grants';
+/** #7046 / #7047 —— 允许网络 owner/admin 设置节点人类负责人（owner_user_id，可选普通成员）。旧 Hub 无此位时不暴露编辑入口。 */
+export const NODE_OWNER_ASSIGN_CAPABILITY = 'node_owner_assign';
+
+export type PutNodeOwnerResult =
+  | { ok: true; owner_user_id: string | null; previous_owner_user_id?: string | null }
+  | { ok: false; status?: number; error: string; message?: string };
+
+/** PUT /api/nodes/:id/owner?network_id=... { owner_user_id } —— 仅网络 owner / admin 可调。 */
+export const putNodeOwner = async (
+  cfg: HubConfig,
+  nodeId: string,
+  ownerUserId: string | null,
+): Promise<PutNodeOwnerResult> => {
+  try {
+    const res = await withTimeout(signal =>
+      appFetch(`${cfg.serverUrl}/api/nodes/${encodeURIComponent(nodeId)}/owner${networkQuery(cfg)}`, {
+        method: 'PUT',
+        headers: headers(cfg),
+        signal,
+        body: JSON.stringify({ owner_user_id: ownerUserId }),
+      }),
+    );
+    const body = (await res.json().catch(() => ({}))) as any;
+    if (!res.ok || body?.ok === false) {
+      const msg = typeof body?.message === 'string' && body.message.trim() ? body.message.trim() : undefined;
+      return {
+        ok: false,
+        status: res.status,
+        error: String(body?.error ?? `HTTP ${res.status}`),
+        ...(msg ? { message: msg } : {}),
+      };
+    }
+    const nextOwner = typeof body?.owner_user_id === 'string' && body.owner_user_id.trim() ? body.owner_user_id.trim() : null;
+    const prevOwner = typeof body?.previous_owner_user_id === 'string' && body.previous_owner_user_id.trim() ? body.previous_owner_user_id.trim() : null;
+    return { ok: true, owner_user_id: nextOwner, previous_owner_user_id: prevOwner };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+};
 export type NodeGrant = { capability: string; scope_kind: 'network' | 'department' | 'node'; scope_id: string; level: 'read' | 'edit'; granted_by?: string | null; created_at?: string };
 export type NodeGrantsResult = { ok: true; grants: NodeGrant[]; capabilities?: string[] } | { ok: false; status: number; error: string; message?: string };
 
