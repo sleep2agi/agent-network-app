@@ -116,6 +116,31 @@ try {
   const lateList = fetchHubNodes(cfg, { light: true });
   await started;
 
+  // A first node read may still be pending when the session already supplies its ID.
+  const coldNet = { ...cfg, networkId: 'cold' };
+  let finishDetail!: (response: Response) => void;
+  let notifyDetail!: () => void;
+  const startedDetail = new Promise<void>(resolve => { notifyDetail = resolve; });
+  globalThis.fetch = (async () => new Promise<Response>(resolve => {
+    finishDetail = resolve;
+    notifyDetail();
+  })) as typeof fetch;
+  const lateDetail = fetchHubNode(coldNet, { nodeId: 'n_123' });
+  await startedDetail;
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    ok: true, node_id: 'n_123', owner_user_id: 'u_mem',
+  }), { headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+  await putNodeOwner(coldNet, 'n_123', 'u_mem');
+  const sharedDetail = fetchHubNode(coldNet, { nodeId: 'n_123', force: true });
+  finishDetail(snapshot('u_own'));
+  ck('冷缓存下的旧详情及被复用的请求均不得覆盖保存结果',
+    (await lateDetail).node?.owner_user_id === 'u_mem'
+    && (await sharedDetail).node?.owner_user_id === 'u_mem'
+    && (await fetchHubNode(coldNet, { nodeId: 'n_123' })).node?.owner_user_id === 'u_mem');
+  globalThis.fetch = (async () => snapshot(null)) as typeof fetch;
+  ck('冷缓存保护结束后仍接受第三方清除',
+    (await fetchHubNode(coldNet, { nodeId: 'n_123', force: true })).node?.owner_user_id === null);
+
   let capturedUrl = '';
   let capturedMethod = '';
   let capturedBody = '';
