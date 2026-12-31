@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.833:",
+  "- **聊天信息（#7052）**：打开「聊天信息」即可在首屏「所属部门」旁找到「人类负责人」快捷入口。",
+  "- **Chat info (#7052)**: Open Chat Info to find the Human Owner shortcut next to Department on the first screen.",
+  "- **Windows 发版测试（#2593）**：负责人入口的测试现在可识别 Windows 和 Unix 换行符，继续检查只读状态下不会打开选择器。",
+  "- **Windows release tests (#2593)**: The owner shortcut test now handles both Windows and Unix line endings while checking that the picker stays closed in read-only mode.",
+  "",
   "What's new in 0.2.832:",
   "- **聊天信息（#7052）**：「聊天信息」首屏在「所属部门」旁新增「人类负责人」快捷入口。",
   "- **Chat info (#7052)**: The first screen of Chat Info now has a Human Owner shortcut next to Department.",

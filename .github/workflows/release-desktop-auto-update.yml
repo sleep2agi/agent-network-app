@@ -649,6 +649,12 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.833:
+            - **聊天信息（#7052）**：打开「聊天信息」即可在首屏「所属部门」旁找到「人类负责人」快捷入口。
+            - **Chat info (#7052)**: Open Chat Info to find the Human Owner shortcut next to Department on the first screen.
+            - **Windows 发版测试（#2593）**：负责人入口的测试现在可识别 Windows 和 Unix 换行符，继续检查只读状态下不会打开选择器。
+            - **Windows release tests (#2593)**: The owner shortcut test now handles both Windows and Unix line endings while checking that the picker stays closed in read-only mode.
+
             What's new in 0.2.832:
             - **聊天信息（#7052）**：「聊天信息」首屏在「所属部门」旁新增「人类负责人」快捷入口。
             - **Chat info (#7052)**: The first screen of Chat Info now has a Human Owner shortcut next to Department.
@@ -2045,19 +2051,6 @@ jobs:
             - 聊天右侧「任务」分成「派给它的」和「项管」两页：重复的定时任务合成一行，项管表里分给它的卡片也能直接看到。
             - Hub 页更清爽：机器忙用琥珀色，不再满屏红；左侧菜单不再重复列出 SKILLS / 令牌 / Provider。
             - 界面不再露出内部用语：模型显示「选择模型」并可直接点开切换，任务显示「已送达，等待对方开始」，筛选显示「全部 agent」，「Hub 设置」改名「服务器」。
-
-            What's new in 0.2.572:
-            - 定时任务、任务、设置、Hub、日志、节点详情、组织等页面都透出整窗背景渐变，不再是一整块白。
-            - 聊天里的引用条不再露出 ** 之类的符号；右侧定时任务为空时只保留一个「新建」。
-            - 设置页的账号卡片和各行图标更安静：不再是大块蓝色和彩色方块，改成卡片底加线条图标。
-
-            What's new in 0.2.571:
-            - 点新消息的系统通知，会直接跳到那条消息，不再只是打开会话。
-            - macOS 窗口顶部（红黄绿灯那条）不再是一条白带，背景渐变从窗口最顶上开始。
-            - 右侧面板在窄窗口里不再盖住输入框和发送按钮；停靠时背景透明，和聊天区连成一片。
-            - 深色模式的背景光更干净：左上角不再发棕，右下角的蓝光收进角落。
-            - 技能面板再次打开立即显示上次的清单，后台再向节点更新。
-            - 聊天右侧图标条新增「定时任务」：直接查看、编辑和新建这个 agent 的定时任务。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
