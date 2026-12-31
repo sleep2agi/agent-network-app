@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.832:",
+  "- **聊天信息（#7052）**：「聊天信息」首屏在「所属部门」旁新增「人类负责人」快捷入口。",
+  "- **Chat info (#7052)**: The first screen of Chat Info now has a Human Owner shortcut next to Department.",
+  "- **Android 发布校验（#2590）**：下载完整 APK 进行校验时使用单独的读取超时。",
+  "- **Android release verification (#2590)**: Full APK downloads now use a separate read timeout during verification.",
+  "",
   "What's new in 0.2.831:",
   "- **环境密钥（#7044）**：没有编辑权限时，面板顶部会说明哪些节点主人或部门管理员可以编辑，并隐藏不可用的手动写入表单。",
   "- **Environment secrets (#7044)**: If you cannot edit secrets, a notice at the top of the panel explains who can make changes. The manual entry form is hidden.",
@@ -3605,6 +3611,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.831": "2026-12-31T05:01:01Z",
   "0.2.830": "2026-12-31T04:10:04Z",
   "0.2.829": "2026-12-30T15:51:32Z",
   "0.2.828": "2026-12-30T07:25:27Z",

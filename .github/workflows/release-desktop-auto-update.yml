@@ -649,6 +649,12 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.832:
+            - **聊天信息（#7052）**：「聊天信息」首屏在「所属部门」旁新增「人类负责人」快捷入口。
+            - **Chat info (#7052)**: The first screen of Chat Info now has a Human Owner shortcut next to Department.
+            - **Android 发布校验（#2590）**：下载完整 APK 进行校验时使用单独的读取超时。
+            - **Android release verification (#2590)**: Full APK downloads now use a separate read timeout during verification.
+
             What's new in 0.2.831:
             - **环境密钥（#7044）**：没有编辑权限时，面板顶部会说明哪些节点主人或部门管理员可以编辑，并隐藏不可用的手动写入表单。
             - **Environment secrets (#7044)**: If you cannot edit secrets, a notice at the top of the panel explains who can make changes. The manual entry form is hidden.
@@ -2052,19 +2058,6 @@ jobs:
             - 深色模式的背景光更干净：左上角不再发棕，右下角的蓝光收进角落。
             - 技能面板再次打开立即显示上次的清单，后台再向节点更新。
             - 聊天右侧图标条新增「定时任务」：直接查看、编辑和新建这个 agent 的定时任务。
-
-            What's new in 0.2.570:
-            - Agent 发来的附件如果没带文件名，卡片不再显示一长串文件编号，改成按类型给出可读标题（图片显示「图片」，其他显示「文件」，能识别扩展名时带上，例如「文件.pdf」）；附件的大小、打开与下载行为不变。
-            - 桌面主窗口换成整窗一层柔和渐变（左上暖桃、右下淡紫蓝），侧栏、会话列表和聊天连成一片；浅色和深色模式都有。
-            - 输入框下方的工具条整理：模型和思考档位改成左侧同款圆角按钮，「停止」只在节点运行时出现，发送按钮更醒目。
-            - 主题强调色换成和新背景同色系的蓝（按钮、链接、选中状态）。
-
-            What's new in 0.2.569:
-            - Agent 主动发来的消息带附件时（原型图、报告、截图），桌面和手机都会在消息下面画附件卡片：图片能点开看大图，文件能直接下载。
-            - 只有附件、没有文字的那种消息也不会再整条消失。
-
-            What's new in 0.2.568:
-            - 桌面聊天页的角落光晕重做：浅色模式先提亮再叠色，不再发脏；深色模式改用琥珀色，避免发绿；「OpenCode 原会话」那条不再把光切断。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
