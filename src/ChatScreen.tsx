@@ -381,6 +381,11 @@ import { parallelAttachmentChoice, chatCapacity, parallelMessage, parallelTarget
 import { ChatQueueReturn } from './ChatQueueReturn';
 import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
+import { ChatLiveStreamToggle } from './ChatLiveStreamToggle';
+import {
+  mirrorAliasForTarget, readLiveStreamPref, writeLiveStreamPref,
+  subscribeLiveStreamPref, parseMirrorOutput, mirrorToProcessTurn, mergeLiveTurnPreservingThinking, type ParsedMirrorStream,
+} from './live-stream-mode';
 import { ChatStarterEmptyState } from './ChatStarterEmptyState';
 import { isValidFirstReplyMessage, shouldShowFirstChatStarter, starterActions, starterTaskForLanguage, type StarterAccess } from './first-chat-starter';
 import { detectClientOs, hasPendingFirstReply, markFirstMessageSent, recordFirstReplyReceived } from './onboarding-funnel';
@@ -789,6 +794,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
   const plugin = useDecisionPlugin(cfg);
   const localChatScope = useMemo(() => localNodeLogsScope(cfg), [cfg.profileId, cfg.username, cfg.serverUrl, cfg.token, cfg.networkId]);
+  const [liveStreamEnabled, setLiveStreamEnabled] = useState<boolean>(() => readLiveStreamPref());
+  useEffect(() => subscribeLiveStreamPref(setLiveStreamEnabled), []);
   const [remoteStepsVer, setRemoteStepsVer] = useState(0);
   const localAttachmentEnvRef = useRef<{ isLocal: boolean; nodeId: string | null; nodeCapable: boolean }>({
     isLocal: false,
@@ -2362,7 +2369,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [voice.state.phase]);
   const searchState =chatSearchState({ query: searchQuery, loading: searchLoading, hits: searchHits.length, failed: searchFailed });
   void highlightTick;
-  const highlightExtra = useMemo(() => ({ highlight, highlightTick }), [highlight, highlightTick]);
+  const focusExtra = useMemo(() => ({ highlight, highlightTick }), [highlight, highlightTick]);
 
   useEffect(() => {
     const doc = (globalThis as any).document;
@@ -3579,6 +3586,44 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     { nodeId: resolvedLocalNodeId, alias },
     localNodesSnap,
   );
+  const [remoteLiveMirror, setRemoteLiveMirror] = useState<{
+    scopeKey: string; at: number; data: ParsedMirrorStream;
+  } | null>(null);
+  useEffect(() => {
+    setRemoteLiveMirror(null);
+    if (!liveStreamEnabled || isLocalChatNode || !alias) return;
+    let cancelled = false;
+    let busy = false;
+    const scopeKey = localChatScope + '|' + alias;
+    const mirrorAlias = mirrorAliasForTarget(alias);
+    const pull = async () => {
+      if (cancelled || busy) return;
+      busy = true;
+      try {
+        const res = await fetchNodeStatus({ ...cfg, networkId: process.env.EXPO_PUBLIC_ANET_LIVE_NETWORK_ID?.trim() || cfg.networkId }, mirrorAlias);
+        if (cancelled) return;
+        const row = res?.sessions?.find(s => s.agent === 'live-relay' && s.alias === mirrorAlias);
+        if (!row) return;
+        const parsed = parseMirrorOutput(row);
+        if (!parsed || (parsed.src && parsed.src !== alias.trim())) return;
+        setRemoteLiveMirror({ scopeKey, at: Date.now(), data: parsed });
+      } catch {
+        // A missing relay or network permission must not interrupt normal chat.
+      } finally {
+        busy = false;
+      }
+    };
+    void pull();
+    const timer = setInterval(() => {
+      setRemoteLiveMirror(prev => prev && Date.now() - prev.at > 20000 ? null : prev);
+      void pull();
+    }, 800);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [liveStreamEnabled, isLocalChatNode, alias, cfg, localChatScope]);
+
   // #5996 PR-B — 聊天页统一「过程」状态（本机私有 IPC + 远程 task_stage 双数据源，按账号/会话严格隔离）
   const localProcessNodeId = resolvedLocalNodeId;
   const [localIpcConnected, setLocalIpcConnected] = useState(false);
@@ -3591,6 +3636,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [liveLocalProcess, setLiveLocalProcess] = useState<ChatProcessTurn | null>(null);
   const liveLocalProcessRef = useRef<ChatProcessTurn | null>(null);
   const remoteProcessRef = useRef<ChatProcessTurn | null>(null);
+  const liveTurnAccumRef = useRef<ChatProcessTurn | null>(null);
+  const savedLiveHistoryIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    liveTurnAccumRef.current = null;
+    savedLiveHistoryIdsRef.current.clear();
+  }, [localChatScope, alias, liveStreamEnabled, isLocalChatNode]);
   const [processHistoryVer, setProcessHistoryVer] = useState(0);
   const [processControlHint, setProcessControlHint] = useState<string | null>(null);
   const [processInterrupting, setProcessInterrupting] = useState(false);
@@ -5677,6 +5728,36 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   }, [messages, conversationKeyFor, alias, targetRuntime]);
 
+  // Bind the snapshot before merging. An explicit relay task ID must never be
+  // rewritten to the next executing task when the previous reply arrives.
+  const remoteLiveProcessTurn = useMemo(() => {
+    if (!liveStreamEnabled || isLocalChatNode || !remoteLiveMirror) return null;
+    const { scopeKey, at, data: mirror } = remoteLiveMirror;
+    const nowMs = Date.now();
+    const age = nowMs - at;
+    if (scopeKey !== localChatScope + '|' + alias || age > 20000) return null;
+    const prev = liveTurnAccumRef.current;
+    const hasContent = mirror.thinking.trim() || mirror.text || mirror.tools.length || mirror.segments?.length;
+    const sameTurn = prev && (mirror.taskId ? mirror.taskId === prev.taskId
+      : mirror.turnStartedAtMs != null && mirror.turnStartedAtMs === prev.startedAtMs);
+    if (!hasContent && (!mirror.active || age > 10000) && !sameTurn) return null;
+    const targetTaskId = mirror.taskId || (sameTurn ? prev?.taskId : null) || activeExecutingMsg?.task_id || null;
+    const rawTurn = mirrorToProcessTurn({ targetAlias: alias, targetTaskId, mirror, nowMs });
+    if (prev && (!prev.taskId || !targetTaskId) && prev.startedAtMs !== rawTurn.startedAtMs) return rawTurn;
+    return mergeLiveTurnPreservingThinking(prev, rawTurn);
+  }, [liveStreamEnabled, isLocalChatNode, remoteLiveMirror, localChatScope, alias, activeExecutingMsg, processNowMs]);
+
+  // Mirror updates change no message fields. Invalidate the FlatList cells explicitly.
+  const highlightExtra = useMemo(
+    () => remoteLiveProcessTurn ? { ...focusExtra, remoteLiveProcessTurn } : focusExtra,
+    [focusExtra, remoteLiveProcessTurn],
+  );
+  const liveFallbackKey = useMemo(() => {
+    if (!remoteLiveProcessTurn) return null;
+    if (remoteLiveProcessTurn.taskId) return null;
+    return activeExecutingKey ?? latestWaitingKey;
+  }, [remoteLiveProcessTurn, activeExecutingKey, latestWaitingKey]);
+
   // 同步记录远程等待态过程，并在收到回复时自动收口存档（触发「运行中 → 已思考 N 秒」自动收起）
   const activeRemoteProcess = useMemo(() => {
     if (!activeExecutingMsg || !executingWaitingState) return null;
@@ -5726,7 +5807,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       );
       if (!settled) return;
       const hasReply = Boolean(settled.result ?? settled.reply);
-      if (hasReply && (isLocal || !savedByLocal.has(turn.taskId))) {
+      const liveSaved = savedLiveHistoryIdsRef.current.has(turn.taskId);
+      if (hasReply && (isLocal || (!liveSaved && !savedByLocal.has(turn.taskId)))) {
         const doneTurn = finalizeProcessTurn(turn, 'completed', Date.now());
         saveProcessTurnHistory(localChatScope, alias, doneTurn);
         if (isLocal) savedByLocal.add(turn.taskId);
@@ -5750,17 +5832,82 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   }, [messages, localChatScope, alias]);
 
+  useEffect(() => {
+    if (!liveStreamEnabled || isLocalChatNode || !localChatScope || !alias) return;
+    const previous = liveTurnAccumRef.current;
+    // Commit only after React accepts this render, never from an abandoned render.
+    if (remoteLiveProcessTurn) liveTurnAccumRef.current = remoteLiveProcessTurn;
+
+    const saveFinished = (turn: ChatProcessTurn, recent: boolean) => {
+      if (!turn.steps.length) return;
+      const eligible = (m: ChatItem) => Boolean(m.task_id?.trim()) && !m._proactive
+        && !isRecalledTask(m) && resolveSender(m, currentUsername).isCurrentUser;
+      // Never transfer a known task to another row merely because it is newer.
+      const id = turn.taskId || activeExecutingMsg?.task_id;
+      const row = id
+        ? messages.find(m => m.task_id === id && eligible(m))
+        : messages.find(m => {
+            if (!eligible(m)) return false;
+            const created = parseHubTimestampMs(m.created_at);
+            return created !== null && Math.abs(created - turn.startedAtMs) <= 120000;
+          });
+      if (!row?.task_id) return;
+      const taskId = row.task_id;
+      if (!turn.taskId && liveTurnAccumRef.current === turn) {
+        liveTurnAccumRef.current = { ...turn, taskId };
+      }
+      const settled = Boolean(row.result ?? row.reply) || isTerminalTaskStatus(row.status);
+      if (!settled && !(recent && turn.status === 'completed')) return;
+
+      const status = (row.status ?? '').toLowerCase();
+      const finalStatus = status === 'cancelled' || status === 'canceled' ? 'interrupted'
+        : ['failed', 'timeout', 'expired'].includes(status) ? 'failed' : 'completed';
+      const saved = savedLiveHistoryIdsRef.current;
+      const prior = getProcessTurnHistory(localChatScope, alias, taskId);
+      const summarySize = (t: ChatProcessTurn) => t.steps.reduce(
+        (sum, step) => sum + (step.kind === 'thinking' ? step.detail?.length ?? 0 : 0), 0,
+      );
+      const size = summarySize(turn);
+      const recorded = prior && !prior.historyMissing ? summarySize(prior) : 0;
+      // A second terminal signal can correct the outcome, but an empty replay
+      // must never replace a richer history entry, even after reopening the chat.
+      if (prior && !prior.historyMissing && prior.status === finalStatus &&
+          (recorded > size || (saved.has(taskId) && size <= recorded))) return;
+      if (saved.has(taskId) && (!prior || prior.historyMissing)) return;
+      const source = prior && recorded > size ? prior : turn;
+      const endedAtMs = parseHubTimestampMs(row.completed_at) ?? Date.now();
+      const doneTurn: ChatProcessTurn = {
+        ...source, taskId, status: finalStatus, headline: '已思考', endedAtMs,
+        durationMs: Math.max(500, endedAtMs - (source.startedAtMs || endedAtMs)),
+        steps: source.steps.map(step => step.status === 'running' ? { ...step, status: 'done' } : step),
+      };
+      saveProcessTurnHistory(localChatScope, alias, doneTurn);
+      saved.add(taskId);
+      setProcessHistoryVer(v => v + 1);
+    };
+
+    // A reply and the next task's first snapshot can arrive in the same render.
+    if (previous?.taskId && previous.taskId !== remoteLiveProcessTurn?.taskId) saveFinished(previous, false);
+    if (remoteLiveProcessTurn) {
+      const recent = remoteLiveMirror?.scopeKey === localChatScope + '|' + alias
+        && Date.now() - remoteLiveMirror.at <= 20000;
+      saveFinished(remoteLiveProcessTurn, recent);
+    }
+  }, [messages, liveStreamEnabled, isLocalChatNode, remoteLiveProcessTurn, remoteLiveMirror,
+    localChatScope, alias, activeExecutingMsg, currentUsername]);
+
   // 仅当有活跃过程运行中时每秒刷新耗时秒数（空闲态零定时器）
+  const hasLiveProcess = liveStreamEnabled && remoteLiveProcessTurn?.status === 'running';
   const hasRunningProcess = Boolean(
     (liveLocalProcess && liveLocalProcess.status === 'running')
-    || activeRemoteProcess,
+    || activeRemoteProcess || hasLiveProcess,
   );
   useEffect(() => {
-    if (!foreground || !hasRunningProcess) return;
+    if (!hasRunningProcess || (!foreground && !hasLiveProcess)) return;
     setProcessNowMs(Date.now());
     const id = setInterval(() => setProcessNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [foreground, hasRunningProcess]);
+  }, [foreground, hasRunningProcess, hasLiveProcess]);
   const processing = messages.some(
     m =>
       !m._localId &&
@@ -7008,6 +7155,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             testID="chat-header-context-ring"
           />
         ) : null}
+        {!windowChrome ? (
+          <ChatLiveStreamToggle
+            enabled={liveStreamEnabled}
+            compact={headerLayout.onlyMeMode === 'compact'}
+            iconOnly={headerLayout.onlyMeMode === 'icon'}
+            onToggle={() => writeLiveStreamPref(!liveStreamEnabled)}
+          />
+        ) : null}
         {!windowChrome && (headerLayout.onlyMeMode !== 'info' || onlyMe) ? (
           <ChatOnlyMeToggle
             enabled={onlyMe}
@@ -7626,15 +7781,23 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     const rowKey = msgKey(item);
                     const isLatestRow = rowKey === latestWaitingKey;
                     const rowHasEarlierActive = hasEarlierActiveTaskInMessages(messages, item, waitingNowMs);
-                    const activeProcessTurn = resolveRowProcessTurn({
+                    const rowTaskId = item.task_id ?? null;
+                    const liveTurn = liveStreamEnabled && !isLocalChatNode ? remoteLiveProcessTurn : null;
+                    const resolvedProcess = resolveRowProcessTurn({
                       rowKey,
-                      rowTaskId: item.task_id ?? null,
+                      rowTaskId,
                       executingKey: activeExecutingKey,
                       executingTaskId: activeExecutingMsg?.task_id ?? null,
                       executingStage: executingWaitingState?.stage ?? null,
                       liveLocalProcess,
-                      activeRemoteProcess,
+                      activeRemoteProcess: liveTurn ?? activeRemoteProcess,
                     });
+                    // A queued follow-up must not duplicate the executing row's stream.
+                    const activeProcessTurn: ChatProcessTurn | null = resolvedProcess ?? (
+                      liveTurn && (rowKey === liveFallbackKey
+                        || (rowTaskId !== null && rowTaskId === liveTurn.taskId))
+                        ? liveTurn : null
+                    );
                     if (activeProcessTurn) {
                       const canHubInterrupt = turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle');
                       const stopRoute = resolveProcessStopRoute({
