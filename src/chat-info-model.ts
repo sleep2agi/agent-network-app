@@ -86,6 +86,7 @@ export function shouldShowGrokChatBanner(
 export type ChatInfoRowKey =
   | 'node'
   | 'department'
+  | 'owner'
   | 'agyLogin'
   | 'codexLogin'
   | 'codexModelSource'
@@ -149,6 +150,8 @@ export interface ChatInfoInput {
   permissionsAllowed?: boolean;
   /** #4863 —— 「所属部门」行。**未归属时必须给 `{ label: '未归属' }`**（这一行不能消失）。 */
   department?: { label: string; editable?: boolean; readonlySuffix?: string; note?: string | null } | null;
+  /** #7052 —— 「人类负责人」行（紧邻所属部门；只读态隐藏右侧跳转箭头）。 */
+  owner?: { label: string; editable?: boolean; note?: string | null } | null;
   /** agy（antigravity-acp）节点登录状态与一键触发 `agy acp --login` 切号入口（仅 agy_login_capable === true 时传入）。 */
   agyLogin?: { state: AgyLoginDisplayState; detail: string } | null;
   /** #6173 —— Codex 节点登录状态与一键 Device Code 登录/切号入口（仅 codex_login_capable === true 时传入）。 */
@@ -181,6 +184,18 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
         kind: 'link',
         label: '所属部门',
         detail: readonly ? `${input.department.label}${suffix}` : input.department.label,
+        ...(readonly ? { readonly: true } : {}),
+        ...(note ? { note } : {}),
+      });
+    }
+    if (input.owner) {
+      const readonly = input.owner.editable === false;
+      const note = input.owner.note?.trim() || undefined;
+      head.push({
+        key: 'owner',
+        kind: 'link',
+        label: '人类负责人',
+        detail: input.owner.label,
         ...(readonly ? { readonly: true } : {}),
         ...(note ? { note } : {}),
       });
@@ -283,6 +298,7 @@ export interface ChatInfoRowVisual {
 export function chatInfoRowVisual(key: ChatInfoRowKey): ChatInfoRowVisual {
   switch (key) {
     case 'department': return { icon: 'business-outline', tone: 'accent' };
+    case 'owner': return { icon: 'person-outline', tone: 'accent' };
     case 'search': return { icon: 'search-outline', tone: 'accent' };
     case 'searchFiles': return { icon: 'folder-open-outline', tone: 'accent' };
     case 'onlyMe': return { icon: 'funnel-outline', tone: 'accent' };

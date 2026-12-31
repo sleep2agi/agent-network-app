@@ -115,7 +115,7 @@ import AuthedThumb, { AttachmentFile, AuthedVideo, mimeFromName } from './Authed
 import AuthedWebThumb from './AuthedWebThumb';
 import { isDefiniteSendRejection, isRetryableSendFailure, sendFailureReason, type SendFailureReason } from './send-failure-reason';
 import { runWithSendAutoRetry } from './send-auto-retry';
-import { ackAgentMessages, ackUserMessages, bumpTaskToFront, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchScopedStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
+import { ackAgentMessages, ackUserMessages, bumpTaskToFront, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubHealthCapabilities, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchScopedStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
 import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
@@ -316,6 +316,10 @@ import MessageSenderInfo from './MessageSenderInfo';
 import { messageAvatarAuthor } from './message-avatar-target';
 import { extractAnchorRect, type ProfileCardAnchorRect } from './profile-card-bus';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
+import NodeOwnerPickerModal from './NodeOwnerPickerModal';
+import { fetchHumans } from './human-dm-api';
+import type { Human } from './human-dm';
+import { canAssignNodeOwner, resolveCurrentOwnerDisplay, supportsNodeOwnerAssign } from './node-owner-model';
 import {
   canEditDepartments,
   departmentDisplayLabel,
@@ -1151,6 +1155,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [deptNote, setDeptNote] = useState<string | null>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const deptVersion = useSyncExternalStore(subscribeNodeDepartments, nodeDepartmentsVersion, nodeDepartmentsVersion);
+  // #7052 —— 聊天信息首屏紧邻「所属部门」的「人类负责人」快捷入口（复用 #7047 能力门控与成员过滤）。
+  const [ownerInfo, setOwnerInfo] = useState<{ nodeId: string | null; networkId: string; ownerUserId: string | null; label: string; editable: boolean; humans: Human[] } | null>(null);
+  const [ownerNote, setOwnerNote] = useState<string | null>(null);
+  const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
+  const ownerReturnInfoRef = useRef(false);
+  useEffect(() => { setOwnerInfo(null); setOwnerNote(null); setOwnerPickerOpen(false); ownerReturnInfoRef.current = false; }, [alias, localChatScope]);
+  useEffect(() => {
+    if (!ownerNote) return;
+    const timer = setTimeout(() => setOwnerNote(null), 2500);
+    return () => clearTimeout(timer);
+  }, [ownerNote]);
   const [agySwitch, setAgySwitch] = useState<{ scope: object; observedAt: string } | null>(null);
   const [agyNodeInfo, setAgyNodeInfo] = useState<{ scope?: object; alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
@@ -2262,7 +2277,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [searchOpen]);
   // #5969 iOS 左边缘右滑返回：上层打开搜索/加号面板/聊天信息/图片预览/弹窗时避让，不穿透误退会话。
   useEdgeSwipeBackBlock(
-    searchOpen || plusMenuOpen || callOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
+    searchOpen || plusMenuOpen || callOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || ownerPickerOpen || !!forkOpenScope,
   );
   // 桌面 Ctrl/⌘+F:直接打开「查找聊天内容」(已开就把光标放回搜索框)。登记在 设置 → 快捷键
   // (shortcuts-model.ts FIXED_SHORTCUTS 'chatFind')。只在会话页挂着时生效(节点页的规则文件有自己的 Ctrl/⌘+F)。
@@ -5457,12 +5472,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       // 只有拿不到 node_id 时才退回 alias —— 别用 alias 猜归属，猜错会把「已归属」显示成「未归属」。
       const wantedId = controlSession?.node_id ?? null;
       const force = deptVersion > 0;
-      const [nodeRes, org] = await Promise.all([
+      const ownerNetworkId = (controlSession?.network_id ?? '').trim() || (cfg.networkId ?? '').trim() || (fallbackNetworkId ?? '').trim() || '';
+      const ownerCfg = ownerNetworkId && ownerNetworkId !== cfg.networkId ? { ...cfg, networkId: ownerNetworkId } : cfg;
+      const [nodeRes, org, caps, me, humansList] = await Promise.all([
         fetchHubNode(cfg, wantedId ? { nodeId: wantedId, force } : { alias, force }).catch(() => ({ node: null, matches: [], fromCache: false })),
         fetchOrg(cfg, cfg.networkId ?? '').catch(() => null),
+        fetchHubHealthCapabilities(ownerCfg).catch(() => [] as string[]),
+        fetchAuthMe(ownerCfg).catch(() => null),
+        ownerNetworkId ? fetchHumans(ownerCfg, ownerNetworkId).catch(() => [] as Human[]) : Promise.resolve([] as Human[]),
       ]);
       if (!live) return;
-      const node = nodeRes.node ?? null;
+      let node = nodeRes.node ?? null;
+      if (!node && ownerCfg !== cfg) {
+        const scopedRes = await fetchHubNode(ownerCfg, wantedId ? { nodeId: wantedId, force } : { alias, force }).catch(() => ({ node: null, matches: [], fromCache: false }));
+        if (!live) return;
+        node = scopedRes.node ?? null;
+      }
       const departmentId = node?.department_id ?? null;
       setDeptInfo({
         label: departmentDisplayLabel(org, departmentId, t('nodeDepartment.unassigned')),
@@ -5472,6 +5497,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         editable: canEditDepartments(org, false) && !!node?.node_id,
         // 「权限」行：同一份 /api/nodes 行的 viewer_can（口径同节点页 canShowPermissionSection）。
         permissionsAllowed: canShowPermissionSection(node),
+      });
+      const ownerUserId = node?.owner_user_id ?? null;
+      const ownerNodeId = node?.node_id ?? wantedId ?? null;
+      const ownerAssignSupported = supportsNodeOwnerAssign(caps);
+      const resolvedOwner = resolveCurrentOwnerDisplay(ownerUserId, humansList);
+      setOwnerInfo({
+        nodeId: ownerNodeId,
+        networkId: ownerNetworkId,
+        ownerUserId,
+        label: resolvedOwner ? (resolvedOwner.display_name?.trim() || resolvedOwner.username) : t('nodePerm.owner.unassigned'),
+        editable: Boolean(ownerNodeId && ownerNetworkId && canAssignNodeOwner({ ownerAssignSupported, me, networkId: ownerNetworkId })),
+        humans: humansList,
       });
       setAgyNodeInfo({
         scope: effectiveScope,
@@ -5484,7 +5521,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       });
     })();
     return () => { live = false; };
-  }, [cfg, alias, infoOpen, controlSession?.node_id, effectiveScope, deptVersion, t]);
+  }, [cfg, alias, infoOpen, controlSession?.node_id, controlSession?.network_id, fallbackNetworkId, effectiveScope, deptVersion, t]);
 
   // "正在处理…" only while a real (non-echo) task is still in a pre-result
   // state AND was created within the last 10 min. The 10-min cutoff is a
@@ -6464,6 +6501,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           note: deptNote ?? (!deptInfo.editable ? t(departmentReadonlyReasonKey(deptInfo.org)) : null),
         }
       : null,
+    owner: ownerInfo
+      ? {
+          label: ownerInfo.label,
+          editable: ownerInfo.editable,
+          note: ownerNote,
+        }
+      : null,
     agyLogin: agyCapable ? { state: agyLoginState, detail: agyAccount.detail } : null,
     codexLogin: codexCapable
       ? {
@@ -6527,6 +6571,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         if (!deptInfo?.editable) { setDeptNote(t(departmentReadonlyReasonKey(deptInfo?.org))); return; }
         setDeptNote(null); setInfoOpen(false);
         if (deptInfo?.editable) setDeptPickerOpen(true);
+        return;
+      case 'owner':
+        if (!ownerInfo?.editable) return;
+        setOwnerNote(null);
+        if (chatInfoPresentation({ desktop, hideBack }) === 'page') {
+          ownerReturnInfoRef.current = true;
+          setInfoOpen(false);
+        } else {
+          ownerReturnInfoRef.current = false;
+        }
+        setOwnerPickerOpen(true);
         return;
       default:
         // 头像行(概览)和各分区行:打开节点信息页的那个分区。
@@ -8519,7 +8574,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         sessionControlTarget={backgroundTarget}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); agyDialog.show(); } : undefined}
         onOpenContextDetails={openContextDetailsFromInfo}
-        suppressDismiss={grokLoginOpen || codexSourcePickerOpen}
+        suppressDismiss={grokLoginOpen || codexSourcePickerOpen || ownerPickerOpen}
         onClose={() => setInfoOpen(false)}
         onDismiss={flushInfoReturnFocus}
         onRow={onInfoRow}
@@ -8576,6 +8631,33 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             }
             setDeptNote(detail ? `${t(key)}（Hub：${detail}）` : t(key));
             setInfoOpen(true);
+          }}
+        />
+      ) : null}
+      {ownerPickerOpen && ownerInfo && ownerInfo.nodeId ? (
+        <NodeOwnerPickerModal
+          cfg={cfg}
+          networkId={ownerInfo.networkId}
+          nodeId={ownerInfo.nodeId}
+          ownerUserId={ownerInfo.ownerUserId}
+          humans={ownerInfo.humans}
+          onClose={() => {
+            setOwnerPickerOpen(false);
+            if (ownerReturnInfoRef.current) {
+              ownerReturnInfoRef.current = false;
+              setInfoOpen(true);
+            }
+          }}
+          onSaved={(nextOwnerUserId, displayLabel) => {
+            setOwnerPickerOpen(false);
+            setOwnerInfo(prev => prev ? { ...prev, ownerUserId: nextOwnerUserId, label: displayLabel } : prev);
+            setOwnerNote(t('nodePerm.simple.saved'));
+            const refreshCfg = ownerInfo.networkId && ownerInfo.networkId !== cfg.networkId ? { ...cfg, networkId: ownerInfo.networkId } : cfg;
+            void fetchHubNode(refreshCfg, { nodeId: ownerInfo.nodeId!, force: true }).catch(() => {});
+            if (ownerReturnInfoRef.current) {
+              ownerReturnInfoRef.current = false;
+              setInfoOpen(true);
+            }
           }}
         />
       ) : null}
