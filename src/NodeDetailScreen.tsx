@@ -177,6 +177,7 @@ import {
 } from './local-node-logs';
 import { logSourceBadgeLabel } from './local-node-direct';
 import NodePermissionSection from './NodePermissionSection';
+import { nodePermissionColors } from './node-permission-colors';
 import { canShowPermissionSection } from './node-permission-model';
 import { pointerUi } from './pointer-ui';
 import type { ScheduleOpenRequest } from './node-schedules';
@@ -972,6 +973,7 @@ export default function NodeDetailScreen({
   const skillsCapable = (s as Session & { skills_capable?: boolean }).skills_capable === true;
   const visibleSections = visibleNodeSections({ readOnly, hasRulesTarget: !!rulesTarget, skillsCapable, permissionsAllowed: canShowPermissionSection(node) });
   const section = resolveActiveSection(activeSection, visibleSections);
+  const pane = section === 'permissions' ? nodePermissionColors() : colors;
   const sectionMeta = NODE_SECTIONS.filter(item => visibleSections.includes(item.key)).map(item => {
     if (item.key === 'schedules') return { ...item, label: t('schedules.screen.title') };
     if (item.key === 'permissions') return { ...item, label: t('nodePerm.title') };
@@ -1130,11 +1132,11 @@ export default function NodeDetailScreen({
   const rawModelForHeader = node?.model ?? s.model ?? (facts.find(f => f.label === '模型')?.value ?? null);
   const identitySubline = formatNodeIdentitySubline({ runtime: rawRuntimeForHeader, model: showModelInfo ? rawModelForHeader : null });
   const statusLabel = formatNodeStatusLabel(s.status, online);
-  const statusTextColor = pickAccessibleColor(colors.textSecondary, colors.bg, 4.5, colors.text);
-  const statusDotColor = pickAccessibleColor(chipColor, colors.bg, 3, colors.text);
-  const sublineColor = pickAccessibleColor(colors.textSecondary, colors.bg, 4.5, colors.text);
-  const focusRingOnBg = pickAccessibleColor(colors.accent, colors.bg, 3, colors.text);
-  const accentOnBg = pickAccessibleColor(colors.accent, colors.bg, 4.5, colors.text);
+  const statusTextColor = pickAccessibleColor(pane.textSecondary, pane.bg, 4.5, pane.text);
+  const statusDotColor = pickAccessibleColor(chipColor, pane.bg, 3, pane.text);
+  const sublineColor = pickAccessibleColor(pane.textSecondary, pane.bg, 4.5, pane.text);
+  const focusRingOnBg = pickAccessibleColor(pane.accent, pane.bg, 3, pane.text);
+  const accentOnBg = pickAccessibleColor(pane.accent, pane.bg, 4.5, pane.text);
   const webFocusReset = Platform.OS === 'web'
     ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
     : null;
@@ -1148,7 +1150,7 @@ export default function NodeDetailScreen({
   const currentSectionMeta = sectionMeta.find(item => item.key === section) ?? sectionMeta[0] ?? NODE_SECTIONS[0];
   const creatorBadge = nodeCreatorBadge(node);
   const headerLabels = workspace && paneWidth >= (showDesktopInlineQuota || canOpenChat ? 750 : 520);
-  const statusSurface = mixHex(colors.card, statusDotColor, 0.09);
+  const statusSurface = mixHex(pane.card, statusDotColor, 0.09);
 
   const renderIdentitySubline = () => {
     if (!identitySubline.text) return null;
@@ -1191,7 +1193,7 @@ export default function NodeDetailScreen({
             style={({ pressed }) => [
               localStyles.avatarHitCompact,
               webFocusReset,
-              pressed && { backgroundColor: colors.groupedRowPressed },
+              pressed && { backgroundColor: pane.groupedRowPressed },
               headerFocusStyle('avatar'),
             ]}
           >
@@ -1204,7 +1206,7 @@ export default function NodeDetailScreen({
           <View style={localStyles.identityLine1}>
             <Text
               testID="node-header-alias"
-              style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '600', flexShrink: 1, minWidth: 0 }}
+              style={{ color: pane.text, fontSize: 17, lineHeight: 22, fontWeight: '600', flexShrink: 1, minWidth: 0 }}
               selectable
               numberOfLines={1}
               ellipsizeMode="tail"
@@ -1230,7 +1232,7 @@ export default function NodeDetailScreen({
           onBlur={() => setFocusedHeaderKey(prev => (prev === 'more' ? null : prev))}
           style={({ pressed, hovered }: any) => {
             const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+            const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'iconOnBg', state: st });
             return [
               localStyles.iconHit44,
               webFocusReset,
@@ -1241,7 +1243,7 @@ export default function NodeDetailScreen({
         >
           {({ pressed, hovered }: any) => {
             const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+            const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'iconOnBg', state: st });
             return <Ionicons name="ellipsis-horizontal" size={20} color={tone.fg} />;
           }}
         </Pressable>
@@ -1253,8 +1255,8 @@ export default function NodeDetailScreen({
       ) : null}
     </View>
   ) : (
-    <View testID="node-detail-header-card" style={[localStyles.headerCard, { borderBottomColor: colors.border },
-      workspace && { backgroundColor: colors.card, paddingVertical: 14 }]}>
+    <View testID="node-detail-header-card" style={[localStyles.headerCard, { borderBottomColor: pane.border },
+      workspace && { backgroundColor: pane.card, paddingVertical: 14 }]}>
       <View style={localStyles.desktopHeaderLeft}>
         {canOpenChat ? (
           <Pressable
@@ -1267,7 +1269,7 @@ export default function NodeDetailScreen({
             style={({ pressed }) => [
               localStyles.avatarHitDesktop,
               webFocusReset,
-              pressed && { backgroundColor: colors.groupedRowPressed },
+              pressed && { backgroundColor: pane.groupedRowPressed },
               headerFocusStyle('avatar'),
             ]}
           >
@@ -1280,7 +1282,7 @@ export default function NodeDetailScreen({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', minWidth: 0 }}>
             <Text
               testID="node-header-alias"
-              style={{ color: colors.text, fontSize: typeScale.heading, fontWeight: weight.strong, flexShrink: 1, minWidth: 0 }}
+              style={{ color: pane.text, fontSize: typeScale.heading, fontWeight: weight.strong, flexShrink: 1, minWidth: 0 }}
               selectable
               numberOfLines={1}
               ellipsizeMode="tail"
@@ -1290,7 +1292,7 @@ export default function NodeDetailScreen({
             <View testID="node-header-status" style={[localStyles.statusInline,
               workspace && { paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, backgroundColor: statusSurface }]}>
               <View testID="node-header-status-dot" style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: statusDotColor }} />
-              <Text testID="node-header-status-text" style={{ color: workspace ? pickAccessibleColor(statusDotColor, statusSurface, 4.5, colors.text) : statusTextColor, fontSize: workspace ? 12 : 13, lineHeight: 18, fontWeight: weight.medium }} numberOfLines={1}>
+              <Text testID="node-header-status-text" style={{ color: workspace ? pickAccessibleColor(statusDotColor, statusSurface, 4.5, pane.text) : statusTextColor, fontSize: workspace ? 12 : 13, lineHeight: 18, fontWeight: weight.medium }} numberOfLines={1}>
                 {statusLabel}
               </Text>
             </View>
@@ -1322,7 +1324,7 @@ export default function NodeDetailScreen({
             onBlur={() => setFocusedHeaderKey(prev => (prev === 'copy-alias' ? null : prev))}
             style={({ pressed, hovered }: any) => {
               const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'iconOnBg', state: st });
               return [
                 localStyles.iconHit44,
                 headerLabels && { width: 'auto', flexDirection: 'row', gap: 6, paddingHorizontal: spacing.md },
@@ -1334,7 +1336,7 @@ export default function NodeDetailScreen({
           >
             {({ pressed, hovered }: any) => {
               const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'iconOnBg', state: st });
               return <>
                 <Ionicons name={workspace && copiedHint === 'alias' ? 'checkmark' : 'copy-outline'} size={headerLabels ? 16 : 18} color={tone.fg} />
                 {headerLabels ? <Text style={{ fontSize: typeScale.body, color: tone.fg }}>
@@ -1352,7 +1354,7 @@ export default function NodeDetailScreen({
             onBlur={() => setFocusedHeaderKey(prev => (prev === 'copy-diag' ? null : prev))}
             style={({ pressed, hovered }: any) => {
               const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'iconOnBg', state: st });
               return [
                 localStyles.iconHit44,
                 headerLabels && { width: 'auto', flexDirection: 'row', gap: 6, paddingHorizontal: spacing.md },
@@ -1364,7 +1366,7 @@ export default function NodeDetailScreen({
           >
             {({ pressed, hovered }: any) => {
               const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'iconOnBg', state: st });
               return <>
                 <Ionicons name={workspace && copiedHint === 'diag' ? 'checkmark' : 'information-circle-outline'} size={headerLabels ? 16 : 18} color={tone.fg} />
                 {headerLabels ? <Text style={{ fontSize: typeScale.body, color: tone.fg }}>
@@ -1383,7 +1385,7 @@ export default function NodeDetailScreen({
               onBlur={() => setFocusedHeaderKey(prev => (prev === 'open-chat' ? null : prev))}
               style={({ pressed, hovered }: any) => {
                 const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-                const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'primary', state: st });
+                const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'primary', state: st });
                 return [
                   localStyles.openChatBtn,
                   webFocusReset,
@@ -1394,7 +1396,7 @@ export default function NodeDetailScreen({
             >
               {({ pressed, hovered }: any) => {
                 const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-                const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'primary', state: st });
+                const tone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'primary', state: st });
                 return (
                   <>
                     <Ionicons name="chatbubble-ellipses-outline" size={15} color={tone.fg} />
@@ -1425,14 +1427,14 @@ export default function NodeDetailScreen({
           onBlur={() => setFocusedHeaderKey(prev => (prev === 'section-picker' ? null : prev))}
           style={({ pressed, hovered }: any) => {
             const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, {
+            const tone = resolveNodeDetailSurfaceColors(pane, currentMode, {
               kind: currentSectionMeta.key === 'danger' ? 'dangerRow' : 'cardRow',
               state: st,
             });
             return [
               localStyles.pickerTrigger,
               webFocusReset,
-              { backgroundColor: tone.bg, borderColor: colors.border },
+              { backgroundColor: tone.bg, borderColor: pane.border },
               headerFocusStyle('section-picker', tone.focusRing),
             ];
           }}
@@ -1440,14 +1442,14 @@ export default function NodeDetailScreen({
           {({ pressed, hovered }: any) => {
             const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
             const isDanger = currentSectionMeta.key === 'danger';
-            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, {
+            const tone = resolveNodeDetailSurfaceColors(pane, currentMode, {
               kind: isDanger ? 'dangerRow' : 'cardRow',
               state: st,
             });
-            const subTone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'cardRow', state: st });
+            const subTone = resolveNodeDetailSurfaceColors(pane, currentMode, { kind: 'cardRow', state: st });
             const iconColor = isDanger
               ? tone.fg
-              : pickAccessibleColor(colors.textMuted, tone.bg, 3, tone.subFg);
+              : pickAccessibleColor(pane.textMuted, tone.bg, 3, tone.subFg);
             return (
               <>
                 <View style={localStyles.pickerLeft}>
@@ -1471,7 +1473,7 @@ export default function NodeDetailScreen({
       </View>
     ) : null
   ) : (
-    <View style={[localStyles.rail, { borderRightColor: colors.border }, workspace && { backgroundColor: colors.card, width: Math.max(184, ds(188)) }]} testID="node-section-nav">
+    <View style={[localStyles.rail, { borderRightColor: pane.border }, workspace && { backgroundColor: pane.card, width: Math.max(184, ds(188)) }]} testID="node-section-nav">
       <ScrollView showsHorizontalScrollIndicator={false} contentContainerStyle={localStyles.railList}>
         {sectionMeta.map(item => {
           const isActive = item.key === section;
@@ -1495,27 +1497,27 @@ export default function NodeDetailScreen({
               onBlur={() => setFocusedHeaderKey(prev => (prev === railFocusKey ? null : prev))}
               style={({ pressed, hovered }: any) => {
                 const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-                const tone = resolveNodeRailItemColors(colors, currentMode, { danger, active: isActive, state: st });
+                const tone = resolveNodeRailItemColors(pane, currentMode, { danger, active: isActive, state: st });
                 return [
                   localStyles.railItem,
                   workspace && (item.key === 'tasks' || item.key === 'permissions') && { marginTop: spacing.md },
                   touch && localStyles.railItemTouch,
                   webFocusReset,
                   (isActive || hovered || pressed) && { backgroundColor: tone.bg },
-                  workspace && isActive && !danger && !hovered && !pressed && { backgroundColor: colors.tonalBg },
+                  workspace && isActive && !danger && !hovered && !pressed && { backgroundColor: pane.tonalBg },
                   headerFocusStyle(railFocusKey, tone.focusRing),
                 ];
               }}
             >
               {({ pressed, hovered }: any) => {
                 const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
-                const tone = resolveNodeRailItemColors(colors, currentMode, { danger, active: isActive, state: st });
+                const tone = resolveNodeRailItemColors(pane, currentMode, { danger, active: isActive, state: st });
                 return (
                   <>
-                    <Ionicons name={item.icon as any} size={workspace ? 17 : 16} color={workspace && isActive && !danger ? colors.accent : tone.iconFg} />
+                    <Ionicons name={item.icon as any} size={workspace ? 17 : 16} color={workspace && isActive && !danger ? pane.accent : tone.iconFg} />
                     <Text
                       testID={`node-section-rail-${item.key}-label`}
-                      style={{ color: workspace && isActive && !danger ? colors.accent : tone.fg, fontSize: typeScale.body, fontWeight: isActive ? weight.strong : weight.regular }}
+                      style={{ color: workspace && isActive && !danger ? pane.accent : tone.fg, fontSize: typeScale.body, fontWeight: isActive ? weight.strong : weight.regular }}
                       numberOfLines={1}
                     >
                       {item.label}
@@ -2175,7 +2177,8 @@ export default function NodeDetailScreen({
     // 规则分区在原生端打字时:键盘把页面底部顶上来(Android edge-to-edge 下 adjustResize 不生效,同 ChatScreen 的做法),
     // 编辑框底边和光标所在行不被键盘盖住;别的分区不启用,行为不变。
     <KeyboardAvoidingView
-      style={[styles.root, Platform.OS !== 'web' && section === 'rules' ? iosKeyboard.style : null]}
+      style={[styles.root, section === 'permissions' && { backgroundColor: pane.bg },
+        Platform.OS !== 'web' && section === 'rules' ? iosKeyboard.style : null]}
       // Android: 只在键盘真弹着时启用 —— RN 的 KAV 收起键盘时不归零 padding,会留一条键盘高的空白(见 keyboard-visibility.ts)。
       enabled={keyboardAvoidEnabled(Platform.OS, keyboardVisible, Platform.OS !== 'web' && section === 'rules')}
       behavior={iosKeyboard.handled ? undefined : 'padding'}
@@ -2186,7 +2189,7 @@ export default function NodeDetailScreen({
         <View testID="screen-header" accessibilityLabel={readOnly ? '节点信息' : '节点详情'}>{headerCard}</View>
       ) : <>{header}{chrome.headerCard ? headerCard : null}</>}
       <View style={{ flex: 1, flexDirection: compact ? 'column' : 'row', minHeight: 0,
-        backgroundColor: workspace ? colors.bg : undefined }}>
+        backgroundColor: workspace ? pane.bg : undefined }}>
         {nav}
         {/* 内容列随窗口变宽、到 NODE_PAGE_CONTENT_MAX_WIDTH 封顶并居中(Vincent 09-24「空了」:
             原来 maxWidth 880 贴左,2000px 宽窗右边空一大片)。

@@ -17,27 +17,31 @@ import {
   scopeLabel, toggleLifecycleCapability, updateActiveLifecycleScope,
   type GrantDraft, type GrantScopeTarget, type LifecycleCapability,
 } from './node-grants-model';
-import { colors, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { nodePermissionColors } from './node-permission-colors';
+import { radius, spacing, type as typeScale, weight } from './theme';
 
-function ScopeChip({ testID, text, on, disabled, onPress }: {
-  testID: string; text: string; on: boolean; disabled?: boolean; onPress: () => void;
+function ScopeChip({ testID, text, on, busy, unavailable, segment, onPress }: {
+  testID: string; text: string; on: boolean; busy: boolean; unavailable?: boolean; segment?: boolean; onPress: () => void;
 }) {
+  const colors = nodePermissionColors();
+  const disabled = busy || !!unavailable;
+  const ink = on ? (segment ? colors.onAccent : colors.accent) : unavailable ? colors.textMuted : colors.text;
   return (
     <Pressable
       accessibilityRole="radio"
-      accessibilityState={{ checked: on, disabled: !!disabled }} aria-checked={on}
+      accessibilityState={{ checked: on, disabled }} aria-checked={on}
       disabled={disabled}
       testID={testID}
       onPress={onPress}
       style={{
-        paddingHorizontal: 12, paddingVertical: 6, minHeight: 44, maxWidth: '100%',
-        flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.control,
-        backgroundColor: on ? colors.tonalBg : 'transparent',
-        opacity: disabled && !on ? 0.65 : 1,
+        paddingHorizontal: segment ? 9 : 12, paddingVertical: 6, minHeight: 44, maxWidth: '100%',
+        flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: segment ? radius.item : radius.control,
+        backgroundColor: on ? (segment ? colors.accent : colors.tonalBg) : 'transparent',
       }}
     >
-      {on ? <Ionicons name="checkmark" size={15} color={colors.accent} /> : null}
-      <Text style={{ flexShrink: 1, minWidth: 0, color: on ? colors.accent : disabled ? colors.textMuted : colors.text, fontSize: typeScale.small, fontWeight: on ? weight.strong : weight.regular }}>{text}</Text>
+      {on ? <Ionicons name="checkmark" size={15} color={ink} />
+        : unavailable ? <Ionicons name="lock-closed-outline" size={13} color={ink} /> : null}
+      <Text style={{ flexShrink: 1, minWidth: 0, color: ink, fontSize: typeScale.small, fontWeight: on ? weight.strong : weight.regular }}>{text}</Text>
     </Pressable>
   );
 }
@@ -61,6 +65,7 @@ export default function NodeLifecycleGrantsCard({
   revealPrompt?: (target: View | null) => void;
   onSaved?: () => void;
 }) {
+  const colors = nodePermissionColors();
   const { t } = useTranslation();
   const [grants, setGrants] = useState<GrantDraft[] | null>(null);
   const [serverCaps, setServerCaps] = useState<readonly string[] | undefined>(undefined);
@@ -97,8 +102,6 @@ export default function NodeLifecycleGrantsCard({
 
   const createEnabled = hasGrantCapability(grants, 'node_lifecycle');
   const deleteEnabled = hasGrantCapability(grants, 'node_delete');
-  // 深色模式下默认 border 偏暗，关闭态开关轨道提亮到 rgba(255,255,255,0.20)，让人一眼看出是开关。
-  const offTrackColor = themeMode() === 'dark' ? 'rgba(255, 255, 255, 0.20)' : colors.border;
   const scopeComplete = scope.scope_kind === 'network' || !!scope.scope_id;
   const activeScopeMatch = grants?.find(g => g.capability === 'node_lifecycle' || g.capability === 'node_delete');
   const scopeDirty = (createEnabled || deleteEnabled) && !!activeScopeMatch
@@ -158,7 +161,7 @@ export default function NodeLifecycleGrantsCard({
   return (
     <View style={{ backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md }} testID="node-lifecycle-grants-card">
       <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
-        <Ionicons name="git-network-outline" size={18} color={colors.accent} />
+        <Ionicons name="git-network-outline" size={18} color={colors.textSecondary} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={{ color: colors.text, fontSize: typeScale.title, lineHeight: 22, fontWeight: weight.strong }}>{t('nodeGrants.lifecycleCard.title')}</Text>
           <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{t('nodeGrants.lifecycleCard.hint')}</Text>
@@ -183,9 +186,11 @@ export default function NodeLifecycleGrantsCard({
               {(['network', 'department', 'node'] as const).map(kind => (
                 <ScopeChip
                   key={kind}
+                  segment
                   testID={`node-lifecycle-scope-${kind}`}
                   on={scope.scope_kind === kind}
-                  disabled={busy || (kind === 'department' && !depts.length) || (kind === 'node' && !nodes.length)}
+                  busy={busy}
+                  unavailable={(kind === 'department' && !depts.length) || (kind === 'node' && !nodes.length)}
                   text={t(kind === 'network' ? 'nodeGrants.scope.pickNetwork' : kind === 'department' ? 'nodeGrants.scope.pickDepartment' : 'nodeGrants.scope.pickNode')}
                   onPress={() => setScope({ scope_kind: kind, scope_id: kind === 'department' && node.department_id && depts.some(d => d.id === node.department_id) ? node.department_id : '' })}
                 />
@@ -195,7 +200,7 @@ export default function NodeLifecycleGrantsCard({
               <View style={{ maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 2 }} testID="node-lifecycle-scope-depts"
                 accessibilityRole="radiogroup" accessibilityLabel={t('nodeGrants.scope.pickDepartment')}>
                 {depts.map(d => (
-                  <ScopeChip key={d.id} testID={`node-lifecycle-dept-${d.id}`} text={d.path} on={scope.scope_id === d.id} disabled={busy}
+                  <ScopeChip key={d.id} testID={`node-lifecycle-dept-${d.id}`} text={d.path} on={scope.scope_id === d.id} busy={busy}
                     onPress={() => setScope({ scope_kind: 'department', scope_id: d.id })} />
                 ))}
               </View>
@@ -204,7 +209,7 @@ export default function NodeLifecycleGrantsCard({
               <View style={{ maxWidth: '100%', gap: 6 }} testID="node-lifecycle-scope-nodes">
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} accessibilityRole="radiogroup" accessibilityLabel={t('nodeGrants.scope.pickNode')}>
                   {nodes.map(n => (
-                    <ScopeChip key={n.node_id} testID={`node-lifecycle-node-${n.node_id}`} text={n.alias || n.node_id} on={scope.scope_id === n.node_id} disabled={busy}
+                    <ScopeChip key={n.node_id} testID={`node-lifecycle-node-${n.node_id}`} text={n.alias || n.node_id} on={scope.scope_id === n.node_id} busy={busy}
                       onPress={() => setScope({ scope_kind: 'node', scope_id: n.node_id })} />
                   ))}
                 </View>
@@ -261,9 +266,10 @@ export default function NodeLifecycleGrantsCard({
               value={createEnabled}
               disabled={busy || (!createEnabled && !scopeComplete)}
               onValueChange={onCreateToggle}
-              trackColor={{ false: offTrackColor, true: colors.accent }}
-              thumbColor="#ffffff"
-              {...({ activeThumbColor: '#ffffff' } as any)}
+              trackColor={{ false: colors.switchTrackOff, true: colors.accent }}
+              ios_backgroundColor={colors.switchTrackOff}
+              thumbColor={createEnabled ? colors.onAccent : colors.onSolid}
+              {...({ activeThumbColor: colors.onAccent } as any)}
             />
           </View>
 
@@ -284,7 +290,7 @@ export default function NodeLifecycleGrantsCard({
                 <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>
                   {t('nodeGrants.lifecycleCard.deleteTitle')}
                 </Text>
-                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, backgroundColor: colors.failed + '22' }}>
+                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, backgroundColor: colors.riskBg }}>
                   <Text style={{ color: colors.failed, fontSize: typeScale.caption, fontWeight: weight.strong }}>
                     {t('nodeGrants.highRiskBadge')}
                   </Text>
@@ -300,9 +306,10 @@ export default function NodeLifecycleGrantsCard({
               value={deleteEnabled}
               disabled={busy || (!deleteEnabled && !scopeComplete)}
               onValueChange={onDeleteToggle}
-              trackColor={{ false: offTrackColor, true: colors.failed }}
-              thumbColor="#ffffff"
-              {...({ activeThumbColor: '#ffffff' } as any)}
+              trackColor={{ false: colors.switchTrackOff, true: colors.failed }}
+              ios_backgroundColor={colors.switchTrackOff}
+              thumbColor={deleteEnabled ? colors.onAccent : colors.onSolid}
+              {...({ activeThumbColor: colors.onAccent } as any)}
             />
           </View>
 
@@ -316,7 +323,7 @@ export default function NodeLifecycleGrantsCard({
                 borderRadius: radius.control,
                 borderWidth: 1,
                 borderColor: colors.failed + '66',
-                backgroundColor: colors.failed + '12',
+                backgroundColor: colors.riskBg,
                 gap: spacing.sm,
               }}
             >
@@ -346,7 +353,7 @@ export default function NodeLifecycleGrantsCard({
                   onPress={() => void confirmEnableDelete()}
                   style={{ minHeight: 44, maxWidth: '100%', paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.failed, justifyContent: 'center', opacity: busy || !scopeComplete ? 0.45 : 1 }}
                 >
-                  <Text style={{ color: '#ffffff', fontSize: typeScale.small, fontWeight: weight.strong }}>
+                  <Text style={{ color: colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>
                     {t('nodeGrants.deleteConfirmOk')}
                   </Text>
                 </Pressable>

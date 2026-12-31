@@ -16,7 +16,8 @@ import { allowlistErrorText } from './node-allowlist-model';
 import { saveErrorText, type NodePermissionMode } from './node-permission-model';
 import { deriveReach, deriveRole, reachInbox, reachNarrows, roleSettings, type NodeReach, type NodeRole } from './node-permission-preset';
 import { useTranslation } from './i18n-react';
-import { colors, radius, spacing, type as typeScale, weight } from './theme';
+import { nodePermissionColors } from './node-permission-colors';
+import { radius, spacing, type as typeScale, weight } from './theme';
 
 type Pending = { kind: 'role'; role: Exclude<NodeRole, 'custom'>; deptId?: string; message: string } | { kind: 'reach'; reach: Exclude<NodeReach, 'custom'>; message: string };
 
@@ -36,6 +37,7 @@ export default function NodePermissionSimple({ cfg, node, mode, inbox, humans, d
   onInboxSaved: (list: string[] | null) => void;
   onGrantsSaved: () => void;
 }) {
+  const colors = nodePermissionColors();
   const { t } = useTranslation();
   const [grants, setGrants] = useState<NodeGrant[] | null>(null);
   const [offered, setOffered] = useState<string[] | undefined>(undefined);
@@ -158,7 +160,7 @@ export default function NodePermissionSimple({ cfg, node, mode, inbox, humans, d
 
   const heading = (kind: 'role' | 'reach') => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingTop: 4, paddingBottom: spacing.md }}>
-      <Ionicons name={kind === 'role' ? 'shield-checkmark-outline' : 'chatbubbles-outline'} size={18} color={colors.accent} />
+      <Ionicons name={kind === 'role' ? 'shield-checkmark-outline' : 'chatbubbles-outline'} size={18} color={colors.textSecondary} />
       <Text accessibilityRole="header" testID={`node-perm-simple-${kind}-title`}
         style={{ flex: 1, color: colors.text, fontSize: typeScale.title, lineHeight: 22, fontWeight: weight.strong }}>
         {t(`nodePerm.simple.${kind}Title`)}
@@ -260,6 +262,7 @@ function Choice({ testID, on, busy, reason, expanded, title, desc, onPress, acti
   testID: string; on: boolean; busy: boolean; reason?: string | null; expanded?: boolean;
   title: string; desc: string; onPress?: () => void; action?: boolean;
 }) {
+  const colors = nodePermissionColors();
   const disabled = !!reason || busy;
   return (
     <Pressable testID={testID} accessibilityRole={action ? 'button' : 'radio'}
@@ -280,7 +283,7 @@ function Choice({ testID, on, busy, reason, expanded, title, desc, onPress, acti
       </View>
       {on ? <Ionicons name="checkmark-circle" size={20} color={colors.accent} />
         : reason ? <Ionicons name="lock-closed-outline" size={16} color={colors.textMuted} />
-          : action ? null : <View style={{ width: 16, height: 16, marginHorizontal: 2, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.textMuted }} />}
+          : action ? null : <View style={{ width: 16, height: 16, marginHorizontal: 2, borderRadius: radius.pill, borderWidth: 1.5, borderColor: colors.switchTrackOff }} />}
       {action ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
     </Pressable>
   );

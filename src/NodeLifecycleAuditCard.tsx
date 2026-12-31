@@ -14,17 +14,18 @@ import './i18n-node-grants';
 import { useTranslation } from './i18n-react';
 import type { DeptChoice, NodeChoice } from './node-allowlist-model';
 import { lifecycleAuditRowView, type LifecycleAuditRowView, type LifecycleAuditTone } from './node-lifecycle-audit-model';
-import { colors, radius, spacing, type as typeScale, weight } from './theme';
+import { nodePermissionColors } from './node-permission-colors';
+import { colors as appColors, radius, spacing, type as typeScale, weight } from './theme';
 
-const toneColor = (tone: LifecycleAuditTone): string => ({
+const toneColor = (tone: LifecycleAuditTone, colors: typeof appColors): string => ({
   running: colors.running,
   failed: colors.failed,
   blocked: colors.blocked,
   rest: colors.textSecondary,
 })[tone];
 
-function AuditRow({ row }: { row: LifecycleAuditRowView }) {
-  const pillColor = toneColor(row.outcomeTone);
+function AuditRow({ row, colors }: { row: LifecycleAuditRowView; colors: typeof appColors }) {
+  const pillColor = toneColor(row.outcomeTone, colors);
   return (
     <View
       testID={`lifecycle-audit-row-${row.key}`}
@@ -79,6 +80,7 @@ export default function NodeLifecycleAuditCard({
   compact?: boolean;
   limit?: number;
 }) {
+  const colors = mode === 'node' ? nodePermissionColors() : appColors;
   const { t } = useTranslation();
   // 节点详情页默认收起，避免撑长首屏；事件流页作为独立标签默认展开。
   const [open, setOpen] = useState(mode === 'network');
@@ -157,7 +159,7 @@ export default function NodeLifecycleAuditCard({
             keyExtractor={item => item.key}
             testID="lifecycle-audit-list"
             contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, gap: spacing.sm }}
-            renderItem={({ item }) => <AuditRow row={item} />}
+            renderItem={({ item }) => <AuditRow colors={colors} row={item} />}
           />
         )}
       </View>
@@ -177,7 +179,7 @@ export default function NodeLifecycleAuditCard({
           pressed && { backgroundColor: colors.rowHover },
         ]}
       >
-        <Ionicons name="document-text-outline" size={18} color={colors.accent} />
+        <Ionicons name="document-text-outline" size={18} color={colors.textSecondary} />
         <Text style={{ flex: 1, color: colors.text, fontSize: typeScale.body }}>{t('nodeLifecycleAudit.title')}</Text>
         {audits && audits.length > 0 ? (
           <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('nodeLifecycleAudit.count', { count: audits.length })}</Text>
@@ -211,7 +213,7 @@ export default function NodeLifecycleAuditCard({
             </Text>
           ) : (
             <View style={{ gap: spacing.xs }} testID="lifecycle-audit-list">
-              {nodeRows.map(row => <AuditRow key={row.key} row={row} />)}
+              {nodeRows.map(row => <AuditRow colors={colors} key={row.key} row={row} />)}
               {rows.length > NODE_AUDIT_PREVIEW_LIMIT ? (
                 <Pressable
                   accessibilityRole="button"

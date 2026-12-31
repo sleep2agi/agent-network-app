@@ -73,13 +73,30 @@ const openInbox = async (page, label) => {
   record(label + ' 键盘直达收件名单，定位可见且不改权限', box.y >= -1 && box.y < page.viewportSize().height / 2 && before === after, box);
 };
 
+// 检查实际合成前的两个不透明实底。透明选中块没有可辨认的轮廓，直接判失败。
+const checkScope = async (page, theme) => {
+  const chip = page.locator(tid('node-lifecycle-scope-department'));
+  const ratio = await chip.evaluate(el => {
+    const luminance = node => {
+      const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(getComputedStyle(node).backgroundColor);
+      if (!match) return NaN;
+      const [r, g, b] = match.slice(1).map(v => +v / 255).map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const a = luminance(el), b = luminance(el.closest('[role="radiogroup"]'));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+  record(theme + ' 授权范围选中块与底槽对比度 ≥ 3:1', ratio >= 3 && await checked(page, 'node-lifecycle-scope-department'), ratio);
+};
+
 const open = async (opts, viewport = { width: 1240, height: 900 }) => {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport, colorScheme: 'light' });
+  const theme = opts.theme || 'light';
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport, colorScheme: theme });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.addInitScript(initScript, { theme: 'light' });
+  await page.addInitScript(initScript, { theme });
   await page.addInitScript(fixture, opts);
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   if (viewport.width < 600) {
@@ -166,6 +183,7 @@ const open = async (opts, viewport = { width: 1240, height: 900 }) => {
 }
 {
   const { ctx, page, errors } = await open({ lifecycle: true }, { width: 390, height: 844 });
+  await checkScope(page, '浅色');
   const [top, bottom] = await panels(page);
   record('手机两组纵排，入口可以点按', top.y + top.height < bottom.y && (await page.locator(tid('node-perm-reach-custom')).boundingBox()).height >= 44, { top, bottom });
   await page.screenshot({ path: `${OUT}/7-phone.png` });
@@ -188,6 +206,12 @@ const open = async (opts, viewport = { width: 1240, height: 900 }) => {
   record('确认后只写一次删除授权，角色同步为自定义', put.length === 1 && put[0].length === 1 && put[0][0].capability === 'node_delete', put);
   const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   record('⑦ 手机不横向溢出、无页面错误', over <= 1 && errors.length === 0, { over, errors });
+  await ctx.close();
+}
+{
+  const { ctx, page, errors } = await open({ lifecycle: true, theme: 'dark' });
+  await checkScope(page, '深色');
+  record('深色浏览未改写授权、无页面错误', errors.length === 0 && await page.evaluate(() => Object.values(window.__puts).every(rows => !rows.length)), errors);
   await ctx.close();
 }
 await browser.close();

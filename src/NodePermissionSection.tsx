@@ -53,7 +53,8 @@ import {
 } from './node-permission-model';
 import { useTranslation } from './i18n-react';
 import './i18n-node-permissions';
-import { colors, radius, spacing, type as typeScale, weight } from './theme';
+import { nodePermissionColors } from './node-permission-colors';
+import { radius, spacing, type as typeScale, weight } from './theme';
 
 type ListKind = 'peer' | 'inbox' | 'tool';
 type ListStatus = { error?: string; note?: string };
@@ -66,6 +67,7 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
   onOwnerChanged?: (ownerUserId: string | null) => void;
   onReveal: (target: View, block: 'nearest' | 'start') => void;
 }) {
+  const colors = nodePermissionColors();
   const { t } = useTranslation();
   const [mode, setMode] = useState<NodePermissionMode>(normalizeMode(node.permission_mode));
   const [busy, setBusy] = useState(false);
@@ -299,7 +301,7 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
       {showInbox ? (
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: advancedOpen }} testID="node-perm-advanced-toggle" onPress={() => setAdvancedOpen(v => !v)}
           style={({ pressed }) => [card, { flexDirection: 'row', alignItems: 'center', minHeight: 48 }, pressed && { backgroundColor: colors.rowHover }]}>
-          <Ionicons name="options-outline" size={19} color={colors.accent} />
+          <Ionicons name="options-outline" size={19} color={colors.textSecondary} />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>{t('nodePerm.simple.advanced')}</Text>
             <Text style={{ color: colors.textSecondary, fontSize: typeScale.small, lineHeight: 18 }}>{t('nodePerm.simple.advancedHint')}</Text>
@@ -538,13 +540,15 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
 }
 
 function Divider() {
+  const colors = nodePermissionColors();
   return <View style={{ height: 1, backgroundColor: colors.border }} />;
 }
 
 function CardHeader({ icon, title, hint }: { icon: 'arrow-up-circle-outline' | 'arrow-down-circle-outline'; title: string; hint: string }) {
+  const colors = nodePermissionColors();
   return (
     <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
-      <Ionicons name={icon} size={20} color={colors.accent} />
+      <Ionicons name={icon} size={20} color={colors.textSecondary} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>{title}</Text>
         <Text style={{ color: colors.textSecondary, fontSize: typeScale.small, lineHeight: 18 }}>{hint}</Text>
@@ -554,6 +558,7 @@ function CardHeader({ icon, title, hint }: { icon: 'arrow-up-circle-outline' | '
 }
 
 function PickChip({ testID, text, on, busy, onPress }: { testID: string; text: string; on: boolean; busy: boolean; onPress: () => void }) {
+  const colors = nodePermissionColors();
   return (
     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: busy }} aria-checked={on} disabled={busy} testID={testID} onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.control, borderWidth: 1, borderColor: on ? colors.accent : colors.border, backgroundColor: on ? colors.tonalBg : 'transparent' }}>
@@ -565,6 +570,7 @@ function PickChip({ testID, text, on, busy, onPress }: { testID: string; text: s
 
 /** 从网络的节点列表里勾选(展开 / 收起)。 */
 function NodePicks({ testPrefix, choices, list, busy, onToggle }: { testPrefix: string; choices: readonly NodeChoice[]; list: string[] | null; busy: boolean; onToggle: (c: NodeChoice) => void }) {
+  const colors = nodePermissionColors();
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -602,6 +608,7 @@ function AllowlistEditor({ kind, title, hint, placeholder, list, label, busy, st
   agentPicks?: ReactNode;
   isGroupedEntry?: (entry: string) => boolean;
 }) {
+  const colors = nodePermissionColors();
   const { t } = useTranslation();
   const [draft, setDraft] = useState('');
   const blocked = blockDraft?.(draft) ?? '';
