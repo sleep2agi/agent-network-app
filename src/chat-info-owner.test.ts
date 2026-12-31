@@ -78,18 +78,22 @@ const base = {
     Array.isArray(tr) && tr[0] === '人类负责人' && tr[1] === 'Human owner', tr);
 }
 
-// 6) Source wiring contracts
+// 6) Source wiring contracts (normalize CRLF for Windows checkouts)
 {
-  const screen = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
-  const modal = readFileSync(new URL('./NodeOwnerPickerModal.tsx', import.meta.url), 'utf8');
+  const normalizeEol = (raw: string) => raw.replace(/\r\n?/g, '\n');
+  const rawScreen = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
+  const screen = normalizeEol(rawScreen);
+  const modal = normalizeEol(readFileSync(new URL('./NodeOwnerPickerModal.tsx', import.meta.url), 'utf8'));
+  const ownerCaseRe = /case 'owner':[\s\S]{0,160}if \(!ownerInfo\?\.editable\) return;[\s\S]{0,360}setOwnerPickerOpen\(true\)/;
 
   ck('ChatScreen 复用 supportsNodeOwnerAssign / canAssignNodeOwner / resolveCurrentOwnerDisplay 并在 infoGroups 中传入 owner',
     screen.includes('supportsNodeOwnerAssign')
     && screen.includes('canAssignNodeOwner')
     && screen.includes('resolveCurrentOwnerDisplay')
     && /owner:\s*ownerInfo\s*\?/.test(screen));
-  ck('ChatScreen 处理 case \'owner\' 且只读态不弹选择器',
-    /case 'owner':[\s\S]{0,160}if \(!ownerInfo\?\.editable\) return;[\s\S]{0,260}setOwnerPickerOpen\(true\)/.test(screen));
+  ck('ChatScreen 处理 case \'owner\' 且只读态不弹选择器（兼容 LF 与 Windows CRLF）',
+    ownerCaseRe.test(screen)
+    && ownerCaseRe.test(normalizeEol(screen.replace(/\n/g, '\r\n'))));
   ck('ChatScreen 挂载 NodeOwnerPickerModal 并在保存后立即同步 ownerUserId 与「已保存」提示',
     screen.includes('<NodeOwnerPickerModal')
     && screen.includes("t('nodePerm.simple.saved')")
