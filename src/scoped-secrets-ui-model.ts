@@ -28,6 +28,24 @@ export function secretSaveDisabled(state: { writing: boolean; hardBlock: SecretH
   return state.writing || state.hardBlock !== null;
 }
 
+export type SecretForbiddenCopyKeys = {
+  titleKey: 'scopedSecrets.forbiddenTitle';
+  bodyKey: 'scopedSecrets.forbiddenNode' | 'scopedSecrets.forbiddenMachine';
+};
+
+/** #7044 —— 无权限时按节点 / 机器区分文案，明确说明节点主人与部门节点编辑管理员权限。 */
+export function secretForbiddenCopyKeys(isNode: boolean): SecretForbiddenCopyKeys {
+  return {
+    titleKey: 'scopedSecrets.forbiddenTitle',
+    bodyKey: isNode ? 'scopedSecrets.forbiddenNode' : 'scopedSecrets.forbiddenMachine',
+  };
+}
+
+/** #7044 —— 明确无权限（forbidden）时隐藏不可用的手动写入表单，避免干扰顶部权限提示。 */
+export function shouldShowManualSecretForm(hardBlock: SecretHardBlock): boolean {
+  return hardBlock !== 'forbidden';
+}
+
 export function secretListStatusText(listState: SecretListState): string {
   switch (listState) {
     case 'loading':

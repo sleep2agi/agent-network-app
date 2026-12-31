@@ -60,10 +60,12 @@ import {
   classifyVaultCatalogResult,
   filterReadonlyTargetGrants,
   isVaultCatalogResponseFresh,
+  secretForbiddenCopyKeys,
   secretFormEditable,
   secretListStatusText,
   secretSaveDisabled,
   secretWriteOutcome,
+  shouldShowManualSecretForm,
   shouldShowVaultCatalogCard,
   vaultCatalogScopeKey,
   vaultGrantsCapabilityNotice,
@@ -358,6 +360,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
         setIndependentSnap(result.snapshot);
         applyWriteOutcome(result.snapshot.activation, write.action, true);
       } else {
+        if (result.kind === 'unsupported' || result.kind === 'forbidden') setHardBlock(result.kind);
         setNotice(t(`scopedSecrets.${result.kind === 'cancelled' ? 'unconfirmed' : result.kind}`));
       }
     } else {
@@ -739,6 +742,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   const formEditable = secretFormEditable({ writing, hardBlock });
   // A background read leaves the form usable. Batch grants and manual changes share a revision.
   const saveDisabled = secretSaveDisabled({ writing: writing || vaultBatchBusy, hardBlock });
+  const forbiddenCopy = secretForbiddenCopyKeys(Boolean(nodeId));
   const listStatus = secretListStatusText(listState);
   const fieldStyle = (id: string) => ({
     borderWidth: 1,
@@ -829,6 +833,32 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       {nodeRuntimeVersion ? <Text style={{ color: colors.text }}>{t('scopedSecrets.nodeRuntimeVersion', { version: nodeRuntimeVersion })}</Text> : null}
       <Text style={{ color: colors.textMuted }}>{t('scopedSecrets.nodeUnsupported')}</Text>
     </View> : <>
+      {hardBlock === 'forbidden' ? (
+        <View
+          testID="scoped-secret-forbidden-banner"
+          accessibilityRole="alert"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'flex-start',
+            gap: spacing.sm,
+            borderWidth: 1,
+            borderColor: mixHex(colors.border, colors.blocked, 0.45),
+            backgroundColor: mixHex(colors.card, colors.blocked, 0.10),
+            borderRadius: radius.md,
+            padding: spacing.md,
+          }}
+        >
+          <Ionicons name="lock-closed-outline" size={18} color={colors.blocked} style={{ marginTop: 1 }} />
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <Text testID="scoped-secret-forbidden-title" style={{ color: colors.blocked, fontSize: type.body, fontWeight: '600' }}>
+              {t('scopedSecrets.forbiddenTitle')}
+            </Text>
+            <Text testID="scoped-secret-notice" style={{ color: colors.text, fontSize: type.small, lineHeight: 19 }}>
+              {t(forbiddenCopy.bodyKey)}
+            </Text>
+          </View>
+        </View>
+      ) : null}
       {writing ? <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}><ActivityIndicator color={colors.textMuted}/><Text style={{color:colors.textMuted}}>{t(independent ? 'scopedSecrets.nodeSaving' : 'scopedSecrets.saving')}</Text></View> : null}
       {restartChoice ? <View testID="node-secrets-restart-choice" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs }}>
         <Text testID={`node-secrets-restart-${restartChoice.kind}`} style={{ color: restartChoice.kind === 'busy' ? colors.blocked : colors.textSecondary, fontSize: type.small }}>
@@ -850,7 +880,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           request={{ key: p.key, ...(p.label ? { label: p.label } : {}) }}
           phase={requestSaving === p.key ? 'saving' : 'idle'}
           readOnly={hardBlock !== null}
-          readOnlyReason={hardBlock ? t(`scopedSecrets.${hardBlock}`) : undefined}
+          readOnlyReason={hardBlock === 'forbidden' ? t(forbiddenCopy.bodyKey) : hardBlock ? t(`scopedSecrets.${hardBlock}`) : undefined}
           manualSaveDisabled={saveDisabled}
           onSave={v => {
             setRequestSaving(p.key);
@@ -1453,28 +1483,30 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           )}
         </View>
       ) : null}
-      <View testID="scoped-secret-manual" style={{ gap: spacing.md, marginTop: spacing.sm }}>
-        <Text accessibilityRole="header" style={{ color: colors.text, fontSize: type.body, fontWeight: '600' }}>{t('scopedSecrets.manual')}</Text>
-        <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'flex-end', gap: spacing.md }}>
-          <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
-            <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.keyName')}</Text>
-            <TextInput testID="scoped-secret-name" accessibilityLabel={t('scopedSecrets.name')} value={key} onChangeText={setKey} editable={formEditable} autoCapitalize="characters" autoCorrect={false}
-              placeholder={t('scopedSecrets.nameExample')} placeholderTextColor={colors.textMuted}
-              onFocus={() => setFocusedField('manual-name')} onBlur={() => setFocusedField(cur => (cur === 'manual-name' ? null : cur))} style={fieldStyle('manual-name')} />
+      {shouldShowManualSecretForm(hardBlock) ? (
+        <View testID="scoped-secret-manual" style={{ gap: spacing.md, marginTop: spacing.sm }}>
+          <Text accessibilityRole="header" style={{ color: colors.text, fontSize: type.body, fontWeight: '600' }}>{t('scopedSecrets.manual')}</Text>
+          <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'flex-end', gap: spacing.md }}>
+            <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
+              <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.keyName')}</Text>
+              <TextInput testID="scoped-secret-name" accessibilityLabel={t('scopedSecrets.name')} value={key} onChangeText={setKey} editable={formEditable} autoCapitalize="characters" autoCorrect={false}
+                placeholder={t('scopedSecrets.nameExample')} placeholderTextColor={colors.textMuted}
+                onFocus={() => setFocusedField('manual-name')} onBlur={() => setFocusedField(cur => (cur === 'manual-name' ? null : cur))} style={fieldStyle('manual-name')} />
+            </View>
+            <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
+              <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.valueLabel')}</Text>
+              <TextInput testID="scoped-secret-value" accessibilityLabel={t('scopedSecrets.value')} value={value} onChangeText={setValue} editable={formEditable} secureTextEntry autoCapitalize="none" autoCorrect={false}
+                placeholder={t('scopedSecrets.writeOnly')} placeholderTextColor={colors.textMuted}
+                onFocus={() => setFocusedField('manual-value')} onBlur={() => setFocusedField(cur => (cur === 'manual-value' ? null : cur))} style={fieldStyle('manual-value')} />
+            </View>
+            <ScopedActionButton title={t('scopedSecrets.save')} testID="scoped-secret-save" variant="primary" compact={compact} disabled={saveDisabled} press={() => {
+              if (!validSecretInput(key.trim(), value)) { setNotice(t('scopedSecrets.invalid')); return; }
+              void runWrite({ action: 'put', key: key.trim(), value });
+            }} />
           </View>
-          <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
-            <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.valueLabel')}</Text>
-            <TextInput testID="scoped-secret-value" accessibilityLabel={t('scopedSecrets.value')} value={value} onChangeText={setValue} editable={formEditable} secureTextEntry autoCapitalize="none" autoCorrect={false}
-              placeholder={t('scopedSecrets.writeOnly')} placeholderTextColor={colors.textMuted}
-              onFocus={() => setFocusedField('manual-value')} onBlur={() => setFocusedField(cur => (cur === 'manual-value' ? null : cur))} style={fieldStyle('manual-value')} />
-          </View>
-          <ScopedActionButton title={t('scopedSecrets.save')} testID="scoped-secret-save" variant="primary" compact={compact} disabled={saveDisabled} press={() => {
-            if (!validSecretInput(key.trim(), value)) { setNotice(t('scopedSecrets.invalid')); return; }
-            void runWrite({ action: 'put', key: key.trim(), value });
-          }} />
         </View>
-      </View>
-      {notice ? (
+      ) : null}
+      {notice && hardBlock !== 'forbidden' ? (
         <View
           testID={activationKind ? `scoped-secret-activation-${activationKind}` : undefined}
           style={activationKind === 'shadowed' ? { borderWidth: 1, borderColor: colors.blocked, borderRadius: radius.md, padding: spacing.sm } : undefined}

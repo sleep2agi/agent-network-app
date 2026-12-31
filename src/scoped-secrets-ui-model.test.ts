@@ -5,10 +5,12 @@ import {
   SECRET_LIST_SOFT_TIMEOUT_MS,
   classifyVaultCatalogResult,
   isVaultCatalogResponseFresh,
+  secretForbiddenCopyKeys,
   secretFormEditable,
   secretListStatusText,
   secretSaveDisabled,
   secretWriteOutcome,
+  shouldShowManualSecretForm,
   shouldShowVaultCatalogCard,
   vaultCatalogScopeKey,
   vaultGrantsCapabilityNotice,
@@ -140,6 +142,45 @@ ck('ChatSecretCard 透传 activation 到 runChatSecretAutoApply 且处理 shadow
     && section.includes('scoped-secret-vault-forbidden')
     && section.includes('scoped-secret-vault-catalog-retry')
     && section.includes('scoped-secret-vault-capability-notice'));
+}
+
+// ── #7044: 无权限提示升级为顶部醒目卡片 + 区分节点/机器文案 + 隐藏不可用手动写入表单 ──
+{
+  const nodeCopy = secretForbiddenCopyKeys(true);
+  const machineCopy = secretForbiddenCopyKeys(false);
+  ck('#7044 secretForbiddenCopyKeys 区分节点与机器文案 key',
+    nodeCopy.titleKey === 'scopedSecrets.forbiddenTitle'
+    && nodeCopy.bodyKey === 'scopedSecrets.forbiddenNode'
+    && machineCopy.titleKey === 'scopedSecrets.forbiddenTitle'
+    && machineCopy.bodyKey === 'scopedSecrets.forbiddenMachine',
+    { nodeCopy, machineCopy });
+
+  ck('#7044 shouldShowManualSecretForm 在 forbidden 时隐藏表单，其余态保留',
+    shouldShowManualSecretForm('forbidden') === false
+    && shouldShowManualSecretForm(null) === true
+    && shouldShowManualSecretForm('unsupported') === true);
+
+  const i18nSrc = readFileSync(new URL('./i18n-scoped-secrets.ts', import.meta.url), 'utf8');
+  ck('#7044 i18n 定义中英文 forbiddenTitle / forbiddenNode / forbiddenMachine 且包含节点主人与部门管理员说明',
+    i18nSrc.includes("'scopedSecrets.forbiddenTitle'")
+    && i18nSrc.includes('暂无密钥管理权限')
+    && i18nSrc.includes("'scopedSecrets.forbiddenNode'")
+    && i18nSrc.includes('节点主人')
+    && i18nSrc.includes('部门节点编辑管理员')
+    && i18nSrc.includes("'scopedSecrets.forbiddenMachine'")
+    && i18nSrc.includes('机器默认密钥仅限网络 owner / admin 管理'));
+
+  const bannerIdx = section.indexOf('testID="scoped-secret-forbidden-banner"');
+  const manualIdx = section.indexOf('testID="scoped-secret-manual"');
+  ck('#7044 ScopedSecretsSection 顶部渲染醒目无权限卡片（含 lock-closed-outline 与 scoped-secret-notice）且位于表单之前',
+    bannerIdx > 0
+    && manualIdx > bannerIdx
+    && section.includes("mixHex(colors.card, colors.blocked, 0.10)")
+    && section.includes("mixHex(colors.border, colors.blocked, 0.45)")
+    && section.includes('name="lock-closed-outline"')
+    && section.includes('testID="scoped-secret-forbidden-title"')
+    && section.includes('shouldShowManualSecretForm(hardBlock)')
+    && section.includes("notice && hardBlock !== 'forbidden'"));
 }
 
 console.log(`scoped-secrets-ui-model: ${p}/${t} passed`);

@@ -136,9 +136,10 @@ try {
   await search.fill('vendor');
   await remove.click();
   await action('confirm-delete').click();
+  await page.getByTestId('scoped-secret-forbidden-banner').waitFor();
   await action('notice').getByText(/owner/).waitFor();
   assert.equal(await remove.getAttribute('aria-disabled'), 'true');
-  assert.equal(await action('save').getAttribute('aria-disabled'), 'true'); passed++;
+  assert.equal(await page.getByTestId('scoped-secret-manual').count(), 0); passed++;
   await page.evaluate(()=>window.__secretUnsupported=true);await page.getByTestId('scoped-secret-refresh').click();
   await page.getByTestId('scoped-secret-notice').getByText(/尚不支持密钥管理/).waitFor();
   assert.equal(await page.getByTestId('scoped-secret-save').getAttribute('aria-disabled'),'true');passed++;
