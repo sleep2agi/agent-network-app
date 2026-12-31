@@ -19,8 +19,11 @@ ck('删除不与转发同组', messageMenuGroups(full).every(g => !(g.some(i => 
 ck('删除是最后一组的唯一项', messageMenuGroups(full).at(-1)!.length === 1);
 
 // ── 没有空组(一条分隔线下面什么都没有 = 渲染 bug) ──────────────
-ck('任何输入都不产出空组', [full, { hasText: false }, { hasText: false, canForward: false }, { hasText: true, selectionMode: true }]
+ck('任何输入都不产出空组', [full, { ...full, canReedit: true }, { hasText: false }, { hasText: false, canReedit: true }, { hasText: false, canForward: false }, { hasText: true, selectionMode: true }]
   .every(ctx => messageMenuGroups(ctx).every(g => g.length > 0)));
+ck('canReedit=true 在第一组引用之后加入重新编辑，danger 仍在删除',
+  JSON.stringify(messageMenuGroups({ ...full, canReedit: true })[0].map(i => i.key)) === JSON.stringify(['copy', 'quote', 'reedit'])
+  && messageMenuGroups({ ...full, canReedit: true }).flat().filter(i => i.danger).map(i => i.key).join() === 'delete');
 
 // ── 可用性 ────────────────────────────────────────────────
 ck('无正文时没有复制/引用/转发/放大阅读', JSON.stringify(messageMenuKeys({ hasText: false })) === JSON.stringify(['multiSelect', 'delete']));

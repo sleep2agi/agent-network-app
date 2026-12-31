@@ -56,7 +56,7 @@ export const acceptSelectionEvent = (next: TextSelection, msSinceOpen: number, g
 
 // ── 菜单 ────────────────────────────────────────────────────────────────────
 
-export type SelectMenuKey = 'copy' | 'selectAll' | 'forward' | 'quote' | 'multiSelect' | 'selectText' | 'expand' | 'recall' | 'delete';
+export type SelectMenuKey = 'copy' | 'selectAll' | 'forward' | 'quote' | 'reedit' | 'multiSelect' | 'selectText' | 'expand' | 'recall' | 'delete';
 
 export interface SelectMenuItem {
   readonly key: SelectMenuKey;
@@ -83,6 +83,8 @@ export interface SelectMenuContext {
   readonly canForward?: boolean;
   /** 默认 'menu'(长按刚松手)。 */
   readonly phase?: SelectOverlayPhase;
+  /** 自己发出且含可编辑正文的消息允许在菜单段展示「重新编辑」（填入输入框）。 */
+  readonly canReedit?: boolean;
   /** #5502 —— 自己发出且尚未回复的排队/可中断任务允许在菜单段展示「撤回」。 */
   readonly canRecall?: boolean;
 }
@@ -104,6 +106,7 @@ export const selectMenuItems = (ctx: SelectMenuContext): SelectMenuItem[] => {
     ...(ctx.selectionMode ? [] : [{ key: 'multiSelect' as const, icon: 'checkmark-circle-outline' }]),
     ...(ctx.hasText && !selecting ? [{ key: 'selectText' as const, icon: 'scan-outline' }] : []),
     ...(ctx.hasText ? [{ key: 'expand' as const, icon: 'expand-outline' }] : []),
+    ...(ctx.hasText && ctx.canReedit && !selecting ? [{ key: 'reedit' as const, icon: 'create-outline' }] : []),
     ...(ctx.canRecall && !selecting ? [{ key: 'recall' as const, icon: 'arrow-undo-outline' }] : []),
     { key: 'delete' as const, icon: 'trash-outline', danger: true },
   ];

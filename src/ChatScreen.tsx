@@ -116,7 +116,7 @@ import AuthedWebThumb from './AuthedWebThumb';
 import { isDefiniteSendRejection, isRetryableSendFailure, sendFailureReason, type SendFailureReason } from './send-failure-reason';
 import { runWithSendAutoRetry } from './send-auto-retry';
 import { ackAgentMessages, ackUserMessages, bumpTaskToFront, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubHealthCapabilities, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchScopedStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
-import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
+import { canReeditMessage, isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
 import { FOCUS_MAX_LIMIT, nextFocusStep } from './message-focus';
@@ -2500,6 +2500,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       canInterrupt: turnCaps.interrupt,
     });
   };
+  const canReeditFor = (sel: MessageSelection | null | undefined) => {
+    if (!sel) return false;
+    const sender = resolveSender(sel.item, currentUsername);
+    return canReeditMessage({
+      item: sel.item,
+      kind: sel.kind,
+      isMine: sender.isCurrentUser && !isOutgoingRow(sel.item, alias),
+      text: sel.text,
+    });
+  };
+  const fillComposerForReedit = (text?: string | null) => {
+    const next = reeditContentOf(text);
+    if (!next) return;
+    setDraft(next);
+    mainComposerRef.current?.focus?.();
+  };
   const recallMessage = async (selection: MessageSelection) => {
     const check = recallCheckFor(selection);
     if (!check.allowed || !selection.item.task_id) return;
@@ -2521,7 +2537,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     );
   };
   const menuGroups = useMemo(
-    () => messageMenuGroups({ hasText: !!menuFor?.text, selectionMode, canForward: true, touch: !pointer, selectedText: menuFor?.selectedText, canRecall: recallCheckFor(menuFor).allowed }),
+    () => messageMenuGroups({ hasText: !!menuFor?.text, selectionMode, canForward: true, touch: !pointer, selectedText: menuFor?.selectedText, canReedit: canReeditFor(menuFor), canRecall: recallCheckFor(menuFor).allowed }),
     [menuFor, selectionMode, pointer, currentUsername, alias, turnCaps.interrupt],
   );
   const onMenuAction = (key: MessageMenuKey) => {
@@ -2535,6 +2551,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       mainComposerRef.current?.focus?.();
       return;
     }
+    if (key === 'reedit') { setMenuFor(null); fillComposerForReedit(selection.text); return; }
     if (key === 'recall') { setMenuFor(null); void recallMessage(selection); return; }
     if (key === 'forward') { void openForwardPicker(selection); return; }
     if (key === 'multiSelect') {
@@ -2562,6 +2579,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       mainComposerRef.current?.focus?.();
       return;
     }
+    if (key === 'reedit') { fillComposerForReedit(selection.text); return; }
     if (key === 'recall') { void recallMessage(selection); return; }
     if (key === 'multiSelect') { setSelectionMode(true); setSelectedKeys([msgKey(selection.item)]); return; }
     // 'selectText' 由浮层自己就地切到划选(#650),不会传到这里;不再开全屏「选择文本」页。
@@ -7880,7 +7898,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <Pressable style={pointer && menuAt ? styles.menuBackdropAnchored : styles.menuBackdrop} onPress={() => setMenuFor(null)}>
           <View
             style={pointer && menuAt
-              ? [styles.actionMenuDesktop, { left: Math.max(8, Math.min(menuAt.x, menuWindowWidth - 188)), top: Math.max(8, Math.min(menuAt.y, menuWindowHeight - 300)), maxHeight: menuWindowHeight - 16 }]
+              ? [styles.actionMenuDesktop, { left: Math.max(8, Math.min(menuAt.x, menuWindowWidth - 188)), top: Math.max(8, Math.min(menuAt.y, menuWindowHeight - 340)), maxHeight: menuWindowHeight - 16 }]
               : [styles.actionSheet, sheetPad]}
           >
             {/* 弹窗规则(DialogFrame.tsx):面板有界、会长的内容可收缩地滚。横屏手机 8 行会超出屏幕。 */}
@@ -7940,6 +7958,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       {pointer ? null : <MessageSelectOverlay
         target={selectFor}
         selectionMode={selectionMode}
+        canReedit={canReeditFor(selectFor?.selection)}
         canRecall={recallCheckFor(selectFor?.selection).allowed}
         onAction={onSelectAction}
         onClose={() => setSelectFor(null)}

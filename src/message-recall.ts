@@ -99,3 +99,21 @@ export function reeditContentOf(content?: string | null): string {
   const cleaned = copyTextOf(content);
   return cleaned || content.trim();
 }
+
+/**
+ * 判定一条聊天消息是否允许在右键 / 长按菜单中展示「重新编辑」（填入输入框）：
+ * - 必须是当前用户自己发出的消息气泡（kind === 'sent' && isMine，非 Agent 主动消息、非已撤回占位行）；
+ * - 必须包含可回填的非空正文（经 reeditContentOf 提取后非空）；
+ * - 无论该消息处于排队、处理中、已回复还是本地发送失败态，均允许一键回填到输入框修改重发。
+ */
+export function canReeditMessage(opts: {
+  item?: RecallableChatRow | null;
+  kind?: 'sent' | 'reply';
+  isMine: boolean;
+  text?: string | null;
+}): boolean {
+  const { item, kind, isMine, text } = opts;
+  if (!item || kind !== 'sent' || !isMine) return false;
+  if (item._proactive || isRecalledTask(item)) return false;
+  return reeditContentOf(text ?? item.content).length > 0;
+}
