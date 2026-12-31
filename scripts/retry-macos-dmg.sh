@@ -6,12 +6,13 @@
 # tauri-bundler 2.11.2 runs bundle_dmg.sh (create-dmg 1.2.1 / hdiutil) after
 # notarization. On GitHub macos-15 that script often dies in a few seconds
 # with "failed to run bundle_dmg.sh" and leaves diskimages-helper behind.
-# Without --verbose, tauri drops the script's stderr. Running `tauri build`
+# The direct DMG retry keeps hdiutil diagnostics visible. Running `tauri build`
 # again deletes the stapled .app and notarizes a second time. This wrapper
 # keeps that app, retries bundle_dmg.sh, then codesigns the DMG with the
 # Developer ID certificate still in the job environment. Tauri deletes its
 # temporary keychain on exit, so the DMG signature is a new import of the
 # same certificate, not a second notarization.
+set +x
 set -u
 set -o pipefail
 
@@ -136,16 +137,17 @@ for arg in "$@"; do
   prev="$arg"
 done
 
-tauri_args=("$@")
-seen_verbose=0
-for arg in "${tauri_args[@]}"; do
-  if [[ "$arg" == "--verbose" || "$arg" == "-v" ]]; then
-    seen_verbose=1
-  fi
+# Tauri's verbose mode logs signing command arguments, including credentials
+# generated inside the CLI. Keep normal diagnostics and pass cargo args through.
+tauri_args=()
+while (( $# )); do
+  case "$1" in
+    --) tauri_args+=("$@"); break ;;
+    --verbose) ;;
+    *) if [[ ! "$1" =~ ^-v+$ ]]; then tauri_args+=("$1"); fi ;;
+  esac
+  shift
 done
-if [[ "$seen_verbose" -eq 0 ]]; then
-  tauri_args+=("--verbose")
-fi
 
 set +e
 run_tauri "${tauri_args[@]}"

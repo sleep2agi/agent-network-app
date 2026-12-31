@@ -178,6 +178,11 @@ const ok = run({ tauriExit: 0 });
 check('successful tauri build is not retried', ok.status === 0 && !ok.calls.some((line) => line.startsWith('bundle_dmg ') || line.startsWith('codesign ')), ok.stdout + ok.stderr + ok.calls.join('\n'));
 rmSync(ok.cwd, { recursive: true, force: true });
 
+const quiet = run({ args: ['build', '-v', '--verbose', '-vv', '--bundles', 'app', '--', '-v'], tauriExit: 42 });
+check('drop Tauri verbosity, preserve cargo flags and the original failure status',
+  quiet.status === 42 && quiet.calls[0] === 'tauri build --bundles app -- -v');
+rmSync(quiet.cwd, { recursive: true, force: true });
+
 const noDmg = run({ args: ['build', '--bundles', 'app'] });
 check('a non-DMG failure is returned as-is', noDmg.status === 1 && !noDmg.calls.some((line) => line.startsWith('bundle_dmg ') || line.startsWith('xcrun ')), noDmg.calls.join('\n'));
 rmSync(noDmg.cwd, { recursive: true, force: true });
@@ -194,7 +199,8 @@ const recovered = run({ dmgFails: 1 });
 const dmgCalls = recovered.calls.filter((line) => line.startsWith('bundle_dmg '));
 const tauriCalls = recovered.calls.filter((line) => line.startsWith('tauri '));
 check('DMG recovery keeps the single notarizing tauri build', recovered.status === 0 && tauriCalls.length === 1, recovered.stdout + recovered.stderr);
-check('tauri is invoked with --verbose so bundle_dmg.sh stderr reaches the log', tauriCalls[0]?.includes('--verbose') === true, tauriCalls.join('\n'));
+check('the initial signing invocation uses normal logging', tauriCalls[0] === 'tauri build --bundles app,dmg');
+check('DMG retry still reports the hdiutil error', recovered.stderr.includes('hdiutil: create failed - Resource busy'));
 check('bundle_dmg.sh is retried after the in-build failure and then succeeds', dmgCalls.length === 2, dmgCalls.join('\n'));
 check('retry uses the Tauri 2.11.2 default DMG layout and volume icon',
   dmgCalls[0]?.includes('--icon ANet.app 180 170') === true
