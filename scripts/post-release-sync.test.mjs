@@ -96,6 +96,58 @@ test('APK digest mismatch immediately fails without waiting or final verifier', 
   d.verify = async () => assert.fail('digest mismatch must not reach verifier');
   await assert.rejects(waitForChannels(d, { version: '0.2.613', digest }, {}, false), e => e instanceof DigestMismatch && e.message.startsWith('APK 摘要不一致'));
 });
+test('slow full APK read gets a separate budget while version probes stay short', async () => {
+  const { d } = harness(); channels(d);
+  const fetch = d.fetch, budgets = [];
+  d.fetch = async (url, timeoutMs) => {
+    budgets.push([url.endsWith('.apk'), timeoutMs]);
+    if (url.endsWith('.apk')) {
+      await d.sleep(180_000);
+      if (timeoutMs < 180_000) throw new DOMException('slow APK', 'TimeoutError');
+    }
+    return fetch(url);
+  };
+  const e = {};
+  await waitForChannels(d, { version: '0.2.613', digest }, e, false);
+  assert.deepEqual(budgets, [[false, 120_000], [false, 120_000], [false, 120_000], [true, 480_000], [false, 120_000]]);
+  assert.deepEqual(e.apkRead, { bytes: bytes.length, elapsedMs: 180_000 });
+  assert.equal(e.verified, true);
+});
+test('a partial body is discarded before retry and the complete APK is checked', async () => {
+  const { d, logs } = harness(); channels(d);
+  const fetch = d.fetch; let reads = 0, verified = 0;
+  d.fetch = async url => {
+    if (url.endsWith('.apk') && ++reads === 1) return { ok: true, body: (async function* () {
+      yield bytes.subarray(0, 4);
+      throw new DOMException('interrupted', 'TimeoutError');
+    })() };
+    return fetch(url);
+  };
+  d.verify = async () => { verified++; };
+  const e = {};
+  await waitForChannels(d, { version: '0.2.613', digest }, e, true);
+  assert.ok(logs.some(s => /APK.*4 字节.*TimeoutError/.test(s)));
+  assert.equal(reads, 2);
+  assert.equal(verified, 1);
+  assert.equal(e.lastError, undefined);
+  assert.equal(e.apkRead.bytes, bytes.length);
+});
+test('a late APK attempt cannot extend the 35-minute channel deadline', async () => {
+  const { d } = harness(); channels(d);
+  const fetch = d.fetch, start = d.now(), budgets = [];
+  d.fetch = async (url, timeoutMs) => {
+    if (url.endsWith('latest.json')) await d.sleep(34 * 60_000);
+    if (url.endsWith('.apk')) {
+      budgets.push(timeoutMs);
+      await d.sleep(timeoutMs);
+      throw new DOMException('slow APK', 'TimeoutError');
+    }
+    return fetch(url);
+  };
+  await assert.rejects(waitForChannels(d, { version: '0.2.613', digest }, {}, true), /渠道未收敛.*APK.*TimeoutError/);
+  assert.deepEqual(budgets, [60_000]);
+  assert.equal(d.now() - start, 35 * 60_000);
+});
 test('missing Hub token still dispatches and verifies App channels, then warns with the recovery command', async () => {
   const { d, saved } = harness(); channels(d); let dispatched = false;
   const rel = { ...release(), id: 1, published_at: new Date(d.now()).toISOString() };

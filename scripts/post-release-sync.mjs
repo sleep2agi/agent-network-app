@@ -8,6 +8,10 @@ const APP = 'sleep2agi/agent-network-app';
 const HUB = 'sleep2agi/agent-network';
 const MIRROR = 'https://modelscope.cn/datasets/SmartFlowAI/agent-network-releases/resolve/master';
 const SITE = 'https://www.anet.sh/desktop/update';
+const PROBE_TIMEOUT_MS = 120_000;
+// The signal covers the whole response body. A 119 MB APK can take much
+// longer than a VERSION probe on a remote runner.
+const APK_TIMEOUT_MS = 8 * 60_000;
 
 export function identity(release, tag) {
   if (!/^desktop-v\d+\.\d+\.\d+$/.test(tag) || release.tag_name !== tag || release.draft || release.prerelease)
@@ -39,7 +43,7 @@ export function defaults() {
     gh: (args, token = process.env.GH_TOKEN) => execFileSync('gh', args, {
       env: { ...process.env, GH_TOKEN: token }, encoding: 'utf8', timeout: 60000, maxBuffer: GH_MAX_BUFFER,
     }).trim(),
-    fetch: (url) => fetch(url, { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(120000) }),
+    fetch: (url, timeoutMs = PROBE_TIMEOUT_MS) => fetch(url, { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(timeoutMs) }),
     now: () => Date.now(),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     log: text => console.log(text),
@@ -48,9 +52,9 @@ export function defaults() {
   };
 }
 
-async function get(d, url) {
-  const response = await d.fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+async function get(d, url, timeoutMs = PROBE_TIMEOUT_MS) {
+  const response = await d.fetch(url, timeoutMs);
+  if (!response.ok) throw Object.assign(new Error(`${url}: HTTP ${response.status}`), { status: response.status });
   return response;
 }
 
@@ -115,10 +119,23 @@ export async function waitForChannels(d, id, evidence, missingHub) {
       const pointers = { feed: feed.version, desktop: desktop.trim(), android: android.trim(), fallback: null };
       // Verify App channels independently of unavailable Hub credentials/fallback.
       if ([pointers.feed, pointers.desktop, pointers.android].every(v => v === id.version)) {
-        const response = await get(d, `${MIRROR}/android/agent-network-${id.version}.apk`);
+        const started = d.now();
+        const timeoutMs = Math.min(APK_TIMEOUT_MS, deadline - started);
+        if (timeoutMs <= 0) throw new Error('安卓镜像整包校验前已到渠道核验时限');
         const hash = createHash('sha256');
-        for await (const chunk of response.body) hash.update(chunk);
+        let bytes = 0;
+        try {
+          const response = await get(d, `${MIRROR}/android/agent-network-${id.version}.apk`, timeoutMs);
+          for await (const chunk of response.body) {
+            hash.update(chunk);
+            bytes += chunk.byteLength;
+          }
+        } catch (error) {
+          const reason = error.status ? `HTTP ${error.status}` : error.name;
+          throw new Error(`安卓镜像 APK 读取中断（${bytes} 字节，${d.now() - started} ms）：${reason}`, { cause: error });
+        }
         if (hash.digest('hex') !== id.digest) throw new DigestMismatch('APK 摘要不一致：镜像与 GitHub canonical APK 不同，立即停止');
+        evidence.apkRead = { bytes, elapsedMs: d.now() - started };
         evidence.appChannelsVerifiedAt = new Date(d.now()).toISOString(); d.save(evidence);
         if (missingHub) {
           // 没有跨仓凭据时，App 侧三个指针已经核过；剩下的只是官网兜底文件要人工合/触发。
@@ -129,6 +146,7 @@ export async function waitForChannels(d, id, evidence, missingHub) {
           evidence.manualRecovery = recovery;
           await d.verify(id.version);
           evidence.verified = true; evidence.completedAt = new Date(d.now()).toISOString();
+          delete evidence.lastError;
           d.save(evidence); return;
         }
       }
@@ -153,7 +171,8 @@ export async function waitForChannels(d, id, evidence, missingHub) {
       evidence.lastError = error.message; d.save(evidence);
       d.log(`渠道读取/复验暂未完成：${error.message}`);
     }
-    await d.sleep(30000);
+    const remaining = deadline - d.now();
+    if (remaining > 0) await d.sleep(Math.min(30000, remaining));
   }
   throw new Error(`渠道未收敛：${evidence.lastError || '请检查子任务'}；失败时可使用原手动恢复入口`);
 }
