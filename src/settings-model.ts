@@ -52,7 +52,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       { key: 'storage', label: '文件存储中转', keywords: ['存储', '中转', '图传', '文件', '图片', '视频', '带宽', 'modelscope', '魔搭', '阿里云', 'oss', 'aws', 's3', 'storage', 'relay', 'upload'] },
       { key: 'switchAccount', label: '切换账号', keywords: ['切换', '服务器', '多账号', 'switch', 'account', 'server'] },
       { key: 'signOut', label: '退出账号', keywords: ['退出', '退出登录', '登出', 'sign out', 'logout'] },
-      { key: 'logout', label: '移除当前账号', keywords: ['移除', '删除', '退出', '登出', 'remove', 'logout'] },
+      { key: 'logout', label: '移除当前账号', keywords: ['移除', '删除', 'remove', 'delete account'] },
     ],
   },
   {

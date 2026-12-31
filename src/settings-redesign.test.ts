@@ -55,7 +55,9 @@ console.log('# 2 宽屏账号段');
   ck('行尾不再有文字按钮(复制 / 编辑 / 新窗口 / 移除)', !/tr\('accounts\.copy'\)|tr\('accounts\.edit'\)|tr\('settings\.copy\.16'\)|tr\('settings\.copy\.17'\)/.test(a) && !settings.includes('styles.inlineButton'));
   const danger = a.indexOf('testID="settings-account-danger"');
   ck('危险操作在这一段最后(在其他所有组后面)', danger > 0 && ['settings-account-current', 'settings-account-others', 'settings-account-security', 'settings-account-local-data'].every(id => a.indexOf(id) > 0 && a.indexOf(id) < danger));
-  ck('移除当前账号是独立的整宽红字按钮', /<SettingsButton variant="destructive" label=\{tr\('settings\.copy\.22'\)\} onPress=\{onLogout\}/.test(a));
+  ck('移除当前账号是独立的整宽红字按钮，先二次确认',
+    a.includes(`<SettingsButton variant="destructive" label={tr('settings.copy.22')} onPress={() => requestExit('remove')}`)
+    && settings.includes('testID="settings-logout-confirm"'));
 }
 
 console.log('# 3 手机账号子页');

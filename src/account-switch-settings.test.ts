@@ -1,5 +1,5 @@
 // 切换账号的入口与「退出登录」语义(Vincent 2026-09-29)。ck 风格,自执行,失败 exit 1。
-// 行为层(存储:退出只移除当前账号、还有别的就切过去)在 session-registry.test.ts D 段;
+// 行为层(存储:退出保留账号、移除当前账号后切到其他账号)在 session-registry.test.ts D 段;
 // 这里钉 UI 接线:行在哪、手机 / 宽屏各用什么、App 退出后去哪。几何在 tests/test-account-switch/drive.mjs 实测。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ const ck = (name: string, ok: boolean, extra = '') => { t++; if (ok) p++; consol
 const root = join(import.meta.dir, '..');
 const read = (f: string) => readFileSync(join(root, f), 'utf8').replace(/\r\n?/g, '\n');
 const settings = read('src/SettingsScreen.tsx');
+const phone = read('src/SettingsPhonePages.tsx');
 const app = read('App.tsx');
 const storage = read('src/storage.ts');
 const switcher = read('src/AccountSwitcher.tsx');
@@ -31,8 +32,21 @@ const phoneLogout = settings.indexOf('testID="settings-logout-block"');
 ck('S4 phone: 切换账号 block is rendered right before the 退出登录 block', phoneSwitch > 0 && phoneLogout > phoneSwitch && !settings.slice(phoneSwitch, phoneLogout).includes('testID="settings-row-'));
 // #427 v2:两块都是设置积木的整宽按钮(同一个 SettingsButton variant),边距 / 高度天然一致。
 // #4093 v3:两块整宽按钮合成最下面一组两行(切换 = 主色、退出 = 红色,都居中),仍是切换在上、退出在下。
-ck('S5 phone: 切换账号 / 退出登录 are one bottom group, accent + danger rows', settings.includes(`<SettingsRow centered tone="accent" label={tr('accounts.switch')} onPress={() => setSwitcherOpen(true)} testID="settings-switch-account-block" />`) && settings.includes(`<SettingsRow centered tone="danger" label={tr('settings.copy.6')} onPress={() => setLogoutConfirm(true)} testID="settings-logout-block" />`) && settings.includes('<SettingsGroup testID="settings-group-session">') && phoneSwitch < phoneLogout);
-ck('S6 phone: shown even when 退出登录 is hidden (local workspace)', !settings.slice(settings.lastIndexOf('\n', phoneSwitch - 200), phoneSwitch).includes('canLogout ?'));
+ck('S5 phone: 切换账号 / 退出登录 are one bottom group, accent + danger rows', settings.includes(`<SettingsRow centered tone="accent" label={tr('accounts.switch')} onPress={() => setSwitcherOpen(true)} testID="settings-switch-account-block" />`) && settings.includes(`<SettingsRow centered tone="danger" label={tr('settings.copy.6')} onPress={() => requestExit('signOut')} testID="settings-logout-block" />`) && settings.includes('<SettingsGroup testID="settings-group-session">') && phoneSwitch < phoneLogout);
+ck('S6 phone: 切换账号 remains available in local workspace', !settings.slice(settings.lastIndexOf('\n', phoneSwitch - 200), phoneSwitch).includes('canLogout ?'));
+ck('S6b sign out and remove have separate callbacks and confirmations',
+  settings.includes("onSignOut: onSignOut ? () => requestExit('signOut') : undefined")
+  && settings.includes("onRemoveCurrent: canLogout ? () => requestExit('remove') : undefined")
+  && phone.includes('onPress={signOut} testID="settings-sign-out-row"')
+  && phone.includes('onPress={ctx.onRemoveCurrent} testID="settings-logout-row"')
+  && settings.includes("onPress={() => requestExit('remove')} testID=\"settings-logout-row\"")
+  && !settings.includes('onPress={onLogout}'));
+ck('S6c searching for sign out never offers account removal',
+  ['退出', '登出', 'logout', 'sign out'].every(q => !filterSettings(q).some(c => c.key === 'account' && c.rows.some(r => r.key === 'logout'))));
+ck('S6d both dialogs bind the active profile and display its nickname',
+  (settings.match(/exitRequest\.profileId === currentId/g) ?? []).length === 2
+  && (settings.match(/exitAccountLabel\(\)/g) ?? []).length === 2
+  && settings.includes('accountNicknameFor(currentId)'));
 // ── wide: 切换账号 → 退出账号 inside security group, before 移除当前账号 ──
 const wideSwitch = settings.indexOf('testID="settings-switch-account-row"');
 const wideSignOut = settings.indexOf('testID="settings-sign-out-row"');
@@ -51,7 +65,7 @@ ck('S13 移除 in the switcher goes through the existing confirm (local only)', 
 ck('S14 the current account is resolved for migrated sessions too (no profileId on cfg)', settings.includes('const currentId = sessionIdOf(cfg);') && storage.includes('cfg.profileId ?? (isTauriDesktop() ? undefined : LEGACY_SESSION_ID)'));
 // ── 退出登录 ──
 const logout = app.slice(app.indexOf('const removeActiveProfile = async'), app.indexOf('const finishLocalDataDeletion'));
-ck('S15 退出登录 removes only the current account', logout.includes('await removeHubProfile(cfg.profileId)') && logout.includes('await clearConfig()'));
+ck('S15 移除当前账号 removes only the current account', logout.includes('await removeHubProfile(cfg.profileId)') && logout.includes('await clearConfig()'));
 ck('S16 …then continues with the remaining account, or the login page when none is left', logout.includes('const next = await loadConfig();') && logout.includes("setScreen(next ? { name: 'agents' } : { name: 'login' });"));
 ck('S17 phone clearConfig removes the active account only (not every saved one)', /export const clearConfig = async[\s\S]*?const index = await mobileSessions\.loadIndex\(\);\s*if \(index\.active\) await removeHubProfile\(index\.active\);/.test(storage));
 

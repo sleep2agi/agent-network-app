@@ -35,7 +35,7 @@ registerTranslations({
   'accounts.signOut': ['退出账号', 'Sign out'],
   'accounts.signOutHint': ['退出当前登录，保留账号信息与本地数据', 'Sign out without deleting local account data'],
   'accounts.signOutConfirmTitle': ['退出当前账号？', 'Sign out of this account?'],
-  'accounts.signOutConfirmBody': ['退出后将返回登录页，不会删除该账号记录和本地数据；下次登录或切换时需重新验证。', 'You will return to the sign-in screen. This account and its local data stay on this device; sign in again next time to reconnect.'],
+  'accounts.signOutConfirmBody': ['退出后保留账号记录、备注和本地数据。下次使用时需重新登录。', 'Your account, label and local data stay on this device. Sign in again next time.'],
   'accounts.signOutLocalConfirmBody': ['退出后将返回登录页，本地工作区数据与配置会完整保留。', 'You will return to the sign-in screen. Your local workspace data and settings remain intact.'],
   'accounts.current': ['当前使用', 'Current'],
   'accounts.add': ['添加账号', 'Add account'],

@@ -168,12 +168,12 @@ for (const layout of ['desktop', 'phone']) {
       const serverRow = await text(page, 'settings-row-server');
       ck(`${tag}: 设置列表「服务器」行打码`, !!serverRow && serverRow.includes(MASKED) && !serverRow.includes(FULL_HOST), JSON.stringify(serverRow));
       if (OUT) await page.screenshot({ path: `${OUT}/${tag}-settings.png` });
-      // 退出确认框(正文「地址 · 用户名」)只在手机设置首页
+      // 从手机设置首页打开退出确认框，正文地址仍须打码
       const hasLogout = await visible('[data-testid="settings-logout-block"]');
       ck(`${tag}: 找到「退出登录」`, hasLogout);
       if (hasLogout) {
         await page.locator('[data-testid="settings-logout-block"]').first().click();
-        const dlg = await visible('[data-testid="settings-logout-confirm"]');
+        const dlg = await visible('[data-testid="settings-sign-out-confirm"]');
         ck(`${tag}: 退出确认框打开`, dlg);
         await shows('退出确认框');
         if (OUT) await page.screenshot({ path: `${OUT}/${tag}-settings-logout.png` });

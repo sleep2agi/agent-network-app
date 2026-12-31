@@ -19,6 +19,10 @@ function accounts({ theme, language }) {
   window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
     if (cmd === 'list_desktop_profiles') return JSON.stringify({ active_profile_id: 'office', profiles });
     if (cmd === 'load_active_desktop_profile') return JSON.stringify({ ...JSON.parse(await invoke(cmd, args)), ...profiles[0] });
+    if (cmd === 'sign_out_desktop_profile') {
+      window.accountActions.push([cmd, args.profileId]);
+      return null;
+    }
     if (['switch_desktop_profile', 'update_desktop_profile', 'remove_desktop_profile', 'plugin:webview|create_webview_window'].includes(cmd)) window.accountActions.push(cmd);
     return invoke(cmd, args);
   };
@@ -101,6 +105,35 @@ async function check(width, theme, language) {
     assert.equal(await input.inputValue(), '公司主网');
     await id('account-switch-nick-cancel').click();
     assert.equal(await label('office'), '公司主网');
+    if (phone) {
+      // A real switcher and compact settings page, with the native calls recorded by the isolated bridge.
+      await id('account-switch-close').click();
+      await id('mobile-tab-settings').click();
+      const bottom = id('settings-logout-block');
+      await bottom.click();
+      const dialog = id('settings-sign-out-dialog');
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(), /公司主网/);
+      assert.equal(await id('settings-logout-confirm').count(), 0);
+      await dialog.getByText(language === 'zh' ? '取消' : 'Cancel', { exact: true }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(await page.evaluate(() => window.accountActions), []);
+      await id('settings-row-account').click();
+      await id('settings-logout-row').click();
+      await id('settings-logout-confirm').waitFor();
+      assert.equal(await id('settings-sign-out-confirm').count(), 0);
+      const remove = id('settings-remove-current-dialog');
+      assert.match(await remove.innerText(), /公司主网/);
+      await remove.getByText(language === 'zh' ? '取消' : 'Cancel', { exact: true }).click();
+      await id('settings-logout-confirm').waitFor({ state: 'hidden' });
+      assert.deepEqual(await page.evaluate(() => window.accountActions), []);
+      await id('settings-sign-out-row').click();
+      await id('settings-sign-out-confirm').click();
+      await page.waitForFunction(() => window.accountActions.length > 0);
+      await id('settings-sign-out-row').waitFor({ state: 'hidden' });
+      assert.deepEqual(await page.evaluate(() => window.accountActions), [['sign_out_desktop_profile', 'office']]);
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('anet_account_nicknames_v1')).office), '公司主网');
+    }
     assert.deepEqual(errors, []);
     console.log('PASS', width, theme, language);
   } catch (e) {

@@ -91,9 +91,14 @@ const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').r
     && /const dialogOpen = !!removeTarget \|\| localDeleteVisible \|\| guideVisible \|\| logoutConfirm \|\| signOutConfirm \|\| switcherOpen \|\| !!sessions\.confirm \|\| !!editTarget \|\| !!sheetTarget \|\| !!menuFor;/.test(src));
   ck('子页顶栏左上有返回箭头', src.includes('testID="settings-back"') && src.includes('name="chevron-back"'));
   ck('列表行带 › 箭头', src.includes('name="chevron-forward" size={18}'));
-  ck('底部整宽「退出登录」要先确认', src.includes('testID="settings-logout-block"') && src.includes('onPress={() => setLogoutConfirm(true)}') && src.includes('<Modal visible={logoutConfirm}'));
-  // 「移除当前账号」只画在宽屏右栏(compact 时走 phoneSubPage,根本不进那一段);手机子页文件里没有它。
-  ck('手机账号子页不再重复「移除当前账号」(它的位置是底部退出登录)', src.includes("show('account', 'logout') && canLogout ?") && !readFileSync(new URL('./SettingsPhonePages.tsx', import.meta.url), 'utf8').includes("tr('settings.copy.22')"));
+  const phonePages = readFileSync(new URL('./SettingsPhonePages.tsx', import.meta.url), 'utf8');
+  ck('底部退出先确认并保留账号，移除另行确认',
+    src.includes(`onPress={() => requestExit('signOut')} testID="settings-logout-block"`)
+    && src.includes('<Modal visible={signOutConfirm}') && src.includes('<Modal visible={logoutConfirm}'));
+  ck('手机账号子页单列移除，设置首页不出现移除',
+    phonePages.includes(`show('account', 'logout') && ctx.onRemoveCurrent`)
+    && phonePages.includes(`label={tr('settings.copy.22')} onPress={ctx.onRemoveCurrent}`)
+    && !src.slice(src.indexOf('const phoneList = ('), src.indexOf('const listHeader = (')).includes("requestExit('remove')"));
   ck('宽屏仍画左栏 + 右栏标题;手机子页走 SettingsPhonePage', src.includes('{compact ? (subPage ? phoneHeader : listHeader) : sidebar}') && src.includes('<Text style={styles.paneTitle}>{settingsText(paneTitle)}</Text>') && src.includes('{compact ? (subPage ? phoneSubPage : phoneList) : ('));
   // #427 v2:列表行是设置积木(settingsRowMinHeight = max(48, ds(52))),右栏旧样式的行也用同一个下限。
   ck('行高下限 48', readFileSync(new URL('./settings-kit.tsx', import.meta.url), 'utf8').includes('export const settingsRowMinHeight = (): number => Math.max(48, ds(52));') && src.includes('minHeight: settingsRowMinHeight()') && /<SettingsRow\s+key=\{cat\.key\}/.test(src));

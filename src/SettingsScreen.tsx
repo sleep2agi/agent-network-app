@@ -59,7 +59,7 @@ import { describeAndroidUpdateRow } from './android-update-core';
 import { backupLocalHubData, deleteLocalHubData, LOCAL_HUB_PROFILE_ID, localHubStatus, openLocalHubLogs, restartLocalHub, stopLocalHub, type LocalHubResult } from './local-hub';
 import LocalTunnelCard from './LocalTunnelCard';
 import { openWorkspaceWindow } from './desktop-chat-menu';
-import { forgetAccountNickname } from './account-nicknames';
+import { accountNicknameFor, forgetAccountNickname } from './account-nicknames';
 import { loadNotifySettings, mutedAgents, notifyProfileKey, saveNotifySettings, subscribeNotifySettings, toggleAgentMuted, type NotifySettings } from './notify-settings';
 import { permissionOnUserAction, type PermissionStatus } from './mobile-notify-model';
 import { dndAccessGranted, mobileNotificationsSupported, notificationPermission, openAppNotificationSettings, openDndAccessSettings, requestNotificationPermission } from './mobile-notifications';
@@ -295,8 +295,18 @@ export default function SettingsScreen({
     else if (target === 'detail') closeDetail();
     else closePage();
   };
-  const [logoutConfirm, setLogoutConfirm] = useState(false);
-  const [signOutConfirm, setSignOutConfirm] = useState(false);
+  const canLogout = cfg.profileId !== LOCAL_HUB_PROFILE_ID;
+  // 手机 / 网页上迁移过来的账号在 cfg 上没有 profileId,列表里它的 id 是 legacy(storage.sessionIdOf)。
+  const currentId = sessionIdOf(cfg);
+  // 账号切换时旧确认失效，退出与移除不能共用同一个动作。
+  const [exitRequest, setExitRequest] = useState<{ profileId: string; action: 'signOut' | 'remove' } | null>(null);
+  useEffect(() => setExitRequest(null), [currentId]);
+  const requestExit = (action: 'signOut' | 'remove') => {
+    if (currentId) setExitRequest({ profileId: currentId, action });
+  };
+  const signOutConfirm = exitRequest?.action === 'signOut' && exitRequest.profileId === currentId && !!onSignOut;
+  const logoutConfirm = exitRequest?.action === 'remove' && exitRequest.profileId === currentId && canLogout;
+  const exitAccountLabel = () => [accountNicknameFor(currentId), me.username ?? cfg.username, maskedHubHost(cfg.serverUrl)].filter(Boolean).join(' · ');
   // 切换账号面板(手机底部面板 / 宽屏对话框)。
   const [switcherOpen, setSwitcherOpen] = useState(false);
   // 每行账号的「复制」「编辑」(Vincent 2026-09-30「账号 支持一下复制 编辑」):编辑弹窗、手机的动作面板、「已复制」小条。
@@ -553,9 +563,6 @@ export default function SettingsScreen({
     if (key === 'appearance') return settingsText(THEME_PREFERENCE_LABEL[themeSnap.pref] ?? '');
     return '';
   };
-  const canLogout = cfg.profileId !== LOCAL_HUB_PROFILE_ID;
-  // 手机 / 网页上迁移过来的账号在 cfg 上没有 profileId,列表里它的 id 是 legacy(storage.sessionIdOf)。
-  const currentId = sessionIdOf(cfg);
   const pickProfile = (profile: Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName' | 'requiresReauth'>) => {
     if (profile.requiresReauth) return onReauthProfile(profile);
     if (profile.profileId !== currentId) void Promise.resolve(onSwitchProfile(profile.profileId)).catch(reportError);
@@ -726,7 +733,7 @@ export default function SettingsScreen({
       })()}
       <SettingsGroup testID="settings-group-session">
         <SettingsRow centered tone="accent" label={tr('accounts.switch')} onPress={() => setSwitcherOpen(true)} testID="settings-switch-account-block" />
-        {canLogout ? <SettingsRow centered tone="danger" label={tr('settings.copy.6')} onPress={() => setLogoutConfirm(true)} testID="settings-logout-block" /> : null}
+        {onSignOut ? <SettingsRow centered tone="danger" label={tr('settings.copy.6')} onPress={() => requestExit('signOut')} testID="settings-logout-block" /> : null}
       </SettingsGroup>
     </ScrollView>
   );
@@ -790,6 +797,8 @@ export default function SettingsScreen({
     onPickProfile: pickProfile,
     onOpenProfileWindow: profile => { void openWorkspaceWindow(profile, profiles).catch(reportError); },
     onRemoveProfile: profile => setRemoveTarget(profile),
+    onSignOut: onSignOut ? () => requestExit('signOut') : undefined,
+    onRemoveCurrent: canLogout ? () => requestExit('remove') : undefined,
     onProfileMore: openProfileMore,
     pointer,
     onAddAccount,
@@ -1147,7 +1156,7 @@ export default function SettingsScreen({
                     <SettingsRow label={tr('accounts.switch')} icon="swap-horizontal" subtitle={tr('accounts.switchHint')} value={profiles.length > 1 ? tr('accounts.dataDirValue', { n: profiles.length }) : undefined} onPress={() => setSwitcherOpen(true)} accessibilityLabel={tr('accounts.switch')} testID="settings-switch-account-row" />
                   ) : null}
                   {show('account', 'signOut') && onSignOut ? (
-                    <SettingsRow label={tr('accounts.signOut')} icon="log-out-outline" subtitle={tr('accounts.signOutHint')} tone="danger" onPress={() => setSignOutConfirm(true)} accessibilityLabel={tr('accounts.signOut')} testID="settings-sign-out-row" />
+                    <SettingsRow label={tr('accounts.signOut')} icon="log-out-outline" subtitle={tr('accounts.signOutHint')} tone="danger" onPress={() => requestExit('signOut')} accessibilityLabel={tr('accounts.signOut')} testID="settings-sign-out-row" />
                   ) : null}
                 </SettingsGroup>
               ) : null}
@@ -1166,7 +1175,7 @@ export default function SettingsScreen({
               {show('account', 'logout') && canLogout ? (
                 // 危险操作单独最后一组(和上面隔开),整行红字居中。
                 <View testID="settings-account-danger">
-                  <SettingsButton variant="destructive" label={tr('settings.copy.22')} onPress={onLogout} testID="settings-logout-row" />
+                  <SettingsButton variant="destructive" label={tr('settings.copy.22')} onPress={() => requestExit('remove')} testID="settings-logout-row" />
                   <SettingsGroup footer={tr('settings.copy.23')} />
                 </View>
               ) : null}
@@ -1657,36 +1666,38 @@ export default function SettingsScreen({
         </View>
         </ModalKeyboardAvoider>
       </Modal>
-      <Modal visible={logoutConfirm} transparent animationType="fade" onRequestClose={() => setLogoutConfirm(false)}>
+      <Modal visible={logoutConfirm} transparent animationType="fade" onRequestClose={() => setExitRequest(null)}>
         <View style={[styles.modalBackdrop, withBasePadding(dialogSafe, spacing.xl)]}>
-          <View style={styles.modalCard}>
+          <View style={styles.modalCard} testID="settings-remove-current-dialog">
             <Text style={styles.modalTitle}>{tr('settings.copy.86')}</Text>
-            <Text style={styles.modalBody}>{`${maskedHubHost(cfg.serverUrl)} · ${me.username ?? cfg.username ?? ''}`}{tr('settings.copy.87')}</Text>
+            <Text style={styles.modalBody}>{exitAccountLabel()}{tr('settings.copy.87')}</Text>
             <View style={styles.modalActions}>
-              <Pressable style={styles.modalButton} onPress={() => setLogoutConfirm(false)}><Text style={styles.rowValue}>{tr('settings.copy.7')}</Text></Pressable>
+              <Pressable style={styles.modalButton} onPress={() => setExitRequest(null)}><Text style={styles.rowValue}>{tr('accounts.cancel')}</Text></Pressable>
               <Pressable testID="settings-logout-confirm" style={[styles.modalButton, styles.modalDanger]} onPress={() => {
-                setLogoutConfirm(false);
+                if (!logoutConfirm) return;
+                setExitRequest(null);
                 clearAllChatProcessHistory();
                 void activateLocalIpcScope(null);
                 void Promise.resolve(onLogout()).catch(error => setProfileError(String(error)));
-              }}><Text style={styles.dangerText}>{tr('settings.copy.6')}</Text></Pressable>
+              }}><Text style={styles.dangerText}>{tr('settings.copy.81')}</Text></Pressable>
             </View>
           </View>
         </View>
       </Modal>
-      <Modal visible={signOutConfirm} transparent animationType="fade" onRequestClose={() => setSignOutConfirm(false)}>
+      <Modal visible={signOutConfirm} transparent animationType="fade" onRequestClose={() => setExitRequest(null)}>
         <View style={[styles.modalBackdrop, withBasePadding(dialogSafe, spacing.xl)]}>
           <View style={styles.modalCard} testID="settings-sign-out-dialog">
             <Text style={styles.modalTitle}>{tr('accounts.signOutConfirmTitle')}</Text>
             <Text style={styles.modalBody}>
               {cfg.profileId === LOCAL_HUB_PROFILE_ID
                 ? tr('accounts.signOutLocalConfirmBody')
-                : `${maskedHubHost(cfg.serverUrl)} · ${me.username ?? cfg.username ?? ''}\n${tr('accounts.signOutConfirmBody')}`}
+                : `${exitAccountLabel()}\n${tr('accounts.signOutConfirmBody')}`}
             </Text>
             <View style={styles.modalActions}>
-              <Pressable style={styles.modalButton} onPress={() => setSignOutConfirm(false)}><Text style={styles.rowValue}>{tr('accounts.cancel')}</Text></Pressable>
+              <Pressable style={styles.modalButton} onPress={() => setExitRequest(null)}><Text style={styles.rowValue}>{tr('accounts.cancel')}</Text></Pressable>
               <Pressable testID="settings-sign-out-confirm" style={[styles.modalButton, styles.modalDanger]} onPress={() => {
-                setSignOutConfirm(false);
+                if (!signOutConfirm) return;
+                setExitRequest(null);
                 clearAllChatProcessHistory();
                 void activateLocalIpcScope(null);
                 void Promise.resolve(onSignOut?.()).catch(error => setProfileError(String(error)));

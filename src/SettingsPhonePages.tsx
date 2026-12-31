@@ -88,6 +88,8 @@ export type PhonePagesCtx = {
   onPickProfile: (profile: HubProfile) => void;
   onOpenProfileWindow: (profile: HubProfile) => void;
   onRemoveProfile: (profile: HubProfile) => void;
+  onSignOut?: () => void;
+  onRemoveCurrent?: () => void;
   /** 账号行的 ⋯:鼠标 = 锚在 ⋯ 下的菜单,手指 = 底部动作面板(SettingsScreen 决定)。 */
   onProfileMore: (profile: HubProfile, anchor: any) => void;
   /** 鼠标 + 键盘(桌面窄窗口也会进到这一页):账号说明写「点一下」而不是「点 ⋯ 管理」。 */
@@ -176,6 +178,7 @@ function AccountPage({ ctx }: { ctx: PhonePagesCtx }) {
   useTranslation();
   const { cfg, profiles, show } = ctx;
   const devices = show('account', 'devices') && ctx.sessions.available;
+  const signOut = show('account', 'signOut') && ctx.onSignOut;
   const passwordRow = show('account', 'changePassword') && ctx.canChangePassword;
   const current = profiles.find(profile => profile.profileId === ctx.currentProfileId) ?? null;
   const others = profiles.filter(profile => profile.profileId !== ctx.currentProfileId);
@@ -227,7 +230,7 @@ function AccountPage({ ctx }: { ctx: PhonePagesCtx }) {
       )}
       {show('account', 'avatar') ? <UserAvatarEditor cfg={cfg} /> : null}
       {show('account', 'goals') ? <UserGoalOkrEditor cfg={cfg} networkId={ctx.me.networkId || cfg.networkId} /> : null}
-      {devices || passwordRow ? (
+      {devices || passwordRow || signOut ? (
         <SettingsGroup title={tr('accounts.groupSecurity')} testID="settings-account-security">
           {passwordRow ? (
             <SettingsRow
@@ -248,6 +251,9 @@ function AccountPage({ ctx }: { ctx: PhonePagesCtx }) {
               testID="settings-login-devices"
             />
           ) : null}
+          {signOut ? (
+            <SettingsRow label={tr('accounts.signOut')} icon="log-out-outline" subtitle={tr('accounts.signOutHint')} tone="danger" onPress={signOut} testID="settings-sign-out-row" />
+          ) : null}
         </SettingsGroup>
       ) : null}
       {show('account', 'profiles') && ctx.storageDiagnostics ? (
@@ -264,6 +270,11 @@ function AccountPage({ ctx }: { ctx: PhonePagesCtx }) {
         </SettingsGroup>
       ) : null}
       {show('account', 'storage') ? <HubStorageEntry cfg={ctx.cfg} placement="settings" /> : null}
+      {show('account', 'logout') && ctx.onRemoveCurrent ? (
+        <SettingsGroup footer={tr('settings.copy.23')} testID="settings-account-danger">
+          <SettingsRow centered tone="danger" label={tr('settings.copy.22')} onPress={ctx.onRemoveCurrent} testID="settings-logout-row" />
+        </SettingsGroup>
+      ) : null}
     </>
   );
 }
