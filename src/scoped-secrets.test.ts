@@ -36,6 +36,8 @@ const old=await manageSecrets(scope,async()=>({ok:false,error:'scoped_secrets_up
 check('old software is not simulated success',old.kind==='unsupported');
 const denied=await manageSecrets(scope,async()=>({ok:false,error:'secret_admin_required'}),new AbortController().signal);
 check('member denied visibly',denied.kind==='forbidden');
+const restricted=await manageSecrets(scope,async()=>({ok:false,error:'agent_access_restricted'}),new AbortController().signal);
+check('#7042 agent_access_restricted maps to forbidden directly in manageSecrets',restricted.kind==='forbidden');
 const pending=await manageSecrets(scope,async(args)=>args.action==='read'?{ok:true,request_id:id,daemon_node_id:scope.daemonId,node_id:scope.nodeId,status:'pending'}:{ok:true,request_id:id,status:'pending'},new AbortController().signal,undefined,{timeoutMs:15,pollMs:2});
 check('bounded pending is unconfirmed, not endless loading',pending.kind==='unconfirmed');
 globalThis.fetch=async()=>new Response(JSON.stringify({jsonrpc:'2.0',id:1,error:{code:-32602,message:'Invalid arguments for tool daemon_provider_snapshot: action enum'}}),{status:200,headers:{'Content-Type':'application/json'}});
@@ -61,12 +63,19 @@ for(const [error,expected] of [
   ['node_secrets_upgrade_required','unsupported'],
   ['scoped_secrets_upgrade_required','unsupported'],
   ['secret_admin_required','forbidden'],
+  ['agent_access_restricted','forbidden'],
 ] as const){
   globalThis.fetch=async()=>new Response(`event: message\r\nid: fixture-event\r\ndata: ${JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:JSON.stringify({ok:false,error})}]}})}\r\n\r\n`,
     {status:200,headers:{'Content-Type':'text/event-stream'}});
   const refusal=await scopedSecrets({serverUrl:'https://fixture.invalid',token:'TEST-ONLY-human',networkId:scope.networkId},ownScope,new AbortController().signal);
   check(`event-framed SSE preserves ${error}`,refusal.kind===expected);
 }
+globalThis.fetch=async()=>new Response(JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:JSON.stringify({ok:false,error:'agent_access_restricted'})}]}}),{status:200,headers:{'Content-Type':'application/json'}});
+const jsonRestricted=await scopedSecrets({serverUrl:'https://fixture.invalid',token:'TEST-ONLY-human',networkId:scope.networkId},ownScope,new AbortController().signal);
+check('#7042 JSON agent_access_restricted maps to forbidden (never unconfirmed)',jsonRestricted.kind==='forbidden');
+const putRestricted=await scopedSecrets({serverUrl:'https://fixture.invalid',token:'TEST-ONLY-human',networkId:scope.networkId},ownScope,new AbortController().signal,
+  {action:'put',key:'TEST_VENDOR_KEY',value:'TEST-ONLY-fixture',revision:0});
+check('#7042 put agent_access_restricted maps to forbidden (never unconfirmed)',putRestricted.kind==='forbidden');
 globalThis.fetch=async()=>new Response(JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:JSON.stringify({ok:false,error:'node_secrets_upgrade_required'})}]}}),{status:200});
 const jsonRefusal=await scopedSecrets({serverUrl:'https://fixture.invalid',token:'TEST-ONLY-human',networkId:scope.networkId},ownScope,new AbortController().signal);
 check('JSON old-node response keeps the explicit upgrade requirement',jsonRefusal.kind==='unsupported');

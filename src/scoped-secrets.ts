@@ -98,7 +98,7 @@ export async function manageSecrets(scope: SecretScope, rpc: Rpc, signal: AbortS
     : r?.error === 'invalid_secret_input' ? 'invalid'
     : r?.error === 'vault_key_missing' ? 'vault_key_missing'
     : ['vault_master_key_missing','vault_master_key_invalid','vault_decrypt_failed'].includes(r?.error) ? 'vault_unavailable'
-    : ['user_token_required','secret_admin_required','forbidden'].includes(r?.error) ? 'forbidden'
+    : ['user_token_required','secret_admin_required','agent_access_restricted','forbidden'].includes(r?.error) ? 'forbidden'
     : ['unsupported','scoped_secrets_upgrade_required','node_secrets_upgrade_required'].includes(r?.error) ? 'unsupported' : 'unconfirmed'});
   try {
     const request=await call({action:write?.action ?? 'list',id:scope.daemonId ?? scope.nodeId,network_id:scope.networkId,node_id:scope.nodeId,

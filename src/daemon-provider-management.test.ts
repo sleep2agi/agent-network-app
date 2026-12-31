@@ -97,6 +97,9 @@ await test('JSON and SSE envelope parsed; errors do not leak raw server text', (
 await test('unauthorized/unsupported are explicit with no network fallback', () => {
   assert.deepEqual(parseProviderRpc(401, ''), { kind: 'forbidden' });
   assert.deepEqual(parseProviderRpc(200, rpcBody({ ok: false, error: 'provider_admin_required' })), { kind: 'forbidden' });
+  const restrictedBody = rpcBody({ ok: false, error: 'agent_access_restricted' });
+  assert.deepEqual(parseProviderRpc(200, restrictedBody), { kind: 'forbidden' });
+  assert.deepEqual(parseProviderRpc(200, `event: message\r\nid: fixture-event\r\ndata: ${restrictedBody}\r\n\r\n`), { kind: 'forbidden' });
   assert.deepEqual(parseProviderRpc(200, JSON.stringify({ error: { message: 'Unknown tool daemon_provider_snapshot' } })), { kind: 'unsupported' });
   assert.deepEqual(parseProviderRpc(404, ''), { kind: 'unsupported' });
 });

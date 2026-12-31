@@ -103,7 +103,7 @@ export function parseProviderRpc(status: number, body: string): RpcResult {
     }
     const value = JSON.parse(envelope?.result?.content?.[0]?.text);
     if (!record(value)) return { kind: 'error' };
-    if (value.ok !== true) return { kind: ['user_token_required', 'provider_admin_required'].includes(value.error) ? 'forbidden' : 'error' };
+    if (value.ok !== true) return { kind: ['user_token_required', 'provider_admin_required', 'agent_access_restricted'].includes(value.error) ? 'forbidden' : 'error' };
     return { kind: 'payload', value };
   } catch { return { kind: 'error' }; }
 }

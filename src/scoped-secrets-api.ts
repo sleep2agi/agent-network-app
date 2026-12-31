@@ -39,7 +39,7 @@ export function scopedSecrets(
       // a compatibility failure, not an endlessly pending save.
       if(envelope.error?.code===-32602)return {ok:false,error:'unsupported'};
       const value=JSON.parse(envelope.result.content[0].text);
-      if(['secret_admin_required','user_token_required','scoped_secrets_upgrade_required','node_secrets_upgrade_required','invalid_secret_input','vault_key_missing','vault_master_key_missing','vault_master_key_invalid','vault_decrypt_failed'].includes(value.error))return {ok:false,error:value.error};
+      if(['secret_admin_required','user_token_required','agent_access_restricted','scoped_secrets_upgrade_required','node_secrets_upgrade_required','invalid_secret_input','vault_key_missing','vault_master_key_missing','vault_master_key_invalid','vault_decrypt_failed'].includes(value.error))return {ok:false,error:value.error};
     } catch {}
     return {ok:false,error:'unconfirmed'};
   },signal,write,options);
