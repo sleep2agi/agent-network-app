@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.830:",
+  "- **密钥访问提示（#7042 / #2584）**：当节点访问密钥被限制时，客户端会显示无权访问，不再误报为尚未确认。",
+  "- **Secret access (#7042 / #2584)**: When a node is denied access to a secret, the app now reports a permission denial instead of saying access is unconfirmed.",
+  "- **账号备注（#2582）**：可直接在账号切换器中编辑本地备注名。",
+  "- **Account nicknames (#2582)**: Edit a local nickname directly in the account switcher.",
+  "",
   "What's new in 0.2.829:",
   "- **Codex 切换失败提示（#7028）**：当节点拒绝更改模型或思考程度时，客户端会显示 Hub 返回的原因。提示会遮盖敏感内容，并截短过长的错误信息。",
   "- **Codex settings (#7028)**: If a node rejects a change to the model or reasoning effort, the app now shows the reason reported by the Hub, with sensitive details redacted and long messages shortened.",
@@ -3591,6 +3597,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.829": "2026-12-30T15:51:32Z",
   "0.2.828": "2026-12-30T07:25:27Z",
   "0.2.827": "2026-12-30T05:30:21Z",
   "0.2.826": "2026-12-29T14:18:17Z",
