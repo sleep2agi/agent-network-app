@@ -31,15 +31,15 @@ matching the canonical release, and the existing full release verifier. A fallba
 PR awaiting review remains waiting/red with its URL; review policy is unchanged.
 Mirror lag and fallback-only lag have separate messages. An APK digest mismatch
 fails immediately rather than retrying for 35 minutes. Evidence is
-uploaded even after timeout.
+uploaded even after timeout. Cross-repository creation policy can still require a
+human to create the PR from the generated branch.
 
 When an APK transfer breaks, the running job keeps the byte count and running
 hash in memory. It requests the remaining bytes after rechecking the channel
 versions. A matching HTTP 206 continues the hash. A full HTTP 200 starts over.
 Invalid ranges and HTTP 416 discard the partial state. A resumed read records
 `apkRead.resumes` in the evidence. The 35-minute budget and final full-file
-SHA-256 check apply across attempts. Rerunning a job always starts from zero. Cross-repository creation policy can still require a
-human to create the PR from the generated branch.
+SHA-256 check apply across attempts. Rerunning a job always starts from zero.
 
 Rollback: disable this workflow, then use the existing mirror and fallback manual
 dispatch entries. No published asset is deleted or overwritten by this controller.
