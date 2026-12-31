@@ -486,6 +486,19 @@ export default function NodeDetailScreen({
   // board #585 —— 提交启动后等节点上线(只看页面本来就在轮询的节点 / 会话状态,不另起轮询)。
   const [startWatch, setStartWatch] = useState<{ deadline: number; sawStarting: boolean } | null>(null);
   const [activeSection, setActiveSection] = useState<NodeSectionKey>(initialSection);
+  const pageScroll = useRef<ScrollView>(null);
+  const pageColumn = useRef<View>(null);
+  const revealPermission = useCallback((target: View, block: 'nearest' | 'start') => {
+    if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block, inline: 'nearest' });
+    } else if (pageColumn.current) {
+      const column = pageColumn.current;
+      target.measureLayout(column, (_, y) => {
+        if (pageColumn.current === column) pageScroll.current?.scrollTo({ y: Math.max(0, y - (block === 'nearest' ? 56 : 0)), animated: false });
+      });
+    }
+  }, []);
   // 「定时任务」分区标题上的「＋ 新建」:每按一次加一,NodeSchedulesSection 就地打开预填了这个节点的编辑器。
   const [scheduleCreateSeq, setScheduleCreateSeq] = useState(0);
   // Fold/unfold remounts this screen; keep the selected tab (概览/规则文件/技能/…)
@@ -959,8 +972,11 @@ export default function NodeDetailScreen({
   const skillsCapable = (s as Session & { skills_capable?: boolean }).skills_capable === true;
   const visibleSections = visibleNodeSections({ readOnly, hasRulesTarget: !!rulesTarget, skillsCapable, permissionsAllowed: canShowPermissionSection(node) });
   const section = resolveActiveSection(activeSection, visibleSections);
-  const sectionMeta = NODE_SECTIONS.filter(item => visibleSections.includes(item.key))
-    .map(item => item.key === 'schedules' ? { ...item, label: t('schedules.screen.title') } : item);
+  const sectionMeta = NODE_SECTIONS.filter(item => visibleSections.includes(item.key)).map(item => {
+    if (item.key === 'schedules') return { ...item, label: t('schedules.screen.title') };
+    if (item.key === 'permissions') return { ...item, label: t('nodePerm.title') };
+    return item;
+  });
   const needConfirm = leaveNeedsConfirm({ section, rulesDirty });
   confirmLeaveRef.current = needConfirm;
   // 要离开规则分区 / 这一页:有没保存的草稿就先弹确认,确认了才真的走。
@@ -2086,8 +2102,8 @@ export default function NodeDetailScreen({
     );
     if (section === 'permissions' && node) return (
       <View>
-        <SectionTitle title="权限" />
-        <NodePermissionSection cfg={effectiveCfg} node={node} compact={compact}
+        {!compact ? <SectionTitle title={t('nodePerm.title')} /> : null}
+        <NodePermissionSection cfg={effectiveCfg} node={node} compact={compact} onReveal={revealPermission}
           onChanged={mode => setNode(prev => prev ? { ...prev, permission_mode: mode } : prev)}
           onOwnerChanged={ownerUserId => setNode(prev => prev ? { ...prev, owner_user_id: ownerUserId } : prev)} />
       </View>
@@ -2151,7 +2167,7 @@ export default function NodeDetailScreen({
     // 日志区自己的 ScrollView 永远不滚、打开时也停不到最新一行。
     <View style={{ flexGrow: 1, width: '100%', maxWidth: nodePageColumnMaxWidth(section, filesTree),
       alignSelf: compact || section === 'files' || section === 'logs' ? 'flex-start' : 'center',
-      ...(section === 'logs' ? { flexBasis: 0, minHeight: 0 } : null) }} testID="node-page-content">
+      ...(section === 'logs' ? { flexBasis: 0, minHeight: 0 } : null) }} testID="node-page-content" ref={pageColumn}>
       {content}
     </View>
   );
@@ -2177,7 +2193,7 @@ export default function NodeDetailScreen({
             规则文件分区整页不滚(nodePageScrolls):工具条钉在上面,阅读区 / 编辑框自己滚 ——
             包在 ScrollView 里时手机上一滑就把「阅读/编辑」「保存」滚出屏幕(2026-09-26 小米折叠屏)。 */}
         {pageScrolls ? (
-          <ScrollView style={{ flex: 1 }} onLayout={e => setPaneWidth(e.nativeEvent.layout.width)}
+          <ScrollView ref={pageScroll} style={{ flex: 1 }} onLayout={e => setPaneWidth(e.nativeEvent.layout.width)}
             contentContainerStyle={compact
               ? { flexGrow: 1, paddingHorizontal: 16, paddingTop: 12, paddingBottom: spacing.xl * 2 }
               : { flexGrow: 1, padding: contentPadding, paddingBottom: spacing.xl * 2 }}>

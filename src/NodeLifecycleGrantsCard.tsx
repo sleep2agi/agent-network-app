@@ -25,21 +25,19 @@ function ScopeChip({ testID, text, on, disabled, onPress }: {
   return (
     <Pressable
       accessibilityRole="radio"
-      accessibilityState={{ selected: on, disabled: !!disabled }}
+      accessibilityState={{ checked: on, disabled: !!disabled }} aria-checked={on}
       disabled={disabled}
       testID={testID}
       onPress={onPress}
       style={{
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: radius.pill,
-        borderWidth: 1,
-        borderColor: on ? colors.accent : colors.border,
+        paddingHorizontal: 12, paddingVertical: 6, minHeight: 44, maxWidth: '100%',
+        flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.control,
         backgroundColor: on ? colors.tonalBg : 'transparent',
-        opacity: disabled ? 0.5 : 1,
+        opacity: disabled && !on ? 0.65 : 1,
       }}
     >
-      <Text style={{ color: on ? colors.accent : colors.text, fontSize: typeScale.small, fontWeight: on ? weight.strong : weight.regular }}>{text}</Text>
+      {on ? <Ionicons name="checkmark" size={15} color={colors.accent} /> : null}
+      <Text style={{ flexShrink: 1, minWidth: 0, color: on ? colors.accent : disabled ? colors.textMuted : colors.text, fontSize: typeScale.small, fontWeight: on ? weight.strong : weight.regular }}>{text}</Text>
     </Pressable>
   );
 }
@@ -51,6 +49,7 @@ export default function NodeLifecycleGrantsCard({
   nodes,
   healthSupported,
   refreshKey = 0,
+  revealPrompt,
   onSaved,
 }: {
   cfg: HubConfig;
@@ -59,6 +58,7 @@ export default function NodeLifecycleGrantsCard({
   nodes: readonly NodeChoice[];
   healthSupported: boolean;
   refreshKey?: number;
+  revealPrompt?: (target: View | null) => void;
   onSaved?: () => void;
 }) {
   const { t } = useTranslation();
@@ -158,9 +158,9 @@ export default function NodeLifecycleGrantsCard({
   return (
     <View style={{ backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md }} testID="node-lifecycle-grants-card">
       <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
-        <Ionicons name="git-network-outline" size={20} color={colors.accent} />
+        <Ionicons name="git-network-outline" size={18} color={colors.accent} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>{t('nodeGrants.lifecycleCard.title')}</Text>
+          <Text style={{ color: colors.text, fontSize: typeScale.title, lineHeight: 22, fontWeight: weight.strong }}>{t('nodeGrants.lifecycleCard.title')}</Text>
           <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{t('nodeGrants.lifecycleCard.hint')}</Text>
         </View>
       </View>
@@ -168,18 +168,18 @@ export default function NodeLifecycleGrantsCard({
       {grants === null ? (
         <ActivityIndicator size="small" color={colors.accent} testID="node-lifecycle-grants-loading" />
       ) : (
-        <>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
           {/* 授权范围选择（默认节点自身部门或全网） */}
-          <View style={{ gap: 6 }} testID="node-lifecycle-scope-picker">
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+          <View style={{ width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' }} testID="node-lifecycle-scope-picker">
+            <View style={{ maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('nodeGrants.lifecycleCard.scopeLabel')}</Text>
               {activeScopeMatch ? (
-                <Text style={{ color: colors.textSecondary, fontSize: typeScale.caption }}>
+                <Text style={{ flexShrink: 1, minWidth: 0, color: colors.textSecondary, fontSize: typeScale.caption }}>
                   {scopeLabel(activeScopeMatch, depts, nodes)}
                 </Text>
               ) : null}
             </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            <View style={{ maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 2, backgroundColor: colors.subtleFill, padding: 3, borderRadius: radius.control }} accessibilityRole="radiogroup" accessibilityLabel={t('nodeGrants.lifecycleCard.scopeLabel')}>
               {(['network', 'department', 'node'] as const).map(kind => (
                 <ScopeChip
                   key={kind}
@@ -192,7 +192,8 @@ export default function NodeLifecycleGrantsCard({
               ))}
             </View>
             {scope.scope_kind === 'department' && depts.length ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} testID="node-lifecycle-scope-depts">
+              <View style={{ maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 2 }} testID="node-lifecycle-scope-depts"
+                accessibilityRole="radiogroup" accessibilityLabel={t('nodeGrants.scope.pickDepartment')}>
                 {depts.map(d => (
                   <ScopeChip key={d.id} testID={`node-lifecycle-dept-${d.id}`} text={d.path} on={scope.scope_id === d.id} disabled={busy}
                     onPress={() => setScope({ scope_kind: 'department', scope_id: d.id })} />
@@ -200,8 +201,8 @@ export default function NodeLifecycleGrantsCard({
               </View>
             ) : null}
             {scope.scope_kind === 'node' && nodes.length ? (
-              <View style={{ gap: 6 }} testID="node-lifecycle-scope-nodes">
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              <View style={{ maxWidth: '100%', gap: 6 }} testID="node-lifecycle-scope-nodes">
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} accessibilityRole="radiogroup" accessibilityLabel={t('nodeGrants.scope.pickNode')}>
                   {nodes.map(n => (
                     <ScopeChip key={n.node_id} testID={`node-lifecycle-node-${n.node_id}`} text={n.alias || n.node_id} on={scope.scope_id === n.node_id} disabled={busy}
                       onPress={() => setScope({ scope_kind: 'node', scope_id: n.node_id })} />
@@ -221,7 +222,7 @@ export default function NodeLifecycleGrantsCard({
                 style={{
                   alignSelf: 'flex-start',
                   paddingHorizontal: spacing.md,
-                  paddingVertical: 5,
+                  minHeight: 44, justifyContent: 'center', paddingVertical: 5,
                   borderRadius: radius.control,
                   backgroundColor: colors.accent,
                   opacity: busy || !scopeComplete ? 0.45 : 1,
@@ -240,12 +241,10 @@ export default function NodeLifecycleGrantsCard({
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              gap: spacing.md,
-              padding: spacing.md,
-              borderRadius: radius.control,
-              borderWidth: 1,
+              flexBasis: 340, flexGrow: 1, flexShrink: 1, minWidth: 0, gap: spacing.md,
+              paddingTop: spacing.md, paddingBottom: spacing.xs,
+              borderTopWidth: 1,
               borderColor: createEnabled ? colors.accent + '66' : colors.border,
-              backgroundColor: createEnabled ? colors.tonalBg : colors.subtleFill,
             }}
           >
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -274,12 +273,10 @@ export default function NodeLifecycleGrantsCard({
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              gap: spacing.md,
-              padding: spacing.md,
-              borderRadius: radius.control,
-              borderWidth: 1,
+              flexBasis: 340, flexGrow: 1, flexShrink: 1, minWidth: 0, gap: spacing.md,
+              paddingTop: spacing.md, paddingBottom: spacing.xs,
+              borderTopWidth: 1,
               borderColor: deleteEnabled || confirmDeleteOpen ? colors.failed + '66' : colors.border,
-              backgroundColor: deleteEnabled || confirmDeleteOpen ? colors.failed + '10' : colors.subtleFill,
             }}
           >
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -312,9 +309,10 @@ export default function NodeLifecycleGrantsCard({
           {/* 明确的高风险确认步骤：未确认绝不提交 PUT */}
           {confirmDeleteOpen ? (
             <View
-              testID="node-delete-confirm-dialog"
+              testID="node-delete-confirm-dialog" ref={revealPrompt} tabIndex={-1} collapsable={false}
+              accessibilityLabel={t('nodeGrants.deleteConfirmTitle')}
               style={{
-                padding: spacing.md,
+                width: '100%', padding: spacing.md,
                 borderRadius: radius.control,
                 borderWidth: 1,
                 borderColor: colors.failed + '66',
@@ -331,13 +329,13 @@ export default function NodeLifecycleGrantsCard({
               <Text style={{ color: colors.text, fontSize: typeScale.small, lineHeight: 19 }}>
                 {t('nodeGrants.deleteConfirmBody')}
               </Text>
-              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: spacing.sm }}>
                 <Pressable
                   accessibilityRole="button"
                   testID="node-delete-confirm-cancel"
                   disabled={busy}
                   onPress={() => setConfirmDeleteOpen(false)}
-                  style={{ minHeight: 36, paddingHorizontal: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border, justifyContent: 'center' }}
+                  style={{ minHeight: 44, maxWidth: '100%', paddingHorizontal: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border, justifyContent: 'center' }}
                 >
                   <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }}>{t('nodeGrants.cancel')}</Text>
                 </Pressable>
@@ -346,7 +344,7 @@ export default function NodeLifecycleGrantsCard({
                   testID="node-delete-confirm-ok"
                   disabled={busy || !scopeComplete}
                   onPress={() => void confirmEnableDelete()}
-                  style={{ minHeight: 36, paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.failed, justifyContent: 'center', opacity: busy || !scopeComplete ? 0.45 : 1 }}
+                  style={{ minHeight: 44, maxWidth: '100%', paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.failed, justifyContent: 'center', opacity: busy || !scopeComplete ? 0.45 : 1 }}
                 >
                   <Text style={{ color: '#ffffff', fontSize: typeScale.small, fontWeight: weight.strong }}>
                     {t('nodeGrants.deleteConfirmOk')}
@@ -355,7 +353,7 @@ export default function NodeLifecycleGrantsCard({
               </View>
             </View>
           ) : null}
-        </>
+        </View>
       )}
 
       {busy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
