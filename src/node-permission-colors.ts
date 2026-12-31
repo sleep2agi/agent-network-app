@@ -21,6 +21,9 @@ function resolvePermissionColors() {
     riskBg: mixHex(base.card, failed, 0.08),
     // 关闭轨道和未选圆圈从当前文字与卡片取色，调低白点后仍有可见轮廓。
     switchTrackOff: mixHex(selection.textMuted, base.card, 0.19),
+    // 滑块有一半露在轨道外，统一用亮色。深色下加深轨道，避免滑块与卡片融在一起。
+    switchTrackOn: mode === 'dark' ? mixHex(accent, base.solidBrand, 0.55) : accent,
+    switchTrackRisk: mode === 'dark' ? base.failed : failed,
   };
 }
 

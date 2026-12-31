@@ -31,8 +31,11 @@ try {
       check('textMuted', 'tonalBg');
       check('onAccent', 'accent');
       check('accent', 'subtleFill', 3);
-      check('switchTrackOff', 'card', 3);
-      check('onSolid', 'switchTrackOff', 3);
+      for (const track of ['switchTrackOff', 'switchTrackOn', 'switchTrackRisk'] as const) {
+        check(track, 'card', 3);
+        check('onSolid', track, 3);
+      }
+      if (mode === 'dark') check('onSolid', 'card', 3);
       check('failed', 'riskBg');
       check('onAccent', 'failed');
     }

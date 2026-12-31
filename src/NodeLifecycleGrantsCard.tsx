@@ -103,6 +103,7 @@ export default function NodeLifecycleGrantsCard({
   const createEnabled = hasGrantCapability(grants, 'node_lifecycle');
   const deleteEnabled = hasGrantCapability(grants, 'node_delete');
   const scopeComplete = scope.scope_kind === 'network' || !!scope.scope_id;
+  const scopeDisabled = busy || !scopeComplete;
   const activeScopeMatch = grants?.find(g => g.capability === 'node_lifecycle' || g.capability === 'node_delete');
   const scopeDirty = (createEnabled || deleteEnabled) && !!activeScopeMatch
     && (activeScopeMatch.scope_kind !== scope.scope_kind || (scope.scope_kind !== 'network' && activeScopeMatch.scope_id !== scope.scope_id));
@@ -222,18 +223,17 @@ export default function NodeLifecycleGrantsCard({
               <Pressable
                 accessibilityRole="button"
                 testID="node-lifecycle-scope-apply"
-                disabled={busy || !scopeComplete}
+                disabled={scopeDisabled}
                 onPress={() => void applyScopeUpdate()}
                 style={{
                   alignSelf: 'flex-start',
                   paddingHorizontal: spacing.md,
                   minHeight: 44, justifyContent: 'center', paddingVertical: 5,
                   borderRadius: radius.control,
-                  backgroundColor: colors.accent,
-                  opacity: busy || !scopeComplete ? 0.45 : 1,
+                  backgroundColor: scopeDisabled ? colors.subtleFill : colors.accent,
                 }}
               >
-                <Text style={{ color: colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>
+                <Text style={{ color: scopeDisabled ? colors.textMuted : colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>
                   {t('nodeGrants.lifecycleCard.scopeApply')}
                 </Text>
               </Pressable>
@@ -266,10 +266,10 @@ export default function NodeLifecycleGrantsCard({
               value={createEnabled}
               disabled={busy || (!createEnabled && !scopeComplete)}
               onValueChange={onCreateToggle}
-              trackColor={{ false: colors.switchTrackOff, true: colors.accent }}
+              trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackOn }}
               ios_backgroundColor={colors.switchTrackOff}
-              thumbColor={createEnabled ? colors.onAccent : colors.onSolid}
-              {...({ activeThumbColor: colors.onAccent } as any)}
+              thumbColor={colors.onSolid}
+              {...({ activeThumbColor: colors.onSolid } as any)}
             />
           </View>
 
@@ -306,10 +306,10 @@ export default function NodeLifecycleGrantsCard({
               value={deleteEnabled}
               disabled={busy || (!deleteEnabled && !scopeComplete)}
               onValueChange={onDeleteToggle}
-              trackColor={{ false: colors.switchTrackOff, true: colors.failed }}
+              trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackRisk }}
               ios_backgroundColor={colors.switchTrackOff}
-              thumbColor={deleteEnabled ? colors.onAccent : colors.onSolid}
-              {...({ activeThumbColor: colors.onAccent } as any)}
+              thumbColor={colors.onSolid}
+              {...({ activeThumbColor: colors.onSolid } as any)}
             />
           </View>
 
@@ -349,11 +349,11 @@ export default function NodeLifecycleGrantsCard({
                 <Pressable
                   accessibilityRole="button"
                   testID="node-delete-confirm-ok"
-                  disabled={busy || !scopeComplete}
+                  disabled={scopeDisabled}
                   onPress={() => void confirmEnableDelete()}
-                  style={{ minHeight: 44, maxWidth: '100%', paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.failed, justifyContent: 'center', opacity: busy || !scopeComplete ? 0.45 : 1 }}
+                  style={{ minHeight: 44, maxWidth: '100%', paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: scopeDisabled ? colors.subtleFill : colors.failed, justifyContent: 'center' }}
                 >
-                  <Text style={{ color: colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>
+                  <Text style={{ color: scopeDisabled ? colors.textMuted : colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>
                     {t('nodeGrants.deleteConfirmOk')}
                   </Text>
                 </Pressable>

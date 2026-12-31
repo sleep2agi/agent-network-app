@@ -242,6 +242,7 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
     }
   }, [advancedOpen, layout, showInbox, onReveal]);
   const strict = isStrict(inbox);
+  const strictDisabled = busy || !senderEntries(inbox).length;
   const nodeWithOwner = ownerUserId === (node.owner_user_id ?? null) ? node : { ...node, owner_user_id: ownerUserId };
   const card = { backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md } as const;
 
@@ -445,12 +446,12 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
                 <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }} testID="node-inbox-allowlist-bypass">
                   {strict ? t('nodePerm.inbox.strictOn') : t('nodePerm.inbox.bypass')}
                 </Text>
-                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: strict, disabled: busy || !senderEntries(inbox).length }} aria-checked={strict}
-                  testID="node-inbox-allowlist-strict" disabled={busy || !senderEntries(inbox).length}
+                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: strict, disabled: strictDisabled }} aria-checked={strict}
+                  testID="node-inbox-allowlist-strict" disabled={strictDisabled}
                   onPress={() => void saveList('inbox', setStrict(inbox, !strict))}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: compact ? 44 : 28, opacity: senderEntries(inbox).length ? 1 : 0.5 }}>
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: compact ? 44 : 28 }}>
                   <Ionicons name={strict ? 'checkbox' : 'square-outline'} size={18} color={strict ? colors.accent : colors.textMuted} />
-                  <Text style={{ flex: 1, color: colors.text, fontSize: typeScale.small }}>{t('nodePerm.inbox.strict')}</Text>
+                  <Text style={{ flex: 1, color: strictDisabled ? colors.textMuted : colors.text, fontSize: typeScale.small }}>{t('nodePerm.inbox.strict')}</Text>
                 </Pressable>
                 {!senderEntries(inbox).length ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('nodePerm.inbox.strictNeedsList')}</Text> : null}
               </View>
@@ -612,6 +613,7 @@ function AllowlistEditor({ kind, title, hint, placeholder, list, label, busy, st
   const { t } = useTranslation();
   const [draft, setDraft] = useState('');
   const blocked = blockDraft?.(draft) ?? '';
+  const addDisabled = busy || !!blocked || !parseAllowlistInput(draft);
   const entries = senderEntries(list);
   const id = `node-${kind}-allowlist`;
   const add = async () => { if (await onSave(mergeDraft(list, draft))) setDraft(''); };
@@ -662,10 +664,10 @@ function AllowlistEditor({ kind, title, hint, placeholder, list, label, busy, st
         style={{ minHeight: 44, color: colors.text, fontSize: typeScale.small, borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 6 }} />
       {blocked ? <Text style={{ color: colors.failed, fontSize: typeScale.small }} testID={`${id}-always-error`}>{blocked}</Text> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-        <Pressable accessibilityRole="button" testID={`${id}-save`} disabled={busy || !!blocked || !parseAllowlistInput(draft)}
+        <Pressable accessibilityRole="button" testID={`${id}-save`} disabled={addDisabled}
           onPress={() => void add()}
-          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.accent, opacity: blocked || !parseAllowlistInput(draft) ? 0.5 : 1 }}>
-          <Text style={{ color: colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>{t('nodePerm.list.add')}</Text>
+          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: addDisabled ? colors.subtleFill : colors.accent }}>
+          <Text style={{ color: addDisabled ? colors.textMuted : colors.onAccent, fontSize: typeScale.small, fontWeight: weight.strong }}>{t('nodePerm.list.add')}</Text>
         </Pressable>
         {list?.length ? (
           <Pressable accessibilityRole="button" testID={`${id}-clear`} disabled={busy}
