@@ -66,6 +66,11 @@ function AccountIdentity({ profile, current, action, allProfiles, nicknames }: {
       <View style={[styles.avatar, { backgroundColor: fill }]}>
         {local ? <Ionicons name="desktop-outline" size={20} color={ink} />
           : <Text fixedSize style={[styles.avatarText, { color: ink }]}>{[...primary][0]?.toUpperCase()}</Text>}
+        {current && !profile.requiresReauth ? (
+          <View testID="account-switch-current" style={styles.checked}>
+            <Ionicons name="checkmark" size={13} color={colors.onAccent} />
+          </View>
+        ) : null}
       </View>
       <View style={styles.rowCopy}>
         <View style={styles.nameLine}>
@@ -78,7 +83,7 @@ function AccountIdentity({ profile, current, action, allProfiles, nicknames }: {
           <View style={styles.metaLine}>
             {hasDistinctNick ? (
               <Text dense style={styles.metaUser} numberOfLines={1} testID={`account-switch-username-${profile.profileId}`}>
-                {`${rawName} · `}
+                {`${rawName} ·`}
               </Text>
             ) : null}
             <Text dense style={styles.host} numberOfLines={1} ellipsizeMode="middle" testID={`account-switch-host-${profile.profileId}`}>
@@ -212,7 +217,8 @@ export default function AccountSwitcher({
     }
   }, [visible, dialog, kbdNavActive, managing, focusIdx, ordered, rowHeight, fit]);
   useEffect(() => {
-    if (!visible || !dialog) return;
+    // 在普通列表里也能直接改备注。编辑期间数字、方向键和回车只交给输入框。
+    if (!visible || !dialog || editingId !== null) return;
     const doc = (globalThis as { document?: { activeElement?: unknown; addEventListener?: (t: string, fn: (e: KeyboardEvent) => void, c?: boolean) => void; removeEventListener?: (t: string, fn: (e: KeyboardEvent) => void, c?: boolean) => void } }).document;
     if (!doc?.addEventListener) return;
     const testIdOf = (node: unknown): string | null => {
@@ -240,7 +246,7 @@ export default function AccountSwitcher({
     };
     doc.addEventListener('keydown', onKey, true);
     return () => doc.removeEventListener?.('keydown', onKey, true);
-  }, [visible, dialog, ordered, focusIdx, managing, active, close, onPick]);
+  }, [visible, dialog, editingId, ordered, focusIdx, managing, active, close, onPick]);
 
   const body = (
     <>
@@ -262,6 +268,7 @@ export default function AccountSwitcher({
         testID="account-switch-list"
         style={[styles.list, { maxHeight: fit * rowHeight }]}
         contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
         persistentScrollbar={ordered.length > fit}
         scrollEventThrottle={16}
         onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
@@ -277,59 +284,69 @@ export default function AccountSwitcher({
           const relogin = !managing && profile.requiresReauth ? (
             <Text dense style={styles.relogin} testID={`account-switch-reauth-${profile.profileId}`}>{t('accounts.relogin')}</Text>
           ) : null;
-          // 窄屏与大字号下，重登动作靠齐首行，给脱敏地址和端口留出完整的第二行。
-          const identity = <AccountIdentity profile={profile} current={current} action={compact && relogin} allProfiles={ordered} nicknames={nicknames} />;
+          // 有开窗列或行宽受限时，重登动作靠齐首行，给脱敏地址和端口留出完整的第二行。
+          const windowColumn = dialog && !!onOpenWindow;
+          const inlineRelogin = compact || windowColumn;
+          const identity = <AccountIdentity profile={profile} current={current} action={inlineRelogin && relogin} allProfiles={ordered} nicknames={nicknames} />;
           const kbdFocused = dialog && !managing && kbdNavActive && focusIdx === idx;
           const rowStyle = [styles.row, { minHeight: rowHeight }, current && styles.selected, kbdFocused && styles.kbdFocused];
-          if (managing) {
-            if (editingId === profile.profileId && removable(profile)) {
-              return (
-                <View key={profile.profileId} testID={rowId} style={[styles.rowWrap, { minHeight: rowHeight }, current && styles.selected]}>
-                  <View testID={`account-switch-nick-editor-${profile.profileId}`} style={styles.nickEditRow}>
-                    <View style={styles.nickInputWrap}>
-                      <TextInput
-                        testID="account-switch-nick-input"
-                        value={nickDraft}
-                        onChangeText={setNickDraft}
-                        maxLength={ACCOUNT_NICKNAME_MAX_LEN}
-                        placeholder={t('accounts.nicknamePlaceholder')}
-                        placeholderTextColor={colors.textMuted}
-                        accessibilityLabel={t('accounts.nicknameInputLabel')}
-                        autoFocus
-                        returnKeyType="done"
-                        onSubmitEditing={saveEditingNick}
-                        style={styles.nickInput}
-                      />
-                      <Text dense style={styles.host} numberOfLines={1} ellipsizeMode="middle">
-                        {`${profile.username || profile.displayName || '?'} @ ${disambiguatedMaskedHost(profile, ordered)}`}
-                      </Text>
-                    </View>
-                    <Pressable testID="account-switch-nick-save" accessibilityRole="button" accessibilityLabel={t('accounts.save')}
-                      onPress={saveEditingNick}
-                      style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-                      <Ionicons name="checkmark" color={colors.accent} size={22} />
-                    </Pressable>
-                    <Pressable testID="account-switch-nick-cancel" accessibilityRole="button" accessibilityLabel={t('accounts.cancel')}
-                      onPress={() => setEditingId(null)}
-                      style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-                      <Ionicons name="close" color={colors.textSecondary} size={20} />
-                    </Pressable>
+          if (editingId === profile.profileId && removable(profile)) {
+            return (
+              <View key={profile.profileId} testID={rowId} style={[styles.rowWrap, { minHeight: rowHeight }, current && styles.selected]}>
+                <View testID={`account-switch-nick-editor-${profile.profileId}`} style={styles.nickEditRow}>
+                  <View style={styles.nickInputWrap}>
+                    <TextInput
+                      testID="account-switch-nick-input"
+                      value={nickDraft}
+                      onChangeText={setNickDraft}
+                      maxLength={ACCOUNT_NICKNAME_MAX_LEN}
+                      placeholder={t('accounts.nicknamePlaceholder')}
+                      placeholderTextColor={colors.textMuted}
+                      accessibilityLabel={t('accounts.nicknameInputLabel')}
+                      autoFocus
+                      returnKeyType="done"
+                      onSubmitEditing={saveEditingNick}
+                      style={styles.nickInput}
+                    />
+                    <Text dense style={styles.host} numberOfLines={1} ellipsizeMode="middle">
+                      {`${profile.username || profile.displayName || '?'} @ ${disambiguatedMaskedHost(profile, ordered)}`}
+                    </Text>
                   </View>
+                  <Pressable testID="account-switch-nick-save" accessibilityRole="button" accessibilityLabel={t('accounts.save')}
+                    onPress={saveEditingNick}
+                    style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                    <Ionicons name="checkmark" color={colors.accent} size={22} />
+                  </Pressable>
+                  <Pressable testID="account-switch-nick-cancel" accessibilityRole="button" accessibilityLabel={t('accounts.cancel')}
+                    onPress={() => setEditingId(null)}
+                    style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                    <Ionicons name="close" color={colors.textSecondary} size={20} />
+                  </Pressable>
                 </View>
-              );
-            }
+              </View>
+            );
+          }
+          const editNickname = removable(profile) ? (
+            <Pressable testID={`account-switch-edit-nick-${profile.profileId}`} accessibilityRole="button"
+              ref={fullTextTitleRef(t('accounts.nicknameEditLabel', { name: label }))}
+              accessibilityLabel={t('accounts.nicknameEditLabel', { name: label })}
+              onPress={() => {
+                setKbdNavActive(false);
+                setOpenWinTipId(null);
+                setNickDraft(accountNicknameFor(profile.profileId, nicknames));
+                setEditingId(profile.profileId);
+              }}
+              style={({ pressed, hovered }: any) => [styles.nickButton, hovered && styles.hovered, pressed && styles.pressed]}>
+              {managing || compact
+                ? <Ionicons name="create-outline" color={colors.textSecondary} size={19} />
+                : <Text dense style={styles.nickButtonText}>{t('accounts.nicknameAction')}</Text>}
+            </Pressable>
+          ) : null;
+          if (managing) {
             return (
               <View key={profile.profileId} testID={rowId} style={rowStyle}>
                 {identity}
-                {removable(profile) ? (
-                  <Pressable testID={`account-switch-edit-nick-${profile.profileId}`} accessibilityRole="button"
-                    ref={fullTextTitleRef(t('accounts.nicknameEditLabel', { name: label }))}
-                    accessibilityLabel={t('accounts.nicknameEditLabel', { name: label })}
-                    onPress={() => { setEditingId(profile.profileId); setNickDraft(accountNicknameFor(profile.profileId, nicknames)); }}
-                    style={({ pressed, hovered }: any) => [styles.iconButton, hovered && styles.hovered, pressed && styles.pressed]}>
-                    <Ionicons name="create-outline" color={colors.textSecondary} size={19} />
-                  </Pressable>
-                ) : null}
+                {editNickname}
                 {onRemove && removable(profile) ? (
                   <Pressable testID={`account-switch-remove-${profile.profileId}`} accessibilityRole="button"
                     accessibilityLabel={t('accounts.removeLabel', { name: label })}
@@ -366,18 +383,14 @@ export default function AccountSwitcher({
                 style={({ pressed, hovered }: any) => [styles.rowMain, { minHeight: rowHeight }, hovered && !current && styles.hovered, pressed && styles.rowPressed]}
               >
                 {identity}
-                {!compact && relogin}
+                {!inlineRelogin && relogin}
                 {dialog && idx < 9 ? (
                   <View testID={`account-switch-kbd-${idx + 1}`} style={styles.kbdBadge}>
                     <Text fixedSize style={styles.kbdBadgeText}>{String(idx + 1)}</Text>
                   </View>
                 ) : null}
-                {current && !profile.requiresReauth ? (
-                  <View testID="account-switch-current" style={styles.checked}>
-                    <Ionicons name="checkmark" size={16} color={colors.onAccent} />
-                  </View>
-                ) : null}
               </Pressable>
+              {editNickname ?? (dialog && !compact ? <View pointerEvents="none" style={styles.nickButton} /> : null)}
               {showOpenWindow ? (
                 <>
                   <Pressable
@@ -400,14 +413,14 @@ export default function AccountSwitcher({
                     </View>
                   ) : null}
                 </>
-              ) : null}
+              ) : windowColumn && !compact ? <View pointerEvents="none" style={styles.openWinBtn} /> : null}
             </View>
           );
         })}
       </ScrollView>
       <View style={styles.footer}>
-        {managing ? (
-          <Text dense style={styles.note}>{onRemove ? t('accounts.removeHint') : t('accounts.nicknameHint')}</Text>
+        {managing || editingId !== null ? (
+          <Text dense style={styles.note}>{onRemove && editingId === null ? t('accounts.removeHint') : t('accounts.nicknameHint')}</Text>
         ) : (
           <Pressable testID="account-switch-add" accessibilityRole="button" accessibilityLabel={t('accounts.add')}
             onPress={() => { close(); onAdd(); }}
@@ -465,6 +478,8 @@ const makeStyles = () => StyleSheet.create({
   openWinBtn: { width: 44, height: 44, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginRight: 2 },
   openWinTooltip: { position: 'absolute', right: 48, paddingHorizontal: 8, paddingVertical: 4, borderRadius: radius.item, backgroundColor: colors.railTooltipBg, zIndex: 20 },
   openWinTooltipText: { color: colors.railTooltipText, fontSize: 12, fontWeight: '500', lineHeight: 16 },
+  nickButton: { minWidth: 44, minHeight: 44, paddingHorizontal: spacing.xs, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  nickButtonText: { color: colors.textSecondary, fontSize: 13, fontWeight: '500', lineHeight: 18 },
   nickEditRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingLeft: spacing.md, paddingRight: spacing.xs, paddingVertical: spacing.xs },
   nickInputWrap: { flex: 1, minWidth: 0, gap: 3 },
   nickInput: { height: 36, paddingHorizontal: spacing.sm, borderRadius: radius.item, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.inputBg, color: colors.text, fontSize: 14 },
@@ -478,12 +493,12 @@ const makeStyles = () => StyleSheet.create({
   nameLine: { flexDirection: 'row', gap: spacing.sm, alignItems: 'baseline' },
   rowTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '600' },
   alias: { fontSize: 13, fontWeight: '400', color: colors.textSecondary },
-  metaLine: { flexDirection: 'row', alignItems: 'center', minWidth: 0 },
+  metaLine: { flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: spacing.xs },
   metaUser: { color: colors.textSecondary, fontSize: 13, lineHeight: 17, flexShrink: 1, maxWidth: '48%' },
   host: { flex: 1, minWidth: 0, color: colors.textSecondary, fontSize: 13, lineHeight: 17 },
   avatar: { width: ds(40, 34), height: ds(40, 34), borderRadius: avatarRadius(ds(40)), alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: ds(17, 15), fontWeight: '600' },
-  checked: { width: 22, height: 22, marginRight: 11, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  checked: { position: 'absolute', bottom: -3, right: -3, width: 18, height: 18, borderWidth: 1.5, borderColor: colors.tonalBg, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   relogin: { marginRight: spacing.sm, color: colors.blocked, fontSize: 13, lineHeight: 18, fontWeight: '500' },
   footer: { minHeight: FOOTER_HEIGHT, justifyContent: 'center', paddingHorizontal: spacing.lg },
   add: { flexDirection: 'row', gap: spacing.xs, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control, backgroundColor: secondaryFill() },

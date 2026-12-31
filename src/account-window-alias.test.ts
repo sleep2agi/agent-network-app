@@ -195,6 +195,7 @@ function installMockLocalStorage() {
   const keys = [
     'accounts.openWindow',
     'accounts.openWindowLabel',
+    'accounts.nicknameAction',
     'accounts.nicknameEditLabel',
     'accounts.nicknamePlaceholder',
     'accounts.nicknameInputLabel',
