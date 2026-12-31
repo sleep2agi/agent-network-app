@@ -124,6 +124,7 @@ async function check(width, theme, language) {
       assert.equal(await id('settings-sign-out-confirm').count(), 0);
       const remove = id('settings-remove-current-dialog');
       assert.match(await remove.innerText(), /公司主网/);
+      assert.ok(!(await remove.innerText()).includes('\\n'), 'no raw escape before the removal warning');
       await remove.getByText(language === 'zh' ? '取消' : 'Cancel', { exact: true }).click();
       await id('settings-logout-confirm').waitFor({ state: 'hidden' });
       assert.deepEqual(await page.evaluate(() => window.accountActions), []);
