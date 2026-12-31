@@ -475,8 +475,12 @@ const HUB_NODE_CACHE_TTL_MS = 15_000;
 const MAX_HUB_NODE_CACHE_SCOPES = 24;
 const MAX_SESSION_CACHE_SCOPES = 24;
 
+// #7055 — only a GET begun before an acknowledged owner change needs reconciliation.
+let ownerWriteVersion = 0;
+
 interface CachedHubNodeEntry {
   node: HubNode;
+  ownerWriteVersion?: number;
   at: number;
   light: boolean;
 }
@@ -549,6 +553,7 @@ function rememberHubNodes(cfg: HubConfig, nodes: HubNode[] | undefined, opts?: {
     const keepFull = !isLight || (prevEntry !== undefined && !prevEntry.light && (now - prevEntry.at) <= HUB_NODE_CACHE_TTL_MS);
     const entry: CachedHubNodeEntry = {
       node: merged,
+      ownerWriteVersion: prevEntry?.node.node_id === nodeId ? prevEntry.ownerWriteVersion : undefined,
       at: isLight && keepFull && prevEntry ? prevEntry.at : now,
       light: !keepFull,
     };
@@ -966,7 +971,21 @@ const reuseNodesSnapshot = (cached: { nodes: HubNode[] }): { nodes: HubNode[] } 
 });
 
 export const fetchHubNodes = async (cfg: HubConfig, opts?: FetchHubNodesOptions): Promise<{ nodes: HubNode[] }> => {
-  const res = await get<{ nodes: HubNode[] }>(cfg, hubNodesPath(cfg, opts), { reuseParsed: reuseNodesSnapshot });
+  const startedAtVersion = ownerWriteVersion;
+  let res = await get<{ nodes: HubNode[] }>(cfg, hubNodesPath(cfg, opts), { reuseParsed: reuseNodesSnapshot });
+  // Keep overlapping list/detail requests from restoring an older owner. Avoid mutating
+  // the transport's ETag snapshot, and let every read started after the save win normally.
+  if (startedAtVersion !== ownerWriteVersion && Array.isArray(res?.nodes)) {
+    const scope = hubNodeCaches.get(hubNodeScopeKey(cfg));
+    if (scope) {
+      res = { ...res, nodes: res.nodes.map(node => {
+        const entry = scope.byId.get(node?.node_id);
+        return entry?.ownerWriteVersion && entry.ownerWriteVersion > startedAtVersion
+          ? { ...node, owner_user_id: entry.node.owner_user_id }
+          : node;
+      }) };
+    }
+  }
   const isSingle = Boolean(opts?.nodeId?.trim() || opts?.alias?.trim());
   rememberHubNodes(cfg, res?.nodes, { light: opts?.light === true && !isSingle });
   return res;
@@ -1464,6 +1483,13 @@ export const putNodeOwner = async (
     }
     const nextOwner = typeof body?.owner_user_id === 'string' && body.owner_user_id.trim() ? body.owner_user_id.trim() : null;
     const prevOwner = typeof body?.previous_owner_user_id === 'string' && body.previous_owner_user_id.trim() ? body.previous_owner_user_id.trim() : null;
+    // Mobile Chat Info reopens synchronously. Its first TTL read must see the PUT
+    // result even before the background refresh finishes. ID and alias share an entry.
+    const entry = hubNodeCaches.get(hubNodeScopeKey(cfg))?.byId.get(nodeId);
+    if (entry && (nextOwner !== null || body?.owner_user_id === null)) {
+      entry.node = { ...entry.node, owner_user_id: nextOwner };
+      entry.ownerWriteVersion = ++ownerWriteVersion;
+    }
     return { ok: true, owner_user_id: nextOwner, previous_owner_user_id: prevOwner };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

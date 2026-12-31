@@ -1,7 +1,7 @@
 // #7047 —— 节点「人类负责人（owner_user_id）」能力门控、成员过滤、PUT /api/nodes/:id/owner 与错误文案单测。
 // @ts-expect-error app tsconfig 不带 node 类型(其余读源码的 ck 测试同样处理);运行时由 bun 提供。
 import { readFileSync } from 'node:fs';
-import { NODE_OWNER_ASSIGN_CAPABILITY, putNodeOwner, type HubConfig } from './api';
+import { NODE_OWNER_ASSIGN_CAPABILITY, fetchHubNode, fetchHubNodes, putNodeOwner, type HubConfig } from './api';
 import { setLanguagePreference } from './i18n';
 import {
   NODE_OWNER_SEARCH_THRESHOLD,
@@ -97,6 +97,25 @@ ck('resolveCurrentOwnerDisplay 正确解析人类名称/头像、保留未知 ID
 const origFetch = globalThis.fetch;
 const cfg: HubConfig = { serverUrl: 'https://hub.example.test', token: 'utok_test', networkId: netId };
 try {
+  // Saving closes the mobile picker and immediately reopens Chat Info. Reproduce a
+  // list request started before that PUT as well as the first TTL read on return.
+  const otherNet = { ...cfg, networkId: 'other' };
+  const otherProfile = { ...cfg, profileId: 'other' };
+  const snapshot = (owner: string | null) => new Response(JSON.stringify({
+    nodes: [{ node_id: 'n_123', alias: 'planner', owner_user_id: owner }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  globalThis.fetch = (async () => snapshot('u_own')) as typeof fetch;
+  for (const c of [cfg, otherNet, otherProfile]) await fetchHubNode(c, { nodeId: 'n_123' });
+  let finishList!: (response: Response) => void;
+  let notify!: () => void;
+  const started = new Promise<void>(resolve => { notify = resolve; });
+  globalThis.fetch = (async () => new Promise<Response>(resolve => {
+    finishList = resolve;
+    notify();
+  })) as typeof fetch;
+  const lateList = fetchHubNodes(cfg, { light: true });
+  await started;
+
   let capturedUrl = '';
   let capturedMethod = '';
   let capturedBody = '';
@@ -123,6 +142,19 @@ try {
     && capturedBody === JSON.stringify({ owner_user_id: 'u_mem' }),
     { okRes, capturedUrl, capturedMethod, capturedBody });
 
+  const reopened = await fetchHubNode(cfg, { nodeId: 'n_123' });
+  const viaAlias = await fetchHubNode(cfg, { alias: 'planner' });
+  ck('手机保存后重开立即读到新负责人，别名索引一致',
+    reopened.fromCache && viaAlias.fromCache && reopened.node?.owner_user_id === 'u_mem'
+    && viaAlias.node?.owner_user_id === 'u_mem');
+  ck('同 ID 的其他网络和其他账号不受影响',
+    (await fetchHubNode(otherNet, { nodeId: 'n_123' })).node?.owner_user_id === 'u_own'
+    && (await fetchHubNode(otherProfile, { nodeId: 'n_123' })).node?.owner_user_id === 'u_own');
+  finishList(snapshot('u_own'));
+  ck('保存前出发的列表不能把新负责人改回旧值',
+    (await lateList).nodes[0]?.owner_user_id === 'u_mem'
+    && (await fetchHubNode(cfg, { nodeId: 'n_123' })).node?.owner_user_id === 'u_mem');
+
   // Clear owner (null)
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     capturedBody = String(init?.body ?? '');
@@ -137,6 +169,12 @@ try {
   const clearRes = await putNodeOwner(cfg, 'n_123', null);
   ck('putNodeOwner 支持清除负责人（owner_user_id: null）',
     clearRes.ok && clearRes.owner_user_id === null && capturedBody === JSON.stringify({ owner_user_id: null }));
+
+  ck('显式清除后重开不再看到旧负责人',
+    (await fetchHubNode(cfg, { alias: 'planner' })).node?.owner_user_id === null);
+  globalThis.fetch = (async () => snapshot('u_new')) as typeof fetch;
+  ck('后续正常刷新仍能看到其他管理员的更新',
+    (await fetchHubNode(cfg, { nodeId: 'n_123', force: true })).node?.owner_user_id === 'u_new');
 
   // Error responses
   for (const [status, code, zhSub, enSub] of [
@@ -156,6 +194,8 @@ try {
       !fail.ok && fail.status === status && fail.error === code && zhMsg.includes(zhSub) && enMsg.includes(enSub),
       { fail, zhMsg, enMsg });
   }
+  ck('写入失败不改缓存',
+    (await fetchHubNode(cfg, { nodeId: 'n_123' })).node?.owner_user_id === 'u_new');
 } finally {
   globalThis.fetch = origFetch;
 }
