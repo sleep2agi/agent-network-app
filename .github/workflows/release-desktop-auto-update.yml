@@ -649,6 +649,14 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.831:
+            - **环境密钥（#7044）**：没有编辑权限时，面板顶部会说明哪些节点主人或部门管理员可以编辑，并隐藏不可用的手动写入表单。
+            - **Environment secrets (#7044)**: If you cannot edit secrets, a notice at the top of the panel explains who can make changes. The manual entry form is hidden.
+            - **人类负责人（#7047）**：在支持此功能的 Hub 上，可从节点详情的「权限」区选择或清除负责人。同网络普通成员可选，只读成员不在列表中。
+            - **Human owner (#7047)**: On supported hubs, assign or clear a node’s owner in the Permissions section of its details. Regular members of the same network are eligible; read-only members are excluded.
+            - **macOS 打包（#7048）**：打包脚本使用 Tauri 的常规日志级别。
+            - **macOS packaging (#7048)**: The packaging script uses Tauri’s normal log level.
+
             What's new in 0.2.830:
             - **密钥访问提示（#7042 / #2584）**：当节点访问密钥被限制时，客户端会显示无权访问，不再误报为尚未确认。
             - **Secret access (#7042 / #2584)**: When a node is denied access to a secret, the app now reports a permission denial instead of saying access is unconfirmed.
@@ -2057,25 +2065,6 @@ jobs:
 
             What's new in 0.2.568:
             - 桌面聊天页的角落光晕重做：浅色模式先提亮再叠色，不再发脏；深色模式改用琥珀色，避免发绿；「OpenCode 原会话」那条不再把光切断。
-
-            What's new in 0.2.567:
-            - 深色模式下，节点「密钥」页等处原本几乎看不见的文字（加载提示、输入框标签）恢复清晰。
-            - 桌面聊天页加了角落光晕：左上角暖黄、右下角蓝，浅色和深色模式都有，不影响文字对比度。
-
-            What's new in 0.2.566:
-            - 复制节点（fork）默认不带对话历史、和源节点共用项目目录；选共用目录时会明确提示两个 agent 改同一目录会互相覆盖。新节点放不进源节点部门时会直接告诉你。
-
-            What's new in 0.2.565:
-            - 切换思考档位后，节点还没回报时显示「已下发，等待节点确认」，不再当成失败；60 分钟仍未回报会提示「无法确认」并提供「重新读取」。档位只对当前会话生效，节点重启后回到默认。
-
-            What's new in 0.2.564:
-            - 节点设置里的模型列表不会再一直停在「正在读取…」：拿不到目录时会直接说明原因；不是 OpenCode 的节点不再显示没用的「重新读取」按钮。
-
-            What's new in 0.2.563:
-            - 聊天页右侧新增边栏：最右边一排图标（任务 / 技能 / 文件 / 日志），点一下展开面板，再点收起；窗口够宽时面板占自己一列，不会盖住消息。
-
-            What's new in 0.2.562:
-            - 点了附件下载再切到别的会话，下载会在后台继续；回来能看到进度，或者「已保存到…」。下载中再点一次不会重复下载。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
