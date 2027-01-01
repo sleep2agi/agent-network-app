@@ -132,7 +132,7 @@ export function shortFingerprint(fp: string | null | undefined): string {
 }
 
 export function normalizePeerName(raw: string | null | undefined): string {
-  return String(raw ?? '').trim();
+  return String(raw ?? '').trim().toLowerCase();
 }
 
 export function isValidPeerName(raw: string | null | undefined): boolean {

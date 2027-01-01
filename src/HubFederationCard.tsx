@@ -158,6 +158,7 @@ function statusPalette(status: FederationPeerStatus): { fg: string; bg: string }
 }
 
 type ConfirmState = { peerId: string; action: 'revoke' | 'delete' } | null;
+type FormErrorState = { field?: 'code' | 'fingerprint' | 'peerName' | 'form'; message: string } | null;
 
 function QuickFillBanner({
   testID, text, subtext, fillTestID, dismissTestID, fillLabel, dismissLabel, onFill, onDismiss,
@@ -214,18 +215,21 @@ function HubFederationModal({
   const [wizardTab, setWizardTab] = useState<'invite' | 'accept'>('invite');
   const [invFingerprint, setInvFingerprint] = useState('');
   const [invPeerName, setInvPeerName] = useState('');
+  const [invError, setInvError] = useState<FormErrorState>(null);
   const [invBusy, setInvBusy] = useState(false);
   const [inviteOut, setInviteOut] = useState<FederationInviteResult | null>(null);
   const [savedProfiles, setSavedProfiles] = useState<HubProfile[]>([]);
   const [remoteDomainInput, setRemoteDomainInput] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupChipId, setLookupChipId] = useState<string | null>(null);
+  const [lookupErr, setLookupErr] = useState<string | null>(null);
   const [lookupVerified, setLookupVerified] = useState<{ hostLabel: string; hubId: string; fingerprint: string } | null>(null);
   const autoInvAliasRef = useRef('');
 
   const [accCode, setAccCode] = useState('');
   const [accFingerprint, setAccFingerprint] = useState('');
   const [accPeerName, setAccPeerName] = useState('');
+  const [accError, setAccError] = useState<FormErrorState>(null);
   const [bundleSourceHost, setBundleSourceHost] = useState<string | null>(null);
   const [accBusy, setAccBusy] = useState(false);
 
@@ -402,15 +406,17 @@ function HubFederationModal({
     if (lookupBusy) return;
     setBannerErr(null);
     setBannerOk(null);
+    setLookupErr(null);
     setLookupBusy(true);
     setLookupChipId(chipId ?? null);
     try {
       const res = await fetchRemoteHubIdentity(targetEndpoint, selfInfo?.hub_id);
       if (!res.ok) {
         setLookupVerified(null);
-        setBannerErr(lookupErrorText(res.code));
+        setLookupErr(lookupErrorText(res.code));
         return;
       }
+      setInvError(null);
       setInvFingerprint(res.data.fingerprint);
       if (res.data.suggestedAlias) {
         setInvPeerName(prev => {
@@ -432,6 +438,7 @@ function HubFederationModal({
     const parsed = parseFederationPairInput(raw);
     if (parsed.kind === 'bundle') {
       setBannerErr(null);
+      setAccError(null);
       setAccCode(parsed.code);
       setAccFingerprint(parsed.fingerprint);
       if (parsed.suggestedAlias) {
@@ -443,20 +450,27 @@ function HubFederationModal({
     setBundleSourceHost(null);
     setAccCode(raw);
     if (parsed.kind === 'invalid_bundle') {
-      setBannerErr(bundleErrorText(parsed.reason));
+      setAccError({ field: 'code', message: bundleErrorText(parsed.reason) });
+    } else {
+      setAccError(null);
     }
   };
 
   const handleGenerateInvite = async () => {
-    if (invBusy || !networkId) return;
+    if (invBusy) return;
     setBannerErr(null);
     setBannerOk(null);
+    setInvError(null);
+    if (!networkId) {
+      setInvError({ field: 'form', message: t('federation.val.networkRequired') });
+      return;
+    }
     const checked = validateInviteDraft({ peerFingerprint: invFingerprint, peerName: invPeerName });
     if (!checked.ok) {
       const key = checked.field === 'fingerprint'
         ? (checked.reason === 'required' ? 'federation.val.fingerprintRequired' : 'federation.val.fingerprintInvalid')
         : 'federation.val.peerNameInvalid';
-      setBannerErr(t(key));
+      setInvError({ field: checked.field, message: t(key) });
       return;
     }
     setInvBusy(true);
@@ -467,7 +481,7 @@ function HubFederationModal({
       });
       if (!res.ok) {
         if (res.code === 'disabled') setDisabled(true);
-        else setBannerErr(errorTextForCode(t, res.code, res.message));
+        else setInvError({ field: 'form', message: errorTextForCode(t, res.code, res.message) });
         return;
       }
       const now = Date.now();
@@ -492,12 +506,17 @@ function HubFederationModal({
   };
 
   const handleAcceptInvite = async () => {
-    if (accBusy || !networkId) return;
+    if (accBusy) return;
     setBannerErr(null);
     setBannerOk(null);
+    setAccError(null);
+    if (!networkId) {
+      setAccError({ field: 'form', message: t('federation.val.networkRequired') });
+      return;
+    }
     const parsedInput = parseFederationPairInput(accCode);
     if (parsedInput.kind === 'invalid_bundle') {
-      setBannerErr(bundleErrorText(parsedInput.reason));
+      setAccError({ field: 'code', message: bundleErrorText(parsedInput.reason) });
       return;
     }
     const effectiveCode = parsedInput.kind === 'bundle' ? parsedInput.code : accCode;
@@ -514,7 +533,7 @@ function HubFederationModal({
         : checked.field === 'fingerprint'
           ? (checked.reason === 'required' ? 'federation.val.fingerprintRequired' : 'federation.val.fingerprintInvalid')
           : (checked.reason === 'required' ? 'federation.val.peerNameRequired' : 'federation.val.peerNameInvalid');
-      setBannerErr(t(key));
+      setAccError({ field: checked.field, message: t(key) });
       return;
     }
     setAccBusy(true);
@@ -526,7 +545,7 @@ function HubFederationModal({
       });
       if (!res.ok) {
         if (res.code === 'disabled') setDisabled(true);
-        else setBannerErr(errorTextForCode(t, res.code, res.message));
+        else setAccError({ field: 'form', message: errorTextForCode(t, res.code, res.message) });
         return;
       }
       setAccCode(''); setAccFingerprint(''); setAccPeerName(''); setBundleSourceHost(null);
@@ -909,7 +928,7 @@ function HubFederationModal({
                       testID={`federation-tab-${tab}`}
                       accessibilityRole="tab"
                       accessibilityState={{ selected: active }}
-                      onPress={() => { setWizardTab(tab); setBannerErr(null); }}
+                      onPress={() => { setWizardTab(tab); setBannerErr(null); setInvError(null); setAccError(null); setLookupErr(null); }}
                       style={({ pressed }) => [
                         styles.tabChip,
                         active && styles.tabChipOn,
@@ -1004,6 +1023,12 @@ function HubFederationModal({
                         </Text>
                       </Pressable>
                     </View>
+                    {lookupErr ? (
+                      <View style={styles.errBox} testID="federation-lookup-error">
+                        <Ionicons name="alert-circle-outline" size={16} color={colors.failed} />
+                        <Text style={styles.errText}>{lookupErr}</Text>
+                      </View>
+                    ) : null}
                     {lookupVerified && normalizeFingerprint(invFingerprint) === lookupVerified.fingerprint ? (
                       <View style={styles.okBox} testID="federation-lookup-verified">
                         <Ionicons name="shield-checkmark-outline" size={16} color={colors.running} />
@@ -1022,13 +1047,16 @@ function HubFederationModal({
                     <TextInput
                       testID="federation-invite-fp-input"
                       value={invFingerprint}
-                      onChangeText={setInvFingerprint}
+                      onChangeText={v => { setInvFingerprint(v); setInvError(null); }}
                       placeholder={t('federation.remoteFingerprintPlaceholder')}
                       placeholderTextColor={colors.textMuted}
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={[styles.input, styles.monoInput]}
                     />
+                    {invError?.field === 'fingerprint' ? (
+                      <Text style={styles.fieldErrText} testID="federation-invite-field-error">{invError.message}</Text>
+                    ) : null}
                   </View>
 
                   <View style={styles.field}>
@@ -1036,14 +1064,25 @@ function HubFederationModal({
                     <TextInput
                       testID="federation-invite-alias-input"
                       value={invPeerName}
-                      onChangeText={setInvPeerName}
+                      onChangeText={v => { setInvPeerName(v); setInvError(null); }}
                       placeholder={t('federation.aliasPlaceholder')}
                       placeholderTextColor={colors.textMuted}
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={styles.input}
                     />
+                    <Text style={styles.hint}>{t('federation.aliasFormatHint')}</Text>
+                    {invError?.field === 'peerName' ? (
+                      <Text style={styles.fieldErrText} testID="federation-invite-field-error">{invError.message}</Text>
+                    ) : null}
                   </View>
+
+                  {invError ? (
+                    <View style={styles.errBox} testID="federation-invite-error">
+                      <Ionicons name="alert-circle-outline" size={16} color={colors.failed} />
+                      <Text style={styles.errText}>{invError.message}</Text>
+                    </View>
+                  ) : null}
 
                   <Pressable
                     testID="federation-generate-code-btn"
@@ -1162,6 +1201,9 @@ function HubFederationModal({
                       autoCorrect={false}
                       style={[styles.input, styles.monoInput]}
                     />
+                    {accError?.field === 'code' ? (
+                      <Text style={styles.fieldErrText} testID="federation-accept-field-error">{accError.message}</Text>
+                    ) : null}
                   </View>
 
                   {bundleSourceHost && isValidFingerprint(accFingerprint) ? (
@@ -1181,13 +1223,16 @@ function HubFederationModal({
                     <TextInput
                       testID="federation-accept-fp-input"
                       value={accFingerprint}
-                      onChangeText={setAccFingerprint}
+                      onChangeText={v => { setAccFingerprint(v); setAccError(null); }}
                       placeholder={t('federation.remoteFingerprintPlaceholder')}
                       placeholderTextColor={colors.textMuted}
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={[styles.input, styles.monoInput]}
                     />
+                    {accError?.field === 'fingerprint' ? (
+                      <Text style={styles.fieldErrText} testID="federation-accept-field-error">{accError.message}</Text>
+                    ) : null}
                   </View>
 
                   <View style={styles.field}>
@@ -1195,14 +1240,25 @@ function HubFederationModal({
                     <TextInput
                       testID="federation-accept-alias-input"
                       value={accPeerName}
-                      onChangeText={setAccPeerName}
+                      onChangeText={v => { setAccPeerName(v); setAccError(null); }}
                       placeholder={t('federation.aliasPlaceholder')}
                       placeholderTextColor={colors.textMuted}
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={styles.input}
                     />
+                    <Text style={styles.hint}>{t('federation.aliasFormatHint')}</Text>
+                    {accError?.field === 'peerName' ? (
+                      <Text style={styles.fieldErrText} testID="federation-accept-field-error">{accError.message}</Text>
+                    ) : null}
                   </View>
+
+                  {accError ? (
+                    <View style={styles.errBox} testID="federation-accept-error">
+                      <Ionicons name="alert-circle-outline" size={16} color={colors.failed} />
+                      <Text style={styles.errText}>{accError.message}</Text>
+                    </View>
+                  ) : null}
 
                   <Pressable
                     testID="federation-join-btn"
@@ -1645,6 +1701,7 @@ const makeStyles = () => StyleSheet.create({
     backgroundColor: mixHex(colors.card, colors.failed, 0.12),
   },
   errText: { flex: 1, color: colors.failed, fontSize: typeScale.caption, fontWeight: weight.strong, lineHeight: 18 },
+  fieldErrText: { color: colors.failed, fontSize: typeScale.caption, fontWeight: weight.medium, lineHeight: 16 },
   okBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',

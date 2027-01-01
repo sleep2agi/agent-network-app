@@ -28,6 +28,7 @@ import {
   isValidPeerName,
   loadFederationPairingState,
   normalizeFingerprint,
+  normalizePeerName,
   normalizeRemoteHubBaseUrl,
   parseFederationPairInput,
   peerRouteSets,
@@ -87,31 +88,39 @@ ck('fingerprint: short / long / non-hex rejected',
   !isValidFingerprint('a'.repeat(63)) && !isValidFingerprint('a'.repeat(65)) && !isValidFingerprint('g'.repeat(64)));
 ck('shortFingerprint formats 64-hex cleanly', shortFingerprint(FP_B) === '01234567…89abcdef');
 
-ck('peer_name: valid lowercase slugs pass',
-  isValidPeerName('partner') && isValidPeerName('hub-2_prod') && isValidPeerName('a'));
-ck('peer_name: dots, uppercase, leading punctuation, >48 chars rejected',
+ck('peer_name: valid slugs pass and uppercase auto-lowercases (#7070)',
+  isValidPeerName('partner')
+  && isValidPeerName('hub-2_prod')
+  && isValidPeerName('a')
+  && isValidPeerName('ANet')
+  && isValidPeerName(' Partner ')
+  && normalizePeerName(' ANet ') === 'anet');
+ck('peer_name: dots, spaces, CJK, leading punctuation, >48 chars rejected',
   !isValidPeerName('partner.hub')
-  && !isValidPeerName('Partner')
+  && !isValidPeerName('bad alias')
+  && !isValidPeerName('中文别名')
   && !isValidPeerName('-partner')
   && !isValidPeerName('_partner')
   && !isValidPeerName('a'.repeat(49))
   && !isValidPeerName(''));
 
-ck('validateInviteDraft accepts valid fp + optional alias', (() => {
+ck('validateInviteDraft accepts valid fp + optional alias (auto-lowercasing ANet -> anet)', (() => {
   const ok1 = validateInviteDraft({ peerFingerprint: FP_B.toUpperCase() });
-  const ok2 = validateInviteDraft({ peerFingerprint: FP_B, peerName: 'partner' });
+  const ok2 = validateInviteDraft({ peerFingerprint: FP_B, peerName: ' ANet ' });
   const badFp = validateInviteDraft({ peerFingerprint: '123' });
-  const badAlias = validateInviteDraft({ peerFingerprint: FP_B, peerName: 'bad.alias' });
-  return ok1.ok && !ok1.peerName && ok2.ok && ok2.peerName === 'partner'
+  const badAlias = validateInviteDraft({ peerFingerprint: FP_B, peerName: '中文别名' });
+  const badSpace = validateInviteDraft({ peerFingerprint: FP_B, peerName: 'bad alias' });
+  return ok1.ok && !ok1.peerName && ok2.ok && ok2.peerName === 'anet'
     && !badFp.ok && badFp.field === 'fingerprint'
-    && !badAlias.ok && badAlias.field === 'peerName';
+    && !badAlias.ok && badAlias.field === 'peerName'
+    && !badSpace.ok && badSpace.field === 'peerName';
 })());
 
-ck('validateAcceptDraft validates code, fingerprint, and peerName', (() => {
-  const ok = validateAcceptDraft({ code: '  CODE123  ', fingerprint: FP_A.toUpperCase(), peerName: 'partner' });
+ck('validateAcceptDraft validates code, fingerprint, and auto-lowercased peerName', (() => {
+  const ok = validateAcceptDraft({ code: '  CODE123  ', fingerprint: FP_A.toUpperCase(), peerName: 'ANet' });
   const noCode = validateAcceptDraft({ code: '', fingerprint: FP_A, peerName: 'partner' });
   const noAlias = validateAcceptDraft({ code: 'CODE123', fingerprint: FP_A, peerName: '' });
-  return ok.ok && ok.code === 'CODE123' && ok.fingerprint === FP_A && ok.peerName === 'partner'
+  return ok.ok && ok.code === 'CODE123' && ok.fingerprint === FP_A && ok.peerName === 'anet'
     && !noCode.ok && noCode.field === 'code'
     && !noAlias.ok && noAlias.field === 'peerName';
 })());
@@ -264,16 +273,16 @@ function makeMockFetch(responder: (req: RecordedReq) => { status: number; body: 
     status: 200,
     body: { code: 'INVITE-CODE-1', fingerprint: FP_A, expires_at: 1800000000 },
   }));
-  const res = await createFederationInvite(CFG, 'net_1', { peerFingerprint: FP_B.toUpperCase(), peerName: 'partner' }, { fetchImpl: mock.fetchImpl });
+  const res = await createFederationInvite(CFG, 'net_1', { peerFingerprint: FP_B.toUpperCase(), peerName: 'ANet' }, { fetchImpl: mock.fetchImpl });
   const body = mock.calls[0].body as Record<string, unknown>;
-  ck('POST /api/federation/invites sends normalized fingerprint + optional peer_name',
+  ck('POST /api/federation/invites sends normalized fingerprint + lowercased peer_name',
     res.ok
     && res.data.code === 'INVITE-CODE-1'
     && mock.calls[0].method === 'POST'
     && mock.calls[0].url === 'https://hub-a.example.com/api/federation/invites'
     && body.network_id === 'net_1'
     && body.peer_fingerprint === FP_B
-    && body.peer_name === 'partner');
+    && body.peer_name === 'anet');
 }
 
 // 6e. POST /api/federation/peers/accept
@@ -724,6 +733,38 @@ ck('HubFederationCard wires saved remote Hub chips, domain lookup input, and wel
   && fedCard.includes('federation-lookup-verified')
   && fedCard.includes('filterSavedRemoteHubs(')
   && fedCard.includes('fetchRemoteHubIdentity('));
+
+// 15. #7070 — Inline form errors near submit buttons, non-silent !networkId handling, and alias hint copy
+setLanguagePreference('zh');
+const zhNetReq = t('federation.val.networkRequired');
+const zhAliasHint = t('federation.aliasFormatHint');
+setLanguagePreference('en');
+const enNetReq = t('federation.val.networkRequired');
+const enAliasHint = t('federation.aliasFormatHint');
+setLanguagePreference('zh');
+ck('i18n renders bilingual #7070 networkRequired and aliasFormatHint copy',
+  zhNetReq.includes('网络')
+  && zhAliasHint.includes('小写')
+  && enNetReq.length > 0
+  && enAliasHint.length > 0
+  && !/\p{Script=Han}/u.test(enNetReq)
+  && !/\p{Script=Han}/u.test(enAliasHint));
+
+{
+  const invErrIdx = fedCard.indexOf('testID="federation-invite-error"');
+  const invBtnIdx = fedCard.indexOf('testID="federation-generate-code-btn"');
+  const accErrIdx = fedCard.indexOf('testID="federation-accept-error"');
+  const accBtnIdx = fedCard.indexOf('testID="federation-join-btn"');
+  ck('HubFederationCard renders inline errors above submit buttons, field errors, alias hint, and never silently returns on !networkId',
+    !fedCard.includes('if (invBusy || !networkId) return;')
+    && !fedCard.includes('if (accBusy || !networkId) return;')
+    && fedCard.includes("t('federation.val.networkRequired')")
+    && fedCard.includes("t('federation.aliasFormatHint')")
+    && fedCard.includes('testID="federation-invite-field-error"')
+    && fedCard.includes('testID="federation-accept-field-error"')
+    && invErrIdx > 0 && invBtnIdx > invErrIdx
+    && accErrIdx > 0 && accBtnIdx > accErrIdx);
+}
 
 console.log(`\n${pass}/${total} passed`);
 if (pass !== total) process.exit(1);
