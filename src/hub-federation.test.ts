@@ -23,7 +23,9 @@ import {
   findCrossHubCopiedFingerprint,
   findCrossHubPendingInvite,
   findOwnPendingInvite,
+  formatRemoteLookupTarget,
   isAllowedFederationToken,
+  isFormLevelFederationError,
   isValidFingerprint,
   isValidPeerName,
   loadFederationPairingState,
@@ -713,16 +715,17 @@ ck('HubFederationCard wires 1-copy bundle, collapsible identity bar, and cross-H
 // 14. #7069 PR2 — Bilingual i18n & UI source contracts
 setLanguagePreference('zh');
 const zhLookup = t('federation.fetchFingerprintAction');
-const zhSelfErr = t('federation.lookupErr.selfHub');
+const zhSelfErr = t('federation.lookupErr.selfHub', { target: 'a.h****.sh' });
 setLanguagePreference('en');
 const enLookup = t('federation.fetchFingerprintAction');
-const enSelfErr = t('federation.lookupErr.selfHub');
+const enSelfErr = t('federation.lookupErr.selfHub', { target: 'a.h****.sh' });
 setLanguagePreference('zh');
 ck('i18n renders bilingual PR2 remote Hub lookup copy',
   zhLookup.includes('指纹')
   && zhSelfErr.includes('本机')
+  && zhSelfErr.includes('a.h****.sh')
   && enLookup.length > 0
-  && enSelfErr.length > 0
+  && enSelfErr.includes('a.h****.sh')
   && !/\p{Script=Han}/u.test(enLookup)
   && !/\p{Script=Han}/u.test(enSelfErr));
 
@@ -764,6 +767,57 @@ ck('i18n renders bilingual #7070 networkRequired and aliasFormatHint copy',
     && fedCard.includes('testID="federation-accept-field-error"')
     && invErrIdx > 0 && invBtnIdx > invErrIdx
     && accErrIdx > 0 && accBtnIdx > accErrIdx);
+}
+
+// 16. #7071 — Saved Hub chip immediate domain backfill, timeout distinction, touch target, and deduplicated errors
+{
+  const slowFetch = ((_u: RequestInfo | URL, init?: RequestInit) => new Promise((_res, rej) => {
+    init?.signal?.addEventListener('abort', () => {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      rej(e);
+    }, { once: true });
+  })) as unknown as typeof fetch;
+  const resTimeout = await fetchRemoteHubIdentity('slow.example.com', 'hub_self_a', { fetchImpl: slowFetch, timeoutMs: 25 });
+  ck('fetchRemoteHubIdentity maps aborted timeout to code=timeout with maskedHost',
+    !resTimeout.ok && resTimeout.code === 'timeout' && (resTimeout.maskedHost ?? '').includes('****'));
+
+  ck('formatRemoteLookupTarget formats masked host with optional displayName cleanly',
+    formatRemoteLookupTarget('https://adev.hub.anet.sh', 'ANet迭代').includes('ANet迭代')
+    && formatRemoteLookupTarget('https://adev.hub.anet.sh', 'ANet迭代').includes('****')
+    && !formatRemoteLookupTarget('https://adev.hub.anet.sh').includes('adev.hub.anet.sh'));
+
+  ck('isFormLevelFederationError separates form-level errors from field-level errors (no duplicate display)',
+    isFormLevelFederationError({ field: 'form', message: 'net err' }) === true
+    && isFormLevelFederationError({ field: 'fingerprint', message: 'fp required' }) === false
+    && isFormLevelFederationError({ field: 'peerName', message: 'bad alias' }) === false
+    && isFormLevelFederationError({ field: 'code', message: 'code required' }) === false
+    && isFormLevelFederationError(null) === false);
+
+  setLanguagePreference('zh');
+  const zhFetching = t('federation.lookupFetchingTarget', { target: 'a.h****.sh' });
+  const zhTimeout = t('federation.lookupErr.timeout', { target: 'a.h****.sh' });
+  setLanguagePreference('en');
+  const enFetching = t('federation.lookupFetchingTarget', { target: 'a.h****.sh' });
+  const enTimeout = t('federation.lookupErr.timeout', { target: 'a.h****.sh' });
+  setLanguagePreference('zh');
+  ck('i18n renders bilingual #7071 target fetching and timeout error copy',
+    zhFetching.includes('a.h****.sh')
+    && zhTimeout.includes('a.h****.sh')
+    && enFetching.includes('a.h****.sh')
+    && enTimeout.includes('a.h****.sh')
+    && !/\p{Script=Han}/u.test(enFetching)
+    && !/\p{Script=Han}/u.test(enTimeout));
+
+  ck('HubFederationCard backfills domain immediately on saved-Hub tap, dismisses keyboard, enlarges touch target, and deduplicates field vs form errors',
+    fedCard.includes('Keyboard.dismiss()')
+    && fedCard.includes('setRemoteDomainInput(item.host)')
+    && fedCard.includes('selectedSavedHubId')
+    && fedCard.includes('hitSlop={6}')
+    && fedCard.includes('minHeight: 40')
+    && fedCard.includes('testID="federation-lookup-loading"')
+    && fedCard.includes('isFormLevelFederationError(invError)')
+    && fedCard.includes('isFormLevelFederationError(accError)'));
 }
 
 console.log(`\n${pass}/${total} passed`);

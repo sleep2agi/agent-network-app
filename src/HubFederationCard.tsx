@@ -7,7 +7,7 @@
 // - Explicit node whitelist editor (inbound exposed_aliases + outbound allowed_senders).
 import './i18n-federation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
@@ -37,6 +37,8 @@ import {
   findCrossHubCopiedFingerprint,
   findCrossHubPendingInvite,
   findOwnPendingInvite,
+  formatRemoteLookupTarget,
+  isFormLevelFederationError,
   isValidFingerprint,
   loadFederationPairingState,
   normalizeExpiresAtMs,
@@ -220,8 +222,10 @@ function HubFederationModal({
   const [inviteOut, setInviteOut] = useState<FederationInviteResult | null>(null);
   const [savedProfiles, setSavedProfiles] = useState<HubProfile[]>([]);
   const [remoteDomainInput, setRemoteDomainInput] = useState('');
+  const [selectedSavedHubId, setSelectedSavedHubId] = useState<string | null>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupChipId, setLookupChipId] = useState<string | null>(null);
+  const [lookupLoadingTarget, setLookupLoadingTarget] = useState<string | null>(null);
   const [lookupErr, setLookupErr] = useState<string | null>(null);
   const [lookupVerified, setLookupVerified] = useState<{ hostLabel: string; hubId: string; fingerprint: string } | null>(null);
   const autoInvAliasRef = useRef('');
@@ -394,26 +398,30 @@ function HubFederationModal({
     return t('federation.val.bundleMalformed');
   };
 
-  const lookupErrorText = (code: RemoteHubLookupErrorCode): string => {
+  const lookupErrorText = (code: RemoteHubLookupErrorCode, target: string): string => {
     if (code === 'invalid_url') return t('federation.lookupErr.invalidUrl');
-    if (code === 'self_hub') return t('federation.lookupErr.selfHub');
-    if (code === 'disabled') return t('federation.lookupErr.disabled');
-    if (code === 'invalid_response') return t('federation.lookupErr.invalidResponse');
-    return t('federation.lookupErr.network');
+    if (code === 'self_hub') return t('federation.lookupErr.selfHub', { target });
+    if (code === 'disabled') return t('federation.lookupErr.disabled', { target });
+    if (code === 'invalid_response') return t('federation.lookupErr.invalidResponse', { target });
+    if (code === 'timeout') return t('federation.lookupErr.timeout', { target });
+    return t('federation.lookupErr.network', { target });
   };
 
-  const handleFetchRemoteFingerprint = async (targetEndpoint: string, chipId?: string) => {
+  const handleFetchRemoteFingerprint = async (targetEndpoint: string, chipId?: string, displayName?: string) => {
     if (lookupBusy) return;
+    Keyboard.dismiss();
+    const targetLabel = formatRemoteLookupTarget(targetEndpoint, displayName);
     setBannerErr(null);
     setBannerOk(null);
     setLookupErr(null);
     setLookupBusy(true);
     setLookupChipId(chipId ?? null);
+    setLookupLoadingTarget(targetLabel || null);
     try {
       const res = await fetchRemoteHubIdentity(targetEndpoint, selfInfo?.hub_id);
       if (!res.ok) {
         setLookupVerified(null);
-        setLookupErr(lookupErrorText(res.code));
+        setLookupErr(lookupErrorText(res.code, targetLabel || res.maskedHost || ''));
         return;
       }
       setInvError(null);
@@ -431,6 +439,7 @@ function HubFederationModal({
     } finally {
       setLookupBusy(false);
       setLookupChipId(null);
+      setLookupLoadingTarget(null);
     }
   };
 
@@ -976,19 +985,34 @@ function HubFederationModal({
                         <View style={styles.actionRow}>
                           {savedRemoteHubs.map(item => {
                             const chipBusy = lookupBusy && lookupChipId === item.profileId;
+                            const chipSelected = selectedSavedHubId === item.profileId;
                             return (
                               <Pressable
                                 key={item.profileId}
                                 testID={`federation-saved-hub-${item.profileId}`}
                                 accessibilityRole="button"
+                                accessibilityState={{ selected: chipSelected }}
+                                hitSlop={6}
                                 disabled={lookupBusy}
-                                onPress={() => { void handleFetchRemoteFingerprint(item.baseUrl, item.profileId); }}
-                                style={({ pressed }) => [styles.actionBtnAccent, (pressed || lookupBusy) && styles.pressed]}
+                                onPress={() => {
+                                  Keyboard.dismiss();
+                                  setSelectedSavedHubId(item.profileId);
+                                  setRemoteDomainInput(item.host);
+                                  void handleFetchRemoteFingerprint(item.baseUrl, item.profileId, item.displayName);
+                                }}
+                                style={({ pressed }) => [
+                                  styles.savedHubChip,
+                                  chipSelected && styles.savedHubChipSelected,
+                                  (pressed || lookupBusy) && styles.pressed,
+                                ]}
                               >
                                 {chipBusy
-                                  ? <ActivityIndicator size="small" color={colors.accent} />
-                                  : <Ionicons name="globe-outline" size={13} color={colors.accent} />}
-                                <Text style={styles.actionBtnAccentText} numberOfLines={1}>
+                                  ? <ActivityIndicator size="small" color={chipSelected ? colors.onSolid : colors.accent} />
+                                  : <Ionicons name="globe-outline" size={14} color={chipSelected ? colors.onSolid : colors.accent} />}
+                                <Text
+                                  style={[styles.savedHubChipText, chipSelected && styles.savedHubChipTextSelected]}
+                                  numberOfLines={1}
+                                >
                                   {item.displayName || item.maskedHost}
                                 </Text>
                               </Pressable>
@@ -1001,7 +1025,14 @@ function HubFederationModal({
                       <TextInput
                         testID="federation-remote-domain-input"
                         value={remoteDomainInput}
-                        onChangeText={setRemoteDomainInput}
+                        onChangeText={v => {
+                          setRemoteDomainInput(v);
+                          setLookupErr(null);
+                          if (selectedSavedHubId) {
+                            const sel = savedRemoteHubs.find(h => h.profileId === selectedSavedHubId);
+                            if (!sel || sel.host !== v.trim()) setSelectedSavedHubId(null);
+                          }
+                        }}
                         placeholder={t('federation.remoteDomainPlaceholder')}
                         placeholderTextColor={colors.textMuted}
                         autoCapitalize="none"
@@ -1011,8 +1042,14 @@ function HubFederationModal({
                       <Pressable
                         testID="federation-fetch-fp-btn"
                         accessibilityRole="button"
+                        hitSlop={6}
                         disabled={lookupBusy}
-                        onPress={() => { void handleFetchRemoteFingerprint(remoteDomainInput); }}
+                        onPress={() => {
+                          const sel = selectedSavedHubId
+                            ? savedRemoteHubs.find(h => h.profileId === selectedSavedHubId && h.host === remoteDomainInput.trim())
+                            : undefined;
+                          void handleFetchRemoteFingerprint(sel ? sel.baseUrl : remoteDomainInput, undefined, sel?.displayName);
+                        }}
                         style={({ pressed }) => [styles.lookupBtn, (pressed || lookupBusy) && styles.pressed]}
                       >
                         {lookupBusy && !lookupChipId
@@ -1023,6 +1060,14 @@ function HubFederationModal({
                         </Text>
                       </Pressable>
                     </View>
+                    {lookupBusy && lookupLoadingTarget ? (
+                      <View style={styles.lookupLoadingRow} testID="federation-lookup-loading">
+                        <ActivityIndicator size="small" color={colors.accent} />
+                        <Text style={styles.hint}>
+                          {t('federation.lookupFetchingTarget', { target: lookupLoadingTarget })}
+                        </Text>
+                      </View>
+                    ) : null}
                     {lookupErr ? (
                       <View style={styles.errBox} testID="federation-lookup-error">
                         <Ionicons name="alert-circle-outline" size={16} color={colors.failed} />
@@ -1077,7 +1122,7 @@ function HubFederationModal({
                     ) : null}
                   </View>
 
-                  {invError ? (
+                  {isFormLevelFederationError(invError) && invError ? (
                     <View style={styles.errBox} testID="federation-invite-error">
                       <Ionicons name="alert-circle-outline" size={16} color={colors.failed} />
                       <Text style={styles.errText}>{invError.message}</Text>
@@ -1253,7 +1298,7 @@ function HubFederationModal({
                     ) : null}
                   </View>
 
-                  {accError ? (
+                  {isFormLevelFederationError(accError) && accError ? (
                     <View style={styles.errBox} testID="federation-accept-error">
                       <Ionicons name="alert-circle-outline" size={16} color={colors.failed} />
                       <Text style={styles.errText}>{accError.message}</Text>
@@ -1505,6 +1550,21 @@ const makeStyles = () => StyleSheet.create({
     borderColor: colors.border,
   },
   lookupRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  lookupLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingTop: 2 },
+  savedHubChip: {
+    minHeight: 40,
+    paddingHorizontal: spacing.sm + 2,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    backgroundColor: colors.tonalBg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  savedHubChipSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
+  savedHubChipText: { color: colors.accent, fontSize: typeScale.caption, fontWeight: weight.strong },
+  savedHubChipTextSelected: { color: colors.onSolid },
   lookupBtn: {
     minHeight: 42,
     paddingHorizontal: spacing.sm,

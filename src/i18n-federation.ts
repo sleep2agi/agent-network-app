@@ -116,15 +116,17 @@ registerTranslations({
   'federation.remoteDomainPlaceholder': ['输入对方 Hub 域名（如 adev.hub.anet.sh）', 'Remote Hub domain (e.g. adev.hub.anet.sh)'],
   'federation.fetchFingerprintAction': ['获取指纹', 'Fetch'],
   'federation.fetchingFingerprint': ['拉取中…', 'Fetching…'],
+  'federation.lookupFetchingTarget': ['正在拉取 {target} 的指纹…', 'Fetching fingerprint from {target}…'],
   'federation.lookupVerifiedHint': [
     '已从 {host} 拉取对方身份（Hub ID：{hubId}），请核对下方 64 位指纹后生成连接码',
     'Fetched remote identity from {host} (Hub ID: {hubId}). Verify the 64-hex fingerprint below before generating a code.',
   ],
   'federation.lookupErr.invalidUrl': ['请输入有效的对方 Hub 域名或地址（如 adev.hub.anet.sh）', 'Enter a valid remote Hub domain or URL (e.g. adev.hub.anet.sh).'],
-  'federation.lookupErr.selfHub': ['目标正是当前本机 Hub，请选择或输入另一个外部 Hub', 'That address points to this same Hub. Choose or enter a different remote Hub.'],
-  'federation.lookupErr.disabled': ['对方 Hub 未开启跨 Hub 联邦或版本过旧（404/503）', 'Remote Hub has Cross-Hub Federation disabled or runs an older version (404/503).'],
-  'federation.lookupErr.invalidResponse': ['对方返回的联邦身份格式无效或指纹不合法，未修改当前表单', 'Remote Hub returned an invalid federation identity or fingerprint. Form values were kept.'],
-  'federation.lookupErr.network': ['无法连接对方 Hub（网络错误、超时或 TLS 异常），请检查域名后重试', 'Could not reach the remote Hub (network, timeout, or TLS error). Check the domain and retry.'],
+  'federation.lookupErr.selfHub': ['{target} 正是当前本机 Hub，请选择或输入另一个外部 Hub', '{target} is this same Hub. Choose or enter a different remote Hub.'],
+  'federation.lookupErr.disabled': ['{target} 未开启跨 Hub 联邦或版本过旧（404/503）', '{target} has Cross-Hub Federation disabled or runs an older version (404/503).'],
+  'federation.lookupErr.invalidResponse': ['{target} 返回的联邦身份格式无效或指纹不合法，未修改当前表单', '{target} returned an invalid federation identity or fingerprint. Form values were kept.'],
+  'federation.lookupErr.timeout': ['连接 {target} 超时，请确认对方 Hub 公网可达后点击「获取指纹」重试', 'Timed out reaching {target}. Confirm the remote Hub is reachable and tap Fetch to retry.'],
+  'federation.lookupErr.network': ['无法连接 {target}（网络或 TLS 证书异常），请检查域名后点击「获取指纹」重试', 'Could not reach {target} (network or TLS error). Check the domain and tap Fetch to retry.'],
 
   // Paired Hubs list
   'federation.peersHeading': ['已建联 Hub（{count}）', 'Paired Hubs ({count})'],

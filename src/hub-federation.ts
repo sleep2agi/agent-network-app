@@ -343,7 +343,8 @@ async function federationRequest<T>(
     if (opts.signal.aborted) return { ok: false, code: 'network', message: 'aborted' };
     opts.signal.addEventListener('abort', onExternalAbort, { once: true });
   }
-  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let timedOut = false;
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
 
   try {
     const headers: Record<string, string> = {};
@@ -376,7 +377,7 @@ async function federationRequest<T>(
     return {
       ok: false,
       code: 'network',
-      message: err instanceof Error ? err.message : 'network_error',
+      message: timedOut ? 'timeout' : (err instanceof Error ? err.message : 'network_error'),
     };
   } finally {
     if (timer) clearTimeout(timer);
@@ -960,14 +961,28 @@ export function filterSavedRemoteHubs(
   return Array.from(byBase.values());
 }
 
-export type RemoteHubLookupErrorCode = 'invalid_url' | 'self_hub' | 'disabled' | 'invalid_response' | 'network';
+export type RemoteHubLookupErrorCode = 'invalid_url' | 'self_hub' | 'disabled' | 'invalid_response' | 'timeout' | 'network';
 
 export type RemoteHubLookupResult =
   | {
       ok: true;
       data: FederationSelfInfo & { baseUrl: string; host: string; maskedHost: string; suggestedAlias: string };
     }
-  | { ok: false; code: RemoteHubLookupErrorCode; message?: string };
+  | { ok: false; code: RemoteHubLookupErrorCode; maskedHost?: string; message?: string };
+
+export function formatRemoteLookupTarget(inputUrl: string | null | undefined, displayName?: string | null): string {
+  const norm = normalizeRemoteHubBaseUrl(inputUrl);
+  const masked = norm.ok ? maskedHubHost(norm.baseUrl) : maskedHubHost(String(inputUrl ?? '').trim());
+  const label = cleanStr(displayName, 64);
+  if (label && masked && label !== masked) return `${label} (${masked})`;
+  return label || masked;
+}
+
+export function isFormLevelFederationError(
+  err: { field?: 'code' | 'fingerprint' | 'peerName' | 'form'; message: string } | null | undefined,
+): boolean {
+  return Boolean(err && (!err.field || err.field === 'form'));
+}
 
 export async function fetchRemoteHubIdentity(
   inputUrl: string,
@@ -976,18 +991,21 @@ export async function fetchRemoteHubIdentity(
 ): Promise<RemoteHubLookupResult> {
   const norm = normalizeRemoteHubBaseUrl(inputUrl);
   if (!norm.ok) return { ok: false, code: 'invalid_url', message: norm.reason };
+  const maskedHost = maskedHubHost(norm.baseUrl);
   const res = await fetchFederationSelf({ serverUrl: norm.baseUrl, token: '' }, opts);
   if (!res.ok) {
-    if (res.code === 'disabled') return { ok: false, code: 'disabled', message: res.message };
-    if (res.code === 'network') return { ok: false, code: 'network', message: res.message };
-    return { ok: false, code: 'invalid_response', message: res.message };
+    if (res.code === 'disabled') return { ok: false, code: 'disabled', maskedHost, message: res.message };
+    if (res.code === 'network') {
+      return { ok: false, code: res.message === 'timeout' ? 'timeout' : 'network', maskedHost, message: res.message };
+    }
+    return { ok: false, code: 'invalid_response', maskedHost, message: res.message };
   }
   if (!FEDERATION_FINGERPRINT_RE.test(res.data.fingerprint)) {
-    return { ok: false, code: 'invalid_response', message: 'invalid_fingerprint' };
+    return { ok: false, code: 'invalid_response', maskedHost, message: 'invalid_fingerprint' };
   }
   const ownId = cleanStr(selfHubId, 120);
   if (ownId && res.data.hub_id === ownId) {
-    return { ok: false, code: 'self_hub', message: 'same_hub_id' };
+    return { ok: false, code: 'self_hub', maskedHost, message: 'same_hub_id' };
   }
   return {
     ok: true,
@@ -995,7 +1013,7 @@ export async function fetchRemoteHubIdentity(
       ...res.data,
       baseUrl: norm.baseUrl,
       host: norm.host,
-      maskedHost: maskedHubHost(norm.baseUrl),
+      maskedHost,
       suggestedAlias: norm.suggestedAlias,
     },
   };
