@@ -17,6 +17,8 @@ import {
   federatedOriginFromMeta,
   fetchFederationPeers,
   fetchFederationSelf,
+  fetchRemoteHubIdentity,
+  filterSavedRemoteHubs,
   filterWhitelistCandidateNodes,
   findCrossHubCopiedFingerprint,
   findCrossHubPendingInvite,
@@ -26,6 +28,7 @@ import {
   isValidPeerName,
   loadFederationPairingState,
   normalizeFingerprint,
+  normalizeRemoteHubBaseUrl,
   parseFederationPairInput,
   peerRouteSets,
   saveFederationPeerRoutes,
@@ -601,6 +604,126 @@ ck('HubFederationCard wires 1-copy bundle, collapsible identity bar, and cross-H
   && fedCard.includes('federation-copied-fp-bar')
   && fedCard.includes('parseFederationPairInput(')
   && fedCard.includes('clearFederationPairingState('));
+
+// 13. #7069 PR2 — Domain normalization, saved remote Hub filtering, and well-known fingerprint lookup
+{
+  const n1 = normalizeRemoteHubBaseUrl('adev.hub.anet.sh');
+  const n2 = normalizeRemoteHubBaseUrl('https://ADEV.Hub.Anet.Sh:8443/some/path?x=1');
+  const n3 = normalizeRemoteHubBaseUrl('http://127.0.0.1:8787/');
+  const badEmpty = normalizeRemoteHubBaseUrl('   ');
+  const badScheme = normalizeRemoteHubBaseUrl('ftp://hub.example.com');
+  const badCreds = normalizeRemoteHubBaseUrl('https://user:pass@hub.example.com');
+  const badSpace = normalizeRemoteHubBaseUrl('hub example.com');
+  const badLabel = normalizeRemoteHubBaseUrl('not-a-domain');
+
+  ck('normalizeRemoteHubBaseUrl normalizes bare domain to https, strips path/query, keeps http and port',
+    n1.ok && n1.baseUrl === 'https://adev.hub.anet.sh' && n1.host === 'adev.hub.anet.sh' && n1.suggestedAlias === 'adev'
+    && n2.ok && n2.baseUrl === 'https://adev.hub.anet.sh:8443' && n2.host === 'adev.hub.anet.sh:8443'
+    && n3.ok && n3.baseUrl === 'http://127.0.0.1:8787' && n3.suggestedAlias === '127-0-0-1');
+
+  ck('normalizeRemoteHubBaseUrl rejects empty, non-http(s), credentials, whitespace, and bare non-host labels',
+    !badEmpty.ok && badEmpty.reason === 'empty'
+    && !badScheme.ok && badScheme.reason === 'invalid'
+    && !badCreds.ok && badCreds.reason === 'invalid'
+    && !badSpace.ok && badSpace.reason === 'invalid'
+    && !badLabel.ok && badLabel.reason === 'invalid');
+
+  const saved = filterSavedRemoteHubs(
+    [
+      { profileId: 'p1', serverUrl: 'https://hub-a.example.com/', username: 'alice', displayName: 'Current A' },
+      { profileId: 'p2', serverUrl: 'https://adev.hub.anet.sh', username: 'alice', displayName: '' },
+      { profileId: 'p3', serverUrl: 'https://adev.hub.anet.sh/', username: 'bob', displayName: 'Dev Hub' },
+      { profileId: 'p4', serverUrl: 'https://y.vansin.top:8443', username: 'root', displayName: '' },
+      { profileId: 'p5', serverUrl: 'not-valid', username: 'x', displayName: 'Bad' },
+    ],
+    'https://hub-a.example.com',
+  );
+  ck('filterSavedRemoteHubs excludes current Hub & invalid URLs, dedupes by origin, prefers displayName, masks host',
+    saved.length === 2
+    && saved[0].baseUrl === 'https://adev.hub.anet.sh'
+    && saved[0].displayName === 'Dev Hub'
+    && saved[0].suggestedAlias === 'adev'
+    && saved[0].maskedHost.includes('****')
+    && saved[1].baseUrl === 'https://y.vansin.top:8443'
+    && saved[1].displayName === ''
+    && saved[1].maskedHost.includes('****'));
+
+  // Successful well-known lookup
+  const okMock = makeMockFetch(() => ({
+    status: 200,
+    body: { hub_id: 'hub_remote_b', public_key: 'pk_b', key_id: 'kid_b', fingerprint: FP_B.toUpperCase(), federation_version: 1 },
+  }));
+  const okRes = await fetchRemoteHubIdentity('adev.hub.anet.sh', 'hub_self_a', { fetchImpl: okMock.fetchImpl });
+  ck('fetchRemoteHubIdentity calls GET https://<domain>/.well-known/anet-hub.json without auth and returns normalized fp + alias',
+    okRes.ok
+    && okRes.data.hub_id === 'hub_remote_b'
+    && okRes.data.fingerprint === FP_B
+    && okRes.data.baseUrl === 'https://adev.hub.anet.sh'
+    && okRes.data.suggestedAlias === 'adev'
+    && okRes.data.maskedHost.includes('****')
+    && okMock.calls.length === 1
+    && okMock.calls[0].url === 'https://adev.hub.anet.sh/.well-known/anet-hub.json'
+    && !okMock.calls[0].headers.authorization);
+
+  // Self-Hub rejection
+  const selfRes = await fetchRemoteHubIdentity('adev.hub.anet.sh', 'hub_remote_b', { fetchImpl: okMock.fetchImpl });
+  ck('fetchRemoteHubIdentity blocks targeting the currently connected Hub (hub_id === selfHubId)',
+    !selfRes.ok && selfRes.code === 'self_hub');
+
+  // 404 / 503 disabled rejection
+  const mock404 = makeMockFetch(() => ({ status: 404, body: { error: 'Not Found' } }));
+  const mock503 = makeMockFetch(() => ({ status: 503, body: { ok: false, error: 'federation_disabled' } }));
+  const res404 = await fetchRemoteHubIdentity('old.example.com', 'hub_self_a', { fetchImpl: mock404.fetchImpl });
+  const res503 = await fetchRemoteHubIdentity('off.example.com', 'hub_self_a', { fetchImpl: mock503.fetchImpl });
+  ck('fetchRemoteHubIdentity maps 404 and 503 federation_disabled to code=disabled',
+    !res404.ok && res404.code === 'disabled'
+    && !res503.ok && res503.code === 'disabled');
+
+  // Malformed / invalid fingerprint response rejection
+  const mockBadFp = makeMockFetch(() => ({
+    status: 200,
+    body: { hub_id: 'hub_bad', fingerprint: 'not-64-hex', federation_version: 1 },
+  }));
+  const resBadFp = await fetchRemoteHubIdentity('bad.example.com', 'hub_self_a', { fetchImpl: mockBadFp.fetchImpl });
+  ck('fetchRemoteHubIdentity rejects non-64-hex fingerprint response as invalid_response',
+    !resBadFp.ok && resBadFp.code === 'invalid_response');
+
+  // Network / timeout error rejection
+  const failingFetch = (async () => { throw new Error('ETIMEDOUT'); }) as unknown as typeof fetch;
+  const resNet = await fetchRemoteHubIdentity('down.example.com', 'hub_self_a', { fetchImpl: failingFetch });
+  ck('fetchRemoteHubIdentity maps fetch/TLS/timeout exceptions to code=network',
+    !resNet.ok && resNet.code === 'network');
+
+  // Invalid domain fails locally without touching network
+  const neverCalled = makeMockFetch(() => ({ status: 200, body: {} }));
+  const resInv = await fetchRemoteHubIdentity('bad domain', 'hub_self_a', { fetchImpl: neverCalled.fetchImpl });
+  ck('fetchRemoteHubIdentity rejects invalid URL locally without making a network request',
+    !resInv.ok && resInv.code === 'invalid_url' && neverCalled.calls.length === 0);
+}
+
+// 14. #7069 PR2 — Bilingual i18n & UI source contracts
+setLanguagePreference('zh');
+const zhLookup = t('federation.fetchFingerprintAction');
+const zhSelfErr = t('federation.lookupErr.selfHub');
+setLanguagePreference('en');
+const enLookup = t('federation.fetchFingerprintAction');
+const enSelfErr = t('federation.lookupErr.selfHub');
+setLanguagePreference('zh');
+ck('i18n renders bilingual PR2 remote Hub lookup copy',
+  zhLookup.includes('指纹')
+  && zhSelfErr.includes('本机')
+  && enLookup.length > 0
+  && enSelfErr.length > 0
+  && !/\p{Script=Han}/u.test(enLookup)
+  && !/\p{Script=Han}/u.test(enSelfErr));
+
+ck('HubFederationCard wires saved remote Hub chips, domain lookup input, and well-known verification banner',
+  fedCard.includes('federation-remote-lookup')
+  && fedCard.includes('federation-remote-domain-input')
+  && fedCard.includes('federation-fetch-fp-btn')
+  && fedCard.includes('federation-lookup-verified')
+  && fedCard.includes('filterSavedRemoteHubs(')
+  && fedCard.includes('fetchRemoteHubIdentity('));
 
 console.log(`\n${pass}/${total} passed`);
 if (pass !== total) process.exit(1);

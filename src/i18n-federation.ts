@@ -108,6 +108,22 @@ registerTranslations({
   'federation.val.bundleInvalidFp': ['配对口令中的对方指纹格式无效（需 64 位十六进制），已拒绝自动填入', 'Pairing bundle contains an invalid 64-hex fingerprint and was rejected.'],
   'federation.val.bundleExpired': ['该配对口令已过期（超过 15 分钟），请回到发起方 Hub 重新生成', 'This pairing bundle has expired (15-min limit). Generate a new code on the initiating Hub.'],
 
+  // Quick-fetch remote Hub fingerprint (PR2 #7069)
+  'federation.lookupHeading': ['快捷获取对方指纹', 'Quick-fetch remote fingerprint'],
+  'federation.savedHubsLabel': ['已保存的其他 Hub（点选即拉取）', 'Saved remote Hubs (tap to fetch)'],
+  'federation.remoteDomainPlaceholder': ['输入对方 Hub 域名（如 adev.hub.anet.sh）', 'Remote Hub domain (e.g. adev.hub.anet.sh)'],
+  'federation.fetchFingerprintAction': ['获取指纹', 'Fetch'],
+  'federation.fetchingFingerprint': ['拉取中…', 'Fetching…'],
+  'federation.lookupVerifiedHint': [
+    '已从 {host} 拉取对方身份（Hub ID：{hubId}），请核对下方 64 位指纹后生成连接码',
+    'Fetched remote identity from {host} (Hub ID: {hubId}). Verify the 64-hex fingerprint below before generating a code.',
+  ],
+  'federation.lookupErr.invalidUrl': ['请输入有效的对方 Hub 域名或地址（如 adev.hub.anet.sh）', 'Enter a valid remote Hub domain or URL (e.g. adev.hub.anet.sh).'],
+  'federation.lookupErr.selfHub': ['目标正是当前本机 Hub，请选择或输入另一个外部 Hub', 'That address points to this same Hub. Choose or enter a different remote Hub.'],
+  'federation.lookupErr.disabled': ['对方 Hub 未开启跨 Hub 联邦或版本过旧（404/503）', 'Remote Hub has Cross-Hub Federation disabled or runs an older version (404/503).'],
+  'federation.lookupErr.invalidResponse': ['对方返回的联邦身份格式无效或指纹不合法，未修改当前表单', 'Remote Hub returned an invalid federation identity or fingerprint. Form values were kept.'],
+  'federation.lookupErr.network': ['无法连接对方 Hub（网络错误、超时或 TLS 异常），请检查域名后重试', 'Could not reach the remote Hub (network, timeout, or TLS error). Check the domain and retry.'],
+
   // Paired Hubs list
   'federation.peersHeading': ['已建联 Hub（{count}）', 'Paired Hubs ({count})'],
   'federation.peersEmpty': [

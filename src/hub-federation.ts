@@ -8,6 +8,7 @@
 // - Old Hubs or Hubs with federation disabled (404/405/501/503 / federation_disabled) degrade cleanly to `code: 'disabled'`.
 import type { HubConfig, HubNode } from './api';
 import { appFetch } from './app-fetch';
+import { maskedHubHost } from './mask-hub-address';
 import { canManageUsers, pickDefaultNetworkId, type AuthMe } from './user-admin';
 
 export const FEDERATION_TIMEOUT_MS = 12_000;
@@ -889,5 +890,113 @@ export function findCrossHubCopiedFingerprint(
     sourceHost: deriveHubHost(fp.hubUrl) || fp.hubId,
     suggestedAlias: suggestPeerAliasFromHub(fp.hubUrl) || suggestPeerAliasFromHub(fp.hubId),
     remainingMinutes: remainingMin(fp.expiresAt, nowMs),
+  };
+}
+
+// ── #7069 PR2: Remote Hub domain normalization, saved Hub picker & well-known lookup ──
+
+export type NormalizeRemoteHubResult =
+  | { ok: true; baseUrl: string; host: string; suggestedAlias: string }
+  | { ok: false; reason: 'empty' | 'invalid' };
+
+const VALID_HOSTNAME_RE = /^(?:localhost|\[[0-9a-f:]+\]|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}|(?:\d{1,3}\.){3}\d{1,3})$/i;
+
+export function normalizeRemoteHubBaseUrl(raw: string | null | undefined): NormalizeRemoteHubResult {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { ok: false, reason: 'empty' };
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) return { ok: false, reason: 'invalid' };
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  let u: URL;
+  try { u = new URL(candidate); } catch { return { ok: false, reason: 'invalid' }; }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || !u.hostname) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const hostname = u.hostname.toLowerCase();
+  if (!VALID_HOSTNAME_RE.test(hostname)) return { ok: false, reason: 'invalid' };
+  const host = u.host.toLowerCase();
+  return {
+    ok: true,
+    baseUrl: `${u.protocol}//${host}`,
+    host,
+    suggestedAlias: suggestPeerAliasFromHub(host),
+  };
+}
+
+export interface SavedRemoteHubOption {
+  profileId: string;
+  baseUrl: string;
+  host: string;
+  displayName: string;
+  maskedHost: string;
+  suggestedAlias: string;
+}
+
+export function filterSavedRemoteHubs(
+  profiles: ReadonlyArray<{ profileId: string; serverUrl: string; displayName?: string }>,
+  currentEndpoint: string | null | undefined,
+): SavedRemoteHubOption[] {
+  const cur = normalizeRemoteHubBaseUrl(currentEndpoint);
+  const curBase = cur.ok ? cur.baseUrl : '';
+  const curHost = cur.ok ? cur.host : '';
+  const byBase = new Map<string, SavedRemoteHubOption>();
+  for (const p of profiles) {
+    const norm = normalizeRemoteHubBaseUrl(p.serverUrl);
+    if (!norm.ok) continue;
+    if ((curBase && norm.baseUrl === curBase) || (curHost && norm.host === curHost)) continue;
+    const displayName = cleanStr(p.displayName, 64);
+    const existing = byBase.get(norm.baseUrl);
+    if (!existing || (!existing.displayName && displayName)) {
+      byBase.set(norm.baseUrl, {
+        profileId: p.profileId,
+        baseUrl: norm.baseUrl,
+        host: norm.host,
+        displayName,
+        maskedHost: maskedHubHost(norm.baseUrl),
+        suggestedAlias: norm.suggestedAlias,
+      });
+    }
+  }
+  return Array.from(byBase.values());
+}
+
+export type RemoteHubLookupErrorCode = 'invalid_url' | 'self_hub' | 'disabled' | 'invalid_response' | 'network';
+
+export type RemoteHubLookupResult =
+  | {
+      ok: true;
+      data: FederationSelfInfo & { baseUrl: string; host: string; maskedHost: string; suggestedAlias: string };
+    }
+  | { ok: false; code: RemoteHubLookupErrorCode; message?: string };
+
+export async function fetchRemoteHubIdentity(
+  inputUrl: string,
+  selfHubId: string | null | undefined,
+  opts?: FederationRequestOptions,
+): Promise<RemoteHubLookupResult> {
+  const norm = normalizeRemoteHubBaseUrl(inputUrl);
+  if (!norm.ok) return { ok: false, code: 'invalid_url', message: norm.reason };
+  const res = await fetchFederationSelf({ serverUrl: norm.baseUrl, token: '' }, opts);
+  if (!res.ok) {
+    if (res.code === 'disabled') return { ok: false, code: 'disabled', message: res.message };
+    if (res.code === 'network') return { ok: false, code: 'network', message: res.message };
+    return { ok: false, code: 'invalid_response', message: res.message };
+  }
+  if (!FEDERATION_FINGERPRINT_RE.test(res.data.fingerprint)) {
+    return { ok: false, code: 'invalid_response', message: 'invalid_fingerprint' };
+  }
+  const ownId = cleanStr(selfHubId, 120);
+  if (ownId && res.data.hub_id === ownId) {
+    return { ok: false, code: 'self_hub', message: 'same_hub_id' };
+  }
+  return {
+    ok: true,
+    data: {
+      ...res.data,
+      baseUrl: norm.baseUrl,
+      host: norm.host,
+      maskedHost: maskedHubHost(norm.baseUrl),
+      suggestedAlias: norm.suggestedAlias,
+    },
   };
 }
