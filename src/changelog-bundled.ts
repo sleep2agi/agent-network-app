@@ -5,6 +5,14 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.843:",
+  "- **跨 Hub 配对（#7068）**：只需复制一次配对口令。在同一设备上切换账号后，客户端可在 15 分钟内识别未完成的配对，继续操作。手机顶部身份条可折叠，给配对页面留出更多空间。",
+  "- **Cross-hub pairing (#7068)**: Copy the pairing code once. Switch accounts on the same device within 15 minutes to resume pairing. On phones, collapse the identity header to make room for the pairing controls.",
+  "- **Grok 模型选择（#2631）**：选择器分别显示各项切换是否已确认，或该项是否不受支持。",
+  "- **Grok model picker (#2631)**: See which settings have switched successfully and which are unsupported.",
+  "- **顶部工具栏（#2630）**：移除重复的扩音器入口。",
+  "- **Header toolbar (#2630)**: Removed the duplicate megaphone shortcut.",
+  "",
   "What's new in 0.2.842:",
   "- **手机端组织页补齐人类成员入口并支持成员昵称编辑（#2627）**：在手机端「设置 → 组织与成员」补齐人类成员入口（与桌面端权限口径一致，现网立即可用），并在桌面端与手机端支持编辑成员显示昵称（对尚未支持该接口的旧版 Hub 优雅提示「请升级 Hub」）。",
   "- **Phone org human members entry and member display-name editing (#2627)**: Added the human members entry on mobile under Settings → Organization & Members (available immediately with desktop-aligned permissions) and enabled editing member display names on desktop and mobile (gracefully prompting to upgrade Hub on older servers).",
@@ -3681,6 +3689,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.842": "2026-12-31T20:37:39Z",
   "0.2.841": "2026-12-31T17:09:55Z",
   "0.2.840": "2026-12-31T15:30:27Z",
   "0.2.839": "2026-12-31T13:40:14Z",
