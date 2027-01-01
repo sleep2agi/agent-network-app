@@ -193,7 +193,7 @@ import {
   type OrgLike,
 } from './node-department-edit';
 import { resolveNodeDetailScope } from './node-detail-scope';
-import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, desktopHeaderShowsInlineQuota, factText, formatNodeStatusLabel, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, resolveNodeDetailSurfaceColors, resolveNodeRailItemColors, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
+import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, desktopHeaderShowsInlineQuota, factText, formatNodeStatusLabel, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, resolveNodeDetailSurfaceColors, resolveNodeRailItemColors, splitOverviewFacts, visibleNodeSections, type NodeSection, type NodeSectionKey } from './node-page-model';
 import { formatNodeIdentitySubline } from './runtime-brand';
 import { NodeDetailMoreSheet, NodeSectionPickerSheet } from './NodeDetailMobileSheets';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -974,11 +974,13 @@ export default function NodeDetailScreen({
   const visibleSections = visibleNodeSections({ readOnly, hasRulesTarget: !!rulesTarget, skillsCapable, permissionsAllowed: canShowPermissionSection(node) });
   const section = resolveActiveSection(activeSection, visibleSections);
   const pane = section === 'permissions' ? nodePermissionColors() : colors;
-  const sectionMeta = NODE_SECTIONS.filter(item => visibleSections.includes(item.key)).map(item => {
-    if (item.key === 'schedules') return { ...item, label: t('schedules.screen.title') };
-    if (item.key === 'permissions') return { ...item, label: t('nodePerm.title') };
-    return item;
-  });
+  const sectionLabel = (item: NodeSection) => {
+    if (item.key === 'schedules') return t('schedules.screen.title');
+    if (item.key === 'permissions') return t('nodePerm.title');
+    return item.label;
+  };
+  const sectionMeta = NODE_SECTIONS.filter(item => visibleSections.includes(item.key))
+    .map(item => ({ ...item, label: sectionLabel(item) }));
   const needConfirm = leaveNeedsConfirm({ section, rulesDirty });
   confirmLeaveRef.current = needConfirm;
   // 要离开规则分区 / 这一页:有没保存的草稿就先弹确认,确认了才真的走。
@@ -2365,6 +2367,7 @@ export default function NodeDetailScreen({
       <NodeSectionPickerSheet
         open={compact && sectionSheetOpen}
         visibleSections={visibleSections}
+        sectionLabel={sectionLabel}
         activeSection={section}
         onSelect={next => {
           setSectionSheetOpen(false);

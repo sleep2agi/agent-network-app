@@ -18,17 +18,19 @@ const OUT = process.env.OUT_DIR || '/tmp/node-permission-simple';
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ headless: true, executablePath: findChromium(), args: ['--no-sandbox'] });
 
-const fixture = ({ noDept, customGrants, noOwner, grantsFail, lifecycle }) => {
+const fixture = ({ noDept, customGrants, noOwner, grantsFail, lifecycle, assignOwner }) => {
   const NET = 'net-org';
   const now = new Date().toISOString();
   const node = { node_id: 'n_100', alias: '通信欧', owner_user_id: noOwner ? null : 'u_me', permission_mode: 'normal', department_id: noDept ? null : 'd_a', lifecycle_state: 'active',
     viewer_can: { permission_mode: true }, attrs_revision: 1, inbox_allowlist: null, peer_allowlist: null, tool_allowlist: null };
   let grants = customGrants ? [{ capability: 'schedules', scope_kind: 'network', scope_id: '', level: 'read' }] : [];
   const capabilities = ['schedules', 'board', 'rules', ...(lifecycle ? ['node_lifecycle', 'node_delete'] : [])];
-  window.__puts = { grants: [], inbox: [], mode: [] };
+  const humans = [{ user_id: 'u_me', username: 'admin' }];
+  if (assignOwner) humans.push({ user_id: 'u_new', username: 'lin' });
+  window.__puts = { grants: [], inbox: [], mode: [], owner: [] };
   window.__routeOverride = (u, body, method) => {
     const p = u.pathname;
-    if (p === '/health') return { ok: true, version: '0.9.0-preview.285', capabilities: ['node_permission_mode', 'node_inbox_allowlist', 'node_inbox_allowlist_dept', 'node_grants', ...(lifecycle ? ['node_lifecycle_grants'] : [])] };
+    if (p === '/health') return { ok: true, version: '0.9.0-preview.285', capabilities: ['node_permission_mode', 'node_inbox_allowlist', 'node_inbox_allowlist_dept', 'node_grants', ...(lifecycle ? ['node_lifecycle_grants'] : []), ...(assignOwner ? ['node_owner_assign'] : [])] };
     if (p === '/api/auth/me') return { ok: true, user: { user_id: 'u_me', username: 'admin', role: 'admin' }, current_network: NET, networks: [{ network_id: NET, network_name: '网络', member_role: 'owner' }] };
     if (p === '/api/dm/threads') return { ok: true, threads: [] };
     if (p === '/api/status') return { ok: true, sessions: [{ alias: '通信欧', status: 'idle', agent: 'claude-code', runtime: 'agent-node', node_id: 'n_100', updated_at: now }] };
@@ -42,7 +44,15 @@ const fixture = ({ noDept, customGrants, noOwner, grantsFail, lifecycle }) => {
       { id: 'd_a', name: 'ANet', parent_id: null, leader_user_id: null, sort: 0, viewer_can: { manage: true, create_child: true }, member_count: 0 },
       { id: 'd_b', name: lifecycle ? 'CustomerServiceAndAutomationEngineeringDeliveryDivisionWest' : 'TMWork', parent_id: null, leader_user_id: null, sort: 1, viewer_can: { manage: true, create_child: true }, member_count: 0 },
     ], members: [] };
-    if (p === `/api/networks/${NET}/humans`) return { ok: true, humans: [{ user_id: 'u_me', username: 'admin' }] };
+    if (p === `/api/networks/${NET}/humans`) return { ok: true, humans };
+    if (assignOwner && p === `/api/networks/${NET}/members`) return { ok: true, members: humans.map(h => ({ ...h, role: h.user_id === 'u_me' ? 'owner' : 'member' })) };
+    if (p === '/api/nodes/n_100/owner' && method === 'PUT') {
+      const { owner_user_id } = JSON.parse(body);
+      window.__puts.owner.push(owner_user_id);
+      if (!assignOwner) return null;
+      node.owner_user_id = owner_user_id;
+      return { ok: true, owner_user_id };
+    }
     if (p === '/api/requirements/people/directory') return { ok: true, people: [{ user_id: 'u_me', username: 'admin', agents: [{ node_id: 'n_100', alias: '通信欧', updated_at: now, lifecycle_state: 'active', department_id: noDept ? null : 'd_a' }] }], agents_without_owner: [], has_more: false, next_offset: null, agent_department_supported: true };
     if (p === '/api/requirements/people') return { ok: true, people: [] };
     return undefined;
@@ -185,7 +195,8 @@ const open = async (opts, viewport = { width: 1240, height: 900 }) => {
   const { ctx, page, errors } = await open({ lifecycle: true }, { width: 390, height: 844 });
   await checkScope(page, '浅色');
   const [top, bottom] = await panels(page);
-  record('手机两组纵排，入口可以点按', top.y + top.height < bottom.y && (await page.locator(tid('node-perm-reach-custom')).boundingBox()).height >= 44, { top, bottom });
+  record('手机两组纵排，首屏可点按指定名单', top.y + top.height < bottom.y && await reachable(page, 'node-perm-reach-custom'), { top, bottom });
+  record('旧 Hub 不展示负责人编辑入口', await page.locator(tid('node-owner-edit-toggle')).count() === 0, null);
   await page.screenshot({ path: `${OUT}/7-phone.png` });
   await page.locator(tid('node-perm-reach-owner')).click();
   record('收窄确认按钮不被手机底栏遮挡', await reachable(page, 'node-perm-simple-confirm-ok'), null);
@@ -212,6 +223,22 @@ const open = async (opts, viewport = { width: 1240, height: 900 }) => {
   const { ctx, page, errors } = await open({ lifecycle: true, theme: 'dark' });
   await checkScope(page, '深色');
   record('深色浏览未改写授权、无页面错误', errors.length === 0 && await page.evaluate(() => Object.values(window.__puts).every(rows => !rows.length)), errors);
+  await ctx.close();
+}
+{
+  const { ctx, page, errors } = await open({ assignOwner: true }, { width: 390, height: 844 });
+  const byId = id => page.locator(tid(id));
+  record('可指派负责人时首屏仍能点指定名单', await reachable(page, 'node-perm-reach-custom'), null);
+  await byId('node-perm-reach-owner').click();
+  await byId('node-perm-simple-confirm').waitFor();
+  await byId('node-owner-edit-toggle').click();
+  await byId('node-owner-option-u_new').click();
+  await byId('node-owner-saved').waitFor();
+  await byId('node-perm-simple-confirm').waitFor({ state: 'hidden' });
+  const writes = await page.evaluate(() => window.__puts);
+  record('更换负责人后刷新收件说明、撤回原确认且仅写一次负责人',
+    (await byId('node-perm-reach-owner').innerText()).includes('lin') && await checked(page, 'node-perm-reach-all')
+    && JSON.stringify(writes.owner) === '["u_new"]' && !writes.inbox.length && !writes.grants.length && !writes.mode.length && !errors.length, writes);
   await ctx.close();
 }
 await browser.close();

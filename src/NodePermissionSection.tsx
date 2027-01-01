@@ -246,26 +246,33 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
   const nodeWithOwner = ownerUserId === (node.owner_user_id ?? null) ? node : { ...node, owner_user_id: ownerUserId };
   const card = { backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md } as const;
 
+  // 窄屏先完整展示角色和收件范围，负责人紧跟两组选择。宽屏和旧 Hub 保持负责人在上方。
+  const ownerBelow = compact && showInbox;
+  const ownerCard = (
+    <NodeOwnerPickerCard
+      key="owner"
+      cfg={cfg}
+      nodeId={node.node_id}
+      ownerUserId={ownerUserId}
+      humans={humans}
+      members={members}
+      membersLoading={membersLoading}
+      membersFailed={membersFailed}
+      onRetryMembers={() => setMembersRetryTick(v => v + 1)}
+      canEdit={canEditOwner}
+      compact={compact}
+      onOwnerChanged={nextOwner => {
+        setOwnerUserId(nextOwner);
+        onOwnerChanged?.(nextOwner);
+      }}
+    />
+  );
+
   return (
     <View style={{ gap: spacing.md }} testID="node-perm-section">
       <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{t('nodePerm.intro')}</Text>
 
-      <NodeOwnerPickerCard
-        cfg={cfg}
-        nodeId={node.node_id}
-        ownerUserId={ownerUserId}
-        humans={humans}
-        members={members}
-        membersLoading={membersLoading}
-        membersFailed={membersFailed}
-        onRetryMembers={() => setMembersRetryTick(v => v + 1)}
-        canEdit={canEditOwner}
-        compact={compact}
-        onOwnerChanged={nextOwner => {
-          setOwnerUserId(nextOwner);
-          onOwnerChanged?.(nextOwner);
-        }}
-      />
+      {ownerBelow ? null : ownerCard}
 
       {/* 一行摘要:模式 + 名单,不用展开就知道当前限制到什么程度。 */}
       {/* 有「两个问题」时它已经说清了现状,概要行只在旧 Hub(没有收件名单)上出现。 */}
@@ -282,6 +289,8 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged, o
           onInboxSaved={list => setInbox(list)}
           onGrantsSaved={() => { setGrantsVersion(v => v + 1); setLifecycleGrantsVersion(v => v + 1); }} />
       ) : null}
+
+      {ownerBelow ? ownerCard : null}
 
       {/* #5975 代理管理子节点（两个独立开关 + 删除高风险确认）+ 下方只读操作审计；旧 Hub 无能力位或 404 时自动隐藏。 */}
       {grantsSupported && lifecycleGrantsSupported ? (

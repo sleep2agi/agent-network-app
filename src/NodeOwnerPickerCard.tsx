@@ -1,4 +1,4 @@
-// #7047 —— 节点详情「权限」分区顶部的「人类负责人」展示与指派卡片。
+// #7047 —— 节点详情「权限」分区的「人类负责人」展示与指派卡片。
 // 仅在 Hub 宣告 `node_owner_assign` 能力且当前登录人为网络 owner/admin 时展示编辑入口；
 // 支持选择同网非只读成员（owner / admin / member）、搜索与清除负责人（null）。
 import { useEffect, useMemo, useState } from 'react';
@@ -20,7 +20,8 @@ import {
 } from './node-owner-model';
 import { useTranslation } from './i18n-react';
 import './i18n-node-permissions';
-import { colors, radius, spacing, type as typeScale, weight } from './theme';
+import { nodePermissionColors } from './node-permission-colors';
+import { radius, spacing, type as typeScale, weight } from './theme';
 
 export default function NodeOwnerPickerCard({
   cfg,
@@ -47,6 +48,7 @@ export default function NodeOwnerPickerCard({
   compact: boolean;
   onOwnerChanged: (nextOwnerUserId: string | null) => void;
 }) {
+  const colors = nodePermissionColors();
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -144,7 +146,7 @@ export default function NodeOwnerPickerCard({
             disabled={busy}
             onPress={() => { setError(''); setOpen(v => !v); }}
             style={({ pressed, hovered }: any) => ({
-              minHeight: compact ? 38 : 30,
+              minHeight: compact ? 44 : 30,
               paddingHorizontal: spacing.md,
               borderRadius: radius.pill,
               borderWidth: 1,
@@ -305,7 +307,7 @@ export default function NodeOwnerPickerCard({
               onPress={() => void submitOwner(null)}
               style={({ pressed, hovered }: any) => ({
                 alignSelf: 'flex-start',
-                minHeight: compact ? 38 : 32,
+                minHeight: compact ? 44 : 32,
                 paddingHorizontal: spacing.sm,
                 borderRadius: radius.control,
                 justifyContent: 'center',

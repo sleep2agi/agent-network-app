@@ -28,6 +28,7 @@ import { pickAccessibleColor } from './codex-quota-model';
 import {
   groupNodeSections,
   resolveNodeDetailSurfaceColors,
+  type NodeSection,
   type NodeSectionKey,
 } from './node-page-model';
 
@@ -154,12 +155,14 @@ function useSheetFocusTrap(opts: {
 export function NodeSectionPickerSheet({
   open,
   visibleSections,
+  sectionLabel,
   activeSection,
   onSelect,
   onClose,
 }: {
   open: boolean;
   visibleSections: readonly NodeSectionKey[];
+  sectionLabel: (item: NodeSection) => string;
   activeSection: NodeSectionKey;
   onSelect: (section: NodeSectionKey) => void;
   onClose: () => void;
@@ -274,6 +277,7 @@ export function NodeSectionPickerSheet({
                 ) : null}
                 <View testID={`node-section-sheet-group-${gi}`} style={sheetStyles.groupBlock}>
                   {rows.map(item => {
+                    const label = sectionLabel(item);
                     const isActive = item.key === activeSection;
                     const isDanger = item.key === 'danger';
                     const fk = `sec:${item.key}`;
@@ -283,7 +287,7 @@ export function NodeSectionPickerSheet({
                         testID={`node-section-option-${item.key}`}
                         accessibilityRole="button"
                         accessibilityState={{ selected: isActive }}
-                        accessibilityLabel={isActive ? `${item.label}，当前分区` : item.label}
+                        accessibilityLabel={isActive ? `${label}，当前分区` : label}
                         onPress={() => {
                           onClose();
                           if (item.key !== activeSection) onSelect(item.key);
@@ -324,7 +328,7 @@ export function NodeSectionPickerSheet({
                                 ]}
                                 numberOfLines={1}
                               >
-                                {item.label}
+                                {label}
                               </Text>
                               {isActive ? (
                                 <Ionicons
