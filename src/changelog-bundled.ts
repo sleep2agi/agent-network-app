@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.844:",
+  "- **跨 Hub 配对（#7069 / #2635）**：发起连接时，可选择已登录的 Hub，或输入对端域名，让客户端自动获取对端 Hub 的指纹，无需手动抄写。",
+  "- **Cross-hub pairing (#7069 / #2635)**: When starting a connection, select a hub you’re already signed in to or enter the other hub’s domain. The app retrieves its fingerprint for you.",
+  "- **生成连接码（#7070 / #2639）**：对方 Hub 简称中的大写字母会自动转为小写。如果输入有误或请求失败，错误原因会显示在「生成连接码」按钮旁。",
+  "- **Generate a connection code (#7070 / #2639)**: Uppercase letters in the other hub’s short name are converted to lowercase. If validation or the request fails, the reason appears beside the Generate Connection Code button.",
+  "",
   "What's new in 0.2.843:",
   "- **移除顶栏冗余喇叭「下达指令」入口（#2630）**：在 Agent 列表（手机/桌面）、聊天顶栏与作战室移除冗余的喇叭「下达指令（CommandBar）」按钮，释放顶栏空间并消除内部作用域噪音。",
   "- **Remove redundant megaphone CommandBar header entry (#2630)**: Unmounted the redundant top-bar megaphone CommandBar button across the Agents list (mobile and desktop), Chat header, and Studio controls to reclaim header space.",
@@ -3689,6 +3695,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.843": "2027-01-01T01:14:31Z",
   "0.2.842": "2026-12-31T20:37:39Z",
   "0.2.841": "2026-12-31T17:09:55Z",
   "0.2.840": "2026-12-31T15:30:27Z",

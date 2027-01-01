@@ -649,6 +649,12 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.844:
+            - **跨 Hub 配对（#7069 / #2635）**：发起连接时，可选择已登录的 Hub，或输入对端域名，让客户端自动获取对端 Hub 的指纹，无需手动抄写。
+            - **Cross-hub pairing (#7069 / #2635)**: When starting a connection, select a hub you’re already signed in to or enter the other hub’s domain. The app retrieves its fingerprint for you.
+            - **生成连接码（#7070 / #2639）**：对方 Hub 简称中的大写字母会自动转为小写。如果输入有误或请求失败，错误原因会显示在「生成连接码」按钮旁。
+            - **Generate a connection code (#7070 / #2639)**: Uppercase letters in the other hub’s short name are converted to lowercase. If validation or the request fails, the reason appears beside the Generate Connection Code button.
+
             What's new in 0.2.843:
             - **移除顶栏冗余喇叭「下达指令」入口（#2630）**：在 Agent 列表（手机/桌面）、聊天顶栏与作战室移除冗余的喇叭「下达指令（CommandBar）」按钮，释放顶栏空间并消除内部作用域噪音。
             - **Remove redundant megaphone CommandBar header entry (#2630)**: Unmounted the redundant top-bar megaphone CommandBar button across the Agents list (mobile and desktop), Chat header, and Studio controls to reclaim header space.
@@ -1803,14 +1809,6 @@ jobs:
             - 新功能：节点详情「概览」会显示这个节点能不能走文件直传（例如「已支持 · 直传 AWS S3」）；旧版本节点会标出「未支持（旧版本，走 Hub 12 MB）」，一眼看出附件是不是绕开 Hub 带宽。
             - 修复：「打断并发送」在慢退出运行时（如 antigravity）不再 8 秒就误判超时放弃；停止/打断按钮的出现与消失更跟手，停止确认后不再 2.2 秒回弹。
             - 修复：安卓窄屏在飞态下最左侧的模型胶囊不再被压扁成空白条（停止/打断/插话移到独立一行，空闲时不占高度）。
-
-            What's new in 0.2.634:
-
-            - 改进：设置里的文件存储改成只能用私有的 S3 或阿里云 OSS（ModelScope 会把自己的凭证交给下载者，已禁用）；服务器已经配好默认存储时，会直接显示「Hub 托管」，不用自己再配。
-
-            What's new in 0.2.633:
-
-            - 修复：iPad 横屏和折叠屏/平板上的「组织」页右侧大片空白没了 —— 宽屏改用两栏布局，卡片按屏宽展开；iPad 竖屏也不再被卡在左侧 760px、部门成员列表不再被截断。
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true
