@@ -5,6 +5,16 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.846:",
+  "- **跨 Hub 配对（#7071 / #2645）**：已保存 Hub 的按钮更容易点中。点选后立即填入域名、标出所选 Hub，并在获取指纹时显示加载提示。失败时只显示一次具体原因。",
+  "- **Cross-hub pairing (#7071 / #2645)**: Saved hubs are easier to tap. Selecting one immediately fills in its domain and highlights your choice while a loading indicator shows that the fingerprint is being fetched. If it fails, the specific reason appears once.",
+  "- **聊天（#2642）**：撤回并编辑消息时，会一并撤回原消息和对应回复；如果助手仍在回复，会优先中断回复，让你修改消息。",
+  "- **Chat (#2642)**: Recalling a message to edit it retracts both the message and its reply. If the assistant is still responding, editing takes priority and interrupts the reply.",
+  "- **桌面任务（#2644）**：拖动筛选侧栏边缘即可调整宽度，下次打开时会保留你的设置。",
+  "- **Desktop tasks (#2644)**: Drag the edge of the filter sidebar to resize it. The app remembers your preferred width.",
+  "- **桌面语言和设置（#2643 / #2641）**：定时任务和 Studio 的目标按钮现在跟随界面语言；账号设置中移除了重复的切换账号入口。",
+  "- **Desktop language and settings (#2643 / #2641)**: Schedules and the Studio goals button now follow the interface language. Account settings no longer show a duplicate switch-account action.",
+  "",
   "What's new in 0.2.845:",
   "- **管理员后台接入注册策略、OAuth 绑定与全站账号治理（#2636）**：仅向 Hub 管理员展示「认证与第三方登录配置」（支持开放注册 / 需管理员审批 / 关闭注册三态切换、GitHub 与飞书 / Lark 加密密钥绑定、留空保留原密文与清空原密钥，以及缺主密钥 503 清晰指引）与「全站账号治理」（按状态筛选、批准待审批账号、禁用/启用与防自禁用保护、重置密码及强制下线）；旧版 Hub 自动平滑降级隐藏。",
   "- **Hub admin registration policy, OAuth settings, and global account governance (#2636)**: Added a Hub-admin-only section for registration policy (`open` / `approval` / `closed`), encrypted GitHub and Feishu/Lark OAuth settings (leave blank to preserve ciphertext, explicit clear, and actionable `503` vault guidance), and global account governance (status filters, approve, disable/enable with self-disable guard, password reset, and force sign-out), degrading cleanly on older Hubs.",
@@ -3701,6 +3711,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.845": "2027-01-01T03:19:10Z",
   "0.2.844": "2027-01-01T02:20:25Z",
   "0.2.843": "2027-01-01T01:14:31Z",
   "0.2.842": "2026-12-31T20:37:39Z",
