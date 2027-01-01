@@ -6,8 +6,8 @@
 // - Paired Hubs list with Pause / Resume / Revoke (2-step confirm) / Delete (2-step confirm).
 // - Explicit node whitelist editor (inbound exposed_aliases + outbound allowed_senders).
 import './i18n-federation';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
@@ -18,17 +18,29 @@ import { colors, mixHex, onThemeChange, radius, spacing, type as typeScale, weig
 import { useTranslation } from './i18n-react';
 import { formatTime } from './time';
 import { fetchHubNodes, type HubConfig } from './api';
+import { federationPairingKv } from './storage';
 import { fetchAuthMe } from './user-admin-api';
 import { pickDefaultNetworkId, type AuthMe } from './user-admin';
 import {
+  FEDERATION_PAIRING_TTL_MS,
   acceptFederationInvite,
   canManageFederation,
+  clearFederationPairingState,
   createFederationInvite,
   deleteFederationPeer,
+  encodeFederationPairBundle,
   fetchFederationPeers,
   fetchFederationSelf,
   filterWhitelistCandidateNodes,
+  findCrossHubCopiedFingerprint,
+  findCrossHubPendingInvite,
+  findOwnPendingInvite,
+  isValidFingerprint,
+  loadFederationPairingState,
+  normalizeExpiresAtMs,
+  parseFederationPairInput,
   peerRouteSets,
+  saveFederationPairingState,
   saveFederationPeerRoutes,
   shortFingerprint,
   updateFederationPeerStatus,
@@ -36,6 +48,7 @@ import {
   validateInviteDraft,
   type FederationErrorCode,
   type FederationInviteResult,
+  type FederationPairingLocalState,
   type FederationPeer,
   type FederationPeerStatus,
   type FederationSelfInfo,
@@ -142,6 +155,31 @@ function statusPalette(status: FederationPeerStatus): { fg: string; bg: string }
 
 type ConfirmState = { peerId: string; action: 'revoke' | 'delete' } | null;
 
+function QuickFillBanner({
+  testID, text, subtext, fillTestID, dismissTestID, fillLabel, dismissLabel, onFill, onDismiss,
+}: {
+  testID: string; text: string; subtext?: string; fillTestID: string; dismissTestID: string;
+  fillLabel: string; dismissLabel: string; onFill: () => void; onDismiss: () => void;
+}) {
+  return (
+    <View style={styles.quickFillBanner} testID={testID}>
+      <Text style={styles.quickFillText}>{text}</Text>
+      {subtext ? <Text style={styles.monoSmall} numberOfLines={1}>{subtext}</Text> : null}
+      <View style={styles.actionRow}>
+        <Pressable testID={fillTestID} accessibilityRole="button" onPress={onFill}
+          style={({ pressed }) => [styles.actionBtnAccent, pressed && styles.pressed]}>
+          <Ionicons name="flash-outline" size={14} color={colors.accent} />
+          <Text style={styles.actionBtnAccentText}>{fillLabel}</Text>
+        </Pressable>
+        <Pressable testID={dismissTestID} accessibilityRole="button" onPress={onDismiss}
+          style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}>
+          <Text style={styles.actionBtnText}>{dismissLabel}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 function HubFederationModal({
   cfg,
   networkId,
@@ -152,14 +190,21 @@ function HubFederationModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const { width: winWidth } = useWindowDimensions();
+  const isNarrow = winWidth < 520;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [disabled, setDisabled] = useState(false);
   const [selfInfo, setSelfInfo] = useState<FederationSelfInfo | null>(null);
+  const [selfExpanded, setSelfExpanded] = useState(false);
   const [peers, setPeers] = useState<FederationPeer[]>([]);
   const [bannerErr, setBannerErr] = useState<string | null>(null);
   const [bannerOk, setBannerOk] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [localState, setLocalState] = useState<FederationPairingLocalState | null>(null);
+  const localStateRef = useRef<FederationPairingLocalState | null>(null);
+  const hydratedHubRef = useRef<string | null>(null);
 
   // 30-second Pairing Wizard state
   const [wizardTab, setWizardTab] = useState<'invite' | 'accept'>('invite');
@@ -171,6 +216,7 @@ function HubFederationModal({
   const [accCode, setAccCode] = useState('');
   const [accFingerprint, setAccFingerprint] = useState('');
   const [accPeerName, setAccPeerName] = useState('');
+  const [bundleSourceHost, setBundleSourceHost] = useState<string | null>(null);
   const [accBusy, setAccBusy] = useState(false);
 
   // Peer row operations
@@ -242,6 +288,109 @@ function HubFederationModal({
     void loadAll(false);
   }, [loadAll]);
 
+  // Refresh remaining countdown every 15s and auto-clear expired invite cards.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const tick = Date.now();
+      setNowMs(tick);
+      setInviteOut(prev => (prev && prev.expires_at > 0 && normalizeExpiresAtMs(prev.expires_at, tick) <= tick ? null : prev));
+    }, 15_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const persistLocalState = useCallback(async (patch: Partial<FederationPairingLocalState>) => {
+    const cur = localStateRef.current;
+    const base: FederationPairingLocalState = {
+      v: 1,
+      pendingInvite: cur?.pendingInvite ?? null,
+      copiedFingerprint: cur?.copiedFingerprint ?? null,
+      draft: cur?.draft ?? null,
+      ...patch,
+    };
+    const saved = await saveFederationPairingState(federationPairingKv, base, Date.now());
+    localStateRef.current = saved;
+    setLocalState(saved);
+    return saved;
+  }, []);
+
+  useEffect(() => {
+    if (!selfInfo || hydratedHubRef.current === selfInfo.hub_id) return;
+    let alive = true;
+    void loadFederationPairingState(federationPairingKv).then(state => {
+      if (!alive) return;
+      const now = Date.now();
+      setNowMs(now);
+      localStateRef.current = state;
+      setLocalState(state);
+      const own = findOwnPendingInvite(state, selfInfo.hub_id, now);
+      setInviteOut(own ? { code: own.code, fingerprint: own.sourceFingerprint, expires_at: Math.floor(own.expiresAt / 1000) } : null);
+      const draft = state?.draft?.hubId === selfInfo.hub_id ? state.draft : null;
+      if (draft) {
+        setInvFingerprint(draft.invFingerprint); setInvPeerName(draft.invPeerName);
+        setAccCode(draft.accCode); setAccFingerprint(draft.accFingerprint); setAccPeerName(draft.accPeerName);
+        setWizardTab(draft.wizardTab);
+      } else {
+        setInvFingerprint(''); setInvPeerName(''); setAccCode(''); setAccFingerprint(''); setAccPeerName('');
+        setBundleSourceHost(null);
+        setWizardTab(findCrossHubPendingInvite(state, selfInfo.hub_id, now) ? 'accept' : 'invite');
+      }
+      hydratedHubRef.current = selfInfo.hub_id;
+    });
+    return () => { alive = false; };
+  }, [selfInfo]);
+
+  useEffect(() => {
+    if (!selfInfo || hydratedHubRef.current !== selfInfo.hub_id) return;
+    const timer = setTimeout(() => {
+      const hasInput = Boolean(invFingerprint.trim() || invPeerName.trim() || accCode.trim() || accFingerprint.trim() || accPeerName.trim());
+      void persistLocalState({
+        draft: hasInput ? {
+          hubId: selfInfo.hub_id, wizardTab, invFingerprint, invPeerName, accCode, accFingerprint, accPeerName,
+          expiresAt: Date.now() + FEDERATION_PAIRING_TTL_MS,
+        } : null,
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [selfInfo, wizardTab, invFingerprint, invPeerName, accCode, accFingerprint, accPeerName, persistLocalState]);
+
+  const handleCopySelfFingerprint = async () => {
+    if (!selfInfo) return;
+    await flashCopied('fp', selfInfo.fingerprint);
+    await persistLocalState({
+      copiedFingerprint: {
+        fingerprint: selfInfo.fingerprint,
+        hubId: selfInfo.hub_id,
+        hubUrl: cfg.serverUrl,
+        expiresAt: Date.now() + FEDERATION_PAIRING_TTL_MS,
+      },
+    });
+  };
+
+  const bundleErrorText = (reason: 'malformed' | 'invalid_fingerprint' | 'missing_code' | 'expired'): string => {
+    if (reason === 'expired') return t('federation.val.bundleExpired');
+    if (reason === 'invalid_fingerprint') return t('federation.val.bundleInvalidFp');
+    return t('federation.val.bundleMalformed');
+  };
+
+  const handleAcceptCodeInput = (raw: string) => {
+    const parsed = parseFederationPairInput(raw);
+    if (parsed.kind === 'bundle') {
+      setBannerErr(null);
+      setAccCode(parsed.code);
+      setAccFingerprint(parsed.fingerprint);
+      if (parsed.suggestedAlias) {
+        setAccPeerName(prev => (prev.trim() ? prev : parsed.suggestedAlias));
+      }
+      setBundleSourceHost(parsed.hubHost || shortFingerprint(parsed.fingerprint));
+      return;
+    }
+    setBundleSourceHost(null);
+    setAccCode(raw);
+    if (parsed.kind === 'invalid_bundle') {
+      setBannerErr(bundleErrorText(parsed.reason));
+    }
+  };
+
   const handleGenerateInvite = async () => {
     if (invBusy || !networkId) return;
     setBannerErr(null);
@@ -265,7 +414,22 @@ function HubFederationModal({
         else setBannerErr(errorTextForCode(t, res.code, res.message));
         return;
       }
+      const now = Date.now();
+      setNowMs(now);
       setInviteOut(res.data);
+      if (selfInfo) {
+        await persistLocalState({
+          pendingInvite: {
+            sourceHubUrl: cfg.serverUrl,
+            sourceHubId: selfInfo.hub_id,
+            sourceFingerprint: selfInfo.fingerprint,
+            targetFingerprint: checked.peerFingerprint,
+            code: res.data.code,
+            peerName: checked.peerName ?? '',
+            expiresAt: normalizeExpiresAtMs(res.data.expires_at, now),
+          },
+        });
+      }
     } finally {
       setInvBusy(false);
     }
@@ -275,10 +439,18 @@ function HubFederationModal({
     if (accBusy || !networkId) return;
     setBannerErr(null);
     setBannerOk(null);
+    const parsedInput = parseFederationPairInput(accCode);
+    if (parsedInput.kind === 'invalid_bundle') {
+      setBannerErr(bundleErrorText(parsedInput.reason));
+      return;
+    }
+    const effectiveCode = parsedInput.kind === 'bundle' ? parsedInput.code : accCode;
+    const effectiveFp = accFingerprint.trim() || (parsedInput.kind === 'bundle' ? parsedInput.fingerprint : '');
+    const effectiveAlias = accPeerName.trim() || (parsedInput.kind === 'bundle' ? parsedInput.suggestedAlias : '');
     const checked = validateAcceptDraft({
-      code: accCode,
-      fingerprint: accFingerprint,
-      peerName: accPeerName,
+      code: effectiveCode,
+      fingerprint: effectiveFp,
+      peerName: effectiveAlias,
     });
     if (!checked.ok) {
       const key = checked.field === 'code'
@@ -301,9 +473,10 @@ function HubFederationModal({
         else setBannerErr(errorTextForCode(t, res.code, res.message));
         return;
       }
-      setAccCode('');
-      setAccFingerprint('');
-      setAccPeerName('');
+      setAccCode(''); setAccFingerprint(''); setAccPeerName(''); setBundleSourceHost(null);
+      localStateRef.current = null;
+      setLocalState(null);
+      await clearFederationPairingState(federationPairingKv);
       setBannerOk(t('federation.joinSuccess', { name: checked.peerName }));
       await loadAll(true);
     } finally {
@@ -455,12 +628,27 @@ function HubFederationModal({
     </View>
   );
 
+  const crossHubPendingInvite = findCrossHubPendingInvite(localState, selfInfo?.hub_id, nowMs);
+  const crossHubCopiedFp = findCrossHubCopiedFingerprint(localState, selfInfo?.hub_id, nowMs);
+  const inviteBundle = inviteOut && selfInfo
+    ? encodeFederationPairBundle({
+        code: inviteOut.code,
+        fingerprint: selfInfo.fingerprint,
+        hubUrl: cfg.serverUrl,
+        expiresAt: inviteOut.expires_at,
+      })
+    : null;
+  const inviteRemainingMin = inviteOut
+    ? Math.max(1, Math.ceil((normalizeExpiresAtMs(inviteOut.expires_at, nowMs) - nowMs) / 60_000))
+    : 0;
+
   return (
     <DialogFrame
       title={modalTitle}
       closeLabel={t('federation.close')}
       onClose={onClose}
       maxWidth={680}
+      cardPadding={isNarrow ? spacing.md : undefined}
       testID="hub-federation-modal"
       footer={footer}
     >
@@ -577,41 +765,18 @@ function HubFederationModal({
           </View>
         ) : (
           <>
-            {/* Section 1: This Hub Identity Card */}
+            {/* Section 1: Compact collapsible This Hub Identity bar */}
             {selfInfo ? (
-              <View style={styles.card} testID="federation-self-card">
-                <Text style={styles.sectionTitle}>{t('federation.selfHeading')}</Text>
-                <Text style={styles.hint}>{t('federation.selfHint')}</Text>
-
-                <View style={styles.kvBlock}>
-                  <View style={styles.kvHeader}>
-                    <Text style={styles.kvLabel}>{t('federation.hubIdLabel')}</Text>
-                    <Pressable
-                      testID="federation-copy-hub-id"
-                      accessibilityRole="button"
-                      onPress={() => { void flashCopied('hub_id', selfInfo.hub_id); }}
-                      style={({ pressed }) => [styles.copyPill, pressed && styles.pressed]}
-                    >
-                      <Ionicons
-                        name={copiedKey === 'hub_id' ? 'checkmark-outline' : 'copy-outline'}
-                        size={13}
-                        color={colors.accent}
-                      />
-                      <Text style={styles.copyPillText}>
-                        {t(copiedKey === 'hub_id' ? 'federation.copied' : 'federation.copyHubId')}
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <Text style={styles.monoBox} selectable>{selfInfo.hub_id}</Text>
-                </View>
-
-                <View style={styles.kvBlock}>
-                  <View style={styles.kvHeader}>
-                    <Text style={styles.kvLabel}>{t('federation.fingerprintLabel')}</Text>
+              <View style={styles.selfCompactCard} testID="federation-self-card">
+                <View style={styles.selfCompactRow}>
+                  <Text style={styles.selfCompactText} numberOfLines={1}>
+                    {t('federation.selfCompactFingerprint', { fp: shortFingerprint(selfInfo.fingerprint) })}
+                  </Text>
+                  <View style={styles.selfCompactActions}>
                     <Pressable
                       testID="federation-copy-fingerprint"
                       accessibilityRole="button"
-                      onPress={() => { void flashCopied('fp', selfInfo.fingerprint); }}
+                      onPress={() => { void handleCopySelfFingerprint(); }}
                       style={({ pressed }) => [styles.copyPill, pressed && styles.pressed]}
                     >
                       <Ionicons
@@ -623,9 +788,55 @@ function HubFederationModal({
                         {t(copiedKey === 'fp' ? 'federation.copied' : 'federation.copyFingerprint')}
                       </Text>
                     </Pressable>
+                    <Pressable
+                      testID="federation-self-toggle"
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: selfExpanded }}
+                      onPress={() => setSelfExpanded(prev => !prev)}
+                      style={({ pressed }) => [styles.togglePill, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.togglePillText}>
+                        {t(selfExpanded ? 'federation.collapse' : 'federation.expand')}
+                      </Text>
+                      <Ionicons
+                        name={selfExpanded ? 'chevron-up' : 'chevron-down'}
+                        size={13}
+                        color={colors.textSecondary}
+                      />
+                    </Pressable>
                   </View>
-                  <Text style={styles.monoBox} selectable>{selfInfo.fingerprint}</Text>
                 </View>
+
+                {selfExpanded ? (
+                  <View style={styles.selfExpandedBody} testID="federation-self-details">
+                    <Text style={styles.hint}>{t('federation.selfHint')}</Text>
+                    <View style={styles.kvBlock}>
+                      <View style={styles.kvHeader}>
+                        <Text style={styles.kvLabel}>{t('federation.hubIdLabel')}</Text>
+                        <Pressable
+                          testID="federation-copy-hub-id"
+                          accessibilityRole="button"
+                          onPress={() => { void flashCopied('hub_id', selfInfo.hub_id); }}
+                          style={({ pressed }) => [styles.copyPill, pressed && styles.pressed]}
+                        >
+                          <Ionicons
+                            name={copiedKey === 'hub_id' ? 'checkmark-outline' : 'copy-outline'}
+                            size={13}
+                            color={colors.accent}
+                          />
+                          <Text style={styles.copyPillText}>
+                            {t(copiedKey === 'hub_id' ? 'federation.copied' : 'federation.copyHubId')}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={styles.monoBox} selectable>{selfInfo.hub_id}</Text>
+                    </View>
+                    <View style={styles.kvBlock}>
+                      <Text style={styles.kvLabel}>{t('federation.fingerprintLabel')}</Text>
+                      <Text style={styles.monoBox} selectable>{selfInfo.fingerprint}</Text>
+                    </View>
+                  </View>
+                ) : null}
               </View>
             ) : null}
 
@@ -659,6 +870,27 @@ function HubFederationModal({
               {wizardTab === 'invite' ? (
                 <View style={styles.formStack} testID="federation-invite-form">
                   <Text style={styles.hint}>{t('federation.inviteDesc')}</Text>
+
+                  {crossHubCopiedFp ? (
+                    <QuickFillBanner
+                      testID="federation-copied-fp-bar"
+                      text={t('federation.copiedFpDetected', {
+                        host: crossHubCopiedFp.sourceHost,
+                        fp: shortFingerprint(crossHubCopiedFp.fingerprint),
+                        minutes: crossHubCopiedFp.remainingMinutes,
+                      })}
+                      fillTestID="federation-fill-copied-fp"
+                      dismissTestID="federation-dismiss-copied-fp"
+                      fillLabel={t('federation.oneTapFill')}
+                      dismissLabel={t('federation.clearPending')}
+                      onFill={() => {
+                        setBannerErr(null);
+                        setInvFingerprint(crossHubCopiedFp.fingerprint);
+                        if (crossHubCopiedFp.suggestedAlias) setInvPeerName(prev => (prev.trim() ? prev : crossHubCopiedFp.suggestedAlias));
+                      }}
+                      onDismiss={() => { void persistLocalState({ copiedFingerprint: null }); }}
+                    />
+                  ) : null}
 
                   <View style={styles.field}>
                     <Text style={styles.fieldLabel}>{t('federation.remoteFingerprintLabel')}</Text>
@@ -707,23 +939,54 @@ function HubFederationModal({
                     <View style={styles.infoBox} testID="federation-invite-result">
                       <View style={styles.kvHeader}>
                         <Text style={styles.infoTitle}>{t('federation.inviteReadyTitle')}</Text>
+                        <Text style={styles.countChip}>
+                          {t('federation.inviteRemaining', { minutes: inviteRemainingMin })}
+                        </Text>
+                      </View>
+                      <Pressable
+                        testID="federation-copy-bundle"
+                        accessibilityRole="button"
+                        onPress={() => { void flashCopied('bundle', inviteBundle ?? inviteOut.code); }}
+                        style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                      >
+                        <Ionicons
+                          name={copiedKey === 'bundle' ? 'checkmark-outline' : 'copy-outline'}
+                          size={16}
+                          color={colors.onSolid}
+                        />
+                        <Text style={styles.primaryBtnText}>
+                          {t(copiedKey === 'bundle' ? 'federation.copied' : 'federation.copyBundle')}
+                        </Text>
+                      </Pressable>
+                      <View style={styles.actionRow}>
                         <Pressable
                           testID="federation-copy-code"
                           accessibilityRole="button"
                           onPress={() => { void flashCopied('code', inviteOut.code); }}
-                          style={({ pressed }) => [styles.copyPill, pressed && styles.pressed]}
+                          style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
                         >
                           <Ionicons
                             name={copiedKey === 'code' ? 'checkmark-outline' : 'copy-outline'}
                             size={13}
-                            color={colors.accent}
+                            color={colors.textSecondary}
                           />
-                          <Text style={styles.copyPillText}>
-                            {t(copiedKey === 'code' ? 'federation.copied' : 'federation.copyCode')}
+                          <Text style={styles.actionBtnText}>
+                            {t(copiedKey === 'code' ? 'federation.copied' : 'federation.copyCodeOnly')}
                           </Text>
                         </Pressable>
+                        <Pressable
+                          testID="federation-clear-invite"
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setInviteOut(null);
+                            void persistLocalState({ pendingInvite: null });
+                          }}
+                          style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
+                        >
+                          <Text style={styles.actionBtnText}>{t('federation.clearPending')}</Text>
+                        </Pressable>
                       </View>
-                      <Text style={styles.monoBox} selectable>{inviteOut.code}</Text>
+                      <Text style={styles.monoBox} selectable numberOfLines={2}>{inviteOut.code}</Text>
                       {inviteOut.expires_at > 0 ? (
                         <Text style={styles.hint}>
                           {t('federation.inviteExpires', {
@@ -731,7 +994,7 @@ function HubFederationModal({
                           })}
                         </Text>
                       ) : null}
-                      <Text style={styles.hint}>{t('federation.inviteShareTip')}</Text>
+                      <Text style={styles.hint}>{t('federation.inviteBundleTip')}</Text>
                     </View>
                   ) : null}
                 </View>
@@ -739,19 +1002,54 @@ function HubFederationModal({
                 <View style={styles.formStack} testID="federation-accept-form">
                   <Text style={styles.hint}>{t('federation.acceptDesc')}</Text>
 
+                  {crossHubPendingInvite ? (
+                    <QuickFillBanner
+                      testID="federation-pending-invite-banner"
+                      text={t('federation.pendingInviteDetected', {
+                        host: crossHubPendingInvite.sourceHost,
+                        minutes: crossHubPendingInvite.remainingMinutes,
+                      })}
+                      subtext={t('federation.peerFingerprintShort', { fp: shortFingerprint(crossHubPendingInvite.sourceFingerprint) })}
+                      fillTestID="federation-fill-pending-invite"
+                      dismissTestID="federation-dismiss-pending-invite"
+                      fillLabel={t('federation.oneTapFill')}
+                      dismissLabel={t('federation.clearPending')}
+                      onFill={() => {
+                        setBannerErr(null);
+                        setAccCode(crossHubPendingInvite.code);
+                        setAccFingerprint(crossHubPendingInvite.sourceFingerprint);
+                        if (crossHubPendingInvite.suggestedAlias) setAccPeerName(prev => (prev.trim() ? prev : crossHubPendingInvite.suggestedAlias));
+                        setBundleSourceHost(crossHubPendingInvite.sourceHost);
+                      }}
+                      onDismiss={() => { void persistLocalState({ pendingInvite: null }); }}
+                    />
+                  ) : null}
+
                   <View style={styles.field}>
-                    <Text style={styles.fieldLabel}>{t('federation.codeLabel')}</Text>
+                    <Text style={styles.fieldLabel}>{t('federation.codeOrBundleLabel')}</Text>
                     <TextInput
                       testID="federation-accept-code-input"
                       value={accCode}
-                      onChangeText={setAccCode}
-                      placeholder={t('federation.codePlaceholder')}
+                      onChangeText={handleAcceptCodeInput}
+                      placeholder={t('federation.codeOrBundlePlaceholder')}
                       placeholderTextColor={colors.textMuted}
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={[styles.input, styles.monoInput]}
                     />
                   </View>
+
+                  {bundleSourceHost && isValidFingerprint(accFingerprint) ? (
+                    <View style={styles.okBox} testID="federation-bundle-parsed-hint">
+                      <Ionicons name="shield-checkmark-outline" size={16} color={colors.running} />
+                      <Text style={styles.okText}>
+                        {t('federation.bundleParsedHint', {
+                          host: bundleSourceHost,
+                          fp: shortFingerprint(accFingerprint),
+                        })}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   <View style={styles.field}>
                     <Text style={styles.fieldLabel}>{t('federation.remoteFingerprintLabel')}</Text>
@@ -963,8 +1261,60 @@ function HubFederationModal({
 }
 
 const makeStyles = () => StyleSheet.create({
-  body: { gap: spacing.md },
+  body: { gap: spacing.md, paddingBottom: spacing.xs },
   grow: { flex: 1, minWidth: 0 },
+  selfCompactCard: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.surface,
+    backgroundColor: colors.subtleFill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  selfCompactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    flexWrap: 'wrap',
+  },
+  selfCompactText: {
+    flex: 1,
+    minWidth: 140,
+    color: colors.text,
+    fontSize: typeScale.caption,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+  selfCompactActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  togglePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: spacing.xs + 2,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  togglePillText: { color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.medium },
+  selfExpandedBody: {
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  quickFillBanner: {
+    gap: 6,
+    padding: spacing.sm,
+    borderRadius: radius.control,
+    backgroundColor: colors.tonalBg,
+    borderWidth: 1,
+    borderColor: mixHex(colors.border, colors.accent, 0.45),
+  },
+  quickFillText: { color: colors.text, fontSize: typeScale.caption, fontWeight: weight.strong, lineHeight: 18 },
   pressed: { opacity: 0.65 },
   navBtn: {
     flexDirection: 'row',

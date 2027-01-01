@@ -275,6 +275,28 @@ const STUDIO_THEME_KEY = 'studio_appearance_v1';
 export const loadStudioChoice = () => sessionKv.get(STUDIO_THEME_KEY);
 export const saveStudioChoice = (value: string) => sessionKv.set(STUDIO_THEME_KEY, value);
 
+// #7068 — Cross-Hub pairing temporary local state (15-min TTL, device-local across accounts, never uploaded).
+const fedPairingMem = new Map<string, string>();
+let fedKvDegraded = false;
+export const federationPairingKv = {
+  get: async (key: string): Promise<string | null> => {
+    try {
+      const v = await sessionKv.get(key);
+      if (v !== null) { fedKvDegraded = false; fedPairingMem.set(key, v); return v; }
+      if (!fedKvDegraded) { fedPairingMem.delete(key); return null; }
+    } catch { fedKvDegraded = true; }
+    return fedPairingMem.get(key) ?? null;
+  },
+  set: async (key: string, value: string): Promise<void> => {
+    fedPairingMem.set(key, value);
+    try { await sessionKv.set(key, value); fedKvDegraded = false; } catch { fedKvDegraded = true; }
+  },
+  del: async (key: string): Promise<void> => {
+    fedPairingMem.delete(key);
+    try { await sessionKv.del(key); } catch { /* best-effort */ }
+  },
+};
+
 const THEME_KEY = 'theme_mode_v1';
 
 export const saveThemeMode = async (mode: string): Promise<void> => {

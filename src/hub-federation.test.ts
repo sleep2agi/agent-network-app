@@ -3,25 +3,39 @@ import { readFileSync } from 'node:fs';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-federation';
 import {
+  FEDERATION_PAIR_BUNDLE_PREFIX,
+  FEDERATION_PAIRING_STATE_STORAGE_KEY,
+  FEDERATION_PAIRING_TTL_MS,
   acceptFederationInvite,
   canManageFederation,
   classifyFederationError,
+  clearFederationPairingState,
   createFederationInvite,
   deleteFederationPeer,
+  deriveHubHost,
+  encodeFederationPairBundle,
   federatedOriginFromMeta,
   fetchFederationPeers,
   fetchFederationSelf,
   filterWhitelistCandidateNodes,
+  findCrossHubCopiedFingerprint,
+  findCrossHubPendingInvite,
+  findOwnPendingInvite,
   isAllowedFederationToken,
   isValidFingerprint,
   isValidPeerName,
+  loadFederationPairingState,
   normalizeFingerprint,
+  parseFederationPairInput,
   peerRouteSets,
   saveFederationPeerRoutes,
+  saveFederationPairingState,
   shortFingerprint,
+  suggestPeerAliasFromHub,
   updateFederationPeerStatus,
   validateAcceptDraft,
   validateInviteDraft,
+  type FederationPairingKv,
   type FederationPeer,
 } from './hub-federation';
 import { parseNodeInboxResponse } from './node-inbox';
@@ -400,6 +414,193 @@ ck('HubFederationCard uses DialogFrame and ui-text, never raw Modal or query tok
   && fedCard.includes("from './ui-text'")
   && !fedCard.includes('<Modal')
   && !fedCard.includes('?token='));
+
+// 10. #7068 PR1 — 1-copy pairing bundle encode/decode & backward-compat raw code
+const NOW = 1_800_000_000_000;
+const EXP_SEC = Math.floor((NOW + 15 * 60_000) / 1000);
+
+ck('deriveHubHost & suggestPeerAliasFromHub extract readable domain and valid alias slug',
+  deriveHubHost('https://Y.Vansin.Top:8443/api') === 'y.vansin.top:8443'
+  && deriveHubHost('https://hub-alpha.example.com/') === 'hub-alpha.example.com'
+  && suggestPeerAliasFromHub('https://y.vansin.top') === 'y'
+  && suggestPeerAliasFromHub('https://Hub_01.example.com:8443') === 'hub_01'
+  && suggestPeerAliasFromHub('http://192.168.1.20:8787') === '192-168-1-20'
+  && isValidPeerName(suggestPeerAliasFromHub('https://y.vansin.top')));
+
+{
+  const bundle = encodeFederationPairBundle({
+    code: 'INV-ONE-TIME-CODE-XYZ',
+    fingerprint: FP_A.toUpperCase(),
+    hubUrl: 'https://y.vansin.top/',
+    expiresAt: EXP_SEC,
+  });
+  ck('encodeFederationPairBundle emits prefixed single-line bundle',
+    typeof bundle === 'string'
+    && bundle.startsWith(FEDERATION_PAIR_BUNDLE_PREFIX)
+    && !/\s/.test(bundle));
+
+  const parsed = parseFederationPairInput(`  ${bundle}  \n`, NOW);
+  ck('parseFederationPairInput unpacks bundle into code, normalized fp, hubHost, suggestedAlias, expiresAt',
+    parsed.kind === 'bundle'
+    && parsed.code === 'INV-ONE-TIME-CODE-XYZ'
+    && parsed.fingerprint === FP_A
+    && parsed.hubHost === 'y.vansin.top'
+    && parsed.suggestedAlias === 'y'
+    && parsed.expiresAt === EXP_SEC);
+
+  const expiredParsed = parseFederationPairInput(bundle!, NOW + 16 * 60_000);
+  ck('parseFederationPairInput rejects expired bundle safely',
+    expiredParsed.kind === 'invalid_bundle' && expiredParsed.reason === 'expired');
+
+  const rawCode = parseFederationPairInput('  PLAIN-LEGACY-CODE-123  ', NOW);
+  ck('parseFederationPairInput remains backward-compatible with raw connection code',
+    rawCode.kind === 'raw_code' && rawCode.code === 'PLAIN-LEGACY-CODE-123');
+
+  const malformed = parseFederationPairInput(`${FEDERATION_PAIR_BUNDLE_PREFIX}%%%not-base64%%%`, NOW);
+  ck('parseFederationPairInput rejects malformed bundle without falling back to raw code',
+    malformed.kind === 'invalid_bundle' && malformed.reason === 'malformed');
+
+  const badFpPayload = Buffer.from(JSON.stringify({ v: 1, code: 'ABC', fp: 'short' }), 'utf8').toString('base64url');
+  const badFp = parseFederationPairInput(`${FEDERATION_PAIR_BUNDLE_PREFIX}${badFpPayload}`, NOW);
+  ck('parseFederationPairInput rejects bundle with invalid 64-hex fingerprint',
+    badFp.kind === 'invalid_bundle' && badFp.reason === 'invalid_fingerprint');
+
+  const noCodePayload = Buffer.from(JSON.stringify({ v: 1, code: '   ', fp: FP_A }), 'utf8').toString('base64url');
+  const noCode = parseFederationPairInput(`${FEDERATION_PAIR_BUNDLE_PREFIX}${noCodePayload}`, NOW);
+  ck('parseFederationPairInput rejects bundle missing code',
+    noCode.kind === 'invalid_bundle' && noCode.reason === 'missing_code');
+
+  ck('encodeFederationPairBundle refuses invalid fingerprint or empty code',
+    encodeFederationPairBundle({ code: '', fingerprint: FP_A }) === null
+    && encodeFederationPairBundle({ code: 'ABC', fingerprint: 'bad' }) === null);
+}
+
+// 11. #7068 PR1 — 15-minute TTL local pairing state persistence & cross-Hub detection
+{
+  const mem = new Map<string, string>();
+  let delCount = 0;
+  const kv: FederationPairingKv = {
+    get: k => mem.get(k) ?? null,
+    set: (k, v) => { mem.set(k, v); },
+    del: k => { delCount++; mem.delete(k); },
+  };
+
+  await saveFederationPairingState(kv, {
+    v: 1,
+    pendingInvite: {
+      sourceHubUrl: 'https://y.vansin.top',
+      sourceHubId: 'hub_y',
+      sourceFingerprint: FP_A,
+      targetFingerprint: FP_B,
+      code: 'CODE-Y-TO-X',
+      peerName: 'x',
+      expiresAt: NOW + FEDERATION_PAIRING_TTL_MS,
+    },
+    copiedFingerprint: {
+      fingerprint: FP_B,
+      hubId: 'hub_x',
+      hubUrl: 'https://x.vansin.top',
+      expiresAt: NOW + 5 * 60_000,
+    },
+    draft: {
+      hubId: 'hub_y',
+      wizardTab: 'invite',
+      invFingerprint: FP_B,
+      invPeerName: 'x',
+      accCode: '',
+      accFingerprint: '',
+      accPeerName: '',
+      expiresAt: NOW + FEDERATION_PAIRING_TTL_MS,
+    },
+  }, NOW);
+
+  ck('saveFederationPairingState writes bounded JSON under storage key',
+    mem.has(FEDERATION_PAIRING_STATE_STORAGE_KEY)
+    && (mem.get(FEDERATION_PAIRING_STATE_STORAGE_KEY)?.length ?? 9999) < 1500);
+
+  const loaded = await loadFederationPairingState(kv, NOW + 2 * 60_000);
+  const crossInviteOnX = findCrossHubPendingInvite(loaded, 'hub_x', NOW + 2 * 60_000);
+  const crossInviteOnY = findCrossHubPendingInvite(loaded, 'hub_y', NOW + 2 * 60_000);
+  const ownInviteOnY = findOwnPendingInvite(loaded, 'hub_y', NOW + 2 * 60_000);
+  const copiedFpOnY = findCrossHubCopiedFingerprint(loaded, 'hub_y', NOW + 2 * 60_000);
+  const copiedFpOnX = findCrossHubCopiedFingerprint(loaded, 'hub_x', NOW + 2 * 60_000);
+
+  ck('cross-Hub pending invite detected on remote Hub X with remaining minutes, host, and alias',
+    crossInviteOnX !== null
+    && crossInviteOnX.code === 'CODE-Y-TO-X'
+    && crossInviteOnX.sourceFingerprint === FP_A
+    && crossInviteOnX.sourceHost === 'y.vansin.top'
+    && crossInviteOnX.suggestedAlias === 'y'
+    && crossInviteOnX.remainingMinutes === 13
+    && crossInviteOnY === null);
+
+  ck('own pending invite restored when switching back to originating Hub Y',
+    ownInviteOnY !== null
+    && ownInviteOnY.code === 'CODE-Y-TO-X'
+    && ownInviteOnY.remainingMinutes === 13);
+
+  ck('cross-Hub copied fingerprint detected on Hub Y and ignored on originating Hub X',
+    copiedFpOnY !== null
+    && copiedFpOnY.fingerprint === FP_B
+    && copiedFpOnY.sourceHost === 'x.vansin.top'
+    && copiedFpOnY.suggestedAlias === 'x'
+    && copiedFpOnX === null);
+
+  // Partial expiry: copiedFingerprint expired at +6m, pendingInvite still alive until +15m
+  const partiallyPruned = await loadFederationPairingState(kv, NOW + 6 * 60_000);
+  ck('loadFederationPairingState prunes expired copiedFingerprint while keeping live pendingInvite',
+    partiallyPruned !== null
+    && !partiallyPruned.copiedFingerprint
+    && partiallyPruned.pendingInvite?.code === 'CODE-Y-TO-X');
+
+  // Full expiry at +16m auto-deletes storage key
+  const delBefore = delCount;
+  const expiredState = await loadFederationPairingState(kv, NOW + 16 * 60_000);
+  ck('loadFederationPairingState auto-clears storage once 15-min TTL elapses',
+    expiredState === null && !mem.has(FEDERATION_PAIRING_STATE_STORAGE_KEY) && delCount > delBefore);
+
+  // Corrupt storage self-heals cleanly
+  mem.set(FEDERATION_PAIRING_STATE_STORAGE_KEY, '{not-json');
+  const corruptLoaded = await loadFederationPairingState(kv, NOW);
+  ck('loadFederationPairingState cleans up corrupt JSON cleanly',
+    corruptLoaded === null && !mem.has(FEDERATION_PAIRING_STATE_STORAGE_KEY));
+
+  // Explicit clear (e.g. after pairing success or user click Clear)
+  await saveFederationPairingState(kv, {
+    v: 1,
+    copiedFingerprint: { fingerprint: FP_B, hubId: 'hub_x', hubUrl: 'https://x.vansin.top', expiresAt: NOW + FEDERATION_PAIRING_TTL_MS },
+  }, NOW);
+  await clearFederationPairingState(kv);
+  ck('clearFederationPairingState removes stored pairing state immediately',
+    !mem.has(FEDERATION_PAIRING_STATE_STORAGE_KEY));
+}
+
+// 12. #7068 PR1 — Bilingual i18n & UI source contracts
+setLanguagePreference('zh');
+const zhBundleBtn = t('federation.copyBundle');
+const zhDetected = t('federation.pendingInviteDetected', { host: 'y.vansin.top', minutes: 13 });
+setLanguagePreference('en');
+const enBundleBtn = t('federation.copyBundle');
+const enDetected = t('federation.pendingInviteDetected', { host: 'y.vansin.top', minutes: 13 });
+setLanguagePreference('zh');
+ck('i18n renders bilingual PR1 pairing bundle and cross-Hub banner copy',
+  zhBundleBtn.includes('口令')
+  && zhDetected.includes('y.vansin.top')
+  && zhDetected.includes('13')
+  && enBundleBtn.length > 0
+  && enDetected.includes('y.vansin.top')
+  && enDetected.includes('13')
+  && !/\p{Script=Han}/u.test(enBundleBtn)
+  && !/\p{Script=Han}/u.test(enDetected));
+
+ck('HubFederationCard wires 1-copy bundle, collapsible identity bar, and cross-Hub quick-fill banners',
+  fedCard.includes('federation-self-toggle')
+  && fedCard.includes('federation-copy-bundle')
+  && fedCard.includes('federation-copy-code')
+  && fedCard.includes('federation-pending-invite-banner')
+  && fedCard.includes('federation-copied-fp-bar')
+  && fedCard.includes('parseFederationPairInput(')
+  && fedCard.includes('clearFederationPairingState('));
 
 console.log(`\n${pass}/${total} passed`);
 if (pass !== total) process.exit(1);

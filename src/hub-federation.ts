@@ -16,6 +16,9 @@ export const FEDERATION_FINGERPRINT_RE = /^[a-f0-9]{64}$/;
 // lowercase ASCII letters/digits, underscore, hyphen, 1..48 chars, starting with [a-z0-9].
 export const FEDERATION_PEER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const FEDERATION_MAX_ALIASES = 256;
+export const FEDERATION_PAIR_BUNDLE_PREFIX = 'anet-fed-pair:v1:';
+export const FEDERATION_PAIRING_STATE_STORAGE_KEY = 'federation_pairing_state_v1';
+export const FEDERATION_PAIRING_TTL_MS = 15 * 60 * 1000;
 
 export type FederationPeerStatus = 'active' | 'suspended' | 'revoked';
 
@@ -651,4 +654,240 @@ export async function saveFederationPeerRoutes(
   if (!outboundRes.ok) return outboundRes;
 
   return { ok: true, data: { exposedAliases, allowedSenders } };
+}
+
+// ── #7068 PR1: 1-copy pairing bundle codec & 15-min TTL local pairing state ───
+
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+const cleanStr = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const asObj = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+function toBase64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const t = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    out += B64URL[(t >> 18) & 63] + B64URL[(t >> 12) & 63];
+    if (i + 1 < bytes.length) out += B64URL[(t >> 6) & 63];
+    if (i + 2 < bytes.length) out += B64URL[t & 63];
+  }
+  return out;
+}
+
+function fromBase64Url(raw: string): string | null {
+  if (!raw || !B64URL_RE.test(raw) || raw.length % 4 === 1) return null;
+  const out: number[] = [];
+  for (let i = 0; i < raw.length; i += 4) {
+    const a = B64URL.indexOf(raw[i]), b = B64URL.indexOf(raw[i + 1]);
+    const c = i + 2 < raw.length ? B64URL.indexOf(raw[i + 2]) : 0;
+    const d = i + 3 < raw.length ? B64URL.indexOf(raw[i + 3]) : 0;
+    out.push((a << 2) | (b >> 4));
+    if (i + 2 < raw.length) out.push(((b & 15) << 4) | (c >> 2));
+    if (i + 3 < raw.length) out.push(((c & 3) << 6) | d);
+  }
+  try { return new TextDecoder().decode(new Uint8Array(out)); } catch { return null; }
+}
+
+export function deriveHubHost(serverUrl: string | null | undefined): string {
+  const raw = String(serverUrl ?? '').trim();
+  if (!raw) return '';
+  try { return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).host.toLowerCase(); }
+  catch { return raw.replace(/^https?:\/\//i, '').split('/')[0]?.trim().toLowerCase() ?? ''; }
+}
+
+export function suggestPeerAliasFromHub(hubUrlOrHost: string | null | undefined): string {
+  const hostname = deriveHubHost(hubUrlOrHost).replace(/^\[|\]$/g, '').split(':')[0] ?? '';
+  if (!hostname) return '';
+  const seed = /^\d+(?:\.\d+){3}$/.test(hostname) ? hostname.replace(/\./g, '-') : (hostname.split('.')[0] ?? hostname);
+  const slug = seed.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+|[-_]+$/g, '').slice(0, 48);
+  return FEDERATION_PEER_NAME_RE.test(slug) ? slug : '';
+}
+
+export function normalizeExpiresAtMs(rawExpiresAt: number | undefined, nowMs = Date.now()): number {
+  if (typeof rawExpiresAt !== 'number' || !Number.isFinite(rawExpiresAt) || rawExpiresAt <= 0) return nowMs + FEDERATION_PAIRING_TTL_MS;
+  return rawExpiresAt < 1e12 ? Math.round(rawExpiresAt * 1000) : Math.round(rawExpiresAt);
+}
+
+export type FederationPairInputParseResult =
+  | { kind: 'empty' }
+  | { kind: 'raw_code'; code: string }
+  | { kind: 'bundle'; code: string; fingerprint: string; hubHost: string; suggestedAlias: string; expiresAt: number }
+  | { kind: 'invalid_bundle'; reason: 'malformed' | 'invalid_fingerprint' | 'missing_code' | 'expired' };
+
+export function encodeFederationPairBundle(input: {
+  code: string; fingerprint: string; hubUrl?: string; hubHost?: string; suggestedAlias?: string; expiresAt?: number;
+}): string | null {
+  const code = String(input.code ?? '').trim();
+  const fp = normalizeFingerprint(input.fingerprint);
+  if (!code || code.length > 512 || /\s/.test(code) || !FEDERATION_FINGERPRINT_RE.test(fp)) return null;
+  const rawHub = input.hubHost ? input.hubHost : (input.hubUrl ?? '');
+  const hub = deriveHubHost(rawHub).slice(0, 120);
+  const explicit = normalizePeerName(input.suggestedAlias);
+  const alias = isValidPeerName(explicit) ? explicit : suggestPeerAliasFromHub(hub);
+  const payload: Record<string, unknown> = { v: 1, code, fp };
+  if (hub) payload.hub = hub;
+  if (alias) payload.alias = alias;
+  if (typeof input.expiresAt === 'number' && Number.isFinite(input.expiresAt) && input.expiresAt > 0) {
+    payload.exp = input.expiresAt >= 1e12 ? Math.floor(input.expiresAt / 1000) : Math.floor(input.expiresAt);
+  }
+  return `${FEDERATION_PAIR_BUNDLE_PREFIX}${toBase64Url(JSON.stringify(payload))}`;
+}
+
+export function parseFederationPairInput(raw: string | null | undefined, nowMs = Date.now()): FederationPairInputParseResult {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { kind: 'empty' };
+  if (!/^anet-fed-pair:/i.test(trimmed)) return { kind: 'raw_code', code: trimmed };
+  if (!trimmed.toLowerCase().startsWith(FEDERATION_PAIR_BUNDLE_PREFIX)) return { kind: 'invalid_bundle', reason: 'malformed' };
+  const decoded = fromBase64Url(trimmed.slice(FEDERATION_PAIR_BUNDLE_PREFIX.length));
+  if (!decoded) return { kind: 'invalid_bundle', reason: 'malformed' };
+  let obj: Record<string, unknown> | null = null;
+  try { obj = asObj(JSON.parse(decoded)); } catch { return { kind: 'invalid_bundle', reason: 'malformed' }; }
+  if (!obj || obj.v !== 1) return { kind: 'invalid_bundle', reason: 'malformed' };
+  const code = typeof obj.code === 'string' ? obj.code.trim() : '';
+  if (!code || code.length > 512 || /\s/.test(code)) return { kind: 'invalid_bundle', reason: 'missing_code' };
+  const fingerprint = normalizeFingerprint(typeof obj.fp === 'string' ? obj.fp : '');
+  if (!FEDERATION_FINGERPRINT_RE.test(fingerprint)) return { kind: 'invalid_bundle', reason: 'invalid_fingerprint' };
+  const expRaw = typeof obj.exp === 'number' && Number.isFinite(obj.exp) && obj.exp > 0 ? obj.exp : 0;
+  if (expRaw > 0 && normalizeExpiresAtMs(expRaw, nowMs) <= nowMs) return { kind: 'invalid_bundle', reason: 'expired' };
+  const hubHost = typeof obj.hub === 'string' ? deriveHubHost(obj.hub).slice(0, 120) : '';
+  const explicitAlias = typeof obj.alias === 'string' ? normalizePeerName(obj.alias) : '';
+  const suggestedAlias = isValidPeerName(explicitAlias) ? explicitAlias : suggestPeerAliasFromHub(hubHost);
+  return { kind: 'bundle', code, fingerprint, hubHost, suggestedAlias, expiresAt: expRaw >= 1e12 ? Math.floor(expRaw / 1000) : Math.floor(expRaw) };
+}
+
+export interface PendingFederationInviteState {
+  sourceHubUrl: string; sourceHubId: string; sourceFingerprint: string;
+  targetFingerprint: string; code: string; peerName: string; expiresAt: number;
+}
+export interface CopiedFederationFingerprintState {
+  fingerprint: string; hubId: string; hubUrl: string; expiresAt: number;
+}
+export interface FederationFormDraftState {
+  hubId: string; wizardTab: 'invite' | 'accept';
+  invFingerprint: string; invPeerName: string; accCode: string; accFingerprint: string; accPeerName: string; expiresAt: number;
+}
+export interface FederationPairingLocalState {
+  v: 1;
+  pendingInvite?: PendingFederationInviteState | null;
+  copiedFingerprint?: CopiedFederationFingerprintState | null;
+  draft?: FederationFormDraftState | null;
+}
+export interface FederationPairingKv {
+  get: (key: string) => Promise<string | null> | string | null;
+  set: (key: string, value: string) => Promise<void> | void;
+  del: (key: string) => Promise<void> | void;
+}
+
+const liveExpiry = (v: unknown, nowMs: number): number =>
+  typeof v === 'number' && Number.isFinite(v) && v > nowMs ? v : 0;
+
+export function pruneFederationPairingState(raw: unknown, nowMs = Date.now()): FederationPairingLocalState | null {
+  const obj = asObj(raw);
+  if (!obj || obj.v !== 1) return null;
+
+  const p = asObj(obj.pendingInvite);
+  const pExp = liveExpiry(p?.expiresAt, nowMs);
+  const pFp = normalizeFingerprint(typeof p?.sourceFingerprint === 'string' ? p.sourceFingerprint : '');
+  const tFp = normalizeFingerprint(typeof p?.targetFingerprint === 'string' ? p.targetFingerprint : '');
+  const pendingInvite: PendingFederationInviteState | null =
+    p && pExp && cleanStr(p.code, 512) && cleanStr(p.sourceHubId, 120) && FEDERATION_FINGERPRINT_RE.test(pFp)
+      ? {
+          sourceHubUrl: cleanStr(p.sourceHubUrl, 160), sourceHubId: cleanStr(p.sourceHubId, 120),
+          sourceFingerprint: pFp, targetFingerprint: FEDERATION_FINGERPRINT_RE.test(tFp) ? tFp : '',
+          code: cleanStr(p.code, 512), peerName: cleanStr(p.peerName, 48), expiresAt: pExp,
+        }
+      : null;
+
+  const c = asObj(obj.copiedFingerprint);
+  const cExp = liveExpiry(c?.expiresAt, nowMs);
+  const cFp = normalizeFingerprint(typeof c?.fingerprint === 'string' ? c.fingerprint : '');
+  const copiedFingerprint: CopiedFederationFingerprintState | null =
+    c && cExp && cleanStr(c.hubId, 120) && FEDERATION_FINGERPRINT_RE.test(cFp)
+      ? { fingerprint: cFp, hubId: cleanStr(c.hubId, 120), hubUrl: cleanStr(c.hubUrl, 160), expiresAt: cExp }
+      : null;
+
+  const d = asObj(obj.draft);
+  const dExp = liveExpiry(d?.expiresAt, nowMs);
+  const dInvFp = cleanStr(d?.invFingerprint, 80), dInvName = cleanStr(d?.invPeerName, 48);
+  const dAccCode = cleanStr(d?.accCode, 512), dAccFp = cleanStr(d?.accFingerprint, 80), dAccName = cleanStr(d?.accPeerName, 48);
+  const draft: FederationFormDraftState | null =
+    d && dExp && cleanStr(d.hubId, 120) && (dInvFp || dInvName || dAccCode || dAccFp || dAccName)
+      ? {
+          hubId: cleanStr(d.hubId, 120), wizardTab: d.wizardTab === 'accept' ? 'accept' : 'invite',
+          invFingerprint: dInvFp, invPeerName: dInvName, accCode: dAccCode, accFingerprint: dAccFp, accPeerName: dAccName, expiresAt: dExp,
+        }
+      : null;
+
+  return pendingInvite || copiedFingerprint || draft ? { v: 1, pendingInvite, copiedFingerprint, draft } : null;
+}
+
+export async function loadFederationPairingState(kv: FederationPairingKv, nowMs = Date.now()): Promise<FederationPairingLocalState | null> {
+  let raw: string | null = null;
+  try { raw = await kv.get(FEDERATION_PAIRING_STATE_STORAGE_KEY); } catch { return null; }
+  if (!raw) return null;
+  let parsed: unknown = null;
+  try { parsed = JSON.parse(raw); } catch { try { await kv.del(FEDERATION_PAIRING_STATE_STORAGE_KEY); } catch {} return null; }
+  const pruned = pruneFederationPairingState(parsed, nowMs);
+  if (!pruned) { try { await kv.del(FEDERATION_PAIRING_STATE_STORAGE_KEY); } catch {} return null; }
+  const nextJson = JSON.stringify(pruned);
+  if (nextJson !== raw) { try { await kv.set(FEDERATION_PAIRING_STATE_STORAGE_KEY, nextJson); } catch {} }
+  return pruned;
+}
+
+export async function saveFederationPairingState(
+  kv: FederationPairingKv,
+  state: FederationPairingLocalState | null,
+  nowMs = Date.now(),
+): Promise<FederationPairingLocalState | null> {
+  const pruned = pruneFederationPairingState(state, nowMs);
+  try {
+    if (!pruned) await kv.del(FEDERATION_PAIRING_STATE_STORAGE_KEY);
+    else await kv.set(FEDERATION_PAIRING_STATE_STORAGE_KEY, JSON.stringify(pruned));
+  } catch { /* best-effort */ }
+  return pruned;
+}
+
+export async function clearFederationPairingState(kv: FederationPairingKv): Promise<void> {
+  try { await kv.del(FEDERATION_PAIRING_STATE_STORAGE_KEY); } catch { /* best-effort */ }
+}
+
+const remainingMin = (expiresAt: number, nowMs: number) => Math.max(1, Math.ceil((expiresAt - nowMs) / 60_000));
+
+export function findCrossHubPendingInvite(
+  state: FederationPairingLocalState | null | undefined, currentHubId: string | null | undefined, nowMs = Date.now(),
+) {
+  const inv = state?.pendingInvite;
+  const selfId = cleanStr(currentHubId, 120);
+  if (!inv || !selfId || inv.expiresAt <= nowMs || inv.sourceHubId === selfId || !inv.code || !FEDERATION_FINGERPRINT_RE.test(inv.sourceFingerprint)) return null;
+  return {
+    ...inv,
+    sourceHost: deriveHubHost(inv.sourceHubUrl) || inv.sourceHubId,
+    suggestedAlias: suggestPeerAliasFromHub(inv.sourceHubUrl) || suggestPeerAliasFromHub(inv.sourceHubId),
+    remainingMinutes: remainingMin(inv.expiresAt, nowMs),
+  };
+}
+
+export function findOwnPendingInvite(
+  state: FederationPairingLocalState | null | undefined, currentHubId: string | null | undefined, nowMs = Date.now(),
+) {
+  const inv = state?.pendingInvite;
+  const selfId = cleanStr(currentHubId, 120);
+  if (!inv || !selfId || inv.expiresAt <= nowMs || inv.sourceHubId !== selfId) return null;
+  return { ...inv, remainingMinutes: remainingMin(inv.expiresAt, nowMs) };
+}
+
+export function findCrossHubCopiedFingerprint(
+  state: FederationPairingLocalState | null | undefined, currentHubId: string | null | undefined, nowMs = Date.now(),
+) {
+  const fp = state?.copiedFingerprint;
+  const selfId = cleanStr(currentHubId, 120);
+  if (!fp || !selfId || fp.expiresAt <= nowMs || fp.hubId === selfId || !FEDERATION_FINGERPRINT_RE.test(fp.fingerprint)) return null;
+  return {
+    ...fp,
+    sourceHost: deriveHubHost(fp.hubUrl) || fp.hubId,
+    suggestedAlias: suggestPeerAliasFromHub(fp.hubUrl) || suggestPeerAliasFromHub(fp.hubId),
+    remainingMinutes: remainingMin(fp.expiresAt, nowMs),
+  };
 }

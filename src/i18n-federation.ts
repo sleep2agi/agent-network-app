@@ -33,6 +33,9 @@ registerTranslations({
   'federation.fingerprintLabel': ['公钥指纹（SHA-256）', 'Public key fingerprint (SHA-256)'],
   'federation.copyFingerprint': ['复制指纹', 'Copy fingerprint'],
   'federation.copyHubId': ['复制 Hub ID', 'Copy Hub ID'],
+  'federation.selfCompactFingerprint': ['本 Hub 指纹 {fp}', 'This Hub {fp}'],
+  'federation.expand': ['展开', 'Details'],
+  'federation.collapse': ['收起', 'Hide'],
 
   // 30-second pairing wizard
   'federation.wizardHeading': ['30 秒配对向导', '30-Second Pairing Wizard'],
@@ -53,17 +56,43 @@ registerTranslations({
   'federation.aliasPlaceholder': ['仅小写字母、数字、-、_，最多 48 位', 'Lowercase letters, digits, - or _, max 48 chars'],
   'federation.codeLabel': ['一次性连接码', 'One-time connection code'],
   'federation.codePlaceholder': ['粘贴对方发来的连接码', 'Paste the connection code from the remote Hub'],
+  'federation.codeOrBundleLabel': ['配对口令或一次性连接码', 'Pairing bundle or connection code'],
+  'federation.codeOrBundlePlaceholder': [
+    '粘贴单条配对口令（自动拆分）或纯连接码',
+    'Paste a 1-copy pairing bundle (auto-fills) or a raw connection code',
+  ],
   'federation.generateCodeAction': ['生成 15 分钟连接码', 'Generate 15-min code'],
   'federation.generating': ['正在生成连接码…', 'Generating code…'],
   'federation.joinAction': ['确认建链', 'Connect Hub'],
   'federation.joining': ['正在校验并建链…', 'Verifying and connecting…'],
   'federation.inviteReadyTitle': ['连接码已生成（一次性有效）', 'Connection code ready (one-time use)'],
   'federation.inviteExpires': ['有效期至 {time}', 'Expires at {time}'],
+  'federation.inviteRemaining': ['剩余约 {minutes} 分钟', '~{minutes} min left'],
   'federation.inviteShareTip': [
     '请把此连接码发给对方管理员，并确认对方已通过独立渠道拿到本 Hub 指纹。',
     'Send this code to the remote admin and make sure they received your Hub fingerprint out of band.',
   ],
+  'federation.inviteBundleTip': [
+    '配对口令已打包连接码、本 Hub 指纹与域名；对方粘贴 1 次即可自动填好并核对指纹。',
+    'The pairing bundle packs the code, this Hub fingerprint, and domain so the remote admin can paste once and verify.',
+  ],
+  'federation.copyBundle': ['一键复制配对口令', 'Copy pairing bundle'],
   'federation.copyCode': ['复制连接码', 'Copy code'],
+  'federation.copyCodeOnly': ['仅复制连接码', 'Copy code only'],
+  'federation.clearPending': ['清除', 'Clear'],
+  'federation.oneTapFill': ['一键填入', 'Auto-fill'],
+  'federation.pendingInviteDetected': [
+    '检测到你刚在 {host} 生成的配对口令，剩余 {minutes} 分钟',
+    'Detected a pairing bundle created on {host} ({minutes} min left)',
+  ],
+  'federation.copiedFpDetected': [
+    '检测到你刚在 {host} 复制的指纹（{fp}，剩余 {minutes} 分钟）',
+    'Detected fingerprint copied from {host} ({fp}, {minutes} min left)',
+  ],
+  'federation.bundleParsedHint': [
+    '已解析来自 {host} 的配对口令，请核对对方指纹：{fp}',
+    'Parsed pairing bundle from {host}. Verify remote fingerprint: {fp}',
+  ],
   'federation.joinSuccess': [
     '已成功与 {name} 建链！建链默认不暴露任何节点，请在下方列表中点击「配置白名单」勾选需要互通的节点。',
     'Paired with {name}! No nodes are exposed by default. Click "Whitelist" below to choose which nodes can communicate.',
@@ -75,6 +104,9 @@ registerTranslations({
   'federation.val.peerNameRequired': ['请给对方 Hub 起一个简短别名（如 partner）', 'Enter a short alias for the remote Hub (e.g. partner).'],
   'federation.val.peerNameInvalid': ['别名需以小写字母或数字开头，仅含小写字母、数字、-、_，且不超过 48 位', 'Alias must start with a lowercase letter or digit, contain only lowercase letters, digits, - or _, and be at most 48 characters.'],
   'federation.val.codeRequired': ['请先粘贴对方发来的一次性连接码', 'Paste the one-time connection code first.'],
+  'federation.val.bundleMalformed': ['配对口令格式损坏或不完整，请重新复制完整的配对口令或纯连接码', 'Pairing bundle is malformed or incomplete. Copy the full bundle or raw code again.'],
+  'federation.val.bundleInvalidFp': ['配对口令中的对方指纹格式无效（需 64 位十六进制），已拒绝自动填入', 'Pairing bundle contains an invalid 64-hex fingerprint and was rejected.'],
+  'federation.val.bundleExpired': ['该配对口令已过期（超过 15 分钟），请回到发起方 Hub 重新生成', 'This pairing bundle has expired (15-min limit). Generate a new code on the initiating Hub.'],
 
   // Paired Hubs list
   'federation.peersHeading': ['已建联 Hub（{count}）', 'Paired Hubs ({count})'],
