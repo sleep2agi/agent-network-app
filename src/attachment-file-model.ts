@@ -113,6 +113,41 @@ export const HTML_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
 /** 渲染上限：超过的部分截掉并注明，避免一份长日志把聊天窗口卡住。 */
 export const TEXT_PREVIEW_MAX_CHARS = 200_000;
 
+/** PDF 在线预览上限（20 MB）：超过上限仍可通过下载打开。 */
+export const PDF_PREVIEW_MAX_BYTES = 20 * 1024 * 1024;
+
+export function isPdfFile(name: string, mime = ''): boolean {
+  const cleanMime = mime.split(';')[0].trim().toLowerCase();
+  return /\.pdf$/i.test(name.trim()) || cleanMime === 'application/pdf';
+}
+
+/** 能在应用内（桌面/Web）或系统阅读器（手机端）直接预览的 PDF 附件。 */
+export function isPdfPreviewable(name: string, mime = '', size?: number): boolean {
+  if (!isPdfFile(name, mime)) return false;
+  if (size !== undefined && Number.isFinite(size) && size > PDF_PREVIEW_MAX_BYTES) return false;
+  return true;
+}
+
+/** 校验字节流为合法 PDF（检查体积上限与前 1024 字节内的 `%PDF-` 文件头）。 */
+export function validatePdfBytes(
+  bytes: Uint8Array,
+): { ok: true } | { ok: false; reason: 'too_large' | 'invalid_pdf' } {
+  if (bytes.byteLength > PDF_PREVIEW_MAX_BYTES) return { ok: false, reason: 'too_large' };
+  const limit = Math.min(bytes.byteLength, 1024);
+  for (let i = 0; i + 4 < limit; i += 1) {
+    if (
+      bytes[i] === 0x25 // %
+      && bytes[i + 1] === 0x50 // P
+      && bytes[i + 2] === 0x44 // D
+      && bytes[i + 3] === 0x46 // F
+      && bytes[i + 4] === 0x2d // -
+    ) {
+      return { ok: true };
+    }
+  }
+  return { ok: false, reason: 'invalid_pdf' };
+}
+
 export function isMarkdownFile(name: string, mime = ''): boolean {
   return /\.(md|markdown|mdx)$/i.test(name) || mime === 'text/markdown';
 }
