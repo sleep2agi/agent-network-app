@@ -9832,7 +9832,7 @@ const makeStyles = (colors = appColors, mode = themeMode(), B = bubbleLayout()) 
   },
   recalledText: { color: colors.textMuted, fontSize: 12 },
   recalledAction: { color: colors.accent, fontSize: 12, fontWeight: '500' },
-  bubbleWrap: { marginBottom: spacing.md, gap: spacing.xs },
+  bubbleWrap: { marginBottom: spacing.lg, gap: spacing.xs },
   // app#166 —— 搜索定位后的临时高亮(2 s)
   bubbleHighlight: { backgroundColor: colors.accent + '22', borderRadius: radius.bubble, marginHorizontal: -spacing.xs, paddingHorizontal: spacing.xs },
   searchPanel: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.card, maxHeight: 320 },
@@ -9858,7 +9858,7 @@ const makeStyles = (colors = appColors, mode = themeMode(), B = bubbleLayout()) 
   messageContent: B.messageContent,
   sentContent: B.sentContent,
   // #683: the author line is a row (ChatMetaLine) — name shrinks, time never does; the row carries the margin.
-  messageAuthor: { color: colors.textMuted, fontSize: 11, lineHeight: 16 },
+  messageAuthor: { color: colors.textSecondary, fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
   authorRow: { marginBottom: 3 },
   bubblePressable: B.bubblePressable,
   // 2026-09-29:日期 / 时间分隔做成一枚小胶囊,不再是一行裸字。
@@ -9879,7 +9879,7 @@ const makeStyles = (colors = appColors, mode = themeMode(), B = bubbleLayout()) 
   // 本 agent 发给别的节点：发送侧、浅色强调底（气泡不描边，theme-minimal），正文用普通字色（不是「我」的实底蓝）。
   agentSentBubble: { backgroundColor: colors.card },
   replyBubbleDesktop: B.replyBubbleDesktop,
-  bubbleText: { color: colors.text, fontSize: 14, lineHeight: 20 },
+  bubbleText: { color: colors.text, fontSize: 14, lineHeight: 22 },
   // 微信式引用:气泡下方一条灰底小字「作者: 内容」(单行省略)
   quoteChip: { ...B.quoteChip, borderLeftColor: colors.border },
   quoteChipSent: B.quoteChipSent,
@@ -10073,7 +10073,8 @@ const makeStyles = (colors = appColors, mode = themeMode(), B = bubbleLayout()) 
   },
   inputSurface: {
     position: 'absolute', top: spacing.xs, left: spacing.sm, right: spacing.sm,
-    borderRadius: radius.sheet, backgroundColor: mode === 'dark' ? colors.rowActive : colors.inputBg,
+    borderRadius: radius.sheet, backgroundColor: mode === 'dark' ? colors.rowActive : colors.card,
+    ...shadowOnly('raised'),
     borderWidth: 1, borderColor: 'transparent',
   },
   composerDivider: {

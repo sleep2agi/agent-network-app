@@ -206,8 +206,8 @@ const makeStyles = () => StyleSheet.create({
   itemPressed: { backgroundColor: colors.railHover },
   // iconsOnly (wide window): the desktop rail's 64 dp box — the item fills the rail, icon centred.
   itemIconsOnly: { width: '100%', height: ds(48), gap: 0 },
-  // Material 3 style active indicator: a pill behind the icon, label underneath.
-  indicator: { width: ds(52), height: ds(30), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  // Use the desktop selection shape without shrinking the touch target.
+  indicator: { width: ds(52), height: ds(30), borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   indicatorIconsOnly: { width: ds(44), height: ds(28) },
   indicatorActive: { backgroundColor: colors.railActiveBg },
   // listText('railLabel'): 10 at 更紧凑 — the same size as the list's row time and group header; 11 otherwise.

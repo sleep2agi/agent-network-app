@@ -73,17 +73,17 @@ export function NodeOverviewTable({ primary, secondary, expanded, toggle, depart
     const tone = fact.tone === 'ok' ? colors.running : fact.tone === 'warn' ? colors.blocked : null;
     return (
       <View key={label} testID={label === '创建来源' ? 'node-detail-creator-badge' : undefined}
-        style={{ flexDirection: 'row', alignItems: 'center', minHeight: 50, gap: narrow ? 8 : 18,
+        style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: narrow ? spacing.sm : spacing.lg,
           borderTopWidth: index === 0 ? 0 : StyleSheet.hairlineWidth, borderColor: divider }}>
         <View style={{ width: narrow ? 86 : 123, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 }}>
           {!narrow && icon && <Ionicons name={icon} size={16} color={secondaryInk} />}
           <Text style={{ color: secondaryInk, fontSize: typeScale.body, flexShrink: 1 }}>{label === 'Hostname' ? t('nodeOverview.hostname') : label}</Text>
         </View>
-        <View style={{ flex: 1, minWidth: 0, paddingVertical: label === '所属部门' && department ? 0 : 10 }}>
+        <View style={{ flex: 1, minWidth: 0, paddingVertical: spacing.sm }}>
           {label === '所属部门' && department ? department : (
             <Text selectable testID={fact.testID} style={[{
               color: tone ? pickAccessibleColor(tone, colors.card, 4.5, colors.text) : colors.text,
-              fontSize: typeScale.body, lineHeight: 21, fontWeight: weight.medium,
+              fontSize: typeScale.body, lineHeight: 22, fontWeight: weight.medium, fontVariant: ['tabular-nums'],
             }, canCopy && { fontFamily: Platform.OS === 'web' ? 'ui-monospace, Consolas, monospace' : 'monospace', fontSize: 13 },
             Platform.OS === 'web' && { overflowWrap: 'anywhere' } as any]}>{factText(fact.value)}</Text>
           )}
@@ -101,12 +101,12 @@ export function NodeOverviewTable({ primary, secondary, expanded, toggle, depart
     );
   };
   return (
-    <View testID="node-overview-facts-card" style={{ backgroundColor: colors.card, borderColor: colors.border,
-      borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.surface, paddingHorizontal: narrow ? spacing.md : 20 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 12, minHeight: 56,
+    <View testID="node-overview-facts-card" style={{ backgroundColor: colors.card,
+      borderRadius: radius.control, paddingHorizontal: narrow ? spacing.md : spacing.lg }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md, minHeight: 48,
         borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>
         <Text accessibilityRole="header" style={{ flex: 1, color: colors.text, fontSize: typeScale.title, fontWeight: weight.strong }}>{t('nodeOverview.details')}</Text>
-        {updated ? <Text style={{ color: secondaryInk, fontSize: typeScale.small, maxWidth: '60%' }}>{t('nodeOverview.updated', { time: updated })}</Text> : null}
+        {updated ? <Text style={{ color: secondaryInk, fontSize: typeScale.small, fontVariant: ['tabular-nums'], maxWidth: '60%' }}>{t('nodeOverview.updated', { time: updated })}</Text> : null}
       </View>
       {main.map(renderFact)}
       {extra.length > 0 && (

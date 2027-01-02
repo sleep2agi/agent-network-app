@@ -1162,7 +1162,7 @@ export default function AgentsScreen({
           backgroundColor: 'transparent',
         },
         compact && hoveredAlias === item.alias && { backgroundColor: colors.rowHover },
-        selectedAlias === item.alias && { backgroundColor: colors.rowActive },
+        selectedAlias === item.alias && { backgroundColor: colors.railActiveBg },
         item.status === 'offline' && styles.cardOffline,
         pressed && { backgroundColor: colors.groupedRowPressed },
       ]}
@@ -1189,7 +1189,7 @@ export default function AgentsScreen({
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <Text dense selectable={false} style={[styles.alias, compact && { fontSize: 13, fontWeight: '600' }, { flexShrink: 1 }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(item.alias) as any}>
+          <Text dense selectable={false} style={[styles.alias, compact && { fontSize: 13, fontWeight: selectedAlias === item.alias ? weight.strong : weight.medium }, { flexShrink: 1 }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(item.alias) as any}>
             {pinnedAliases.includes(item.alias) ? '📌 ' : ''}
             {item.alias}
             {mutedAliases.includes(item.alias) ? ' 🔕' : ''}
@@ -1256,7 +1256,7 @@ export default function AgentsScreen({
             styles.card,
             { userSelect: 'none', cursor: 'default' } as any,
             { borderWidth: 0, borderBottomWidth: 0, borderRadius: radius.control, paddingHorizontal: spacing.md, paddingVertical: 10, marginBottom: 2, backgroundColor: 'transparent' },
-            selected && { backgroundColor: colors.rowActive },
+            selected && { backgroundColor: colors.railActiveBg },
             pressed && { opacity: 0.7 },
           ]}
         >
@@ -1271,7 +1271,7 @@ export default function AgentsScreen({
             <AgentUnreadBadge badge={badge} testID={`person-unread-${p.username}`} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text dense selectable={false} style={[styles.alias, { fontSize: 13, fontWeight: '600' }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(p.name) as any}>{p.name}</Text>
+            <Text dense selectable={false} style={[styles.alias, { fontSize: 13, fontWeight: selected ? weight.strong : weight.medium }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(p.name) as any}>{p.name}</Text>
             {rowDraft ? draftLine(rowDraft, [styles.task, { fontSize: 11 }], `draft-preview-person-${p.username}`) : subtitle ? <Text dense selectable={false} testID={`person-subtitle-${p.username}`} style={[styles.task, { fontSize: 11 }]} numberOfLines={1}>{subtitle}</Text> : null}
           </View>
         </Pressable>
@@ -1334,7 +1334,7 @@ export default function AgentsScreen({
             styles.card,
             { userSelect: 'none', cursor: 'default' } as any,
             { borderWidth: 0, borderBottomWidth: 0, borderRadius: radius.control, paddingHorizontal: spacing.md, paddingVertical: 10, marginBottom: 2, backgroundColor: 'transparent' },
-            selected && { backgroundColor: colors.rowActive },
+            selected && { backgroundColor: colors.railActiveBg },
             pressed && { opacity: 0.7 },
           ]}
         >
@@ -1343,7 +1343,7 @@ export default function AgentsScreen({
             <AgentUnreadBadge badge={badge} testID={`group-unread-${g.group_id}`} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text dense selectable={false} style={[styles.alias, { fontSize: 13, fontWeight: '600' }]} numberOfLines={1} ellipsizeMode="tail" testID={`group-name-${g.group_id}`} ref={fullTextTitleRef(g.name) as any}>{g.name}</Text>
+            <Text dense selectable={false} style={[styles.alias, { fontSize: 13, fontWeight: selected ? weight.strong : weight.medium }]} numberOfLines={1} ellipsizeMode="tail" testID={`group-name-${g.group_id}`} ref={fullTextTitleRef(g.name) as any}>{g.name}</Text>
             {rowDraft
               ? draftLine(rowDraft, [styles.task, { fontSize: 11 }], `draft-preview-group-${g.group_id}`)
               : <Text dense selectable={false} testID={`group-subtitle-${g.group_id}`} style={[styles.task, { fontSize: 11 }]} numberOfLines={1}>{subtitle}</Text>}
@@ -2440,7 +2440,7 @@ export default function AgentsScreen({
                   rowStyles.deptRowDivider,
                   {
                     marginLeft: dividerLeft,
-                    backgroundColor: colors.border,
+                    backgroundColor: compact && !isFirst ? 'transparent' : colors.border,
                   },
                 ]}
               />

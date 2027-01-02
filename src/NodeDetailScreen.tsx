@@ -258,9 +258,18 @@ function NodeActionButton({
   );
 }
 
+// Keep all facts on one surface. On a grid the divider starts at the second row.
+function factCellStyle(columns: number, index: number) {
+  return {
+    width: `${100 / columns}%` as const, paddingVertical: spacing.sm,
+    paddingRight: columns > 1 ? spacing.lg : 0, gap: 2,
+    borderTopWidth: index >= columns ? StyleSheet.hairlineWidth : 0, borderColor: colors.border,
+  };
+}
+
 /** 概览网格里的一格:小号灰色标签在上,值在下;空值显示「—」(分得清「没上报」和「坏了」)。
  *  wrap 的格子(session-id)不截成两行省略:整段留在格子里,桌面可划选,手机换行可读。 */
-function FactCell({ fact, columns }: { fact: NodeInfoFact; columns: number }) {
+function FactCell({ fact, columns, index }: { fact: NodeInfoFact; columns: number; index: number }) {
   const valueColor = fact.tone === 'ok'
     ? colors.running
     : fact.tone === 'warn'
@@ -269,12 +278,12 @@ function FactCell({ fact, columns }: { fact: NodeInfoFact; columns: number }) {
         ? colors.textMuted
         : colors.text;
   return (
-    <View style={{ width: `${100 / columns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}>
-      <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{fact.label}</Text>
+    <View style={factCellStyle(columns, index)}>
+      <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }}>{fact.label}</Text>
       <Text
         testID={fact.testID}
         style={[
-          { color: valueColor, fontSize: typeScale.body },
+          { color: pickAccessibleColor(valueColor, colors.card, 4.5, colors.text), fontSize: typeScale.body, lineHeight: 22, fontVariant: ['tabular-nums'] },
           fact.tone === 'ok' || fact.tone === 'warn' ? { fontWeight: weight.strong } : null,
           fact.wrap ? ({ overflowWrap: 'anywhere', wordBreak: 'break-all' } as any) : null,
         ]}
@@ -1670,11 +1679,12 @@ export default function NodeDetailScreen({
         />
         {!workspace && <View>
           <SectionTitle title="概览" />
-          <View testID="node-overview-facts-card" style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
-            {primary.map(fact => {
+          <View testID="node-overview-facts-card" style={{ backgroundColor: colors.card, borderRadius: radius.control, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            {primary.map((fact, index) => {
               if (fact.label === '所属部门' && department) {
                 return (
-                  <View key={fact.label} style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.xs, paddingRight: spacing.lg, gap: 2 }}>
+                  <View key={fact.label} style={factCellStyle(factColumns, index)}>
                     {departmentRow}
                   </View>
                 );
@@ -1684,7 +1694,7 @@ export default function NodeDetailScreen({
                   <View
                     key={fact.label}
                     testID="node-detail-creator-badge"
-                    style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}
+                    style={factCellStyle(factColumns, index)}
                   >
                     <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>创建来源</Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
@@ -1696,12 +1706,12 @@ export default function NodeDetailScreen({
                   </View>
                 );
               }
-              return <FactCell key={fact.label} fact={fact} columns={factColumns} />;
+              return <FactCell key={fact.label} fact={fact} index={index} columns={factColumns} />;
             })}
             {creatorBadge && !primary.some(f => f.label === '创建来源') ? (
               <View
                 testID="node-detail-creator-badge"
-                style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}
+                style={factCellStyle(factColumns, primary.length)}
               >
                 <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>创建来源</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
@@ -1738,12 +1748,13 @@ export default function NodeDetailScreen({
                 </Text>
               </Pressable>
               {showMoreFacts ? (
-                <View testID="node-overview-secondary-facts-card" style={[card, { flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.xs }]}>
-                  {secondary.map(fact => <FactCell key={fact.label} fact={fact} columns={factColumns} />)}
+                <View testID="node-overview-secondary-facts-card" style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                  {secondary.map((fact, index) => <FactCell key={fact.label} fact={fact} index={index} columns={factColumns} />)}
                 </View>
               ) : null}
             </View>
           ) : null}
+          </View>
         </View>}
         {!workspace && <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />}
         {/* #6369 —— 重启 / 停止仅在非 readOnly「节点详情」渲染；只读「节点信息」视图严格隐藏写操作，保留任务快捷入口。 */}
@@ -1914,7 +1925,7 @@ export default function NodeDetailScreen({
           hint={showModelInfo ? resolveNodeHotConfig({ node, session: s, v2: node ? isOpenCodeV2Node(node) : false }).sectionHint(readOnly) : t('settings.modelDisplay.hidden')}
         />
         <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
-          {runtimeFacts.map(fact => <FactCell key={fact.label} fact={fact} columns={factColumns} />)}
+          {runtimeFacts.map((fact, index) => <FactCell key={fact.label} fact={fact} index={index} columns={factColumns} />)}
         </View>
         {/* #4463 —— 版本配对不成立时，用户先要知道「这台到底跑的是什么」。
             只显示节点自报的两个版本 + 权威指向（anet pair）；

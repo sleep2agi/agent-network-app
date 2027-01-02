@@ -91,7 +91,7 @@ class Tree {
     kids.forEach((k, i) => n.insertChild(k, i));
     return n;
   }
-  text(group: string, text: string, style: Style | Style[] = [], font = 14, lh = 21, maxLines?: number) {
+  text(group: string, text: string, style: Style | Style[] = [], font = 14, lh = 22, maxLines?: number) {
     const n = this.view(style);
     n.setMeasureFunc((w, wm) => {
       const full = fullWidth(text, font);
@@ -111,12 +111,12 @@ function markdown(T: Tree, g: string, md: string, L: ReturnType<typeof markdownL
     if (block.kind === 'list') {
       // origin/main's marker | text flex row (negative control) has no hanging indent
       const indent = (L.marker as Style).position === 'absolute' ? listIndent(block.items.length, block.ordered) : { marker: {}, row: {} };
-      const rows = block.items.map((item, i) => ({ marker: T.text(g, block.ordered ? `${i + 1}.` : '•', [L.marker, indent.marker], 14, 21, 1), text: T.text(g, item, L.listText) }));
+      const rows = block.items.map((item, i) => ({ marker: T.text(g, block.ordered ? `${i + 1}.` : '•', [L.marker, indent.marker], 14, 22, 1), text: T.text(g, item, L.listText) }));
       if (block.ordered) T.lists.push({ group: g, rows });
       return T.view(L.block, rows.map(r => T.view([L.listRow, indent.row], [r.marker, r.text])));
     }
     if (block.kind === 'quote') return T.view(L.quote, [T.text(g, block.text)]);
-    if (block.kind === 'code') return T.view(L.code, [T.text(g, block.text, [], 12, 18)]);
+    if (block.kind === 'code') return T.view(L.code, [T.text(g, block.text, [], 13, 20)]);
     if (block.kind === 'table') {
       if ((L as Style).preFix) {
         return T.view(L.table, [T.view({}, block.rows.map(row => T.view(L.tableRow, row.map(cell => T.text(g, cell, L.tableCellFlex)))))]);
@@ -162,9 +162,9 @@ type Msg = { id: string; side: 'sent' | 'reply'; md: string; quote?: string };
 function row(T: Tree, m: Msg, desktop: boolean, pane: number, B: ReturnType<typeof bubbleLayout>, L: ReturnType<typeof markdownLayout>) {
   const cap = desktopBubbleCap(desktop, pane);
   const sent = m.side === 'sent';
-  // Mirror ChatScreen's measured net content width inside the bubble (capped at 704 like replyOuterWidth).
+  // Mirror ChatScreen's measured net content width inside the bubble (capped at 640 like replyOuterWidth).
   const rowAvail = Math.min(Math.floor((pane - 32) * 0.85), pane - 32 - 44);
-  const outerMax = cap ? cap.maxWidth : Math.min(704, Math.floor(rowAvail * (sent ? 1 : 0.85)));
+  const outerMax = cap ? cap.maxWidth : Math.min(640, Math.floor(rowAvail * (sent ? 1 : 0.85)));
   const tableBudget = Math.max(180, outerMax - 32);
   const bubble = T.view(sent ? [B.bubble] : [B.bubble, B.replyBubble, desktop ? B.replyBubbleDesktop : {}], [markdown(T, m.id, m.md, L, tableBudget)]);
   const chip = m.quote ? T.view([B.quoteChip, sent ? B.quoteChipSent : B.quoteChipReply], [T.text(`${m.id}:quote`, m.quote, [], 12, 16, 1)]) : undefined;

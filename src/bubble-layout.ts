@@ -29,7 +29,7 @@ export const DESKTOP_BUBBLE_MAX = 640;
 
 export function replyOuterWidth(measured: number, estimated: number, gutter: number): number {
   const pane = measured > 0 && Number.isFinite(measured) ? measured : Number.isFinite(estimated) ? estimated : 0;
-  return Math.max(1, Math.min(704, pane - gutter));
+  return Math.max(1, Math.min(DESKTOP_BUBBLE_MAX, pane - gutter));
 }
 
 /** Desktop: sent and reply bubbles share one max width — 85% of the pane, capped. Phone/tablet: none. */
@@ -39,8 +39,7 @@ export function desktopBubbleCap(desktop: boolean, paneWidth: number): { maxWidt
 
 export const bubbleLayout = () => ({
   // ChatScreen stacks a task's sent/foreign row and its reply row inside one wrapper (shared with
-  // multi-select). Keep the same spacing.md rhythm as inter-task bubbleWrap marginBottom so the
-  // reply avatar and author line never sit flush (0dp) against the previous bubble.
+  // multi-select). Leave 12dp within a pair and a larger gap between tasks.
   messagePair: { gap: spacing.md },
   messageRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, width: '100%' },
   sentRow: { justifyContent: 'flex-end' },

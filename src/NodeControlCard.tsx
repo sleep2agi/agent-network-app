@@ -67,8 +67,7 @@ export default function NodeControlCard({ view, compact, readOnly = false, leadi
   if (readOnly) return null;
   const stackControls = !!leading && (view.mode === 'unmanaged' || !!view.restart.reason || !!view.stop.reason);
   return (
-    <View testID="node-control-card" style={[{ backgroundColor: colors.card, borderRadius: radius.surface, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm },
-      !!leading && { borderWidth: 1, borderColor: colors.border }]}>
+    <View testID="node-control-card" style={{ backgroundColor: colors.card, borderRadius: radius.control, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm }}>
       <View style={{ flexDirection: stackControls ? 'column' : 'row', gap: spacing.sm,
         alignItems: stackControls ? 'flex-start' : 'center', flexWrap: 'wrap' }}>
         {leading}

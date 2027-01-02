@@ -4,7 +4,7 @@ import { TaskIssueCount } from './TaskIssueBindings';
 import { TaskTagChips } from './TaskTags';
 import { useTranslation } from './i18n-react';
 // 任务看板的共用小件与样式:卡片、优先级点、期限胶囊、负责人、分段控件、筛选胶囊、主按钮。
-// 圆角 / 阴影:卡片与列 16、输入与按钮 12、胶囊 999、柔和阴影 —— 都取自全局 token
+// 常驻卡片用列底区分层级，只给浮层和拖动中的卡片加阴影。
 // (theme.ts radius / elevation.ts);BOARD_RADIUS / softShadow / liftedShadow 只是看板里的别名。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -13,6 +13,7 @@ import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { useGlassChrome } from './glass-chrome';
+import { taskBadgeInk } from './task-badge-ink';
 import { shadowOnly } from './elevation';
 import type { ReqPriority, Requirement, RequirementProject } from './requirements-model';
 import { PRIORITY_CODE, priorityLabel } from './task-priority';
@@ -62,7 +63,9 @@ export const priorityColor = (p: ReqPriority): string => (p === 'high' ? colors.
 export const dueColor = (tone: DueTone): string => (tone === 'overdue' ? colors.failed : tone === 'today' || tone === 'tomorrow' ? colors.blocked : colors.textSecondary);
 export const dueBg = (tone: DueTone): string => (tone === 'overdue' ? colors.failed + '1a' : tone === 'today' ? colors.blocked + '1a' : colors.subtleFill);
 
-export const makeTaskStyles = (glass = false) => StyleSheet.create({
+export const makeTaskStyles = (glass = false, badges = taskBadgeInk(colors, cardBg())) => StyleSheet.create({
+  urgentBadge: badges.urgent,
+  soonBadge: badges.soon,
   // 头部
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.xl, paddingVertical: spacing.md, minHeight: CONTROL_H + spacing.md * 2 },
   headerPhone: { paddingHorizontal: spacing.lg, paddingVertical: spacing.xs + 2, minHeight: CONTROL_H + 12, gap: spacing.sm },
@@ -72,10 +75,10 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   segmentPhone: { height: CONTROL_H_PHONE, padding: 2 },
   segmentItem: { height: CONTROL_H - 6, paddingHorizontal: spacing.md, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   segmentItemPhone: { height: CONTROL_H_PHONE - 4, paddingHorizontal: 10 },
-  segmentItemOn: { backgroundColor: cardBg(), ...softShadow() },
+  segmentItemOn: { backgroundColor: cardBg() },
   segmentText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium },
   segmentTextOn: { color: colors.text, fontWeight: weight.strong },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: CONTROL_H, paddingHorizontal: spacing.md, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: cardBg() },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: CONTROL_H, paddingHorizontal: spacing.md, borderRadius: radius.item, borderWidth: 1, borderColor: 'transparent', backgroundColor: cardBg() },
   chipPhone: { height: CONTROL_H_PHONE, paddingHorizontal: 9, gap: 4 },
   chipOn: { borderColor: colors.accent, backgroundColor: colors.accent + '14' },
   chipText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium },
@@ -95,8 +98,8 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   columnPaged: { flexGrow: 1, backgroundColor: 'transparent' },
   boardPaged: { flexDirection: 'row', paddingTop: 2, paddingBottom: spacing.sm },
   pager: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
-  pagerTab: { flexDirection: 'row', alignItems: 'center', gap: 5, height: CONTROL_H_PHONE, paddingHorizontal: 10, borderRadius: BOARD_RADIUS.pill },
-  pagerTabOn: { backgroundColor: cardBg(), ...softShadow() },
+  pagerTab: { flexDirection: 'row', alignItems: 'center', gap: 5, height: CONTROL_H_PHONE, paddingHorizontal: 10, borderRadius: radius.item },
+  pagerTabOn: { backgroundColor: cardBg() },
   pagerText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium },
   pagerTextOn: { color: colors.text, fontWeight: weight.strong },
   columnOver: { borderColor: colors.accent, backgroundColor: colors.accent + '10' },
@@ -108,9 +111,9 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   abandonedCollapse: { marginLeft: 'auto', width: 24, height: 20, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   abandonedTab: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border },
   abandonedToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 36, paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, borderRadius: radius.control },
-  columnName: { color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong },
-  countPill: { minWidth: 22, height: 20, paddingHorizontal: 7, borderRadius: BOARD_RADIUS.pill, backgroundColor: themeMode() === 'dark' ? colors.rowActive : colors.card, alignItems: 'center', justifyContent: 'center' },
-  countText: { color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.strong },
+  columnName: { color: colors.text, fontSize: typeScale.title, fontWeight: weight.strong },
+  countPill: { minWidth: 16, height: 20, alignItems: 'center', justifyContent: 'center' },
+  countText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium, fontVariant: ['tabular-nums'] },
   columnBody: { flex: 1 },
   columnBodyContent: { paddingHorizontal: spacing.sm + 2, paddingBottom: spacing.sm, gap: spacing.sm },
   columnBodyContentPaged: { paddingHorizontal: 0, paddingTop: 2, paddingBottom: spacing.lg, gap: spacing.sm },
@@ -122,29 +125,29 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   quickAddText: { color: colors.textSecondary, fontSize: typeScale.small + 1, fontWeight: weight.medium },
   quickAddInput: { marginHorizontal: spacing.sm + 2, marginBottom: spacing.sm + 2, minHeight: 40, paddingHorizontal: spacing.md, borderRadius: BOARD_RADIUS.control, backgroundColor: cardBg(), borderWidth: 1, borderColor: colors.accent, color: colors.text, fontSize: typeScale.body },
   // 卡片(#6051:极简高密度,padding 12/10,gap 6,圆角 12)
-  card: { paddingHorizontal: CARD_PAD, paddingVertical: 10, borderRadius: BOARD_RADIUS.control, backgroundColor: cardBg(), gap: 6, ...softShadow() },
+  card: { paddingHorizontal: CARD_PAD, paddingVertical: 10, borderRadius: BOARD_RADIUS.control, backgroundColor: cardBg(), gap: 6 },
   // 桌面多选:描边画在盒子里面(outlineOffset 负值),不改盒子尺寸、不挤内边距。
   cardSelected: { outlineStyle: 'solid', outlineWidth: 2, outlineColor: colors.accent, outlineOffset: -2, backgroundColor: colors.accent + '0f' } as object,
   cardHover: { backgroundColor: themeMode() === 'dark' ? colors.groupedRowPressed : colors.rowHover },
   cardDragging: { opacity: 0.35 },
   cardTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  cardTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: weight.medium, lineHeight: 20 },
-  cardTitlePhone: { fontSize: 14.5, lineHeight: 20 },
-  cardSeq: { fontSize: 11, lineHeight: 20, flexShrink: 0, fontVariant: ['tabular-nums'] },
-  cardDone: { color: colors.textMuted, textDecorationLine: 'line-through' },
+  cardTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong, lineHeight: 22 },
+  cardTitlePhone: { fontSize: 15, lineHeight: 22 },
+  cardSeq: { fontSize: 12, lineHeight: 22, flexShrink: 0, fontVariant: ['tabular-nums'] },
+  cardDone: { color: colors.textSecondary, fontWeight: weight.medium, textDecorationLine: 'line-through' },
   meta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6, rowGap: 4, minHeight: 20 },
   metaText: { color: colors.textSecondary, fontSize: typeScale.small, flexShrink: 1 },
-  metaMuted: { color: colors.textMuted, fontSize: typeScale.small },
+  metaMuted: { color: colors.textSecondary, fontSize: typeScale.small, fontVariant: ['tabular-nums'] },
   prioDot: { width: 8, height: 8, borderRadius: radius.pill },
   // 卡片 / 列表里的「P0」徽标:高 20,和期限 / 项目 / 标签 / 进度胶囊同高,一行里中线对齐。
-  prioBadge: { height: 20, minWidth: 26, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  prioBadgeText: { fontSize: typeScale.caption, fontWeight: weight.strong, lineHeight: 14 },
+  prioBadge: { height: 20, minWidth: 26, paddingHorizontal: 6, borderRadius: radius.mark, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  prioBadgeText: { fontSize: typeScale.small, fontWeight: weight.strong, lineHeight: 14 },
   owner: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 },
   due: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 20, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill },
-  dueText: { fontSize: typeScale.caption, fontWeight: weight.medium, lineHeight: 14 },
+  dueText: { fontSize: typeScale.small, fontWeight: weight.medium, lineHeight: 14 },
   ghost: { position: 'absolute', zIndex: 50, ...liftedShadow() },
   // 列表(桌面表格)
-  table: { flex: 1, marginHorizontal: spacing.xl, marginBottom: spacing.xl, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), overflow: 'hidden', ...softShadow() },
+  table: { flex: 1, marginHorizontal: spacing.xl, marginBottom: spacing.xl, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), overflow: 'hidden' },
   tableHead: { flexDirection: 'row', alignItems: 'center', height: 40, paddingHorizontal: spacing.lg, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, gap: spacing.md },
   th: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 40 },
   thText: { color: colors.textMuted, fontSize: typeScale.caption, fontWeight: weight.strong },
@@ -162,7 +165,7 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   statusPillText: { fontSize: typeScale.caption, fontWeight: weight.strong },
   // 列表(手机分组)
   groupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm },
-  groupList: { marginHorizontal: spacing.lg, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), overflow: 'hidden', ...softShadow() },
+  groupList: { marginHorizontal: spacing.lg, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), overflow: 'hidden' },
   phoneRow: { paddingHorizontal: spacing.md + 2, paddingVertical: 10, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   // 状态 / 空
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.sm },
@@ -196,8 +199,8 @@ export function PriorityDot({ p, s }: { p: ReqPriority; s: TaskStyles }) {
 /** 卡片 / 列表里的紧凑徽标「P0」…「P3」。P0 实底红、P1 灰底、P2 描边、P3 虚线描边 + 最淡的字。 */
 export function PriorityBadge({ p, s, testID = 'task-prio-badge' }: { p: ReqPriority; s: TaskStyles; testID?: string }) {
   useTranslation();
-  const c = priorityColor(p);
-  const tone = p === 'high' ? { backgroundColor: c + '1a', borderColor: 'transparent' }
+  const c = p === 'high' ? s.urgentBadge.color : colors.textSecondary;
+  const tone = p === 'high' ? { backgroundColor: s.urgentBadge.backgroundColor, borderColor: 'transparent' }
     : p === 'normal' ? { backgroundColor: colors.subtleFill, borderColor: 'transparent' }
     : p === 'low' ? { borderColor: c }
     : { borderColor: c, borderStyle: 'dashed' as const };
@@ -213,13 +216,15 @@ export function DueChip({ item, today, s }: { item: Pick<Requirement, 'due' | 'c
   // 已归档的卡和已完成一样:只显示日期,不提示到期 / 逾期。
   const d = dueInfo(item.due, today, item.archived ? 'done' : item.column);
   if (d.tone === 'none') return null;
-  const c = dueColor(d.tone);
+  const badge = d.tone === 'overdue' ? s.urgentBadge
+    : d.tone === 'today' || d.tone === 'tomorrow' ? s.soonBadge : null;
+  const c = badge?.color ?? dueColor(d.tone);
   return (
     <View
       // 悬停提示完整的本地时刻(到秒):web 上直接写 DOM 的 title(RN-web 不转发 title 属性)。
       ref={(el: any) => { if (el && typeof el.setAttribute === 'function') el.setAttribute('title', d.full); }}
       accessibilityLabel={tr('tasks.copy.81', { v0: d.full })}
-      style={[s.due, { flexShrink: 0 }, { backgroundColor: dueBg(d.tone) }]}
+      style={[s.due, { flexShrink: 0 }, { backgroundColor: badge?.backgroundColor ?? dueBg(d.tone) }]}
       testID="task-due"
     >
       <Ionicons name={d.tone === 'overdue' ? 'alert-circle-outline' : 'calendar-outline'} size={11} color={c} />
@@ -371,7 +376,7 @@ export function CardActivityLine({ item, people, s, preview = false }: { item: P
   const next = todo ? <Text style={[s.metaMuted, { color: colors.textSecondary, fontSize: 12, lineHeight: 17 }]} numberOfLines={1} testID="task-pending-work">{todo}</Text> : null;
   if (!a) return next;
   const comment = item.column === 'doing' && !item.archived ? a.preview : null;
-  const text = [s.metaMuted, { fontSize: 11, lineHeight: 14 }];
+  const text = [s.metaMuted, { lineHeight: 16 }];
   const showPreview = preview && !!a.preview && !comment;
   const dataSet = { actor: a.actor ? (a.actor.agent ? 'agent' : 'user') : 'none', verb: a.verb, source: a.source, field: a.field ?? '' };
   return (

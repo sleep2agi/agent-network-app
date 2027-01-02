@@ -28,7 +28,12 @@ ck('settings owns its themed background', settings.includes('backgroundColor: co
 const agents = readFileSync(new URL('./AgentsScreen.tsx', import.meta.url), 'utf8');
 // 极简(2026-09-24):两种主题的行都平铺;选中/悬停改用 token,不再有浅色专用的 hex 字面量。
 ck('compact agent rows are flat rather than card stacks', agents.includes("backgroundColor: 'transparent'"));
-ck('selected agent uses the quiet neutral rowActive token', agents.includes('backgroundColor: colors.rowActive') && colors.rowActive === '#e9ebee');
+ck('selected desktop agent uses the rail tint and stronger name',
+  agents.includes('selectedAlias === item.alias && { backgroundColor: colors.railActiveBg }') &&
+  agents.includes('fontWeight: selectedAlias === item.alias ? weight.strong : weight.medium') &&
+  colors.railActiveBg === '#e8ecfc');
+ck('neutral selection surface is retained for phone rows',
+  agents.includes('selected ? colors.rowActive : pressed') && colors.rowActive === '#e9ebee');
 ck('agent list carries no light-only hex literals', !/'#[0-9a-fA-F]{6}'/.test(agents));
 
 setThemeStyle(DEFAULT_THEME_STYLE);

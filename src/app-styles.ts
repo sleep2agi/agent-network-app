@@ -93,19 +93,17 @@ const makeStyles = () => {
   },
   tabBar: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.railBg,
   },
   tab: { flex: 1, alignItems: 'center', paddingVertical: spacing.sm, gap: 2 },
-  tabLabel: { color: colors.textSecondary, fontSize: 11, fontWeight: '500' },
+  tabLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '500' },
   tabActive: { color: colors.accent, fontWeight: '600' },
   // 手机底栏图标的角标(#429 任务有新动态):左缘锚在图标右上角内侧(badge-anchor.ts),「99+」向外长、不盖图标;
   // 白边(底栏底色)把它和图标描边隔开。
   tabIcon: { width: 26, height: 26 },
   tabBadge: {
     position: 'absolute', ...badgeOffset(0, 0, 26, 18), minWidth: 18, height: 18, borderRadius: radius.pill, paddingHorizontal: 4,
-    backgroundColor: colors.failed, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.failed, borderWidth: 2, borderColor: colors.railBg, alignItems: 'center', justifyContent: 'center',
   },
   tabBadgeText: { color: '#fff', fontSize: 10, fontWeight: '600', lineHeight: 12 },
   // Non-desktop shell: [left rail slot | content]; the rail only renders in the

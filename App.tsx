@@ -119,7 +119,7 @@ import { loadDesktopThemeStyle } from './src/desktop-theme-storage';
 import { loadDesktopThemeWhitePoint } from './src/desktop-theme-storage';
 import { loadDesktopUiScale } from './src/desktop-theme-storage';
 import { onUiScaleChange, parseStoredUiScale, parseUiScaleSim, setOsFontScale, setUiScaleLayoutWide, setUiScaleLegacySim, setUiScalePrefs, ds, uiScale, uiScaleKey } from './src/ui-scale';
-import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, parseStoredWhitePoint, setThemeMode, setThemePreference, setThemeStyle, setThemeWhitePoint, spacing, themeMode, themePreference, themeVisualKey, themeWorkspaceKey, appIconRadius, radius } from './src/theme';
+import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, parseStoredWhitePoint, setThemeMode, setThemePreference, setThemeStyle, setThemeWhitePoint, spacing, themeMode, themeStyle, themePreference, themeVisualKey, themeWorkspaceKey, appIconRadius, radius } from './src/theme';
 import { installSystemThemeFollower } from './src/system-color-scheme';
 import { installWebScrollbarTheme } from './src/web-scrollbar';
 import { installWebCursorPolicy } from './src/web-cursor';
@@ -2471,7 +2471,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
     {/* admin 2026-11-19「左侧也需要一样的」「学学这个配色」：整窗一层渐变（chat-glow-gradient.ts），
         侧栏 / 会话列表 / 内容区底色都让出来，光连成一片。 */}
     <View style={[desktopStyles.shell, { backgroundColor: studioWorkspace ? studioPalette.shellBg : 'transparent' }]} testID="desktop-shell">
-      <View style={[desktopStyles.rail, studioWorkspace && {
+      <View style={[desktopStyles.rail, themeStyle() === 'neutral' && { backgroundColor: colors.railBg }, studioWorkspace && {
         backgroundColor: studioPalette.railBg, borderRightColor: studioPalette.railBorder,
       }]} testID="desktop-rail">
         {/* The rail carries the theme mark, not the plated app icon. Scheme 16's
@@ -2723,7 +2723,7 @@ function serverSectionForScreen(screen: Screen): ServerSection {
 
 const makeDesktopStyles = () => StyleSheet.create({
   shell: { flex: 1, flexDirection: 'row', backgroundColor: colors.bg },
-  // 微信/飞书式 rail:64 宽、比列表深一档的底、右侧发丝线;按钮 40×40 等距 12;
+  // 微信/飞书式 rail:64 宽、中性主题用比列表深一档的底;按钮 40×40 等距 12;
   // 激活 = 10 圆角淡 accent 底;悬停/聚焦 = 浅底;提示条挂在右侧。
   rail: { width: ds(64), backgroundColor: 'transparent', borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border, alignItems: 'center', paddingTop: ds(14), paddingBottom: ds(10), zIndex: 10, overflow: 'visible' },
   railBrand: { width: ds(36), height: ds(36), alignItems: 'center', justifyContent: 'center' },
@@ -2731,7 +2731,7 @@ const makeDesktopStyles = () => StyleSheet.create({
   railTabs: { flex: 1, paddingTop: ds(18), gap: ds(12), alignItems: 'center' },
   railSlot: { width: ds(40), height: ds(40), alignItems: 'center', justifyContent: 'center' },
   railToolSlot: { width: ds(40), height: ds(40), marginBottom: ds(4), alignItems: 'center', justifyContent: 'center' },
-  railButton: { width: ds(40), height: ds(40), borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  railButton: { width: ds(40), height: ds(40), borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   railButtonActive: { backgroundColor: colors.railActiveBg },
   railButtonHover: { backgroundColor: colors.railHover },
   // 角标左缘锚在图标右上角内侧(badge-anchor.ts):数字变宽时向外长,不盖图标。

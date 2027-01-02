@@ -589,7 +589,7 @@ export const WRAP_ANYWHERE = Platform.OS === 'web' ? ({ overflowWrap: 'anywhere'
 // through Yoga; this file adds the paint. 🔴 No `flexBasis: 0` / `flex: n` in here (see there).
 const makeStyles = (colors = appColors, L = markdownLayout(), ink?: { text: string; link: string }) => StyleSheet.create({
   root: L.root,
-  text: { color: ink?.text ?? colors.text, fontSize: 14, lineHeight: 21, ...WRAP_ANYWHERE },
+  text: { color: ink?.text ?? colors.text, fontSize: 14, lineHeight: 22, ...WRAP_ANYWHERE },
   block: L.block,
   heading: { fontWeight: '600', ...L.heading },
   strong: { fontWeight: '600' },
@@ -599,11 +599,11 @@ const makeStyles = (colors = appColors, L = markdownLayout(), ink?: { text: stri
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, alignSelf: 'stretch' },
   link: { color: ink?.link ?? colors.accent, textDecorationLine: 'underline', ...(!NATIVE ? ({ cursor: 'pointer' } as any) : {}) },
   listRow: L.listRow,
-  marker: { color: ink?.text ?? colors.textSecondary, fontSize: 14, lineHeight: 21, textAlign: 'right', ...L.marker },
+  marker: { color: ink?.text ?? colors.textSecondary, fontSize: 14, lineHeight: 22, textAlign: 'right', ...L.marker },
   listText: L.listText,
   quote: { borderLeftColor: ink?.text ?? colors.textMuted, opacity: 0.9, ...L.quote },
-  code: { backgroundColor: colors.inputBg, borderRadius: radius.item, ...L.code },
-  codeText: { color: colors.text, fontFamily: 'monospace', fontSize: 12, lineHeight: 18 },
+  code: { backgroundColor: colors.subtleFill, borderRadius: radius.item, ...L.code },
+  codeText: { color: colors.text, fontFamily: 'monospace', fontSize: 13, lineHeight: 20 },
   foldToggle: { color: ink?.link ?? colors.accent, fontSize: 12, marginTop: spacing.xs },
   table: {
     ...L.table,

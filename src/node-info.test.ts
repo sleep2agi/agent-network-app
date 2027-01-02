@@ -120,7 +120,7 @@ check('聊天信息 rows open node settings (with the section they name)', chat.
 check('node info page honours the requested section (read-only page only)', detail.includes('const requested = readOnly ? takeNodeSectionRequest(sectionHandoffKey) : undefined;'));
 check('read-only details hide all mutation surfaces including overview restart/stop (#6369)', detail.includes('!readOnly ? <AvatarEditSection') && detail.includes('visible={!!pendingAction && !readOnly}') && detail.includes("{readOnly ? '节点信息' : '节点详情'}"));
 check('details use network-scoped full status rather than the list projection', detail.includes('fetchNodeStatus(cfg, alias)'));
-check('model & runtime summary reads modelSectionFacts (session-id beside 版本)', detail.includes('const runtimeFacts = modelSectionFacts(facts);') && detail.includes('runtimeFacts.map(fact => <FactCell'));
+check('model & runtime summary reads modelSectionFacts (session-id beside 版本)', detail.includes('const runtimeFacts = modelSectionFacts(facts);') && detail.includes('runtimeFacts.map((fact, index) => <FactCell key={fact.label} fact={fact} index={index} columns={factColumns}'));
 check('fact values stay selectable; a wrapped session-id is not ellipsized', detail.includes('selectable') && detail.includes('...(fact.wrap ? {} : { numberOfLines: 2 })') && detail.includes("overflowWrap: 'anywhere'"));
 
 // admin 2026-10-25：「OpenCodeV2 Runtime 看不出来」+「没显示是哪个共享 OpenCode Server 的端口」
